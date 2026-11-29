@@ -1,0 +1,118 @@
+{
+  "schema": "framerudiments.weather-evidence.v1",
+  "date": "2026-11-29",
+  "source": "https://kieransimkin.co.uk/santa-flies-tonight/",
+  "live_compiled_shader_match": [
+    {
+      "kind": "fog",
+      "liveCompiledShaderMatch": true,
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Ti (0x00002803) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "shaderPrecision": 23
+    },
+    {
+      "kind": "snow",
+      "liveCompiledShaderMatch": true,
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Ti (0x00002803) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "shaderPrecision": 23
+    }
+  ],
+  "comparison": [
+    {
+      "kind": "fog",
+      "stage": "straight_rgba",
+      "mean_absolute_per_channel": [
+        0.15052083333333333,
+        0.15052083333333333,
+        0.15052083333333333,
+        0.15114583333333334
+      ],
+      "maximum_absolute_per_channel": [
+        255.0,
+        255.0,
+        255.0,
+        10.0
+      ],
+      "rgb_rmse": 6.195386388273132,
+      "percent_rgb_channels_within_3": 99.94097222222223
+    },
+    {
+      "kind": "fog",
+      "stage": "screen_composite",
+      "mean_absolute_per_channel": [
+        0.11527777777777778,
+        0.11253472222222222,
+        0.10520833333333333,
+        0.0
+      ],
+      "maximum_absolute_per_channel": [
+        8.0,
+        7.0,
+        7.0,
+        0.0
+      ],
+      "rgb_rmse": 0.40151622355488675,
+      "percent_rgb_channels_within_3": 99.83217592592592
+    },
+    {
+      "kind": "snow",
+      "stage": "straight_rgba",
+      "mean_absolute_per_channel": [
+        0.030989583333333334,
+        0.030989583333333334,
+        0.030989583333333334,
+        0.003263888888888889
+      ],
+      "maximum_absolute_per_channel": [
+        255.0,
+        255.0,
+        255.0,
+        2.0
+      ],
+      "rgb_rmse": 2.8111107680061274,
+      "percent_rgb_channels_within_3": 99.98784722222223
+    },
+    {
+      "kind": "snow",
+      "stage": "screen_composite",
+      "mean_absolute_per_channel": [
+        0.004965277777777778,
+        0.005954861111111111,
+        0.005833333333333334,
+        0.0
+      ],
+      "maximum_absolute_per_channel": [
+        1.0,
+        1.0,
+        1.0,
+        0.0
+      ],
+      "rgb_rmse": 0.0747294502906367,
+      "percent_rgb_channels_within_3": 100.0
+    }
+  ],
+  "comparison_scope": "One 320x180 frame at 1.25 seconds, seed 7, count 64; original GPU shader buffers supplied identically. Not a cross-driver guarantee.",
+  "demonstration": {
+    "fps": 60,
+    "frames": 240,
+    "width": 960,
+    "height": 540,
+    "seconds": 4,
+    "audio": "Synthetic 220 Hz oscillator",
+    "state": "technical-QA passed; creative and attended listening review pending",
+    "native_renderer": "NVIDIA GeForce RTX 4060 Ti/PCIe/SSE2"
+  },
+  "media": {
+    "weather.png": {
+      "sha256": "a6a016accd0b359a1281ce2ef77b89bb32a945d232aafc6f7689457f7b42dd41",
+      "bytes": 127355
+    },
+    "weather.mp4": {
+      "sha256": "f9cae3cb15176d7e41a58372bc39734357521cc18450e19658f75ff548d7d9ba",
+      "bytes": 619449
+    },
+    "weather-browser-native.png": {
+      "sha256": "af2fac20ebf1504948fb6d33f91b460c7e2c109247fae61ec27e04fc5cbbc974",
+      "bytes": 67001
+    }
+  }
+}

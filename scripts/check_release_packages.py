@@ -15,6 +15,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_SOURCE = (
+    "tests/fixtures/weather-reference.json", "tests/test_weather_simulation.py",
+    "integration/test_weather_gpu.py", "scripts/render_weather_demo.py", "docs/weather.md",
+    "docs/media/weather.png", "docs/media/weather.mp4", "docs/media/weather-evidence.json",
+    "docs/media/weather-browser-native.png",
     "pyproject.toml", "MANIFEST.in", "analysis-releases.json", "RELEASE_NOTES.md",
     "examples/isf-tint.fs",
     "scripts/Run-PresetBehaviourAnalysis.ps1", "scripts/Run-FullPresetAnalysis.ps1",

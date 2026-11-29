@@ -190,6 +190,16 @@ DanceRudiment modulators can target validated numeric `style.*` or `visual.*`
 settings. See [particle and smoke](particle-smoke.md) for the full schema,
 selection patterns, repeat/excerpt behaviour and safety limits.
 
+## GPU fog and snow materials
+
+`type: "material", kind: "fog"` or `"snow"` uses the original EPK shaders,
+depth/inertial particle movement and shared seeded wind, sampled on the existing
+source clock. These layers require `[gpu]` and default to `blend_mode: "screen"`.
+Configure `opacity`, integer-pixel `bounds` and the explicit `style` reference
+viewport/DPR/seed, optional drive windows, replayed pointer input and original
+source offset. Existing fire/ice defaults stay unchanged. See the
+[complete contract, actual screenshot, browser comparison and 60 fps video](weather.md).
+
 ## Variable tempo and dual LRC subtitle sources
 
 `clock.beat_timeline` is a pinned `stemlab.beat-timeline.v1` file: beat/sample

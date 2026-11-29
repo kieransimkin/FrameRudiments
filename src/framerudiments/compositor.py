@@ -594,7 +594,7 @@ class Compositor:
                 if image.size != self.background.size or image.mode != "RGBA":
                     raise ValueError("Custom scene hook must return frame-sized RGBA")
 
-        def paint(key, render):
+        def paint(key, render, blend_mode="normal"):
             if self.layer_surfaces is not None:
                 scratch, bounds = self.layer_surfaces.draw(key, ctx, render)
             else:
@@ -619,11 +619,16 @@ class Compositor:
                 # a bounded caption or sprite. Restricting alpha-over to the
                 # exact non-transparent region preserves pixels and avoids a
                 # repeated native-resolution allocation.
-                image.alpha_composite(scratch, dest=actual[:2], source=actual)
+                if blend_mode == "normal":
+                    image.alpha_composite(scratch, dest=actual[:2], source=actual)
+                else:
+                    from .effect_graph_blend import composite_blend
+                    image.paste(composite_blend(image.crop(actual), scratch.crop(actual), blend_mode), actual[:2])
             return actual
 
         for layer in self.layers:
-            bounds = paint(f"layer:{layer.id}", lambda canvas, layer=layer: layer.draw(canvas, ctx))
+            bounds = paint(f"layer:{layer.id}", lambda canvas, layer=layer: layer.draw(canvas, ctx),
+                           getattr(layer, "blend_mode", "normal"))
             if bounds:
                 previous = self.extents.get(layer.id, bounds)
                 self.extents[layer.id] = [
@@ -792,6 +797,7 @@ class Compositor:
             or self.layer_displacement.enabled
             or self._isolate_stage_injections
             or self.effect_graph is not None
+            or any(getattr(layer, "blend_mode", "normal") != "normal" for layer in self.layers)
         ):
             # Final-frame opacity/rotation may leave transparent pixels. The
             # encoded RGB output uses a deterministic black matte, never an
