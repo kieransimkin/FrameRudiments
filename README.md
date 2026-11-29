@@ -2,6 +2,9 @@
 
 **Beat-synchronised visualisation, compositing and video rendering — driven by real DanceRudiments motion and source-pinned StemLab timing.**
 
+New 0.4.42: [sample-aligned Canvas presentation and fast translucent layers](docs/canvas-presentation.md).
+The encoded 60 fps sample clock and approved audio remain unchanged.
+
 New 0.4.41: [the original flowing fog and depth snow from the Santa Flies Tonight EPK](docs/weather.md),
 with source-clocked wind, replayable pointer input and explicit drive windows.
 [Watch the actual 60 fps demonstration](docs/media/weather.mp4).

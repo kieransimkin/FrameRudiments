@@ -36,6 +36,10 @@ the inputs are checked again before and after a render.
 | `title`, `artist`, `notes` | Private project description; text appears only through `identity`. |
 | `purpose` | `short` (120 ms endpoint fades by default), `visualiser`, or `canvas` (no fades by default). |
 | `width`, `height`, `fps`, `fps_reason` | Even dimensions, fps defaults to 60; other rates need a reason. No platform compliance is inferred. |
+
+For native MP4 `canvas` output, the video presentation edit ends at the audio
+loop duration, with movie-timescale quantisation recorded. Coded frame samples
+retain their selected cadence. See [Canvas presentation](canvas-presentation.md).
 | `audio` | `source` file reference, verified `sample_rate`, start-inclusive `start_sample`, end-exclusive `end_sample`, optional positive integer `repeats` and `fade_seconds`. |
 | `clock` | `bpm`, `beat_grid` or source-bound `beat_alignment` file reference; `authority`, `status` (`confirmed`, `estimated`, `synthetic`), optional `origin` in source seconds and `phase_status`. A reading owns its BPM/origin and cannot be combined with `beat_grid` or `origin`. |
 | `font` | Pinned default TTF/OTF for authored text; text blocks may override via their own pinned `font`. |

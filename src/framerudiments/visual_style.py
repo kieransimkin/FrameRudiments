@@ -276,10 +276,14 @@ class VisualStyle:
             or self.gamma != 1
             or self.threshold
             or self.posterize >= 2
-            or self.opacity != 1
         )
         if not grade:
-            return apply_quality_effects(apply_post_effects(image, self), self)
+            if self.opacity == 1 or background[3] == 0:
+                # Alpha-only grading has no RGB work. Pillow's LUT preserves
+                # the scalar path's rounding, including invisible RGB bytes.
+                if self.opacity != 1:
+                    image.putalpha(image.getchannel("A").point([round(a * self.opacity) for a in range(256)]))
+                return apply_quality_effects(apply_post_effects(image, self), self)
         pixels = image.load()
         w, h = image.size
         # RGB results are memoised for nonspatial grading. Gradients preserve

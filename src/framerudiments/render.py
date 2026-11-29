@@ -588,7 +588,13 @@ def _render_single(
         p.verify_inputs()
         phase = "verifying encoded candidate"
         progress.phase(phase, completed_frames=p.frame_count)
+        presentation = None
+        if p.purpose == "canvas":
+            from .canvas_duration import align_canvas_duration
+            presentation = align_canvas_duration(candidate, p.duration)
         verified = encoding.verify(candidate, p, ffmpeg, ffprobe)
+        if presentation is not None:
+            verified["canvas_presentation"] = presentation
         source_audio = encoding.probe(p.audio_ref["path"], ffprobe)
         source_channels = next(s["channels"] for s in source_audio["streams"] if s["codec_type"] == "audio")
         output_channels = next(
@@ -1056,7 +1062,13 @@ def _render_chunked(
             subprocess.run(mux, check=True, stdout=subprocess.DEVNULL, stderr=log)
         phase = "verifying encoded candidate"
         progress.phase(phase)
+        presentation = None
+        if p.purpose == "canvas":
+            from .canvas_duration import align_canvas_duration
+            presentation = align_canvas_duration(candidate, p.duration)
         verified = encoding.verify(candidate, p, ffmpeg, ffprobe)
+        if presentation is not None:
+            verified["canvas_presentation"] = presentation
         source_audio = encoding.probe(p.audio_ref["path"], ffprobe)
         source_channels = next(s["channels"] for s in source_audio["streams"] if s["codec_type"] == "audio")
         output_channels = next(s["channels"] for s in verified["probe"]["streams"] if s["codec_type"] == "audio")
