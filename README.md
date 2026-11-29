@@ -2,6 +2,12 @@
 
 **Beat-synchronised visualisation, compositing and video rendering — driven by real DanceRudiments motion and source-pinned StemLab timing.**
 
+New 0.4.41: [the original flowing fog and depth snow from the Santa Flies Tonight EPK](docs/weather.md),
+with source-clocked wind, replayable pointer input and explicit drive windows.
+[Watch the actual 60 fps demonstration](docs/media/weather.mp4).
+
+[![Actual native fog and snow](docs/media/weather.png)](docs/weather.md)
+
 New 0.4.40: [scrolling and overview arrangements, drums/pads, pitch wheel,
 authored fretboard/tab, reviewed score highlights and note-triggered particles](docs/note-suite.md).
 [Watch all twelve native 60 fps presentations](https://kieransimkin.github.io/FrameRudiments/note-suite/).

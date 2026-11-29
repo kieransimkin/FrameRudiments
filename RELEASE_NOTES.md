@@ -1,3 +1,19 @@
+# FrameRudiments 0.4.41 — original EPK fog and snow
+
+- Port the original flowing FBM fog and three-mask depth snow shaders, with
+  their perspective, shared wind, curl/lift, inertial movement, pointer response
+  and drive envelope. Preserve the published static particle attributes.
+- Add source-clocked seeded 60 Hz replay, bounded checkpoints and seek-safe
+  pointer takes, with explicit scene-owned windows and original-source offset.
+- Preserve premultiplied drawing-buffer appearance, fog blur/contrast and
+  screen blending, including independent cached layers and multiple GPU owners.
+- Require actual OpenGL 3.3 with explicit dependency/runtime failures. Pin the
+  implementation and shader hashes; bound canvases, particles, takes and replay.
+- Add original-JavaScript reference checks, required native GPU/encoded 60 fps
+  regressions, a reproducible synthetic demonstration and browser/native pixel
+  evidence. Unseeded live sessions and cross-driver pixels remain distinct.
+- Keep song audio, text, artwork and choreography outside public packages.
+
 # FrameRudiments 0.4.40 — arrangement-first note suite
 
 - Add horizontal scrolling and whole-programme arrangement views with named

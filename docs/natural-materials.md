@@ -1,5 +1,10 @@
 # Five fire methods and ice
 
+For the source-faithful GPU `fog` and `snow` material layers added in 0.4.41,
+see [flowing fog and depth snow](weather.md), with actual rendered media and
+the original-browser comparison. Their screen blend and wind settings are
+independent of the fire backends below.
+
 FrameRudiments 0.4.3 offers five distinct fire routes through one RGBA and
 artwork-burn API. Recorded flame preserves photographed detail; sprite
 particles rearrange that detail; a 2D fluid solver, a GPU volume renderer and

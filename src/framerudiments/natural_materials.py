@@ -253,6 +253,7 @@ class NaturalMaterialLayer:
                 "asset",
                 "repeat",
                 "backend_settings",
+                "blend_mode",
             },
             "material layer",
         )
@@ -268,6 +269,11 @@ class NaturalMaterialLayer:
         self.start = number(cfg.get("start_seconds", 0), "material start", minimum=0)
         self.end = number(cfg.get("end_seconds", 86400), "material end", minimum=self.start)
         self.opacity = number(cfg.get("opacity", 1), "material opacity", minimum=0, maximum=1)
+        from .effect_graph_blend import BLEND_MODES
+        kind = cfg.get("kind", "fire")
+        self.blend_mode = cfg.get("blend_mode", "screen" if kind in {"fog", "snow"} else "normal")
+        if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
+            raise ValueError("Unknown material blend mode")
         p = cfg.get("progress", 1)
         self.progress = (
             validate_envelope(p)
@@ -275,9 +281,15 @@ class NaturalMaterialLayer:
             else number(p, "material progress", minimum=0, maximum=1)
         )
         size = (self.bounds[2] - self.bounds[0], self.bounds[3] - self.bounds[1])
-        if cfg.get("kind", "fire") not in {"fire", "ice"}:
-            raise ValueError("Material kind must be fire or ice")
-        if cfg.get("kind", "fire") == "fire":
+        if kind not in {"fire", "ice", "fog", "snow"}:
+            raise ValueError("Material kind must be fire, ice, fog or snow")
+        if kind in {"fog", "snow"}:
+            if any(k in cfg for k in ("method", "asset", "repeat", "backend_settings")):
+                raise ValueError("Fire backend settings do not apply to weather")
+            from .weather_renderer import WeatherRenderer
+            self.material = WeatherRenderer(size, kind, **cfg.get("style", {}))
+            project.inputs.extend(self.material.inputs)
+        elif kind == "fire":
             from .fire_renderer import FireRenderer
 
             self.material = FireRenderer(
@@ -317,6 +329,7 @@ class NaturalMaterialLayer:
             "source_seconds": ctx.source_seconds,
             "amount": amount,
             "bounds": self.bounds,
+            **(getattr(self.material, "frame_report", None) or {}),
         }
         if not bb:
             return None

@@ -13,6 +13,7 @@ scene drawing remains release-owned and can use the shared Python scene hook.
 | Silly Sausage Britain | Atlas cycles, body/sprite transforms, masks, same-pose directional trails, generated lyric artwork, bounded compositing. Specific dancers, gull routes and smoke artwork stay in its adapter. |
 | Free Danny Tommo / Patriotic Revolution | Reusable beat clock, sprite/lyric composition, pinned sources, transparent layering, rendered/encoded QA evidence. Protest/crown/identity assets stay private to their releases. |
 | Moderate or Good | Timed-caption concepts, separate structural cues, SRT/ASS export, full/short project modes and background composition; old estimated timings remain historical evidence. |
+| Santa Flies Tonight EPK weather | Original GPU fog/noise and depth snow shaders, wind and inertial movement, pointer-take replay, drive envelope, premultiplied-alpha/filter/screen composition; deterministic 60 Hz source-clocked reconstruction. Song windows, opacity profile, audio and artwork stay in the release adapter. See [actual output and fidelity evidence](weather.md). |
 
 The local migration inventory records original paths, hashes, imports and
 function names. It is private evidence outside the package. Original scripts

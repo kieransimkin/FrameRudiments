@@ -1,6 +1,6 @@
 """Offline frame composition on a traceable musical clock."""
 
-__version__ = "0.4.40"
+__version__ = "0.4.41"
 
 from .project import Project
 from .render import render, preflight
@@ -10,6 +10,7 @@ from .note_timeline import NoteTimeline
 from .midi_notes import MIDINoteCapture, import_midi_notes
 from .natural_materials import NaturalMaterial
 from .fire_renderer import FireRenderer
+from .weather_renderer import WeatherRenderer
 from .fractals import (
     ESCAPE_FRACTAL_FAMILIES,
     FRACTAL_FAMILIES,
@@ -45,6 +46,7 @@ __all__ = [
     "default_renderers",
     "NaturalMaterial",
     "FireRenderer",
+    "WeatherRenderer",
     "julia_escape_field",
     "julia_constant",
     "escape_time_field",
