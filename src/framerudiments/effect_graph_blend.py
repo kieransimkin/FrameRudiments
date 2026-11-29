@@ -118,9 +118,22 @@ def composite_blend(backdrop, source, mode='normal'):
         raise ValueError('blend exceeds output pixel budget')
     if mode == 'normal':
         return Image.alpha_composite(backdrop, source)
+    opaque = backdrop.getchannel('A').getextrema() == (255, 255)
     result = Image.new('RGBA', backdrop.size)
     for y in range(0, result.height, TILE_ROWS):
         box = (0, y, result.width, min(result.height, y+TILE_ROWS))
+        if opaque:
+            # An opaque backdrop makes output alpha exactly one. Keep the
+            # same float32 operation order while avoiding strided RGBA and
+            # needless alpha/division/concatenation intermediates.
+            b = np.asarray(backdrop.crop(box).convert('RGB'), dtype=np.float32)/255
+            tile = source.crop(box)
+            s = np.asarray(tile.convert('RGB'), dtype=np.float32)/255
+            a_s = np.asarray(tile.getchannel('A'), dtype=np.float32)[..., None]/255
+            rgb = b*(1-a_s)
+            rgb += blend_rgb(b, s, mode)*a_s
+            result.paste(Image.fromarray(np.uint8(np.rint(np.clip(rgb, 0, 1)*255))).convert('RGBA'), (0, y))
+            continue
         b = np.asarray(backdrop.crop(box), dtype=np.float32)/255
         s = np.asarray(source.crop(box), dtype=np.float32)/255
         ab, a_s = b[..., 3:4], s[..., 3:4]
