@@ -1,3 +1,14 @@
+# FrameRudiments 0.4.43 — native 4K weather
+
+- Render fog and snow into native 3840×2160 framebuffers with a preserved
+  1920×1080 logical scene at DPR 2, without enlarging an encoded preview.
+- Retain explicit sixteen-megapixel output/native limits and check the actual
+  device texture limit before allocation, with cleanup on rejected hardware.
+- Preserve shader equations, seeded wind/particles, source clocks and existing
+  DPR 1 pixels. Record native canvas and allocation limits in layer evidence.
+- Extend the synthetic 60 fps demonstration helper and require real 4K GPU
+  motion, backward-seek and cleanup regression coverage.
+
 # FrameRudiments 0.4.41 — original EPK fog and snow
 
 - Port the original flowing FBM fog and three-mask depth snow shaders, with

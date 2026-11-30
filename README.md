@@ -2,6 +2,9 @@
 
 **Beat-synchronised visualisation, compositing and video rendering — driven by real DanceRudiments motion and source-pinned StemLab timing.**
 
+New 0.4.43: [native 4K fog and snow](docs/weather.md#native-4k-weather), including DPR 2,
+bounded canvases and a hardware texture-limit check. Source equations and clocks stay unchanged.
+
 New 0.4.42: [sample-aligned Canvas presentation and fast translucent layers](docs/canvas-presentation.md).
 The encoded 60 fps sample clock and approved audio remain unchanged.
 

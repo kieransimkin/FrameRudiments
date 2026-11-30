@@ -10,7 +10,7 @@ from framerudiments.demo import create_demo
 from framerudiments.io import write_json
 
 
-def create_weather_demo(output, font, *, width=960, height=540):
+def create_weather_demo(output, font, *, width=960, height=540, viewport=None, dpr=1):
     path = create_demo(output, font, width=width, height=height)
     data = json.loads(path.read_text(encoding="utf-8"))
     data.update(
@@ -32,7 +32,7 @@ def create_weather_demo(output, font, *, width=960, height=540):
                 bounds=[0, 0, width, height],
                 opacity=opacity,
                 blend_mode="screen",
-                style=dict(seed=7, viewport=[width, height], dpr=1, drive_windows=[[1, 3.6, 0.8, 0.4]]),
+                style=dict(seed=7, viewport=viewport or [width, height], dpr=dpr, drive_windows=[[1, 3.6, 0.8, 0.4]]),
             )
         )
     data["notes"] = (
@@ -47,8 +47,17 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--font", type=Path, required=True)
     parser.add_argument("--ffmpeg", required=True)
+    parser.add_argument("--width", type=int, default=960)
+    parser.add_argument("--height", type=int, default=540)
+    parser.add_argument("--reference-width", type=int)
+    parser.add_argument("--reference-height", type=int)
+    parser.add_argument("--dpr", type=float, default=1)
     args = parser.parse_args()
-    path = create_weather_demo(args.output / "inputs", args.font)
+    if (args.reference_width is None) != (args.reference_height is None):
+        parser.error("Supply both reference dimensions together")
+    viewport = [args.reference_width, args.reference_height] if args.reference_width else None
+    path = create_weather_demo(args.output / "inputs", args.font, width=args.width, height=args.height,
+                               viewport=viewport, dpr=args.dpr)
     project = Project.load(path)
     compositor = Compositor(project)
     started = time.monotonic()

@@ -9,6 +9,8 @@ from .io import fields, integer, number, sha256
 from .weather_simulation import WeatherSimulation
 from . import weather_shaders as shaders
 
+MAX_WEATHER_PIXELS = 16_777_216
+
 
 class WeatherRenderer:
     """The original FBM fog, three crystal masks and depth/inertia equations.
@@ -38,10 +40,10 @@ class WeatherRenderer:
         if not isinstance(size, (tuple, list)) or len(size) != 2:
             raise ValueError("Weather size needs width and height")
         self.size = tuple(integer(x, "weather output dimension", minimum=2, maximum=7680) for x in size)
-        if math.prod(self.size) > 4_194_304:
-            raise ValueError("Weather output exceeds four megapixels; use bounded tiles")
+        if math.prod(self.size) > MAX_WEATHER_PIXELS:
+            raise ValueError("Weather output exceeds sixteen megapixels")
         self.kind = kind
-        self.dpr = number(settings.get("dpr", 1), "weather DPR", minimum=0.5, maximum=1.5)
+        self.dpr = number(settings.get("dpr", 1), "weather DPR", minimum=0.5, maximum=2)
         self.offset = number(
             settings.get("time_offset_seconds", 0), "weather time offset", minimum=0, maximum=600
         )
@@ -59,9 +61,9 @@ class WeatherRenderer:
             inputs=settings.get("inputs", ()),
         )
         self.internal = tuple(math.floor(v * self.dpr + 0.5) for v in self.simulation.viewport)
-        if math.prod(self.internal) > 4_194_304:
+        if math.prod(self.internal) > MAX_WEATHER_PIXELS:
             raise ValueError(
-                "Weather native canvas exceeds four megapixels; declare a smaller reference viewport"
+                "Weather native canvas exceeds sixteen megapixels; reduce reference viewport or DPR"
             )
         self.closed = False
         self.resources = []
@@ -88,6 +90,11 @@ class WeatherRenderer:
             except Exception:
                 self.ctx = moderngl.create_standalone_context(require=330)
             self.resources.append(self.ctx)
+            texture_limit = int(self.ctx.info.get("GL_MAX_TEXTURE_SIZE", 0))
+            if texture_limit < max(self.internal):
+                raise ValueError(
+                    f"Weather native canvas {self.internal} exceeds GPU texture limit {texture_limit}"
+                )
             vertex = shaders.FOG_VERTEX_WEBGL if kind == "fog" else shaders.SNOW_VERTEX_WEBGL
             fragment = shaders.FOG_FRAGMENT_WEBGL if kind == "fog" else shaders.SNOW_FRAGMENT_WEBGL
             self.program = self.ctx.program(
@@ -142,6 +149,8 @@ class WeatherRenderer:
                 viewport=self.simulation.viewport,
                 dpr=self.dpr,
                 native_canvas=self.internal,
+                maximum_canvas_pixels=MAX_WEATHER_PIXELS,
+                maximum_texture_dimension=texture_limit,
                 count=self.simulation.count,
                 settings=settings,
                 static_attributes="Retain the published resize-time size/alpha/seed/shape/warmth buffers",
