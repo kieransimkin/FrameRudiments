@@ -79,8 +79,24 @@ def test_native_invalid_settings_fail_without_a_fallback():
     for settings in ({"count": 821}, {"unknown": True}, {"dpr": 0}, {"blur": float("nan")}):
         with pytest.raises(ValueError):
             WeatherRenderer((160, 90), "fog", **settings)
-    with pytest.raises(ValueError, match="four megapixels"):
+    with pytest.raises(ValueError, match="sixteen megapixels"):
         WeatherRenderer((7680, 7680), "fog", viewport=[320, 180])
+
+
+@pytest.mark.parametrize("kind", ["fog", "snow"])
+def test_native_4k_dpr_two_without_raster_resize(kind):
+    material = WeatherRenderer((3840, 2160), kind, viewport=[1920, 1080], dpr=2, count=64)
+    try:
+        first = material.render(1.25)
+        assert first.size == material.internal == (3840, 2160)
+        assert material.evidence["native_canvas"] == (3840, 2160)
+        assert material.evidence["maximum_texture_dimension"] >= 3840
+        assert first.getchannel("A").getextrema()[1] > 0
+        assert first.tobytes() != material.render(1.5).tobytes()
+        assert material.render(1.25).tobytes() == first.tobytes()
+    finally:
+        material.close()
+    assert material.evidence["cleanup_verified"]
 
 
 def test_encoded_weather_preserves_source_offset_fps_and_distinct_frames(tmp_path):

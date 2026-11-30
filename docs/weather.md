@@ -68,7 +68,7 @@ Keep song-specific choreography and source mappings in the release adapter.
 | --- | --- |
 | `seed` | Private uint32 LCG, default 7; no global random state. |
 | `viewport` | Reference CSS width/height, each 16–7680; defaults to output dimensions. Preserve its aspect ratio when adapting the picture. |
-| `dpr` | Native canvas scale, 0.5–1.5, default 1; multiplies CSS point size and blur. A smaller canvas reduces detail. |
+| `dpr` | Native canvas scale, 0.5–2, default 1; multiplies CSS point size and blur. A smaller canvas reduces detail. |
 | `count` | 1–820 particles; default `clamp(round(width*height/2300), 320, 820)`, matching the source page. Use the same count for fog and snow to retain one wind sequence. |
 | `time_offset_seconds` | Nonnegative original source offset; sampled time including offset must be at most 600 seconds. |
 | `drive_windows` | Up to 64 ordered disjoint `[start, end, rise_seconds, fall_seconds]` rows, bounded to 600 seconds. Cubic ramps and the original 0.55 s smoothing drive stronger horizontal flow/descent. No automatic beat detection. |
@@ -80,8 +80,45 @@ Seeking restores and replays state. Particle positions/velocities are advanced
 from the original equations; the published resize-time size/alpha/seed/shape/
 warmth GPU attributes intentionally stay static after respawn. Shader time is
 sampled at the requested source time. Native and output canvases are separately
-bounded to four megapixels. Several owned GPU contexts may coexist and close
+bounded to sixteen megapixels in 0.4.43+. The native canvas must also fit the
+actual GPU's maximum texture dimension, checked before texture allocation.
+Several owned GPU contexts may coexist and close
 independently. No render-time downloads, models, network or live inputs occur.
+
+## Native 4K weather
+
+![Actual native 3840 by 2160 fog and snow, synthetic scene](media/weather-4k.png)
+
+*Actual 4K shader frame at 1.25 seconds, with a 1920×1080 logical viewport,
+DPR 2 and 820 particles. This is a native still, not an enlarged video or a
+completed full-song render. The existing user-controlled 60 fps demonstration
+above shows the same source-clocked weather mechanism at 960×540.*
+
+For 3840×2160 output, preserve a 1920×1080 logical scene and set `dpr: 2`.
+The shader framebuffer is then 3840×2160 itself; its output is not enlarged from
+a preview. Particle count, perspective, wind, source time and cue windows stay
+on the same logical scene. This also preserves relative crystal size and fog blur.
+The default DPR 1 and existing smaller renders retain their original pixels.
+
+```json
+{"id":"snow","type":"material","kind":"snow",
+ "bounds":[0,0,3840,2160],"opacity":0.52,"blend_mode":"screen",
+ "style":{"seed":7,"viewport":[1920,1080],"dpr":2,"count":820}}
+```
+
+Use the same style on the fog layer. Output and native buffers retain separate
+sixteen-megapixel guards; the renderer fails explicitly when a native texture
+would exceed the selected device's limit. Evidence records both limits and the
+actual canvas. Larger resolution costs more memory and time; calibrate the exact
+composition before choosing its render owner.
+
+Generate an actual 4K, 60 fps synthetic demonstration with the maintained helper:
+
+```sh
+python scripts/render_weather_demo.py /new/weather-4k \
+  --font /path/to/licensed-font.ttf --ffmpeg /path/to/ffmpeg \
+  --width 3840 --height 2160 --reference-width 1920 --reference-height 1080 --dpr 2
+```
 
 ## Fidelity and verification
 
