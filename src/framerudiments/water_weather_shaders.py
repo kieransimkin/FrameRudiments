@@ -31,6 +31,8 @@ out vec4 colour;
 uniform sampler2D environment;
 uniform int has_environment;
 uniform float camera_height, horizon, roughness, fog_density;
+uniform float transmission, reference_detail, refraction;
+uniform vec2 resolution;
 uniform vec3 water_colour, sky_colour, sun_colour, sun_direction;
 vec3 sky(vec3 direction){
     vec3 tint=mix(sky_colour*.55,sky_colour*1.8,clamp(direction.y*.7+.4,0,1));
@@ -57,6 +59,14 @@ void main(){
     float geometry=ndv/(ndv*(1.0-k)+k)*ndl/(ndl*(1.0-k)+k);
     vec3 reflected=sky(reflect(-v,n));
     vec3 transmitted=water_colour*(.32+.68*ndl);
+    if(has_environment==1){
+        // Preserve supplied surface detail while the native normal field refracts it.
+        // This is a registered 2D backplate, not invented underwater geometry.
+        vec2 screen_uv=gl_FragCoord.xy/resolution;
+        vec2 offset=n.xz*refraction*(1.0-fresnel);
+        vec3 detail=pow(texture(environment,clamp(screen_uv+offset,vec2(0),vec2(1))).rgb,vec3(2.2));
+        transmitted=mix(transmitted,detail,reference_detail);
+    }
     vec3 specular=sun_colour*min(8.0,distribution*geometry*fresnel/max(4.0*ndv,.001));
     vec3 rgb=mix(transmitted,reflected,fresnel)+specular;
     float foam=clamp(whitecap,0.0,1.0);
@@ -65,7 +75,8 @@ void main(){
     rgb=mix(rgb,sky(vec3(0,0,1)),haze);
     // LDR display encoding, with an explicit highlight roll-off.
     rgb=pow(max(rgb,vec3(0))/(vec3(1)+max(rgb,vec3(0))),vec3(1.0/2.2));
-    colour=vec4(rgb,1);
+    float alpha=clamp(1.0-transmission*(1.0-fresnel)*(1.0-foam),.02,1.0);
+    colour=vec4(rgb,alpha);
 }
 """
 

@@ -8,6 +8,8 @@ import pytest
 
 from framerudiments import HydroWeatherRenderer,Project,Compositor,render
 from framerudiments.demo import create_demo
+from framerudiments.io import sha256
+from PIL import Image
 
 
 @pytest.mark.parametrize("kind,method",[("water","gerstner"),("water","fft"),("rain","streaks")])
@@ -52,6 +54,24 @@ def test_rain_streaks_follow_downward_velocity_instead_of_horizontal_rows():
         vertical=(alpha[:-1]*alpha[1:]).sum()
         horizontal=(alpha[:,:-1]*alpha[:,1:]).sum()
         assert vertical>horizontal*1.4
+    finally:
+        material.close()
+
+
+def test_blue_backplate_detail_and_transmission_survive_composition(tmp_path):
+    plate=tmp_path/"blue.png"
+    Image.new("RGB",(320,180),(3,29,73)).save(plate)
+    environment=dict(path=str(plate),sha256=sha256(plate))
+    material=HydroWeatherRenderer((320,180),"water",environment=environment,
+                                  water_colour="#052d57",sky_colour="#061b32",
+                                  sun_colour=[0,0,0],transmission=.7,reference_detail=1,fog_density=0)
+    try:
+        image=material.render(.5)
+        values=np.asarray(image)[130:170,60:260]
+        assert values[...,3].mean()<240
+        rgb=values[...,:3].mean(axis=(0,1))
+        assert rgb[2]>rgb[1]*1.5 and rgb[1]>rgb[0]*1.5
+        assert environment['sha256'] in [x['sha256'] for x in material.inputs]
     finally:
         material.close()
 

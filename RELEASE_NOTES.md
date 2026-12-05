@@ -4,6 +4,8 @@
   source-time deep-water dispersion, upward normals and compression whitecaps.
 - Render native displaced ocean geometry with Fresnel reflection, bounded
   specular highlights, distance haze and optional pinned LDR backplate input.
+  Preserve source surface detail through refracted sampling, with explicit
+  translucency and correctly decoded sRGB colour authoring.
 - Add individually seeded rain streaks at three depths, with explicit shutter,
   wind, illumination and density; preserve actual 4K framebuffer allocation.
 - Compose through ordinary material layers, source-time drive envelopes,

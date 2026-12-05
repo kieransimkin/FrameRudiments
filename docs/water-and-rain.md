@@ -65,7 +65,11 @@ saved StemLab evidence or explicitly authored cues; these renderers do not
 detect beats, infer lyrical events or approve timing.
 
 `asset` optionally accepts a normal hash-pinned backplate on a water layer.
-It supplies a screen-backplate reflection approximation, not a measured HDRI.
+Its original surface colour and fine texture can be retained with
+`reference_detail`, while the animated native normals refract the registered
+detail. `transmission` controls visible translucency; foam and grazing
+reflections retain stronger coverage. These are registered 2D optical
+approximations, not measured HDRI or reconstructed underwater geometry.
 It is verified and retained as an input. Rain rejects this asset. Existing
 fire `repeat` and `backend_settings` do not apply to water/rain.
 
@@ -77,7 +81,8 @@ fire `repeat` and `backend_settings` do not apply to water/rain.
 | `wind_speed`, `wind_direction` | 0.1–60 m/s and −360–360 degrees; affect the spectrum or directional wave selection. These are authoring inputs, not weather measurements. |
 | `camera_height`, `horizon` | 0.5–30 m; horizon 0.1–0.8 from top of local layer bounds. Match a plate and author an occlusion matte for land. |
 | `roughness`, `fog_density` | 0.04–1; 0–0.1 inverse metres. Whitecaps are instantaneous compression, without foam advection/history. |
-| Colour / light | `water_colour`, `sky_colour`, `sun_colour`: three 0–1 linear RGB values, or an explicit HTML colour interpreted numerically; `sun_direction`: nonzero vector in −1..1. Output is tone-mapped LDR RGBA. |
+| Colour / light | `water_colour`, `sky_colour`, `sun_colour`: three 0–1 linear RGB values, or an HTML sRGB colour decoded to linear values with the same gamma approximation as the backplate; `sun_direction`: nonzero vector in −1..1. Output is tone-mapped LDR RGBA. |
+| Translucency / detail | `transmission` 0–1 (default 0.55), `reference_detail` 0–1 (default 0.85 when a backplate exists), `refraction` 0–0.05 UV (default 0.006). Preserve the plate's colour/texture deliberately and review a side-by-side comparison. The layer uses straight RGBA; it does not infer submerged objects. |
 | Rain | `density` 0–1; `count` 1–8192 (default 3072); shutter 0.001–1/30 s; `fall_speed` 1–60 authored units/s (18 traverses the near field in one second); horizontal `wind` −20–20; normalized `light_position` in 0..1. Streaks are an optical approximation, not falling-body measurements. |
 | `seed`, source time | Uint32; direct source sampling 0–86400 s, including fractional quality samples. Random seeks and repeat requests reconstruct the same field on the same runtime. |
 

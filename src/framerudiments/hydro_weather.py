@@ -11,7 +11,7 @@ from . import water_weather_shaders as shaders
 MAX_HYDRO_PIXELS = 16_777_216
 WATER_FIELDS = {"grid", "patch_size", "amplitude", "wind_speed", "wind_direction", "choppiness",
                 "camera_height", "horizon", "roughness", "fog_density", "water_colour",
-                "sky_colour", "sun_colour", "sun_direction"}
+                "sky_colour", "sun_colour", "sun_direction", "transmission", "reference_detail", "refraction"}
 RAIN_FIELDS = {"density", "shutter_seconds", "fall_speed", "wind", "light_position", "count"}
 
 
@@ -23,7 +23,7 @@ def _vector(value, name, length, minimum, maximum):
 
 def _colour(value, name):
     if isinstance(value, str):
-        value = tuple(v / 255 for v in ImageColor.getrgb(value))
+        value = tuple((v / 255)**2.2 for v in ImageColor.getrgb(value))
     return _vector(value, name, 3, 0, 1)
 
 
@@ -61,8 +61,11 @@ class HydroWeatherRenderer:
                 horizon=number(settings.get("horizon", .42), "water horizon", minimum=.1, maximum=.8),
                 roughness=number(settings.get("roughness", .24), "water roughness", minimum=.04, maximum=1),
                 fog_density=number(settings.get("fog_density", .006), "water haze", minimum=0, maximum=.1),
-                water_colour=_colour(settings.get("water_colour", [.008, .055, .07]), "water colour"),
-                sky_colour=_colour(settings.get("sky_colour", [.08, .18, .27]), "sky colour"),
+                transmission=number(settings.get("transmission", .55), "water transmission", minimum=0, maximum=1),
+                reference_detail=number(settings.get("reference_detail", .85), "water reference detail", minimum=0, maximum=1),
+                refraction=number(settings.get("refraction", .006), "water refraction UV", minimum=0, maximum=.05),
+                water_colour=_colour(settings.get("water_colour", "#07518c"), "water colour"),
+                sky_colour=_colour(settings.get("sky_colour", "#123452"), "sky colour"),
                 sun_colour=_colour(settings.get("sun_colour", [1, .58, .2]), "sun colour"),
                 sun_direction=sun_direction,
             )
@@ -123,7 +126,8 @@ class HydroWeatherRenderer:
                 maximum_texture_dimension=limit, renderer=self.ctx.info.get("GL_RENDERER"),
                 version=self.ctx.info.get("GL_VERSION"), seed=self.seed, settings=settings,
                 surface=self.surface.evidence if self.surface else None,
-                reflection="pinned LDR screen-backplate approximation" if env_image else "authored sky and sun",
+                reflection="pinned LDR screen-backplate reflection and refracted surface detail" if env_image else "authored sky and sun",
+                transmission=self.uniforms.get("transmission"),
                 alpha="straight RGBA; alpha-over; no silent screen blend",
                 limits="Analytic/deep-water appearance, not a breaking-wave or weather simulation. Rain is an exposure-aware three-depth approximation, not Garg/Nayar's measured drop database. No scene occlusion without authored mattes; driver pixels may vary.",
             )
@@ -173,6 +177,7 @@ class HydroWeatherRenderer:
             for key, value in self.uniforms.items():
                 self.program[key].value = value
             if self.surface:
+                self.program["resolution"].value = self.size
                 displacement, normals = self.surface.sample(seconds,drive=drive)
                 self.displacement.write(displacement.tobytes())
                 self.normals.write(normals.tobytes())
