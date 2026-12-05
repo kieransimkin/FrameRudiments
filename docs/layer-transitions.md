@@ -1,4 +1,4 @@
-# Layer shatter with gravity
+# Layer shatter and two-half tearing with gravity
 
 `layer_transition` breaks one straight-RGBA input into seeded, irregular triangular
 shards. Each shard retains the original pixels and alpha, rotates as a rigid
@@ -56,3 +56,44 @@ Reproduce the illustration and native encoded example with
 The font must be cleared and is checksum-pinned in the generated project.
 Only the generic resulting PNG/MP4 are documentation assets; keep local project,
 font paths, runtime receipts and temporary audio outside public distributions.
+
+## Tear a layer into two halves
+
+Choose `transition_style: "tear"` for a seeded jagged rip rather than a shard
+grid. A crack travels along the seam during the opening fraction, then two
+rigid halves separate, rotate and accelerate downwards. Their masks are
+complementary, preserving the source alpha without duplicating shared edges.
+The native progress/timing contract and CPU fallback are the same as above.
+
+```json
+{"id":"sign-exit","type":"layer_transition","inputs":["sign"],
+ "transition_style":"tear","progress":0.45,
+ "tear_axis":"vertical","tear_position":0.5,"tear_jaggedness":0.035,
+ "tear_segments":32,"tear_seed":41,"tear_duration":0.65,
+ "tear_gravity":9,"tear_separation":0.26,"tear_spin":60,
+ "tear_open_fraction":0.18}
+```
+
+`tear_axis` names the seam: vertical gives left/right halves, horizontal gives
+upper/lower halves. Separation follows the seam's normal. Position is 0.15–0.85
+of the foreground, jaggedness is 0–0.12 and segments is 4–128. Duration is
+0.05–4 seconds, gravity 0–40 canvas-heights/second², separation 0–4 canvas-units/
+second and spin 0–1440 degrees/second. Opening fraction is 0.05–0.5. Fall time is
+`max(0, progress - tear_open_fraction) * tear_duration`, without accumulated
+simulation state. The last 12% fades any remaining pixels; progress 1 is clear.
+
+The foreground alpha bounds must be at least 2×2 and at most 16,777,216 pixels.
+All layer transitions accept at most 33,177,600 canvas pixels and 16,384 per
+side. A tear rotation is checked before allocation and may not exceed the
+33,177,600-pixel tile budget. Ordinary 3840×2160 layers fit these limits. Small
+tear masks have a separate eight-entry cache; larger masks are not retained.
+
+![Actual native progressive tear and falling halves](media/layer-tear.png)
+
+*Synthetic reference layer, rendered by the actual CPU effect.*
+[Silent native 60 fps tear and slide-up demonstration](media/layer-tear.mp4).
+Reproduce it with the same example command plus `--style tear`.
+
+The programme decides which gaps remove the sign and when it returns. Slide
+the intact source layer up from below the canvas before the next lyric; do not
+reverse a falling-half simulation or replace the editable words with an image.

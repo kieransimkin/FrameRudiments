@@ -34,7 +34,7 @@ that assembly did not drop, duplicate or alter the boundary frames.
 
 ## Seek-safe resume
 
-Versions 0.4.53 and the compatible 0.4.43.post1 maintenance backport avoid
+Versions 0.4.54 and the compatible 0.4.43.post1 maintenance backport avoid
 re-rasterising finalized frames for projects made from
 native sprites, text and fog/snow materials, including ordinary native motion,
 element transforms and genuine source-time supersampling. The weather engine

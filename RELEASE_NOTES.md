@@ -1,4 +1,4 @@
-# FrameRudiments 0.4.53 — seek-safe chunk resume
+# FrameRudiments 0.4.54 — seek-safe chunk resume
 
 - Retain an interrupted encoder's verified delivery/margin reservations after
   exclusive lease acquisition. Reject and preserve mismatched allocations.
@@ -12,6 +12,18 @@
   only when both old and new bytes match the same hash and all other plan
   fields match. The original plan remains immutable.
 - Add real-FFmpeg resumed/reference pixel comparisons and conservative guards.
+
+# FrameRudiments 0.4.53 — two-half tearing layer exits
+
+- Add `layer_transition` style `tear`: a seeded jagged seam opens, then two
+  complementary cutout halves separate, rotate and fall under analytic gravity.
+  Keep the opening crack visible through the first falling frame.
+- Retain exact source/transparent endpoints, native progress and beat timing,
+  source alpha outside the rip, premultiplied rotation and deterministic seeks.
+  Bound foreground, canvas and rotated-half allocations, including 4K layers.
+- Keep gap decisions and intact slide-up returns in the programme adapter.
+  Add focused CPU/backend/compositor tests and a generic native 60 fps demo.
+  No private song media or runtime is distributed.
 
 # FrameRudiments 0.4.52 — complete native input-cache admission
 
