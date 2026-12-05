@@ -1,5 +1,10 @@
 # FrameRudiments
 
+New: [layer shatter with gravity](docs/layer-transitions.md) cuts a transparent
+text/sprite layer into seeded triangular shards, retaining its paint and alpha.
+Source-time ballistic motion is deterministic on seek and chunk replay.
+[Actual silent 60 fps demonstration](docs/media/layer-shatter.mp4).
+
 SRT sidecars preserve the frame ledger's plain UTF-8 text, including apostrophes,
 quotes and non-ASCII characters. See [subtitle text and delivery](docs/subtitle-text.md)
 for the file contract and checks before replacing an existing caption track.

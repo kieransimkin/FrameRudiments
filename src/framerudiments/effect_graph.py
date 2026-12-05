@@ -40,6 +40,7 @@ from .effect_graph_filter import (
     filter_control_apply, filter_control_base, render_filter, validate_filter,
 )
 from .effect_graph_transitions import render_transition
+from .layer_transitions import SHARD_FIELDS, validate_layer_transition, render_layer_transition
 from .gl_transitions import GL_TRANSITION_FIELDS, validate_gl_transition
 from .effect_graph_transition_chains import expand_transition_chains
 from .effect_graph_transition_timing import (
@@ -69,10 +70,11 @@ from .effect_graph_spectral import (
 MAX_NODES = 256
 MAX_INPUTS = 32
 KINDS = {'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
-         'spectral_displacement', 'composite', 'transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter'}
+         'spectral_displacement', 'composite', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter'}
 TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', *GEOMETRIC_STYLES}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
+    'layer_transition': {'progress'},
     'filter': set(FILTER_CONTROLS),
     'procedural_field': set(FIELD_CONTROLS),
     'raster_effect': set(RASTER_CONTROLS),
@@ -146,7 +148,7 @@ class EffectGraph:
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
-                               'timing', 'wash_variant', *GEOMETRY_RANGES, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
+                               'timing', 'wash_variant', *SHARD_FIELDS, *GEOMETRY_RANGES, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
             if not isinstance(key, str) or not key or len(key) > 128 or key in self.nodes:
@@ -169,12 +171,18 @@ class EffectGraph:
                 raise ValueError('raster properties require a raster_effect node')
             if kind != 'filter' and FILTER_FIELDS & entry.keys():
                 raise ValueError('filter properties require a filter node')
-            if 'timing' in entry and kind != 'transition':
-                raise ValueError('timing is only supported on transition nodes')
+            if kind != 'layer_transition' and SHARD_FIELDS & entry.keys():
+                raise ValueError('shard properties require a layer_transition node')
+            if kind == 'layer_transition':
+                validate_layer_transition(entry)
+            if 'timing' in entry and kind not in {'transition', 'layer_transition'}:
+                raise ValueError('timing is only supported on transition or layer_transition nodes')
+            if 'timing' in entry and kind == 'layer_transition':
+                validate_transition_timing(entry['timing'])
             inputs = entry.get('inputs', [])
             if not isinstance(inputs, list) or len(inputs) > MAX_INPUTS or not all(isinstance(i, str) for i in inputs):
                 raise ValueError('invalid inputs')
-            if (kind == 'source' and inputs) or (kind in {'copy', 'opacity', 'chroma_key', 'chromatic_displacement', 'spectral_displacement', 'filter'} and len(inputs) != 1) or (kind == 'matte' and not 2 <= len(inputs) <= 9) or (kind == 'composite' and len(inputs) < 2) or (kind == 'transition' and len(inputs) != (3 if entry.get('transition_style') == 'matte' else 2)):
+            if (kind == 'source' and inputs) or (kind in {'copy', 'opacity', 'chroma_key', 'chromatic_displacement', 'spectral_displacement', 'filter', 'layer_transition'} and len(inputs) != 1) or (kind == 'matte' and not 2 <= len(inputs) <= 9) or (kind == 'composite' and len(inputs) < 2) or (kind == 'transition' and len(inputs) != (3 if entry.get('transition_style') == 'matte' else 2)):
                 raise ValueError(f'wrong input count for {kind}')
             if kind == 'layer_style':
                 validate_style_inputs(entry, len(inputs))
@@ -572,7 +580,7 @@ class EffectGraph:
         # An explicit native progress binding takes priority over the timer.
         for key in self.order:
             node = self.nodes[key]
-            if node.kind != 'transition' or 'timing' not in node.config:
+            if node.kind not in {'transition', 'layer_transition'} or 'timing' not in node.config:
                 continue
             effective = configs.get(key, node.config)
             validate_transition_timing(effective['timing'])
@@ -583,6 +591,8 @@ class EffectGraph:
                 )
                 configs.setdefault(key, dict(node.config))['progress'] = progress
         for key, config in configs.items():
+            if self.nodes[key].kind == 'layer_transition':
+                validate_layer_transition(config)
             if self.nodes[key].kind == 'filter':
                 validate_filter(config, len(self.nodes[key].inputs))
             if self.nodes[key].kind == 'procedural_field':
@@ -808,6 +818,13 @@ class EffectGraph:
                                 raise
                             gpu_backend.last_dispatch['cpu_fallbacks'] += 1
                             result = spectral_displacement(inputs[0], config)
+                elif kind == 'layer_transition':
+                    if gpu_backend is not None:
+                        from .effect_graph_gpu import GPUUnsupported
+                        if gpu_strict:
+                            raise GPUUnsupported('layer_transition shatter uses the CPU reference')
+                        gpu_backend.last_dispatch['cpu_fallbacks'] += 1
+                    result = render_layer_transition(inputs[0], config)
                 elif kind == 'transition':
                     # Revalidate after resolving DanceRudiment overrides.
                     validate_transition_matte(config)
