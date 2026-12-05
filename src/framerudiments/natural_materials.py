@@ -254,6 +254,7 @@ class NaturalMaterialLayer:
                 "repeat",
                 "backend_settings",
                 "blend_mode",
+                "drive",
             },
             "material layer",
         )
@@ -281,9 +282,26 @@ class NaturalMaterialLayer:
             else number(p, "material progress", minimum=0, maximum=1)
         )
         size = (self.bounds[2] - self.bounds[0], self.bounds[3] - self.bounds[1])
-        if kind not in {"fire", "ice", "fog", "snow"}:
-            raise ValueError("Material kind must be fire, ice, fog or snow")
-        if kind in {"fog", "snow"}:
+        if kind not in {"fire", "ice", "fog", "snow", "water", "rain"}:
+            raise ValueError("Material kind must be fire, ice, fog, snow, water or rain")
+        drive = cfg.get("drive", 1)
+        self.drive = validate_envelope(drive) if isinstance(drive, dict) else number(
+            drive, "material drive", minimum=0, maximum=1)
+        if "drive" in cfg and kind not in {"water", "rain"}:
+            raise ValueError("Material drive applies only to water and rain")
+        if kind in {"water", "rain"}:
+            if any(k in cfg for k in ("repeat", "backend_settings")):
+                raise ValueError("Hydro materials do not accept fire backend settings")
+            from .hydro_weather import HydroWeatherRenderer
+            environment = None
+            if "asset" in cfg:
+                ref = project.ref(cfg["asset"])
+                environment = {k: ref[k] for k in ("path", "sha256")}
+            self.material = HydroWeatherRenderer(size, kind, method=cfg.get("method"),
+                                                 environment=environment, **cfg.get("style", {}))
+            for ref in self.material.inputs:
+                project.ref({k: ref[k] for k in ("path", "sha256")})
+        elif kind in {"fog", "snow"}:
             if any(k in cfg for k in ("method", "asset", "repeat", "backend_settings")):
                 raise ValueError("Fire backend settings do not apply to weather")
             from .weather_renderer import WeatherRenderer
@@ -320,7 +338,9 @@ class NaturalMaterialLayer:
             if isinstance(self.progress, tuple)
             else self.progress
         )
-        tile = self.material.render(ctx.source_seconds, amount=amount)
+        drive = sample_envelope(self.drive, ctx.source_seconds) if isinstance(self.drive, tuple) else self.drive
+        options = {"drive": drive} if self.material.kind in {"water", "rain"} else {}
+        tile = self.material.render(ctx.source_seconds, amount=amount, **options)
         if self.opacity != 1:
             tile.putalpha(tile.getchannel("A").point(lambda v: round(v * self.opacity)))
         bb = tile.getchannel("A").getbbox()

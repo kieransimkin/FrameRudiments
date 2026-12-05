@@ -194,6 +194,17 @@ DanceRudiment modulators can target validated numeric `style.*` or `visual.*`
 settings. See [particle and smoke](particle-smoke.md) for the full schema,
 selection patterns, repeat/excerpt behaviour and safety limits.
 
+## GPU water and rain materials
+
+`type: "material", kind: "water"` supports explicit `method: "gerstner"`
+or `"fft"`; `kind: "rain"` uses individually seeded exposure-aware streaks
+at three depth strata. Both use native-size OpenGL framebuffers and normal
+alpha-over. `drive` accepts a 0–1 number or keyframe envelope in original
+source seconds, separate from `progress` opacity. A water `asset` can pin
+an optional LDR reflection backplate. Both compose through existing masks,
+layer caches, animation and effect routing. See the
+[research, bounds, actual 60 fps demo and native 4K evidence](water-and-rain.md).
+
 ## GPU fog and snow materials
 
 `type: "material", kind: "fog"` or `"snow"` uses the original EPK shaders,

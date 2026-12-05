@@ -2,6 +2,13 @@
 
 **Beat-synchronised visualisation, compositing and video rendering — driven by real DanceRudiments motion and source-pinned StemLab timing.**
 
+New 0.4.44: [Gerstner/FFT water and exposure-aware depth rain](docs/water-and-rain.md)
+as ordinary native 4K material layers, with source-time intensity envelopes,
+optional pinned backplate reflections and existing fog/matte/effect composition.
+[Actual 60 fps demonstration](docs/media/water-weather.mp4).
+
+[![Actual water and rain method gallery](docs/media/water-weather.png)](docs/water-and-rain.md)
+
 New 0.4.43: [native 4K fog and snow](docs/weather.md#native-4k-weather), including DPR 2,
 bounded canvases and a hardware texture-limit check. Source equations and clocks stay unchanged.
 
