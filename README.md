@@ -1,5 +1,10 @@
 # FrameRudiments
 
+New: [layer shatter with gravity](docs/layer-transitions.md) cuts a transparent
+text/sprite layer into seeded triangular shards, retaining its paint and alpha.
+Source-time ballistic motion is deterministic on seek and chunk replay.
+[Actual silent 60 fps demonstration](docs/media/layer-shatter.mp4).
+
 0.4.49 fixes word-follower dropouts during explicit sung-word release gaps.
 `travel_mode: "between_words"` now keeps the decorative cursor and its live
 particles travelling between word onsets, while highlights still clear at the

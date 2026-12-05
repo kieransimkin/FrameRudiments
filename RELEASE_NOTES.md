@@ -1,3 +1,15 @@
+# FrameRudiments 0.4.50 — layer shards with gravity
+
+- Add a unary `layer_transition` node and public RGBA API for seeded triangular
+  shatter exits. Shards retain source pixels/alpha and rotate under analytic
+  canvas-scaled gravity, with exact source/clear endpoints and no warm-up state.
+- Reuse native progress controls and beat timing; keep caption scheduling and
+  existing full-frame scene transitions in adapters. Bound grids, pixels,
+  durations and geometry caches; preserve glyph holes and premultiplied edges.
+- Report the CPU reference honestly in auto planning and reject strict GPU.
+  Add deterministic, alpha, physics and compositor regression checks plus an
+  actual generic 60 fps demonstration. No private song media is distributed.
+
 # FrameRudiments 0.4.49 — continuous word followers
 
 - Keep between-word cursors and their live particle trails visible during
