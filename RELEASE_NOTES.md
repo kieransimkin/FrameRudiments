@@ -1,3 +1,14 @@
+# FrameRudiments 0.4.47 — source-driven waves
+
+- Water layers bind up to 32 native DanceRudiments modulators to continuous wave,
+  wind, surface and layer controls. Saved StemLab FFT dimensions and peak
+  recordings retain their source clocks, finite bounds, normalization and hashes.
+- Both ocean methods accept deterministic per-sample controls without changing
+  baseline settings or adding a clock. Per-frame evidence survives layer caching.
+- Add CPU/native GPU/encode regressions and include the existing water/rain GPU
+  suite in required CI. The actual four-panel 60 fps comparison is documented in
+  [water modulation](docs/water-and-rain.md#wave-modulation).
+
 # FrameRudiments 0.4.46 — plain UTF-8 subtitles
 
 - Preserve the frame ledger's plain UTF-8 text in SRT delivery files. Basic

@@ -13,6 +13,20 @@ WATER_FIELDS = {"grid", "patch_size", "amplitude", "wind_speed", "wind_direction
                 "camera_height", "horizon", "roughness", "fog_density", "water_colour",
                 "sky_colour", "sun_colour", "sun_direction", "transmission", "reference_detail", "refraction"}
 RAIN_FIELDS = {"density", "shutter_seconds", "fall_speed", "wind", "light_position", "count"}
+WATER_CONTROL_RANGES = {
+    "amplitude": (0, 4), "wind_speed": (.1, 60), "wind_direction": (-360, 360),
+    "choppiness": (0, .95), "camera_height": (.5, 30), "horizon": (.1, .8),
+    "roughness": (.04, 1), "fog_density": (0, .1), "transmission": (0, 1),
+    "reference_detail": (0, 1), "refraction": (0, .05),
+}
+WATER_SURFACE_CONTROLS = ("amplitude", "wind_speed", "wind_direction", "choppiness")
+
+
+def validate_water_controls(controls):
+    """Validate continuous artistic controls without allocating a GPU resource."""
+    fields(controls, set(WATER_CONTROL_RANGES), "water controls")
+    return {key: number(value, "water control " + key, minimum=WATER_CONTROL_RANGES[key][0],
+                        maximum=WATER_CONTROL_RANGES[key][1]) for key, value in controls.items()}
 
 
 def _vector(value, name, length, minimum, maximum):
@@ -48,6 +62,7 @@ class HydroWeatherRenderer:
         self.method = method or ("fft" if kind == "water" else "streaks")
         self.closed, self.resources, self.inputs, self.frame_report = False, [], [], None
         self.surface = None
+        self._controlled_surface = self._controlled_surface_key = None
         if kind == "water":
             self.surface = WaterSurface(self.method, seed=self.seed,
                                         **{k: v for k, v in settings.items() if k in {
@@ -69,6 +84,11 @@ class HydroWeatherRenderer:
                 sun_colour=_colour(settings.get("sun_colour", [1, .58, .2]), "sun colour"),
                 sun_direction=sun_direction,
             )
+            self.control_defaults = {
+                "amplitude": self.surface.amplitude, "wind_speed": self.surface.wind_speed,
+                "wind_direction": self.surface.direction, "choppiness": self.surface.choppiness,
+                **{key: self.uniforms[key] for key in WATER_CONTROL_RANGES if key in self.uniforms},
+            }
         else:
             if self.method != "streaks" or environment is not None:
                 raise ValueError("Rain accepts only streaks and no environment asset")
@@ -161,12 +181,32 @@ class HydroWeatherRenderer:
         self.program["environment"].value = 2
         self.program["has_environment"].value = int(environment is not None)
 
-    def render(self, seconds, *, amount=1, drive=1):
+    def render(self, seconds, *, amount=1, drive=1, controls=None):
         if self.closed:
             raise RuntimeError("Hydro renderer is closed")
         seconds = number(seconds, "hydro source seconds", minimum=0, maximum=86400)
         amount = number(amount, "hydro amount", minimum=0, maximum=1)
         drive = number(drive, "hydro drive", minimum=0, maximum=1)
+        controls = validate_water_controls({} if controls is None else controls)
+        if controls and self.kind != "water":
+            raise ValueError("Wave controls require kind water")
+        surface, uniforms = self.surface, self.uniforms
+        effective = {}
+        if self.surface:
+            effective = {**self.control_defaults, **controls}
+            key = tuple(effective[name] for name in WATER_SURFACE_CONTROLS)
+            baseline = tuple(self.control_defaults[name] for name in WATER_SURFACE_CONTROLS)
+            if key != baseline:
+                if key != self._controlled_surface_key:
+                    # Keep only the base and one controlled field. Rebuilding uses the
+                    # same seed and absolute source time, never accumulated frame state.
+                    self._controlled_surface = WaterSurface(
+                        self.method, seed=self.seed, grid=self.surface.grid,
+                        patch_size=self.surface.patch_size,
+                        **{name: effective[name] for name in WATER_SURFACE_CONTROLS})
+                    self._controlled_surface_key = key
+                surface = self._controlled_surface
+            uniforms = {**self.uniforms, **{name: effective[name] for name in effective if name in self.uniforms}}
         with self.ctx:
             self.target.use()
             self.ctx.viewport = (0,0,*self.size)
@@ -174,11 +214,11 @@ class HydroWeatherRenderer:
             self.ctx.disable(self.gl.BLEND)
             self.ctx.enable(self.gl.DEPTH_TEST)
             self.program["aspect"].value = self.size[0]/self.size[1]
-            for key, value in self.uniforms.items():
+            for key, value in uniforms.items():
                 self.program[key].value = value
             if self.surface:
                 self.program["resolution"].value = self.size
-                displacement, normals = self.surface.sample(seconds,drive=drive)
+                displacement, normals = surface.sample(seconds,drive=drive)
                 self.displacement.write(displacement.tobytes())
                 self.normals.write(normals.tobytes())
                 self.displacement.use(0)
@@ -211,6 +251,8 @@ class HydroWeatherRenderer:
             image.putalpha(image.getchannel("A").point(lambda v:round(v*amount)))
         self.frame_report = dict(hydro_source_seconds=seconds,drive=drive,method=self.method,
                                  native_canvas=self.size,field_grid=self.surface.grid if self.surface else None)
+        if controls:
+            self.frame_report["water_controls"] = effective
         return image
 
     def close(self):
