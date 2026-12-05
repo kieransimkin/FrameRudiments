@@ -126,7 +126,8 @@ def test_rotation_cannot_expose_hidden_red_rgb():
     assert pixels[..., 0][pixels[..., 3] > 8].max() == 0
 
 
-def test_native_compositor_runs_layer_transition_on_the_source_clock(tmp_path):
+@pytest.mark.parametrize('style', ['shatter', 'tear'])
+def test_native_compositor_runs_layer_transition_on_the_source_clock(tmp_path, style):
     import hashlib
     import wave
     from framerudiments import Project, Compositor
@@ -147,6 +148,7 @@ def test_native_compositor_runs_layer_transition_on_the_source_clock(tmp_path):
         layers=[dict(id='cutout', type='sprite', asset=pinned(image), center=[96, 64], width=192, crop_alpha=False)],
         effect_graph=dict(nodes=[dict(id='background', type='source'), dict(id='layer:cutout', type='source'),
             dict(id='exit', type='layer_transition', inputs=['layer:cutout'],
+                 transition_style=style,
                  timing={'start_beat': 0, 'duration_beats': 1}),
             dict(id='final', type='composite', inputs=['background', 'exit'])], output='final'))
     original = deepcopy(data)

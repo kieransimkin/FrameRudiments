@@ -493,7 +493,8 @@ class EffectChain:
         self.parameter_modulations = [VisualiserModulations(project, spec, context_at) for spec in specs]
         self.parameter_modulation_report = {}
         for driver in self.parameter_modulations:
-            project.inputs.extend(driver.files)
+            if driver.files:
+                project.inputs.extend(driver.files)
         for spec in specs:
             rows = (spec.get("composite") or {}).get("modulations", [])
             if rows and context_at is None:

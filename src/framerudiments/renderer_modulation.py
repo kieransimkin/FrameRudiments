@@ -21,6 +21,10 @@ class RendererModulations:
             raise ValueError('Renderer modulations require at most 32 objects')
         descriptors = registry.parameter_descriptors(name)
         self.integer_fields = {key for key, row in descriptors.items() if row['type'] == 'integer'}
+        ids = [row['id'] for row in rows if isinstance(row.get('id'), str) and row['id']]
+        if len(ids) != len(set(ids)):
+            raise ValueError('Named renderer modulator ids must be unique')
+        numeric_targets = [row.get('target') for row in rows if 'choices' not in row]
         choices, numeric, seen = [], [], set()
         # Validate all static alternatives before constructing native motions.
         for row in rows:
@@ -31,6 +35,8 @@ class RendererModulations:
             target, options = row.get('target'), row['choices']
             if not isinstance(target, str) or target in seen:
                 raise ValueError('Renderer choice targets must be unique')
+            if target in numeric_targets:
+                raise ValueError('Renderer choices and numeric drivers require distinct targets')
             seen.add(target)
             if not isinstance(options, list) or not 2 <= len(options) <= 32:
                 raise ValueError('Renderer choice modulation needs 2..32 alternatives')
@@ -69,7 +75,7 @@ class RendererModulations:
                 style[key] = round(style[key])
                 for item in report.values():
                     if item['target'] == 'style.' + key:
-                        item['value'] = style[key]
+                        item['consumed_value'] = style[key]
         for row, driver in self.categorical:
             target = row['target']
             sampled = driver.choose(context) if target.startswith('visual.') else driver.output(context)

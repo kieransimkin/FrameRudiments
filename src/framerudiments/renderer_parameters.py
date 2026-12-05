@@ -7,6 +7,8 @@ every admitted field. The native constructor remains the joint validator.
 import ast
 from functools import lru_cache
 import inspect
+import math
+import operator
 import textwrap
 
 from .renderer_modulation import STATIC_STYLE_FIELDS
@@ -16,7 +18,23 @@ def _literal(node, namespace):
     try:
         return ast.literal_eval(node)
     except (ValueError, TypeError):
-        return namespace.get(node.id) if isinstance(node, ast.Name) else None
+        if isinstance(node, ast.Name):
+            return namespace.get(node.id)
+        if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                and node.value.id == 'math' and node.attr in {'pi', 'tau', 'e'}):
+            return getattr(math, node.attr)
+        operators = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+                     ast.Div: operator.truediv, ast.Pow: operator.pow}
+        if isinstance(node, ast.BinOp) and type(node.op) in operators:
+            left, right = _literal(node.left, namespace), _literal(node.right, namespace)
+            if (type(left) in (int, float) and type(right) in (int, float)
+                    and (not isinstance(node.op, ast.Pow) or abs(right) <= 64)):
+                try:
+                    value = operators[type(node.op)](left, right)
+                    return value if type(value) in (int, float) and math.isfinite(value) else None
+                except ArithmeticError:
+                    pass
+        return None
 
 
 def _factory_class(factory):

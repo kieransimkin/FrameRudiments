@@ -54,6 +54,7 @@ def _graph_catalogue():
         'raster_effect': ('raster_type', RASTER_TYPES),
         'filter': ('filter_type', FILTER_TYPES),
         'transition': ('transition_style', TRANSITION_STYLES - {'gl_transition'}),
+        'layer_transition': ('transition_style', ('shatter', 'tear')),
     }
     for kind in sorted(KINDS):
         if kind in variants:

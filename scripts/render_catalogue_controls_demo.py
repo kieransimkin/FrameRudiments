@@ -12,7 +12,7 @@ from framerudiments.io import sha256, write_json
 from render_material_modulation_demo import prepare
 
 
-def projects(output, previous, font):
+def projects(output, previous, font, *, tear=False):
     path = prepare(output, previous, font)
     data = json.loads(path.read_text(encoding='utf-8'))
     fft = data['layers'][0]['modulations'][0]['motion']
@@ -77,7 +77,28 @@ def projects(output, previous, font):
         row.pop('target')
         controls.append(dict(node=node, property=prop, **row))
     data['effect_graph_controls'] = controls
+    if tear:
+        node = next(row for row in nodes if row['id'] == 'shatter')
+        node.clear()
+        node.update(id='tear', type='layer_transition', transition_style='tear',
+                    inputs=['layer:shards'], tear_duration=.35, progress=.25)
+        final = next(row for row in nodes if row['id'] == 'final')
+        final['inputs'] = ['tear' if key == 'shatter' else key for key in final['inputs']]
+        data['identity'][1]['text'] = 'TEAR / gravity, spin, separation'
+        data['effect_graph_controls'] = [row for row in controls if row['node'] != 'shatter']
+        for prop, bounds, source, axis in [
+            ('tear_gravity', [0, 10], fft, 'band_000'),
+            ('tear_duration', [.15, .65], fft, 'band_000'),
+            ('tear_spin', [0, 360], peaks, 'peak'),
+            ('tear_separation', [.04, .6], native, 'x'),
+            ('tear_open_fraction', [.05, .2], peaks, 'peak'),
+        ]:
+            row = driver('unused', bounds, source, axis)
+            row.pop('target')
+            data['effect_graph_controls'].append(dict(node='tear', property=prop, **row))
     write_json(path, data)
+    if tear:
+        return [('tear', path)]
     temporal = json.loads(json.dumps(data))
     temporal['title'] = 'Bounded native temporal controls'
     temporal['post_effects'] = {'temporal_fx': {
@@ -98,9 +119,10 @@ def main():
     parser.add_argument('--analysis-demo', type=Path, required=True)
     parser.add_argument('--font', type=Path, required=True)
     parser.add_argument('--ffmpeg', required=True)
+    parser.add_argument('--tear-only', action='store_true', help='Demonstrate all five native tear movement controls')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
-    for name, path in projects(args.output, args.analysis_demo, args.font):
+    for name, path in projects(args.output, args.analysis_demo, args.font, tear=args.tear_only):
         project = Project.load(path)
         owner = Compositor(project)
         try:

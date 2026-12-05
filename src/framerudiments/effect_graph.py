@@ -41,7 +41,8 @@ from .effect_graph_filter import (
 )
 from .effect_graph_transitions import render_transition
 from .layer_transitions import (
-    SHARD_FIELDS, SHARD_CONTROL_RANGES, validate_layer_transition, render_layer_transition,
+    LAYER_TRANSITION_FIELDS, SHARD_CONTROL_RANGES, TEAR_CONTROL_RANGES,
+    layer_transition_control_ranges, validate_layer_transition, render_layer_transition,
 )
 from .gl_transitions import GL_TRANSITION_FIELDS, validate_gl_transition
 from .effect_graph_transition_chains import expand_transition_chains
@@ -76,7 +77,7 @@ KINDS = {'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displace
 TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', *GEOMETRIC_STYLES}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
-    'layer_transition': {'progress', *SHARD_CONTROL_RANGES},
+    'layer_transition': {'progress', *SHARD_CONTROL_RANGES, *TEAR_CONTROL_RANGES},
     'filter': set(FILTER_CONTROLS),
     'procedural_field': set(FIELD_CONTROLS),
     'raster_effect': set(RASTER_CONTROLS),
@@ -150,7 +151,7 @@ class EffectGraph:
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
-                               'timing', 'wash_variant', *SHARD_FIELDS, *GEOMETRY_RANGES, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
+                               'timing', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
             if not isinstance(key, str) or not key or len(key) > 128 or key in self.nodes:
@@ -173,8 +174,8 @@ class EffectGraph:
                 raise ValueError('raster properties require a raster_effect node')
             if kind != 'filter' and FILTER_FIELDS & entry.keys():
                 raise ValueError('filter properties require a filter node')
-            if kind != 'layer_transition' and SHARD_FIELDS & entry.keys():
-                raise ValueError('shard properties require a layer_transition node')
+            if kind != 'layer_transition' and LAYER_TRANSITION_FIELDS & entry.keys():
+                raise ValueError('layer-transition properties require a layer_transition node')
             if kind == 'layer_transition':
                 validate_layer_transition(entry)
             if 'timing' in entry and kind not in {'transition', 'layer_transition'}:
@@ -271,6 +272,10 @@ class EffectGraph:
 
     def validate_control_target(self, node_id, property_name):
         node = self.nodes.get(node_id)
+        if (node is not None and node.kind == 'layer_transition'
+                and property_name in SHARD_CONTROL_RANGES.keys() | TEAR_CONTROL_RANGES.keys()
+                and property_name not in layer_transition_control_ranges(node.config)):
+            raise ValueError('unknown or inapplicable layer transition control target')
         if (node is not None and node.kind == 'transition'
                 and property_name in {'time_seconds', 'time_delta_seconds'}
                 and node.config.get('transition_style') != 'gl_transition'):
@@ -824,7 +829,7 @@ class EffectGraph:
                     if gpu_backend is not None:
                         from .effect_graph_gpu import GPUUnsupported
                         if gpu_strict:
-                            raise GPUUnsupported('layer_transition shatter uses the CPU reference')
+                            raise GPUUnsupported('layer_transition uses the CPU reference')
                         gpu_backend.last_dispatch['cpu_fallbacks'] += 1
                     result = render_layer_transition(inputs[0], config)
                 elif kind == 'transition':

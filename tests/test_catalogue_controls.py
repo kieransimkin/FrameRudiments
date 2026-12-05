@@ -8,7 +8,7 @@ import pytest
 from framerudiments.effect_controls_catalogue import effect_controls_catalogue
 from framerudiments.effect_graph import EffectGraph, KINDS
 from framerudiments.effect_graph_modulation import EffectGraphControls
-from framerudiments.layer_transitions import SHARD_CONTROL_RANGES
+from framerudiments.layer_transitions import SHARD_CONTROL_RANGES, TEAR_CONTROL_RANGES
 from framerudiments.natural_materials import NaturalMaterial, NaturalMaterialLayer
 from framerudiments.parameter_modulation import ParameterModulations
 from framerudiments.renderer_modulation import RendererModulations
@@ -39,13 +39,18 @@ def test_catalogue_covers_every_registered_family_and_uses_native_descriptors():
     for name, row in sections['renderers'].items():
         assert row['parameters'] == registry.parameter_descriptors(name)
         assert row['parameters'], name
-    shatter = sections['graph']['layer_transition']['parameters']
+    shatter = sections['graph']['layer_transition/shatter']['parameters']
     assert set(SHARD_CONTROL_RANGES) <= shatter.keys()
     assert shatter['shard_gravity']['default'] == 10
+    assert shatter['shard_spin']['units'] == 'degrees_per_second'
     assert shatter['timing.preset']['bindable']
     assert not shatter['timing.steps']['bindable']
+    tear = sections['graph']['layer_transition/tear']['parameters']
+    assert set(TEAR_CONTROL_RANGES) <= tear.keys()
+    assert not (set(SHARD_CONTROL_RANGES) & tear.keys())
     assert sections['renderers']['rangoli']['parameters']['petals']['type'] == 'integer'
     assert 'light_direction' in sections['renderers']['spatial-music-terrain']['parameters']
+    assert sections['renderers']['spatial-music-terrain']['parameters']['seed']['bounds'][1] == 2147483647
     assert json.loads(json.dumps(catalogue, allow_nan=False)) == catalogue
 
 
@@ -83,6 +88,32 @@ def test_shatter_timing_choices_share_existing_transition_timing_and_joint_valid
     with pytest.raises(ValueError):
         g.apply_control_values({('exit', 'timing.duration_beats'): 8})
     assert 'preset' not in g.nodes['exit'].config['timing']
+
+
+@pytest.mark.parametrize('target', list(TEAR_CONTROL_RANGES))
+def test_tear_movement_controls_are_style_specific_and_sample_native_sources(tmp_path, target):
+    motion = recording(tmp_path)
+    g = EffectGraph({'nodes': [{'id': 'ink', 'type': 'source'},
+        {'id': 'exit', 'type': 'layer_transition', 'transition_style': 'tear',
+         'inputs': ['ink'], 'tear_gravity': 2, 'tear_duration': .35}], 'output': 'exit'})
+    ranges = {'tear_duration': [.1, .55], 'tear_gravity': [0, 8],
+              'tear_separation': [.05, .5], 'tear_spin': [0, 180], 'tear_open_fraction': [.05, .2]}
+    controls = EffectGraphControls(project(tmp_path), g, [
+        dict(node='exit', property=target, motion=motion, axis='band_000', range=ranges[target]),
+        dict(node='exit', property='progress', motion=motion, axis='peak', range=[.25, .4]),
+        dict(node='exit', property='opacity', motion=dict(kind='named', pattern='circle', rate=.25),
+             axis='x', range=[.6, 1]),
+    ], context)
+    image = Image.new('RGBA', (192, 128))
+    ImageDraw.Draw(image).rectangle((50, 20, 140, 50), fill='orange')
+    first = g.render({'ink': image}, parameter_values=controls.values(context(0), g))
+    current = g.render({'ink': image}, parameter_values=controls.values(context(30), g))
+    assert first.tobytes() != current.tobytes()
+    g.render({'ink': image}, parameter_values=controls.values(context(90), g))
+    assert g.render({'ink': image}, parameter_values=controls.values(context(30), g)).tobytes() == current.tobytes()
+    with pytest.raises(ValueError, match='control target'):
+        EffectGraphControls(None, g, [dict(node='exit', property='shard_gravity')], None)
+    assert 'tear_spin' not in g.nodes['exit'].config
 
 
 def test_ice_actual_pixels_and_layer_intensity_are_seek_safe(tmp_path):
@@ -166,6 +197,7 @@ def test_renderer_appearance_choices_and_full_numeric_ranges_use_native_sampler(
     current = owner.apply(context(30), {}, {})
     assert first != current
     assert type(current[0]['petals']) is int
+    assert current[2]['style.petals']['consumed_value'] == current[0]['petals']
     assert 12000 <= current[0]['rotation_gain'] <= 24000
     registry.create('rangoli', (128, 128), current[0])
     owner.apply(context(90), {}, {})

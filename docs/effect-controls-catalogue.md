@@ -1,6 +1,6 @@
 # Effect and transition controls
 
-FrameRudiments 0.4.53 audits the actual rendering registries and closes the
+FrameRudiments 0.4.55 audits the actual rendering registries and closes the
 missing native parameter routes. All drivers use the existing DanceRudiments
 sampler. A StemLab Fourier band or peak is a saved, source-pinned motion axis;
 named movement uses that same native source/beat contract. This adds no DSP,
@@ -18,6 +18,13 @@ Both retain the exact same synthetic 48 kHz source and saved StemLab analyses;
 neither runs a new model or analysis. Downloads use ordinary user-controlled
 playback. These are technical demonstrations, not a benchmark of every backend
 or evidence of physical weather, combustion or attended audio review.
+
+[Play the independent five-control tear demonstration](media/tear-controls.mp4).
+
+![Actual two-half tear movement driven by FFT, peak and native controls](media/tear-controls.png)
+
+*The same retained inputs now control tear duration, gravity, separation, spin
+and opening fraction. The native seam and its seeded identity stay fixed.*
 
 ## Discover the full inventory
 
@@ -37,7 +44,7 @@ project's node/component paths, defaults, applicability and joint constraints.
 | --- | --- |
 | Registered visualisers | All 223 names, including the 60 named spectrum/spectrogram/motion effects, circular, sprite, spatial and rangoli families. `layer.modulations` targets numeric `style.*` and shared `visual.*`; validated choices now cover appearance fields on ordinary renderers too. |
 | Graph | All 15 node kinds. Typed descriptors cover colour/vector components, masks/keying, displacement, compositing, 18 procedural fields, 14 styles, 10 warps, six raster effects and two filters. Existing numeric/choice bindings remain authoritative. |
-| Transitions | All 12 two-source styles, plus layer shatter and expanded transition chains. Progress, opacity, applicable geometry/matte/spectral paths, authored timing and GL host time already have native routes. Shatter now adds duration, gravity, scatter and spin, plus its authored timing paths. |
+| Transitions | All 12 two-source styles, layer shatter/tear and expanded transition chains. Progress, opacity, applicable geometry/matte/spectral paths, authored timing and GL host time already have native routes. Shatter adds duration, gravity, scatter and spin; tear adds duration, gravity, separation, spin and opening fraction. Both support their authored timing paths. |
 | Materials | Water, rain, fog, snow, all six fire methods and ice. Method-specific admission rejects unused parameters. Ice now supports scale, turbulence, glow, progress, intensity and output opacity. |
 | Visual stages | All `VISUAL_RANGES`, including grading, geometry, gradients, glow/blur, pixel effects, grain/glitch, antialiasing and spatial motion blur. Palette/gradient choices and stage padding/coordinate choices retain the existing EffectStage route. |
 | Temporal | Shutter controls already existed. Echoes, directional blur and slit scan now expose all 17 appearance/tap parameters, including 14 additions beyond the existing strengths. |
@@ -79,8 +86,9 @@ StemLab intensity axes, `-1` is silence and `+1` the normalisation reference;
 | Consumer | Parameters and admitted values |
 | --- | --- |
 | Ice `style.*` | `scale` .25–8, `turbulence` 0–2, `glow` 0–2; `drive`, `progress`, `opacity` 0–1. Changes use a detached view of the existing material. |
-| Shatter graph properties | `shard_duration` .05–4 seconds, `shard_gravity` 0–40, `shard_scatter` 0–4, `shard_spin` 0–1440 degrees; existing progress/opacity. These change analytic transforms while keeping the partition stable. |
-| Renderer choices | For example `style.fill` with `choices: ["#19ced2aa", "#ffb94faa"]`, `style.layout` with its native valid alternatives, or existing visual palette choices. Each appearance alternative is checked by the actual constructor before motion is loaded. Integer numeric fields round before construction and report the value actually consumed. |
+| Shatter graph properties | `shard_duration` .05–4 seconds, `shard_gravity` 0–40 canvas-heights/second², `shard_scatter` 0–4 canvas-extents/second, `shard_spin` 0–1440 degrees/second; existing progress/opacity. These change analytic transforms while keeping the partition stable. |
+| Tear graph properties | `tear_duration` .05–4 seconds, `tear_gravity` 0–40 canvas-heights/second², `tear_separation` 0–4 canvas-extents/second, `tear_spin` 0–1440 degrees/second and `tear_open_fraction` .05–.5. The seam axis, geometry and seed stay fixed; shatter-only fields are rejected before loading motion. |
+| Renderer choices | For example `style.fill` with `choices: ["#19ced2aa", "#ffb94faa"]`, `style.layout` with its native valid alternatives, or existing visual palette choices. Each appearance alternative is checked by the actual constructor before motion is loaded. Integer numeric fields round before construction; reports retain driver combination values and the final `consumed_value`. |
 | Full-frame engine | `effect.input_mix` .001–1; with an authored grade, `effect.output_palette_grade.amount` 0–1 and `effect.output_palette_grade.stops.<index>.r/g/b` 0–255. Stop topology stays fixed. Grading preserves source alpha. |
 
 Renderer choices take `choices`, without `range`, `combine` or `weight`.
@@ -123,7 +131,7 @@ native RGB frames, with the target frame's admitted parameters.*
 Asset/shader/model bytes and hashes, input identities/arity, motion dimensions,
 band/gradient topology, engine/preset identity, GPU/backend allocation, material
 grids/resolution/seeds, simulation clocks and feedback recurrence configuration
-stay fixed. Shatter grid/seed define its partition; movement controls leave it
+stay fixed. Shatter grid/seed and tear seam/seed define their partitions; movement controls leave them
 stable. Material speed is not an intensity control. Time-remap windows/rational
 rates define source addressing; native temporal appearance controls do not
 rewrite them. Timing steps still require 0 or an integer 2–64, so arbitrary
@@ -151,6 +159,7 @@ decoded frames in each four-second 60 fps video. The script saves the project,
 native evidence, estimate, source reuse receipt and decode hashes beside the
 outputs. Small bounded renders stay with the active caller. Source references
 are local arguments, not distributed private paths or new model requests.
+Add `--tear-only` to produce the independent tear-control example.
 
 Generated illustration omitted: actual native screenshots and playable videos
 show the implemented behaviour directly. No illustrative image is presented
