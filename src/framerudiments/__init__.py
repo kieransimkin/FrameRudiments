@@ -13,6 +13,7 @@ from .fire_renderer import FireRenderer
 from .weather_renderer import WeatherRenderer
 from .hydro_weather import HydroWeatherRenderer
 from .water_surface import WaterSurface
+from .layer_transitions import render_layer_transition
 from .fractals import (
     ESCAPE_FRACTAL_FAMILIES,
     FRACTAL_FAMILIES,
@@ -51,6 +52,7 @@ __all__ = [
     "WeatherRenderer",
     "HydroWeatherRenderer",
     "WaterSurface",
+    "render_layer_transition",
     "julia_escape_field",
     "julia_constant",
     "escape_time_field",
