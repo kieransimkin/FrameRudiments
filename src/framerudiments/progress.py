@@ -50,6 +50,7 @@ class ProgressReporter:
         self._phase = "preparing"
         self._state = "running"
         self._completed_frames = 0
+        self._initial_completed_frames = 0
         self._active_frame = None
         self._finalized_frames = 0
         self._error = None
@@ -63,6 +64,7 @@ class ProgressReporter:
         self._started_monotonic = time.monotonic()
         self._phase = phase
         self._completed_frames = completed_frames
+        self._initial_completed_frames = completed_frames
         self._finalized_frames = finalized_frames
         self._emit()
         self._thread = threading.Thread(
@@ -184,7 +186,8 @@ class ProgressReporter:
         now = datetime.now(timezone.utc)
         elapsed = max(0.0, time.monotonic() - self._started_monotonic)
         completed = self._completed_frames
-        average = elapsed / completed if completed else None
+        worked = completed - self._initial_completed_frames
+        average = elapsed / worked if worked else None
         remaining = average * (self.total_frames - completed) if average is not None else None
         completion = now + timedelta(seconds=remaining) if remaining is not None else None
         return dict(
@@ -193,6 +196,7 @@ class ProgressReporter:
             mode=self.mode,
             phase=self._phase,
             completed_frames=completed,
+            initial_completed_frames=self._initial_completed_frames,
             total_frames=self.total_frames,
             project_total_frames=self.project_total_frames,
             active_frame=self._active_frame,

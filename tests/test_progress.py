@@ -7,6 +7,21 @@ import pytest
 from framerudiments.progress import ProgressReporter
 
 
+def test_resume_eta_counts_only_new_work(tmp_path, monkeypatch):
+    reporter = ProgressReporter(tmp_path, 1000, mode="chunked-sequential", stream=io.StringIO())
+    reporter.start("rendering chunks", completed_frames=900, finalized_frames=900)
+    try:
+        assert read_progress(tmp_path)["average_seconds_per_frame"] is None
+        monkeypatch.setattr("framerudiments.progress.time.monotonic",
+                            lambda: reporter._started_monotonic + 20)
+        reporter.advance(910)
+        snapshot = reporter._snapshot()
+        assert snapshot["average_seconds_per_frame"] == 2
+        assert snapshot["estimated_remaining_seconds"] == 180
+    finally:
+        reporter.close()
+
+
 def read_progress(path):
     return json.loads((path / "render-progress.json").read_text(encoding="utf-8"))
 
