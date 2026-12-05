@@ -9,6 +9,11 @@ with `framerudiments effect-controls --output controls.json`.
 
 [![Actual catalogue controls at 60 fps](docs/media/catalogue-controls.png)](docs/effect-controls-catalogue.md)
 
+0.4.54 resumes qualified native sprite/text/fog/snow projects at the first
+missing chunk, preserving the verified encoded prefix. Sequential visualisers
+and unqualified features still replay. Source clocks, quality and final QA stay
+unchanged. See [resume admission and evidence](docs/chunked-rendering.md#seek-safe-resume).
+
 0.4.53 adds a reusable two-half tear exit for RGBA layers: a seeded jagged rip,
 followed by separation, rotation and analytic gravity. Use it for a sign or
 another isolated layer, then choreograph its intact slide-up return in the

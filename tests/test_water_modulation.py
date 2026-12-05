@@ -138,8 +138,25 @@ def test_material_passes_effective_values_and_retains_driver_evidence(tmp_path, 
     assert layer.evidence["modulations"][0]["motion"]["file"]["sha256"]
 
 
-@pytest.mark.parametrize("kind", ["ice"])
+@pytest.mark.parametrize("kind", ["steam", "lava"])
 def test_material_modulations_do_not_silently_enable_unimplemented_backends(tmp_path, kind):
-    with pytest.raises(ValueError, match="requires water, rain, fog, snow or fire"):
+    with pytest.raises(ValueError, match="Material kind must"):
         NaturalMaterialLayer(project(tmp_path), dict(
             id="other", type="material", kind=kind, bounds=[0, 0, 64, 64], modulations=[]), context)
+
+
+def test_supported_ice_accepts_empty_bindings_and_renders_native_pixels(tmp_path):
+    layer = NaturalMaterialLayer(project(tmp_path), dict(
+        id="ice", type="material", kind="ice", bounds=[0, 0, 64, 64], modulations=[]), context)
+    image = Image.new("RGBA", (64, 64))
+    assert layer.draw(image, context(30)) is not None
+    assert image.getchannel("A").getbbox() is not None
+    assert layer.frame_report["kind"] == "ice"
+
+
+@pytest.mark.parametrize("target", ["style.speed", "style.flame_height", "style.resolution"])
+def test_ice_still_rejects_clock_allocation_and_unused_fields_before_recording_io(tmp_path, target):
+    with pytest.raises(ValueError, match="modulation target"):
+        NaturalMaterialLayer(project(tmp_path), dict(
+            id="ice", type="material", kind="ice", bounds=[0, 0, 64, 64],
+            modulations=[dict(target=target, motion={"file": "missing"})]), context)
