@@ -48,14 +48,15 @@ def test_asset_relocation_is_not_runtime_relocation(tmp_path):
     assert equivalent_runtime_inputs(old, new) is None
 
 
-def test_runtime_relocation_checks_both_bytes_and_all_metadata(tmp_path, monkeypatch):
+@pytest.mark.parametrize("filename", ["weather_renderer.py", "natural_materials.py"])
+def test_runtime_relocation_checks_both_bytes_and_all_metadata(tmp_path, monkeypatch, filename):
     import framerudiments.resume as module
     from framerudiments.io import sha256
 
     a, b = tmp_path / "old" / "framerudiments", tmp_path / "new" / "framerudiments"
     a.mkdir(parents=True)
     b.mkdir(parents=True)
-    original, replacement = a / "weather_renderer.py", b / "weather_renderer.py"
+    original, replacement = a / filename, b / filename
     original.write_bytes(b"same immutable implementation")
     replacement.write_bytes(original.read_bytes())
     monkeypatch.setattr(module, "__file__", str(b / "resume.py"))

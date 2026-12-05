@@ -34,7 +34,8 @@ that assembly did not drop, duplicate or alter the boundary frames.
 
 ## Seek-safe resume
 
-Version 0.4.53 avoids re-rasterising finalized frames for projects made from
+Versions 0.4.53 and the compatible 0.4.43.post1 maintenance backport avoid
+re-rasterising finalized frames for projects made from
 native sprites, text and fog/snow materials, including ordinary native motion,
 element transforms and genuine source-time supersampling. The weather engine
 reconstructs the same seeded 60 Hz simulation steps on seek; it omits the old
@@ -54,7 +55,7 @@ all chunk receipts, source checks, full decode, frame-grid QA and decoded seams
 still cover the complete assembled video. An ETA measures newly performed work
 and remains unknown until the first new frame finishes.
 
-An isolated compatible runtime may relocate the three weather implementation
+An isolated compatible runtime may relocate the four weather implementation
 modules. Admission requires matching metadata, names and hashes, checks both old
 and new files, permits no other plan difference, records the relocation and
 leaves `plan.json` untouched. A changed module, source, quality option or missing
