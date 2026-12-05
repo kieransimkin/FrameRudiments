@@ -1,5 +1,9 @@
 # FrameRudiments
 
+SRT sidecars preserve the frame ledger's plain UTF-8 text, including apostrophes,
+quotes and non-ASCII characters. See [subtitle text and delivery](docs/subtitle-text.md)
+for the file contract and checks before replacing an existing caption track.
+
 New: [source-clocked shooting stars](docs/shooting-star.md) move a supplied
 transparent sprite with a seeded origin and fading path-matched after-images.
 Local sprite rotation preserves its aspect and anchor; seeking and chunked
