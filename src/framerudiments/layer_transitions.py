@@ -11,6 +11,10 @@ SHARD_DEFAULTS = {
     'shard_scatter': .22, 'shard_spin': 180.0,
 }
 SHARD_FIELDS = frozenset(SHARD_DEFAULTS)
+SHARD_CONTROL_RANGES = {
+    'shard_duration': (.05, 4), 'shard_gravity': (0, 40),
+    'shard_scatter': (0, 4), 'shard_spin': (0, 1440),
+}
 MAX_PIXELS = 33_177_600
 MAX_TILE_PIXELS = 4_194_304
 MAX_CACHED_PIXELS = 1_048_576
@@ -23,8 +27,7 @@ def validate_layer_transition(config):
     if config.get('transition_style', 'shatter') != 'shatter':
         raise ValueError('layer_transition supports shatter')
     limits = {'progress': (0, 1), 'shard_columns': (2, 64), 'shard_rows': (1, 64),
-              'shard_seed': (0, 2**32-1), 'shard_duration': (.05, 4),
-              'shard_gravity': (0, 40), 'shard_scatter': (0, 4), 'shard_spin': (0, 1440)}
+              'shard_seed': (0, 2**32-1), **SHARD_CONTROL_RANGES}
     for name, (low, high) in limits.items():
         value = config.get(name, SHARD_DEFAULTS.get(name, 0))
         if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:

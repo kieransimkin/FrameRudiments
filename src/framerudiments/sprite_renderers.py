@@ -1077,7 +1077,7 @@ class SpriteModulations:
     regardless of the order in which other frames were rendered.
     """
 
-    def __init__(self, project, configs, context_at, *, base_style, base_visual):
+    def __init__(self, project, configs, context_at, *, base_style, base_visual, validate_style=None):
         from .modulation import RudimentModulations
         from .scoped_effects import ChoiceDriver
 
@@ -1126,8 +1126,12 @@ class SpriteModulations:
             }:
                 driver = ChoiceDriver(project, row, context_at, base_visual)
                 self.categorical.append((target, choices, driver, "visual", row.get("id") or target))
-            elif isinstance(target, str) and target.startswith("style.") and target[6:] in SPRITE_CHOICES:
+            elif isinstance(target, str) and target.startswith("style.") and (
+                    target[6:] in SPRITE_CHOICES or validate_style is not None):
                 name = target[6:]
+                from .renderer_modulation import STATIC_STYLE_FIELDS
+                if name in STATIC_STYLE_FIELDS or not name.isidentifier() or name.startswith('_'):
+                    raise ValueError('Sprite resource identity cannot be a choice control')
                 for value in choices:
                     if name == "sprite_theme":
                         if (
@@ -1156,6 +1160,8 @@ class SpriteModulations:
                         if not isinstance(value, str):
                             raise ValueError("Sprite colour choice must be a CSS colour string")
                         ImageColor.getcolor(value, "RGBA")
+                    if validate_style is not None:
+                        validate_style({**base_style, name: value})
                 proxy = {key: val for key, val in row.items() if key not in {"target", "choices"}}
                 proxy.update(target="style.sprite_size", range=[0, len(choices) - 1], combine="set")
                 driver = RudimentModulations(project, [proxy], context_at)

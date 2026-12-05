@@ -13,6 +13,45 @@ from framerudiments.visualisers import ButterchurnBackend, ASSETS
 from framerudiments.demo import create_demo, add_demo_effects
 from framerudiments.io import read_json, write_json
 from framerudiments.render import render
+from framerudiments.visualiser_parameters import VisualiserModulations
+
+
+@pytest.mark.parametrize('engine,factory,ext', [
+    ('projectm', ProjectMBackend, 'milk'), ('butterchurn', ButterchurnBackend, 'json')])
+def test_actual_engine_consumes_native_recording_mix_with_uncaptured_frames(tmp_path, engine, factory, ext):
+    from dancerudiments_authoring.recording import Recording, RecordingClock, write_recording
+    from framerudiments.io import sha256
+    path = tmp_path / 'controls.json'
+    write_recording(path, Recording('controls', ('band_000', 'peak'),
+        tuple((2 * (n % 64) / 63 - 1, 1 if n % 16 < 8 else -1) for n in range(256)),
+        RecordingClock(120, 'synthetic integration fixture', 'confirmed', 0, 'supplied', 0)))
+    motion = dict(kind='recording', file=dict(path=str(path), sha256=sha256(path)))
+    project = SimpleNamespace(base=tmp_path, clock=SimpleNamespace(beat_at=lambda t: t * 2))
+    spec = dict(input_mix=.65, output_palette_grade={'stops': ['#000000', '#ffffff'], 'amount': 1},
+        modulations=[dict(target='effect.input_mix', motion=motion, axis='peak', range=[.01, 1]),
+                     dict(target='effect.output_palette_grade.amount', motion=motion,
+                          axis='band_000', range=[0, 1])])
+    def context(n):
+        return SimpleNamespace(frame=n, output_seconds=n / 60, source_seconds=n / 60, beat=n / 30)
+    controls = VisualiserModulations(project, spec, context)
+    results = []
+    for controlled in (False, True):
+        backend = factory((320, 240), 60, ASSETS / f'feedback.{ext}', .65, 7, tmp_path)
+        mixes = []
+        try:
+            for n in range(12):
+                mix, grade, report = controls.apply(context(n), spec)
+                backend.set_input_mix(mix if controlled else .65)
+                mixes.append(mix)
+                image = backend.advance(glyph_frame(), context(n), array('f', [0] * 2048), capture=n == 11)
+            assert len(set(mixes)) > 1
+            assert image.mode == 'RGBA' and image.size == (320, 240)
+            results.append(image.tobytes())
+            assert report['effect.input_mix']['value'] == mix
+            assert 0 <= grade['amount'] <= 1
+        finally:
+            backend.close()
+    assert results[0] != results[1], engine
 
 
 def glyph_frame(size=(320, 240)):

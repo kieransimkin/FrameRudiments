@@ -40,7 +40,9 @@ from .effect_graph_filter import (
     filter_control_apply, filter_control_base, render_filter, validate_filter,
 )
 from .effect_graph_transitions import render_transition
-from .layer_transitions import SHARD_FIELDS, validate_layer_transition, render_layer_transition
+from .layer_transitions import (
+    SHARD_FIELDS, SHARD_CONTROL_RANGES, validate_layer_transition, render_layer_transition,
+)
 from .gl_transitions import GL_TRANSITION_FIELDS, validate_gl_transition
 from .effect_graph_transition_chains import expand_transition_chains
 from .effect_graph_transition_timing import (
@@ -74,7 +76,7 @@ KINDS = {'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displace
 TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', *GEOMETRIC_STYLES}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
-    'layer_transition': {'progress'},
+    'layer_transition': {'progress', *SHARD_CONTROL_RANGES},
     'filter': set(FILTER_CONTROLS),
     'procedural_field': set(FIELD_CONTROLS),
     'raster_effect': set(RASTER_CONTROLS),
@@ -281,7 +283,7 @@ class EffectGraph:
             if property_name == 'opacity' or style_control_valid(node.config, property_name):
                 return
             raise ValueError('unknown or inapplicable layer_style control target')
-        if (node is not None and node.kind == 'transition'
+        if (node is not None and node.kind in {'transition', 'layer_transition'}
                 and isinstance(property_name, str) and property_name.startswith('timing.')
                 and isinstance(node.config.get('timing'), dict)
                 and property_name.removeprefix('timing.') in (TIMING_ENUMS.keys() | TIMING_RANGES.keys())):
@@ -317,7 +319,7 @@ class EffectGraph:
     def is_categorical_control(self, node_id, property_name):
         self.validate_control_target(node_id, property_name)
         node = self.nodes[node_id]
-        return (node.kind == 'transition' and property_name.startswith('timing.')
+        return (node.kind in {'transition', 'layer_transition'} and property_name.startswith('timing.')
                 and property_name.removeprefix('timing.') in TIMING_ENUMS
                 or property_name in ENUM_CONTROLS.get(node.kind, {})
                 or (node.kind == 'spectral_displacement'
@@ -330,7 +332,7 @@ class EffectGraph:
         self.validate_control_target(node_id, property_name)
         node = self.nodes[node_id]
         accepted = ENUM_CONTROLS.get(node.kind, {}).get(property_name)
-        if node.kind == 'transition' and property_name.startswith('timing.'):
+        if node.kind in {'transition', 'layer_transition'} and property_name.startswith('timing.'):
             accepted = TIMING_ENUMS.get(property_name.removeprefix('timing.'))
         if (accepted is None and node.kind == 'spectral_displacement'
                 and spectral_control_parts(node.config, property_name) is not None
@@ -449,7 +451,7 @@ class EffectGraph:
             return filter_control_base(config, property_name)
         if self.nodes[node_id].kind == 'layer_style' and property_name != 'opacity':
             return style_control_base(config, property_name)
-        if self.nodes[node_id].kind == 'transition' and property_name.startswith('timing.'):
+        if self.nodes[node_id].kind in {'transition', 'layer_transition'} and property_name.startswith('timing.'):
             name = property_name.removeprefix('timing.')
             return config['timing'].get(name, TIMING_DEFAULTS.get(name, config['timing'].get('duration_beats', 4)))
         if self.nodes[node_id].kind == 'spectral_displacement' and property_name.startswith('bands.'):
@@ -509,7 +511,7 @@ class EffectGraph:
                     configs.get(node_id, node.config), property_name, value
                 )
                 continue
-            if node.kind == 'transition' and property_name.startswith('timing.'):
+            if node.kind in {'transition', 'layer_transition'} and property_name.startswith('timing.'):
                 part = property_name.removeprefix('timing.')
                 if part in TIMING_ENUMS:
                     if (type(value) is not bool and not isinstance(value, str)) or value not in TIMING_ENUMS[part]:

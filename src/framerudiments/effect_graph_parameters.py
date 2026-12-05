@@ -22,9 +22,11 @@ from .effect_graph_transition_spectral import (
     COLOUR_FIELDS, MASK_SOURCES, MAX_ECHOES, SCALAR_FIELDS, VECTOR_FIELDS,
 )
 from .effect_graph_transition_timing import TIMING_DEFAULTS, TIMING_ENUMS, TIMING_RANGES
+from .layer_transitions import SHARD_CONTROL_RANGES, SHARD_DEFAULTS
 
 
 GENERIC_DEFAULTS = {
+    **SHARD_DEFAULTS,
     'opacity': 1, 'mix': 1, 'feather': 0, 'tolerance': .1, 'softness': .1,
     'despill': 0, 'progress': 0, 'threshold': .5, 'mask_gamma': 1,
     'expand': 0, 'mask_opacity': 1, 'edge_expand': 0, 'edge_feather': 0,
@@ -36,6 +38,8 @@ def generic_control_bounds(kind, name):
     """The scalar bounds used by EffectGraph's actual frame-local resolver."""
     if kind == 'transition' and name in GEOMETRY_RANGES:
         return GEOMETRY_RANGES[name]
+    if kind == 'layer_transition' and name in SHARD_CONTROL_RANGES:
+        return SHARD_CONTROL_RANGES[name]
     if name.startswith('center.'):
         return (0, 1)
     if name.endswith(('.x', '.y')):
@@ -141,7 +145,7 @@ def _generic_descriptors(graph, node):
                  'degrees' if name == 'rotation' else 'radians' if name == 'phase' else
                  'integer' if integer else 'ratio')
         rows[name] = _number(value, default, bounds, integer=integer, units=units, active=active)
-    if node.kind == 'transition' and isinstance(node.config.get('timing'), dict):
+    if node.kind in {'transition', 'layer_transition'} and isinstance(node.config.get('timing'), dict):
         timing = node.config['timing']
         for key in sorted(TIMING_ENUMS.keys() | TIMING_RANGES.keys()):
             if key == 'preset' and 'keys' in timing:
