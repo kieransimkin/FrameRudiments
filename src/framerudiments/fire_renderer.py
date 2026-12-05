@@ -11,6 +11,7 @@ from .natural_materials import NaturalMaterial
 from .io import file_ref, number, sha256
 from .fire_assets import FireAtlas
 from .material_controls import material_control_ranges, validate_material_controls
+from .transforms import affine_rgba, place_rgba
 
 METHODS = ("footage", "sprites", "fluid_2d", "volume", "mantaflow", "stylized")
 
@@ -199,10 +200,10 @@ class FireRenderer(NaturalMaterial):
 
     def _footage(self, seconds):
         image = Image.new("RGBA", self.size)
-        base_h = max(8, round(self.size[1] * self.flame_height))
+        base_h = max(8, self.size[1] * self.flame_height)
         cw, ch = self.atlas.cell_size
-        base_w = max(4, round(base_h * cw / ch))
-        step = max(2, round(base_w * 0.42))
+        base_w = max(4, base_h * cw / ch)
+        step = max(2, base_w * 0.42)
         count = math.ceil(self.size[0] / step) + 3
         for i in range(count):
             # Vary every jet deterministically so a real source does not become
@@ -210,20 +211,18 @@ class FireRenderer(NaturalMaterial):
             code = (i * 1103515245 + self.seed * 12345) & 0x7FFFFFFF
             scale = 0.72 + ((code >> 4) % 67) / 100
             speed = 0.82 + ((code >> 11) % 39) / 100
-            h = max(8, round(base_h * scale))
-            w = max(4, round(h * cw / ch))
+            h = max(8, base_h * scale)
+            w = max(4, h * cw / ch)
             t = seconds * speed + ((code >> 17) % 997) / 137
             tile = self.atlas.frame_at(t, repeat=self.repeat)
-            tile = tile.convert("RGBa").resize((w, h), Image.Resampling.LANCZOS).convert("RGBA")
             if code & 1:
                 tile = tile.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
             angle = ((code >> 23) % 7) - 3
-            if angle:
-                tile = tile.rotate(angle, Image.Resampling.BICUBIC, expand=True)
             jitter_x = ((code >> 7) % max(2, step)) - step / 2
-            x = round((i - 1) * step + jitter_x - tile.width * 0.18)
-            y = round(self.size[1] - tile.height + (((code >> 14) % 13) - 6) * base_h / 100)
-            image.alpha_composite(tile, (x, y))
+            x = (i - 1) * step + jitter_x
+            y = self.size[1] + (((code >> 14) % 13) - 6) * base_h / 100
+            place_rgba(image, tile, (x, y), scale=(w/cw, h/ch), rotation=angle,
+                       anchor=(cw*.18, ch))
         return image
 
     def render(self, seconds, *, front=0.96, amount=1, controls=None):
@@ -239,9 +238,8 @@ class FireRenderer(NaturalMaterial):
             ratio = values["flame_height"] / self.flame_height
             if ratio != 1:
                 anchor = front * self.size[1]
-                tile = tile.transform(self.size, Image.Transform.AFFINE,
-                                      (1, 0, 0, 0, 1 / ratio, anchor * (1 - 1 / ratio)),
-                                      Image.Resampling.BICUBIC)
+                tile = affine_rgba(tile, self.size,
+                                   (1, 0, 0, 0, 1 / ratio, anchor * (1 - 1 / ratio)))
         self.frame_report = dict(fire_source_seconds=seconds, method=self.method,
                                  fire_controls=values)
         return tile

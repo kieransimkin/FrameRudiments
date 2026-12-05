@@ -54,6 +54,7 @@ from .effect_graph_transition_geometry import (
     GEOMETRIC_STYLES, GEOMETRY_DEFAULTS, GEOMETRY_RANGES, validate_transition_geometry,
 )
 from .effect_graph_ripples import RIPPLE_VARIANTS
+from .effect_graph_transition_meteor import METEOR_FIELDS, METEOR_RANGES, validate_meteor
 from .effect_graph_transition_mattes import MATTE_TRANSITION_CHANNELS, validate_transition_matte
 from .effect_graph_transition_spectral import (
     control_apply as spectral_transition_control_apply,
@@ -74,7 +75,7 @@ MAX_NODES = 256
 MAX_INPUTS = 32
 KINDS = {'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
          'spectral_displacement', 'composite', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter'}
-TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', *GEOMETRIC_STYLES}
+TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', *GEOMETRIC_STYLES}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
     'layer_transition': {'progress', *SHARD_CONTROL_RANGES, *TEAR_CONTROL_RANGES},
@@ -93,7 +94,7 @@ CONTROL_TARGETS = {
     'transition': {'progress', 'time_seconds', 'time_delta_seconds', 'feather', 'center.x', 'center.y', 'transition_style', 'direction',
                    'threshold', 'mask_gamma', 'matte_channel', 'invert', 'key_color.r',
                    'key_color.g', 'key_color.b', 'key_space', 'tolerance', 'softness',
-                   'wash_variant', *GEOMETRY_RANGES},
+                   'wash_variant', *GEOMETRY_RANGES, *METEOR_RANGES},
 }
 # Every image-processing node has an independent output-opacity control.
 for _targets in CONTROL_TARGETS.values():
@@ -151,9 +152,11 @@ class EffectGraph:
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
-                               'timing', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
+                               'timing', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
+            if kind != 'transition' and METEOR_FIELDS.intersection(entry):
+                raise ValueError('star parameters require a shooting_star transition')
             if not isinstance(key, str) or not key or len(key) > 128 or key in self.nodes:
                 raise ValueError('duplicate or invalid node id')
             if kind not in KINDS:
@@ -220,6 +223,7 @@ class EffectGraph:
                 validate_transition_matte(entry)
                 validate_transition_spectral(entry)
                 validate_transition_geometry(entry)
+                validate_meteor(entry)
                 if 'timing' in entry:
                     validate_transition_timing(entry['timing'])
                 if entry.get('direction', 'right') not in TRANSITION_DIRECTIONS:
@@ -272,6 +276,9 @@ class EffectGraph:
 
     def validate_control_target(self, node_id, property_name):
         node = self.nodes.get(node_id)
+        if (node is not None and node.kind == 'transition' and property_name in METEOR_RANGES
+                and node.config.get('transition_style') != 'shooting_star'):
+            raise ValueError('star controls require shooting_star transition')
         if (node is not None and node.kind == 'layer_transition'
                 and property_name in SHARD_CONTROL_RANGES.keys() | TEAR_CONTROL_RANGES.keys()
                 and property_name not in layer_transition_control_ranges(node.config)):
@@ -336,6 +343,9 @@ class EffectGraph:
     def validate_control_choices(self, node_id, property_name, choices):
         self.validate_control_target(node_id, property_name)
         node = self.nodes[node_id]
+        if (node.kind == 'transition' and node.config.get('transition_style') == 'shooting_star'
+                and property_name == 'direction' and any(value not in {'left', 'right'} for value in choices)):
+            raise ValueError('shooting_star direction choices must be left or right')
         accepted = ENUM_CONTROLS.get(node.kind, {}).get(property_name)
         if node.kind in {'transition', 'layer_transition'} and property_name.startswith('timing.'):
             accepted = TIMING_ENUMS.get(property_name.removeprefix('timing.'))
@@ -362,6 +372,10 @@ class EffectGraph:
         # A transition's input arity is immutable; categorical style changes
         # cannot swap a two-input effect into a three-input matte node.
         if node.kind == 'transition' and property_name == 'transition_style':
+            for style in choices:
+                validate_meteor({**node.config, 'transition_style': style})
+            if METEOR_FIELDS.intersection(node.config) and any(style != 'shooting_star' for style in choices):
+                raise ValueError('star settings require shooting_star transition')
             if any((style == 'gl_transition') !=
                    (node.config.get('transition_style') == 'gl_transition') for style in choices):
                 raise ValueError('GL shader transition cannot switch to or from native styles')
@@ -837,6 +851,7 @@ class EffectGraph:
                     validate_transition_matte(config)
                     validate_transition_spectral(config)
                     validate_transition_geometry(config)
+                    validate_meteor(config)
                     style = config.get('transition_style', 'dissolve')
                     if style == 'gl_transition':
                         from .gl_transitions import render_gl_transition

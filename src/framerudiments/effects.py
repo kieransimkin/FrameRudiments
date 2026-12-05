@@ -1,6 +1,9 @@
 """Reusable bounded raster operations extracted from the release compositors."""
 
 from PIL import Image, ImageChops, ImageFilter
+import math
+
+from .transforms import place_rgba
 
 
 def alpha_scaled(image, opacity):
@@ -26,12 +29,13 @@ def within(bounds, allowed):
 
 def directional_trail(image, *, offset=(0, 0), opacity=0.2, radius=2):
     """Same-pose trail avoids detached anatomy from a previous sprite pose."""
-    dx, dy = map(int, offset)
-    margin = int(radius * 3 + 2)
-    result = Image.new("RGBA", (image.width + abs(dx) + margin * 2, image.height + abs(dy) + margin * 2))
-    origin = (margin + max(0, -dx), margin + max(0, -dy))
+    dx, dy = map(float, offset)
+    margin = math.ceil(radius * 3 + 2)
+    result = Image.new("RGBA", (image.width + math.ceil(abs(dx)) + margin * 2,
+                               image.height + math.ceil(abs(dy)) + margin * 2))
+    origin = (margin + math.ceil(max(0, -dx)), margin + math.ceil(max(0, -dy)))
     trail = Image.new("RGBA", result.size)
-    trail.alpha_composite(alpha_scaled(image, opacity), (origin[0] + dx, origin[1] + dy))
+    place_rgba(trail, alpha_scaled(image, opacity), (origin[0] + dx, origin[1] + dy))
     result.alpha_composite(trail.filter(ImageFilter.GaussianBlur(radius)))
     result.alpha_composite(image, origin)
     return result

@@ -441,7 +441,8 @@ class WordIndicator:
         return state
 
     def _symbol(self, size, colour, rotation):
-        size = max(2, min(256, round(size)))
+        desired_size = max(2, min(256, size))
+        size = math.ceil(desired_size)
         if self.sprite is not None:
             tile = self.sprite.resize((size, size), Image.Resampling.LANCZOS)
             tint = Image.new("RGBA", tile.size, colour)
@@ -472,7 +473,10 @@ class WordIndicator:
                 draw.line((size / 2, pad, size / 2, size - pad), fill=colour, width=max(2, size // 5))
                 draw.line((pad, size / 2, size - pad, size / 2), fill=colour, width=max(2, size // 5))
                 draw.ellipse((size * 0.36, size * 0.36, size * 0.64, size * 0.64), fill="#ffffff")
-        return tile.rotate(rotation, Image.Resampling.BICUBIC, expand=True) if rotation else tile
+        from .transforms import transform_rgba
+        angle = math.radians(rotation)
+        extent = math.ceil(desired_size*(abs(math.cos(angle))+abs(math.sin(angle))))
+        return transform_rgba(tile, scale=desired_size/size, rotation=rotation, size=(extent, extent))
 
     def _particles(self, canvas, frame):
         if self.particle_mode == "off":
@@ -524,11 +528,9 @@ class WordIndicator:
                     1,
                     min(
                         128,
-                        round(
-                            parameters["particle_size"]
-                            * effects["size_multiplier"]
-                            * (0.7 + rng.random() * 0.6)
-                        ),
+                        parameters["particle_size"]
+                        * effects["size_multiplier"]
+                        * (0.7 + rng.random() * 0.6),
                     ),
                 )
                 a = _unit(parameters["particle_opacity"] * effects["opacity"] * fade)
@@ -545,22 +547,17 @@ class WordIndicator:
                     shape = "streak"
                 else:
                     shape = "star"
-                shape_mask = _shape_mask(shape, max(3, 2 * size + 1), 70 if shape == "soft" else 10)
+                desired_size = max(3, 2*size+1)
+                shape_mask = _shape_mask(shape, math.ceil(desired_size), 70 if shape == "soft" else 10)
                 tile = Image.new("RGBA", shape_mask.size, colour)
                 tile.putalpha(shape_mask.point(lambda value: round(value * a)))
+                from .transforms import stroke_rgba, transform_rgba
+                tile = transform_rgba(tile, scale=desired_size/tile.width)
                 if self.particle_trail:
-                    trail = ImageDraw.Draw(canvas)
-                    trail.line(
-                        (
-                            px,
-                            py,
-                            px - math.cos(theta) * self.particle_trail,
-                            py - math.sin(theta) * self.particle_trail,
-                        ),
-                        fill=(*colour[:3], round(a * 90)),
-                        width=max(1, size // 3),
-                    )
-                x0, y0 = round(px - tile.width / 2), round(py - tile.height / 2)
+                    stroke_rgba(canvas, (px, py),
+                        (px-math.cos(theta)*self.particle_trail, py-math.sin(theta)*self.particle_trail),
+                        colour=(*colour[:3], round(a*90)), width=max(1, size/3))
+                x0, y0 = px - tile.width / 2, py - tile.height / 2
                 glow = parameters["particle_glow"] + effects["glow"]
                 if glow:
                     margin = min(72, math.ceil(glow * 2))
@@ -574,10 +571,8 @@ class WordIndicator:
 
     @staticmethod
     def _clip_tile(canvas, tile, x, y):
-        x0, y0 = max(0, x), max(0, y)
-        x1, y1 = min(canvas.width, x + tile.width), min(canvas.height, y + tile.height)
-        if x1 > x0 and y1 > y0:
-            canvas.alpha_composite(tile.crop((x0 - x, y0 - y, x1 - x, y1 - y)), (x0, y0))
+        from .transforms import place_rgba
+        place_rgba(canvas, tile, (x, y))
 
     def draw(self, image, ctx):
         self.frame_report = None
@@ -603,9 +598,9 @@ class WordIndicator:
             padded.alpha_composite(tile, (margin, margin))
             blurred = padded.filter(ImageFilter.GaussianBlur(glow))
             self._clip_tile(
-                layer, blurred, round(x - tile.width / 2 - margin), round(y - tile.height / 2 - margin)
+                layer, blurred, x - tile.width / 2 - margin, y - tile.height / 2 - margin
             )
-        self._clip_tile(layer, tile, round(x - tile.width / 2), round(y - tile.height / 2))
+        self._clip_tile(layer, tile, x - tile.width / 2, y - tile.height / 2)
         image.alpha_composite(layer)
         self.frame_report = dict(
             kind="word-indicator",

@@ -1,5 +1,12 @@
 # FrameRudiments
 
+New 0.4.56: [subpixel camera/layer transforms, coherent thin rain and grouped
+shooting-star entrances](docs/subpixel-motion.md), preserving fractional motion
+from DanceRudiments, recordings, keyframes and other controls through sampling.
+[Actual four-panel 60fps demonstration](docs/media/subpixel-meteor.mp4).
+
+![Actual native subpixel motion, rain and meteor reveal](docs/media/subpixel-meteor.png)
+
 0.4.55 audits the [complete effect and transition control catalogue](docs/effect-controls-catalogue.md).
 Reuse StemLab FFT/peak recordings and native DanceRudiments for ice, shatter/tear
 movement/timing, bounded temporal parameters, renderer appearance choices, and

@@ -1,3 +1,19 @@
+# FrameRudiments 0.4.56 — fractional motion and shooting-star reveals
+
+- Share an associated-alpha affine sampler across camera, sprite, visualiser,
+  particle, follower, meteor, shard, trail and layer-animation transforms. Keep
+  floating effective positions/sizes and prefilter minification; allocation and
+  clipping rectangles remain integral. Keep explicit legacy camera sampling.
+- Support fractional layer-animation scale and source-clocked interpolation of
+  continuous native recordings without rate/phase changes or extrapolation.
+- Add a deterministic `shooting_star` graph transition for a grouped carrier
+  and editable font layer, with exact endpoints and an optional bounded glint.
+  Pair it with an ordinary dissolve for simple shared fade-out.
+- Integrate narrow GPU rain streaks across their pixel footprint. Require actual
+  single-drop motion/coverage qualification at preview sizes and native4K.
+- Include focused regressions and an actual synthetic60fps demonstration. See
+  [the motion and reveal contract](docs/subpixel-motion.md) for limits and migration.
+
 # FrameRudiments 0.4.55 — catalogue-wide native parameter controls
 
 - Export the rendering registries with `effect-controls`: every registered

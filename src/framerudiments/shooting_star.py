@@ -8,6 +8,7 @@ from PIL import Image
 
 from .effects import alpha_scaled
 from .io import fields, integer, number, rectangle
+from .transforms import place_rgba
 
 
 def _pair(value, label, *, minimum=-4, maximum=4):
@@ -62,8 +63,8 @@ class ShootingStarLayer:
             if box is None:
                 raise ValueError("Empty shooting-star sprite")
             sprite = sprite.crop(box)
-        width = integer(cfg["width"], "shooting-star width", minimum=1, maximum=8192)
-        height = max(1, round(sprite.height * width / sprite.width))
+        width = number(cfg["width"], "shooting-star width", minimum=1, maximum=8192)
+        height = sprite.height * width / sprite.width
         # Bound the rotated allocation too (a long diagonal can be much larger).
         angle = -math.degrees(math.atan2(self.travel[1], self.travel[0]))
         radians = math.radians(-angle)
@@ -73,10 +74,9 @@ class ShootingStarLayer:
         if rw * rh > 16_777_216:
             raise ValueError("shooting-star rotated raster exceeds pixel budget")
         anchor = _pair(cfg.get("anchor", [.5, .5]), "anchor", minimum=0, maximum=1)
-        self.sprite = sprite.resize((width, height), Image.Resampling.LANCZOS).rotate(
-            angle, Image.Resampling.BICUBIC, expand=True)
-        ax, ay = (anchor[0]-.5)*width, (anchor[1]-.5)*height
-        self.anchor = (self.sprite.width/2 + ax*c-ay*s, self.sprite.height/2 + ax*s+ay*c)
+        self.sprite = sprite
+        self.scale, self.rotation = width/sprite.width, angle
+        self.anchor = (anchor[0]*sprite.width, anchor[1]*sprite.height)
         self.frame_report = None
 
     def _random(self, cycle, axis):
@@ -122,25 +122,18 @@ class ShootingStarLayer:
     def draw(self, image, ctx):
         events = self.events(ctx)
         union = None
-        left, top, right, bottom = (round(v) for v in self.bounds)
         for row in events:
             if row["opacity"] <= 0:
                 continue
-            x, y = (round(row["position"][i]-self.anchor[i]) for i in (0, 1))
-            box = (max(left, x), max(top, y), min(right, x+self.sprite.width), min(bottom, y+self.sprite.height))
-            if box[0] >= box[2] or box[1] >= box[3]:
+            actual = place_rgba(image, alpha_scaled(self.sprite, row['opacity']), row['position'],
+                                scale=self.scale, rotation=self.rotation, anchor=self.anchor, clip=self.bounds)
+            if actual is None:
                 continue
-            patch = alpha_scaled(self.sprite.crop((box[0]-x, box[1]-y, box[2]-x, box[3]-y)), row["opacity"])
-            alpha = patch.getchannel("A").getbbox()
-            if alpha is None:
-                continue
-            image.alpha_composite(patch, box[:2])
-            actual = (box[0]+alpha[0], box[1]+alpha[1], box[0]+alpha[2], box[1]+alpha[3])
             union = actual if union is None else (min(union[0], actual[0]), min(union[1], actual[1]),
                                                  max(union[2], actual[2]), max(union[3], actual[3]))
         self.frame_report = dict(type="shooting-star", clock="source_beat", seed=self.seed,
                                  events=events, bounds=union, sprite_size=self.sprite.size,
-                                 history="stateless; seek/chunk/repeat deterministic")
+                                 history="stateless; seek/chunk/repeat deterministic", transform_sampling='subpixel')
         return union
 
     def close(self):
@@ -155,4 +148,5 @@ class ShootingStarLayer:
                     echo_opacity=self.echo_opacity, echo_fade=self.echo_fade,
                     echo_power=self.echo_power, opacity=self.opacity, bounds=self.bounds,
                     sprite_size=self.sprite.size, anchor=self.anchor,
-                    clock="source_beat", sampling="stateless seeded per source cycle")
+                    clock="source_beat", sampling="stateless seeded per source cycle",
+                    transform_sampling='subpixel', scale=self.scale, rotation=self.rotation)

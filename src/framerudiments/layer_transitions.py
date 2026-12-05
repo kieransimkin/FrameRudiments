@@ -116,13 +116,9 @@ def _composite_rigid(result, tile, centre, transform):
     rotated_height = math.ceil(abs(math.sin(radians))*tile.width+abs(math.cos(radians))*tile.height)+2
     if abs(angle) >= 1e-12 and rotated_width*rotated_height > MAX_PIXELS:
         raise ValueError('tear rotated half exceeds pixel budget')
-    rotated = (tile if abs(angle) < 1e-12 else
-               tile.convert('RGBa').rotate(angle, resample=Image.Resampling.BICUBIC, expand=True).convert('RGBA'))
-    x, y = round(centre[0]+dx-rotated.width/2), round(centre[1]+dy-rotated.height/2)
-    left, top = max(0, x), max(0, y)
-    right, bottom = min(result.width, x+rotated.width), min(result.height, y+rotated.height)
-    if right > left and bottom > top:
-        result.alpha_composite(rotated.crop((left-x, top-y, right-x, bottom-y)), (left, top))
+    from .transforms import place_rgba
+    place_rgba(result, tile, (centre[0]+dx, centre[1]+dy), rotation=angle,
+               anchor=(tile.width/2, tile.height/2))
 
 
 def _render_tear(image, config, progress, bounds):
@@ -267,12 +263,7 @@ def render_layer_transition(image, config):
         centre = (bounds[0] + (tile_bounds[0]+tile_bounds[2])/2,
                   bounds[1] + (tile_bounds[1]+tile_bounds[3])/2)
         dx, dy, angle = shard_transform(config, ordinal, centre, image.size, progress)
-        rotated = (tile if abs(angle) < 1e-12 else
-                   tile.convert('RGBa').rotate(angle, resample=Image.Resampling.BICUBIC, expand=True).convert('RGBA'))
-        x, y = round(centre[0]+dx-rotated.width/2), round(centre[1]+dy-rotated.height/2)
-        left, top = max(0, x), max(0, y)
-        right, bottom = min(image.width, x+rotated.width), min(image.height, y+rotated.height)
-        if right > left and bottom > top:
-            clipped = rotated.crop((left-x, top-y, right-x, bottom-y))
-            result.alpha_composite(clipped, (left, top))
+        from .transforms import place_rgba
+        place_rgba(result, tile, (centre[0]+dx, centre[1]+dy), rotation=angle,
+                   anchor=(tile.width/2, tile.height/2))
     return result

@@ -1,6 +1,6 @@
 """Offline frame composition on a traceable musical clock."""
 
-__version__ = "0.4.55"
+__version__ = "0.4.56"
 
 from .project import Project
 from .render import render, preflight
@@ -14,6 +14,7 @@ from .weather_renderer import WeatherRenderer
 from .hydro_weather import HydroWeatherRenderer
 from .water_surface import WaterSurface
 from .layer_transitions import render_layer_transition
+from .transforms import affine_rgba, place_rgba, sample_rgba_tile, transform_rgba
 from .fractals import (
     ESCAPE_FRACTAL_FAMILIES,
     FRACTAL_FAMILIES,
@@ -53,6 +54,7 @@ __all__ = [
     "HydroWeatherRenderer",
     "WaterSurface",
     "render_layer_transition",
+    "affine_rgba", "place_rgba", "sample_rgba_tile", "transform_rgba",
     "julia_escape_field",
     "julia_constant",
     "escape_time_field",

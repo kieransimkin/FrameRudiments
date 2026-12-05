@@ -6,7 +6,7 @@ import gc
 from copy import deepcopy
 import math
 
-from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 from .effects import alpha_scaled, transformed_bounds, within, directional_trail, atlas_cell
 from .io import fields, number, integer, rectangle
@@ -29,6 +29,7 @@ from .layer_animation import LayerAnimations
 from .layer_displacement import LayerDisplacement
 from .note_renderers import NoteLayer
 from .shooting_star import ShootingStarLayer
+from .transforms import sample_rgba_tile, place_rgba
 
 
 _CREATE_EFFECT_GRAPH_BACKEND = object()
@@ -231,7 +232,7 @@ class Sprite:
             if box is None:
                 raise ValueError("Empty sprite")
             self.image = self.image.crop(box)
-        self.width = integer(cfg["width"], "sprite width", minimum=1, maximum=16384)
+        self.width = number(cfg["width"], "sprite width", minimum=1, maximum=16384)
         self.center = tuple(number(x, "sprite center") for x in cfg["center"])
         if len(self.center) != 2:
             raise ValueError("Sprite center needs two coordinates")
@@ -250,8 +251,11 @@ class Sprite:
         im = self.image
         if self.atlas:
             im = atlas_cell(im, columns=self.atlas["columns"], rows=self.atlas["rows"], index=index)
-        im = im.resize((width, max(1, round(im.height * width / im.width))), Image.Resampling.LANCZOS)
-        im = im.rotate(rotation, Image.Resampling.BICUBIC, expand=True)
+        sampled = sample_rgba_tile(im, (0, 0), scale=width/im.width, rotation=rotation,
+                                   anchor=(im.width/2, im.height/2))
+        if sampled is None:
+            return Image.new('RGBA', (1, 1))
+        im = sampled[0]
         if trail := self.cfg.get("trail"):
             fields(trail, {"offset", "opacity", "radius"}, "trail")
             im = directional_trail(im, **trail)
@@ -283,12 +287,25 @@ class Sprite:
         if self.atlas:
             phase = (ctx.beat + self.atlas.get("phase_beats", 0)) * 16 / self.atlas["cycle_ticks"]
             index = math.floor((phase % 1) * self.atlas["count"])
-        width = max(1, round(self.width * (1 + v[self.axes["scale_axis"]] * self.mapping["scale"])))
-        im = self.transformed(
-            index, width, round(v[self.axes["rotation_axis"]] * self.mapping["rotation"], 3)
-        )
-        x = round(self.center[0] + v[self.axes["x_axis"]] * self.mapping["dx"] - im.width / 2)
-        y = round(self.center[1] + v[self.axes["y_axis"]] * self.mapping["dy"] - im.height / 2)
+        width = self.width * (1 + v[self.axes["scale_axis"]] * self.mapping["scale"])
+        source = (atlas_cell(self.image, columns=self.atlas['columns'], rows=self.atlas['rows'], index=index)
+                  if self.atlas else self.image)
+        sampled = sample_rgba_tile(alpha_scaled(source, self.opacity),
+            (self.center[0]+v[self.axes['x_axis']]*self.mapping['dx'],
+             self.center[1]+v[self.axes['y_axis']]*self.mapping['dy']),
+            scale=width/source.width, rotation=v[self.axes['rotation_axis']]*self.mapping['rotation'],
+            anchor=(source.width/2, source.height/2))
+        if sampled is None:
+            return None
+        im, (x, y) = sampled
+        if trail := self.cfg.get('trail'):
+            expanded = directional_trail(im, **trail)
+            # The trail helper expands the tile around its original pose.
+            dx, dy = trail.get('offset', (0, 0))
+            margin = math.ceil(trail.get('radius', 2)*3+2)
+            x -= margin+math.ceil(max(0, -dx))
+            y -= margin+math.ceil(max(0, -dy))
+            im = expanded
         bounds = transformed_bounds(im, x, y)
         if not within(bounds, self.bounds):
             raise ValueError(f"Frame {ctx.frame}: {self.id} transformed alpha {bounds} exceeds {self.bounds}")
@@ -315,14 +332,13 @@ class Compositor:
                 source = source.convert("RGBA")
             fit = bg.get("fit", "cover")
             if fit == "cover":
-                source = ImageOps.fit(source, self.background.size, method=Image.Resampling.LANCZOS)
+                scale = max(project.width/source.width, project.height/source.height)
             elif fit == "contain":
-                source = ImageOps.contain(source, self.background.size, method=Image.Resampling.LANCZOS)
+                scale = min(project.width/source.width, project.height/source.height)
             else:
                 raise ValueError("Background fit must be cover or contain")
-            self.background.alpha_composite(
-                source, ((project.width - source.width) // 2, (project.height - source.height) // 2)
-            )
+            place_rgba(self.background, source, (project.width/2, project.height/2),
+                       scale=scale, anchor=(source.width/2, source.height/2))
         self.lyrics, self.cues = EventTrack(project.lyrics), EventTrack(project.cues)
         self.words = WordTrack(project.words) if project.words else None
         self.renderers = default_renderers() if renderers is None else renderers

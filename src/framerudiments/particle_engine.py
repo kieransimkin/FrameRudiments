@@ -635,7 +635,7 @@ class ParticleEmitter:
                 0.5 - 0.5 * math.cos(math.tau * style["pulse_frequency"] * age)
             )
         grow = max(0.15, 1 + age * style["size_growth"])
-        size = max(1, min(256, round(style["size"] * grow * (0.7 + rng.random() * 0.6))))
+        size = max(1, min(256, style["size"] * grow * (0.7 + rng.random() * 0.6)))
         angle = style["rotation"] + style["spin"] * age + rng.random() * style["rotation_randomness"]
         rgb = style["colour"] if rng.random() >= 0.25 else style["secondary_colour"]
         from colorsys import rgb_to_hsv, hsv_to_rgb
@@ -651,6 +651,12 @@ class ParticleEmitter:
     @staticmethod
     def _composite(canvas, tile, pos, *, additive=False):
         from PIL import ImageChops
+        from .transforms import sample_rgba_tile
+
+        sampled = sample_rgba_tile(tile, pos, clip=(0, 0, canvas.width, canvas.height))
+        if sampled is None:
+            return
+        tile, pos = sampled
 
         x0, y0 = max(0, pos[0]), max(0, pos[1])
         x1, y1 = min(canvas.width, pos[0] + tile.width), min(canvas.height, pos[1] + tile.height)
@@ -675,15 +681,16 @@ class ParticleEmitter:
         x, y, size, angle, alpha, rgb, *extra = info
         if alpha <= 0:
             return
-        cx = round(x * (viewport_size[0] - 1))
-        cy = round(y * (viewport_size[1] - 1))
+        cx = x * (viewport_size[0] - 1)
+        cy = y * (viewport_size[1] - 1)
         shape = style["shape"]
         softness = round(style["softness"] * 100)
         reference_diameter = max(3, min(256, size * 2))
-        reference_height = max(2, min(256, round(reference_diameter * style["stretch"])))
-        diameter = max(1, min(2048, round(reference_diameter * raster)))
-        width = diameter
-        height = max(1, min(2048, round(reference_height * raster)))
+        reference_height = max(2, min(256, reference_diameter * style["stretch"]))
+        desired_width = max(1, min(2048, reference_diameter * raster))
+        desired_height = max(1, min(2048, reference_height * raster))
+        diameter = math.ceil(desired_width)
+        width, height = diameter, math.ceil(desired_height)
         mask = _shape_mask(shape, diameter, softness)
         if height != diameter:
             mask = mask.resize((width, height), Image.Resampling.LANCZOS)
@@ -709,7 +716,13 @@ class ParticleEmitter:
             tile.putalpha(mask.point(lambda a: round(a * alpha)))
             if angle and shape in {"streak", "star", "square"}:
                 tile = tile.rotate(angle, resample=Image.Resampling.BICUBIC, expand=False)
-        pos = (cx - tile.width // 2, cy - tile.height // 2)
+        from .transforms import sample_rgba_tile
+        sampled = sample_rgba_tile(tile, (cx, cy),
+            scale=(desired_width/tile.width, desired_height/tile.height),
+            anchor=(tile.width/2, tile.height/2), clip=(0, 0, image.width, image.height))
+        if sampled is None:
+            return
+        tile, pos = sampled
         additive = style["blend"] == "add"
         if style["trail"]:
             theta = math.radians(style["direction"])
@@ -718,8 +731,8 @@ class ParticleEmitter:
             for j in (3, 2, 1):
                 echo = alpha_scaled(tile, (0.25 / j))
                 shifted = (
-                    pos[0] - round(math.cos(theta) * distance * j / 3),
-                    pos[1] - round(math.sin(theta) * distance * j / 3),
+                    pos[0] - math.cos(theta) * distance * j / 3,
+                    pos[1] - math.sin(theta) * distance * j / 3,
                 )
                 self._composite(image, echo, shifted, additive=additive)
         self._composite(image, tile, pos, additive=additive)
