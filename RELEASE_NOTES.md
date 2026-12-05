@@ -1,3 +1,15 @@
+# FrameRudiments 0.4.45 — moving shooting stars
+
+- Add a native source-beat shooting-star layer with seeded cycle origins,
+  sine-faded travelling head and eight default path-matched after-images.
+- Preserve pinned sprite aspect, local anchor and travel orientation; clip
+  transparent/offscreen portions to explicit bounds without rotating the frame.
+- Reproduce positions and fading on seek, repeat and chunk boundaries without
+  simulation warm-up. Support bounded cross-cycle echoes and source/cue gates.
+- Add strict allocation/configuration guards, native compositor/cache regression
+  coverage and an actual synthetic 60 fps demonstration. Artwork and lyrics
+  remain adapter-owned; technical evidence does not imply artist acceptance.
+
 # FrameRudiments 0.4.44 — water, waves and rain
 
 - Add bounded seeded Gerstner and Phillips/FFT displacement fields, with
