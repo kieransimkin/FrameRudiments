@@ -7,6 +7,7 @@ from PIL import Image, ImageFilter
 
 from .io import fields, integer, number, sha256
 from .weather_simulation import WeatherSimulation
+from .material_controls import material_control_ranges, validate_material_controls
 from . import weather_shaders as shaders
 
 MAX_WEATHER_PIXELS = 16_777_216
@@ -34,6 +35,8 @@ class WeatherRenderer:
                 "inputs",
                 "blur",
                 "contrast",
+                "density",
+                "particle_size",
             },
             "weather style",
         )
@@ -53,6 +56,13 @@ class WeatherRenderer:
         self.contrast = number(
             settings.get("contrast", 1.06 if kind == "fog" else 1), "weather contrast", minimum=0, maximum=4
         )
+        if kind == "fog" and "particle_size" in settings:
+            raise ValueError("Weather particle_size requires kind snow")
+        self.control_ranges = material_control_ranges(kind)
+        self.control_defaults = validate_material_controls({
+            "blur": self.blur, "contrast": self.contrast, "density": settings.get("density", 1),
+            **({"particle_size": settings.get("particle_size", 1)} if kind == "snow" else {}),
+        }, self.control_ranges, kind)
         self.simulation = WeatherSimulation(
             settings.get("viewport", size),
             seed=settings.get("seed", 7),
@@ -72,6 +82,7 @@ class WeatherRenderer:
             {"path": str(Path(path).resolve()), "sha256": sha256(path)}
             for path in (
                 __file__,
+                Path(__file__).with_name("material_controls.py"),
                 shaders.__file__,
                 __import__(WeatherSimulation.__module__, fromlist=["x"]).__file__,
             )
@@ -161,11 +172,13 @@ class WeatherRenderer:
             self.close()
             raise
 
-    def render(self, seconds, *, amount=1):
+    def render(self, seconds, *, amount=1, controls=None):
         if self.closed:
             raise RuntimeError("Weather renderer is closed")
         t = number(seconds, "weather source time", minimum=0, maximum=600) + self.offset
         amount = number(amount, "weather amount", minimum=0, maximum=1)
+        values = {**self.control_defaults, **validate_material_controls(
+            {} if controls is None else controls, self.control_ranges, self.kind)}
         positions, attributes, wind, drive = self.simulation.sample(t)
         # ModernGL's context manager restores the actual native context. Several
         # material/graph GPU layers can therefore coexist in one compositor.
@@ -184,8 +197,11 @@ class WeatherRenderer:
             else:
                 self.ctx.enable(self.gl.BLEND | self.gl.PROGRAM_POINT_SIZE)
                 self.ctx.blend_func = self.gl.SRC_ALPHA, self.gl.ONE_MINUS_SRC_ALPHA
+                attributes[:, 0] *= values["particle_size"]
                 self.vbo.write(self.np.column_stack((positions, attributes)).astype("f4").tobytes())
-                self.vao.render(mode=self.gl.POINTS, vertices=self.simulation.count)
+                visible = math.floor(self.simulation.count * values["density"])
+                if visible:
+                    self.vao.render(mode=self.gl.POINTS, vertices=visible)
             raw = self.target.read(components=4, alignment=1)
         np = self.np
         rgba = np.frombuffer(raw, dtype=np.uint8).reshape(self.internal[1], self.internal[0], 4)[::-1].copy()
@@ -198,20 +214,21 @@ class WeatherRenderer:
         )
         rgba[..., :3] = np.rint(np.clip(straight, 0, 255)).astype("u1")
         image = Image.fromarray(rgba)
-        if self.blur:
+        if values["blur"]:
             image = (
-                image.convert("RGBa").filter(ImageFilter.GaussianBlur(self.blur * self.dpr)).convert("RGBA")
+                image.convert("RGBa").filter(ImageFilter.GaussianBlur(values["blur"] * self.dpr)).convert("RGBA")
             )
-        if self.contrast != 1:
+        if values["contrast"] != 1:
             rgba = np.asarray(image).copy()
             rgba[..., :3] = np.rint(
-                np.clip((rgba[..., :3] / 255 - 0.5) * self.contrast + 0.5, 0, 1) * 255
+                np.clip((rgba[..., :3] / 255 - 0.5) * values["contrast"] + 0.5, 0, 1) * 255
             ).astype("u1")
             image = Image.fromarray(rgba)
         if image.size != self.size:
             image = image.convert("RGBa").resize(self.size, Image.Resampling.LANCZOS).convert("RGBA")
-        if amount != 1:
-            image.putalpha(image.getchannel("A").point(lambda value: round(value * amount)))
+        factor = amount * (values["density"] if self.kind == "fog" else 1)
+        if factor != 1:
+            image.putalpha(image.getchannel("A").point(lambda value: round(value * factor)))
         self.frame_report = dict(
             weather_time_seconds=t,
             simulation_tick=self.simulation.tick,
@@ -220,6 +237,8 @@ class WeatherRenderer:
             particles=self.simulation.count,
             shader_time=t,
             source_time_offset=self.offset,
+            weather_controls=values,
+            visible_particles=visible if self.kind == "snow" else None,
         )
         return image
 

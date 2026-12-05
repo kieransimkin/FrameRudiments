@@ -1,5 +1,12 @@
 # FrameRudiments
 
+New 0.4.51: [FFT, peak and DanceRudiments modulation for rain, fog, snow and
+all six fire methods](docs/material-modulation.md). Combine independent drivers
+with validated controls on the existing source clock.
+[Actual four-panel 60 fps demonstration](docs/media/material-modulation.mp4).
+
+![Actual music-driven rain, fog, snow and fire](docs/media/material-modulation.png)
+
 New: [layer shatter with gravity](docs/layer-transitions.md) cuts a transparent
 text/sprite layer into seeded triangular shards, retaining its paint and alpha.
 Source-time ballistic motion is deterministic on seek and chunk replay.

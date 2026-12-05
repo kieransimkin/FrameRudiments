@@ -213,6 +213,7 @@ jobs:
             integration/test_fire_volume_gpu.py \
             integration/test_weather_gpu.py \
             integration/test_hydro_weather_gpu.py \
+            integration/test_material_modulation_gpu.py \
             --junitxml=gpu-mesh-results.xml 2>&1 | tee gpu-mesh-console.log
       - name: Butterchurn, projectM, profiling and encoded QA (fresh GLX session)
         # ONNX CPU and physical-provider tests have independent native lanes.

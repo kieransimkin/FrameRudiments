@@ -1,6 +1,7 @@
 """Selectable fire methods behind one RGBA/burn contract; no silent fallback."""
 
 from pathlib import Path
+from copy import copy
 import math
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ from PIL import Image, ImageColor, ImageFilter
 from .natural_materials import NaturalMaterial
 from .io import file_ref, number, sha256
 from .fire_assets import FireAtlas
+from .material_controls import material_control_ranges, validate_material_controls
 
 METHODS = ("footage", "sprites", "fluid_2d", "volume", "mantaflow", "stylized")
 
@@ -58,6 +60,9 @@ class FireRenderer(NaturalMaterial):
         self.palette_vertical = number(
             palette_vertical, "fire vertical palette bias", minimum=0, maximum=1
         )
+        self.control_ranges = material_control_ranges("fire", method, palette=self.palette is not None)
+        self.control_defaults = {key: getattr(self, key) for key in self.control_ranges}
+        self.frame_report = None
         self.repeat = repeat
         self.atlas = None
         self.backend = None
@@ -107,7 +112,7 @@ class FireRenderer(NaturalMaterial):
             backend_details=self.backend.evidence if self.backend else None,
             limits="Method-specific visual renderer; a successful render is not perceptual approval, measured combustion or rights validation",
         )
-        modules = ["natural_materials.py", "fire_renderer.py", "fire_assets.py"]
+        modules = ["natural_materials.py", "fire_renderer.py", "fire_assets.py", "material_controls.py"]
         if method in {"fluid_2d", "volume"}:
             modules.append("fire_fluid.py" if method == "fluid_2d" else "fire_volume.py")
         if method == "sprites":
@@ -221,7 +226,27 @@ class FireRenderer(NaturalMaterial):
             image.alpha_composite(tile, (x, y))
         return image
 
-    def render(self, seconds, *, front=0.96, amount=1):
+    def render(self, seconds, *, front=0.96, amount=1, controls=None):
+        values = {**self.control_defaults, **validate_material_controls(
+            {} if controls is None else controls, self.control_ranges, "fire")}
+        # A detached parameter view shares owned resources but never changes
+        # the base renderer, baked source or existing simulation history.
+        view = copy(self)
+        for key, value in values.items():
+            setattr(view, key, value)
+        tile = view._render(seconds, front=front, amount=amount)
+        if self.method in {"sprites", "fluid_2d", "volume"}:
+            ratio = values["flame_height"] / self.flame_height
+            if ratio != 1:
+                anchor = front * self.size[1]
+                tile = tile.transform(self.size, Image.Transform.AFFINE,
+                                      (1, 0, 0, 0, 1 / ratio, anchor * (1 - 1 / ratio)),
+                                      Image.Resampling.BICUBIC)
+        self.frame_report = dict(fire_source_seconds=seconds, method=self.method,
+                                 fire_controls=values)
+        return tile
+
+    def _render(self, seconds, *, front=0.96, amount=1):
         if self.closed:
             raise RuntimeError("Fire renderer is closed")
         seconds = number(seconds, "fire source seconds", minimum=0, maximum=86400)

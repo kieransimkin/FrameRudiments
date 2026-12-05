@@ -100,6 +100,8 @@ class HydroWeatherRenderer:
                 wind=number(settings.get("wind", 2), "rain wind", minimum=-20, maximum=20),
                 light_position=_vector(settings.get("light_position", [.3, .75]), "rain light", 2, 0, 1),
             )
+            from .material_controls import RAIN_CONTROL_RANGES
+            self.control_defaults = {key: self.uniforms[key] for key in RAIN_CONTROL_RANGES}
         env_image = None
         if environment is not None:
             ref = file_ref(environment, Path.cwd())
@@ -108,7 +110,8 @@ class HydroWeatherRenderer:
                 if max(image.size) > 7680 or math.prod(image.size) > MAX_HYDRO_PIXELS:
                     raise ValueError("Water reflection backplate exceeds allocation limits")
                 env_image = image.convert("RGB").transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-        for module in (__file__, shaders.__file__, __import__(WaterSurface.__module__, fromlist=["x"]).__file__):
+        for module in (__file__, Path(__file__).with_name("material_controls.py"), shaders.__file__,
+                       __import__(WaterSurface.__module__, fromlist=["x"]).__file__):
             self.inputs.append(dict(path=str(Path(module).resolve()), sha256=sha256(module)))
         try:
             import moderngl
@@ -187,9 +190,9 @@ class HydroWeatherRenderer:
         seconds = number(seconds, "hydro source seconds", minimum=0, maximum=86400)
         amount = number(amount, "hydro amount", minimum=0, maximum=1)
         drive = number(drive, "hydro drive", minimum=0, maximum=1)
-        controls = validate_water_controls({} if controls is None else controls)
-        if controls and self.kind != "water":
-            raise ValueError("Wave controls require kind water")
+        from .material_controls import material_control_ranges, validate_material_controls
+        controls = validate_material_controls({} if controls is None else controls,
+                                              material_control_ranges(self.kind), self.kind)
         surface, uniforms = self.surface, self.uniforms
         effective = {}
         if self.surface:
@@ -207,6 +210,9 @@ class HydroWeatherRenderer:
                     self._controlled_surface_key = key
                 surface = self._controlled_surface
             uniforms = {**self.uniforms, **{name: effective[name] for name in effective if name in self.uniforms}}
+        elif controls:
+            effective = {**self.control_defaults, **controls}
+            uniforms = {**self.uniforms, **effective}
         with self.ctx:
             self.target.use()
             self.ctx.viewport = (0,0,*self.size)
@@ -252,7 +258,7 @@ class HydroWeatherRenderer:
         self.frame_report = dict(hydro_source_seconds=seconds,drive=drive,method=self.method,
                                  native_canvas=self.size,field_grid=self.surface.grid if self.surface else None)
         if controls:
-            self.frame_report["water_controls"] = effective
+            self.frame_report[self.kind + "_controls"] = effective
         return image
 
     def close(self):

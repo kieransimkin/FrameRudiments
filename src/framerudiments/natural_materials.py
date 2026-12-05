@@ -287,17 +287,17 @@ class NaturalMaterialLayer:
             raise ValueError("Material kind must be fire, ice, fog, snow, water or rain")
         self.modulations = None
         if "modulations" in cfg:
-            if kind != "water":
-                raise ValueError("Material modulations currently require kind water")
-            from .water_modulation import WaterModulations
-            self.modulations = WaterModulations(project, cfg["modulations"], context_at)
+            from .material_modulation import MaterialModulations
+            self.modulations = MaterialModulations(
+                project, cfg["modulations"], context_at, kind=kind,
+                method=cfg.get("method"), palette=cfg.get("style", {}).get("palette") is not None)
             for ref in self.modulations.files:
                 project.ref({key: ref[key] for key in ("path", "sha256")})
         drive = cfg.get("drive", 1)
         self.drive = validate_envelope(drive) if isinstance(drive, dict) else number(
             drive, "material drive", minimum=0, maximum=1)
-        if "drive" in cfg and kind not in {"water", "rain"}:
-            raise ValueError("Material drive applies only to water and rain")
+        if "drive" in cfg and kind == "ice":
+            raise ValueError("Material drive requires water, rain, fog, snow or fire")
         if kind in {"water", "rain"}:
             if any(k in cfg for k in ("repeat", "backend_settings")):
                 raise ValueError("Hydro materials do not accept fire backend settings")
@@ -358,7 +358,13 @@ class NaturalMaterialLayer:
                 **self.material.control_defaults, "drive": drive, "progress": amount, "opacity": opacity})
             amount, opacity = values.pop("progress"), values.pop("opacity")
             options = {"drive": values.pop("drive"), "controls": values}
-        tile = self.material.render(ctx.source_seconds, amount=amount, **options)
+        # Weather and fire drive are visible intensity. Their existing wind,
+        # particle, fluid and atlas clocks keep their authored source history.
+        if self.material.kind in {"fire", "fog", "snow"}:
+            drive = options.pop("drive", drive)
+            tile = self.material.render(ctx.source_seconds, amount=amount * drive, **options)
+        else:
+            tile = self.material.render(ctx.source_seconds, amount=amount, **options)
         if opacity != 1:
             tile.putalpha(tile.getchannel("A").point(lambda v: round(v * opacity)))
         bb = tile.getchannel("A").getbbox()
@@ -366,6 +372,7 @@ class NaturalMaterialLayer:
             "kind": self.material.kind,
             "source_seconds": ctx.source_seconds,
             "amount": amount,
+            "intensity_drive": drive if self.material.kind not in {"water", "rain"} else options["drive"],
             "bounds": self.bounds,
             **(getattr(self.material, "frame_report", None) or {}),
         }

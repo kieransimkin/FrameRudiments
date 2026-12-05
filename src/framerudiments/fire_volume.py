@@ -87,6 +87,10 @@ class VolumeFire:
 
     def frame(self, seconds):
         t = number(seconds, "volume source seconds", minimum=0, maximum=86400)
+        with self.ctx:
+            return self._frame(t)
+
+    def _frame(self, t):
         self.target.use()
         self.ctx.viewport = (0, 0, *self.size)
         self.target.clear(0, 0, 0, 0)
@@ -102,8 +106,15 @@ class VolumeFire:
         return Image.frombytes("RGBA", self.size, data).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
 
     def close(self):
-        for resource in reversed(getattr(self, "resources", [])):
-            resource.release()
+        context = getattr(self, "ctx", None)
+        if context is not None and self.resources:
+            try:
+                with context:
+                    for resource in reversed(self.resources):
+                        if resource is not context:
+                            resource.release()
+            finally:
+                context.release()
         self.resources = []
         if hasattr(self, "evidence"):
             self.evidence["cleanup_verified"] = True
