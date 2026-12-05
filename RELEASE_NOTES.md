@@ -1,5 +1,7 @@
 # FrameRudiments 0.4.53 — seek-safe chunk resume
 
+- Retain an interrupted encoder's verified delivery/margin reservations after
+  exclusive lease acquisition. Reject and preserve mismatched allocations.
 - Skip painting the verified saved prefix for native sprite/text/fog/snow
   projects. Weather rebuilds its identical seeded 60 Hz state on source seek.
 - Retain full replay for custom drawing, visualisers, feedback, effect graphs
