@@ -93,7 +93,11 @@ MODULATOR_FIELDS = {
 
 def modulation_descriptors():
     """Detached native driver-field metadata for tools and authoring clients."""
-    return deepcopy(MODULATOR_FIELDS)
+    rows = deepcopy(MODULATOR_FIELDS)
+    # Renderer/graph adapters map extended intervals around this same bounded
+    # sampler. The parameter's own validator still owns its final legal range.
+    rows['range']['range'] = [-2**32, 2**32]
+    return rows
 
 
 def _driver_number(config, key, label):
@@ -254,7 +258,14 @@ class RudimentModulations:
     def __init__(self, project, configs, context_at):
         if not isinstance(configs, list) or len(configs) > MAX_MODULATORS:
             raise ValueError("modulations must be a list with <=32 entries")
-        self.drivers = [_Modulator(row, project, context_at) for row in configs]
+        from .parameter_modulation import driver_interval
+        intervals = [driver_interval(row.get('range', [-1, 1]))
+                     if isinstance(row, dict) else None for row in configs]
+        self.drivers = [_Modulator({**row, 'range': [0, 1]} if interval is not None else row,
+                                   project, context_at) for row, interval in zip(configs, intervals)]
+        self.intervals = intervals
+        for driver, row in zip(self.drivers, configs):
+            driver.evidence['config'] = deepcopy(row)
         ids = [x.id for x in self.drivers if x.id]
         if len(set(ids)) != len(ids):
             raise ValueError("Named modulator ids must be unique")
@@ -263,11 +274,13 @@ class RudimentModulations:
 
     def apply(self, context, base_style, base_visual):
         styles, visuals, results = dict(base_style), dict(base_visual), {}
-        for driver in self.drivers:
+        from .parameter_modulation import remap_driver
+        for driver, interval in zip(self.drivers, self.intervals):
             result = driver.output(context)
             if result is None:
                 continue
             value, source = result
+            value = remap_driver(value, interval)
             target = styles if driver.scope == "style" else visuals
             if driver.scope == "visual":
                 start = target.get(driver.property, VISUAL_RANGES[driver.property][2])

@@ -1,5 +1,14 @@
 # FrameRudiments
 
+0.4.55 audits the [complete effect and transition control catalogue](docs/effect-controls-catalogue.md).
+Reuse StemLab FFT/peak recordings and native DanceRudiments for ice, shatter/tear
+movement/timing, bounded temporal parameters, renderer appearance choices, and
+full-frame engine input mix/palette grading. Existing graph, material and
+post-effect controls retain their source clocks. Export the actual registries
+with `framerudiments effect-controls --output controls.json`.
+
+[![Actual catalogue controls at 60 fps](docs/media/catalogue-controls.png)](docs/effect-controls-catalogue.md)
+
 0.4.54 resumes qualified native sprite/text/fog/snow projects at the first
 missing chunk, preserving the verified encoded prefix. Sequential visualisers
 and unqualified features still replay. Source clocks, quality and final QA stay

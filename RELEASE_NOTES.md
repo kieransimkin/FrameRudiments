@@ -1,3 +1,24 @@
+# FrameRudiments 0.4.55 — catalogue-wide native parameter controls
+
+- Export the rendering registries with `effect-controls`: every registered
+  visualiser, graph effect/transition variant, material, particle, temporal
+  and full-frame effect owner. Distinguish numeric controls, validated choices,
+  configuration-specific fields, structural identities and existing adapters.
+- Add ice scale/turbulence/glow/intensity, shatter/tear movement and authored timing
+  controls; preserve seeded partitions and source clocks. Extend valid numeric
+  binding intervals without changing native motion sampling, lag or FIR.
+- Add prevalidated renderer appearance choices and native integer rounding.
+  Existing sprite asset/theme pinning and bounded renderer caches remain owned
+  by their current adapters.
+- Extend native temporal FX from strengths to bounded count/delay/history,
+  translations, angle/distance/falloff, strip count and axis/reverse choices.
+  Resolve a parameter snapshot before tap admission and preserve it through
+  composition; include controlled history in cache invalidation bounds.
+- Modulate actual Butterchurn/projectM input injection and palette-grade amount
+  and RGB stop components. Keep engine/preset identity, sequential replay and
+  exact frame/PCM clocks. Exercise both actual bridges in required GPU CI.
+- Retain focused native tests and [actual 60 fps demonstrations](docs/effect-controls-catalogue.md).
+
 # FrameRudiments 0.4.54 — seek-safe chunk resume
 
 - Retain an interrupted encoder's verified delivery/margin reservations after

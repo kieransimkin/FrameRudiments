@@ -19,6 +19,8 @@ def material_control_ranges(kind, method=None, *, palette=False):
     if kind == "water":
         from .hydro_weather import WATER_CONTROL_RANGES
         return dict(WATER_CONTROL_RANGES)
+    if kind == "ice":
+        return {"scale": (.25, 8), "turbulence": (0, 2), "glow": (0, 2)}
     if kind == "rain":
         return dict(RAIN_CONTROL_RANGES)
     if kind in {"fog", "snow"}:
@@ -35,7 +37,7 @@ def material_control_ranges(kind, method=None, *, palette=False):
         if palette and method != "stylized":
             result["palette_vertical"] = (0, 1)
         return result
-    raise ValueError("Material modulation requires water, rain, fog, snow or fire")
+    raise ValueError("Material modulation requires water, rain, fog, snow, fire or ice")
 
 
 def validate_material_controls(controls, ranges, label):

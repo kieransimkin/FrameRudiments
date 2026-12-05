@@ -96,7 +96,10 @@ async function initialise(config) {
     // A feedback hook replaces the retained target before this frame consumes
     // it. The ordinary source is then injected with its independent input mix.
     if (message.feedback_rgba) inject(message.feedback_rgba, 1);
-    inject(message.rgba, config.mix);
+    const inputMix = message.mix === undefined ? config.mix : message.mix;
+    if (!Number.isFinite(inputMix) || inputMix < 0.001 || inputMix > 1)
+      throw new Error('Butterchurn input mix must be finite and in [0.001, 1]');
+    inject(message.rgba, inputMix);
     gl.bindVertexArray(state.vao); gl.useProgram(state.program);
     gl.bindTexture(gl.TEXTURE_2D, oldTexture); gl.bindSampler(0, oldSampler); gl.activeTexture(state.active);
     gl.bindFramebuffer(gl.FRAMEBUFFER, state.fbo); gl.viewport(...state.viewport);

@@ -22,9 +22,12 @@ from .effect_graph_transition_spectral import (
     COLOUR_FIELDS, MASK_SOURCES, MAX_ECHOES, SCALAR_FIELDS, VECTOR_FIELDS,
 )
 from .effect_graph_transition_timing import TIMING_DEFAULTS, TIMING_ENUMS, TIMING_RANGES
+from .layer_transitions import SHARD_CONTROL_RANGES, SHARD_DEFAULTS, TEAR_CONTROL_RANGES, TEAR_DEFAULTS
 
 
 GENERIC_DEFAULTS = {
+    **SHARD_DEFAULTS,
+    **TEAR_DEFAULTS,
     'opacity': 1, 'mix': 1, 'feather': 0, 'tolerance': .1, 'softness': .1,
     'despill': 0, 'progress': 0, 'threshold': .5, 'mask_gamma': 1,
     'expand': 0, 'mask_opacity': 1, 'edge_expand': 0, 'edge_feather': 0,
@@ -36,6 +39,10 @@ def generic_control_bounds(kind, name):
     """The scalar bounds used by EffectGraph's actual frame-local resolver."""
     if kind == 'transition' and name in GEOMETRY_RANGES:
         return GEOMETRY_RANGES[name]
+    if kind == 'layer_transition' and name in SHARD_CONTROL_RANGES:
+        return SHARD_CONTROL_RANGES[name]
+    if kind == 'layer_transition' and name in TEAR_CONTROL_RANGES:
+        return TEAR_CONTROL_RANGES[name]
     if name.startswith('center.'):
         return (0, 1)
     if name.endswith(('.x', '.y')):
@@ -137,11 +144,14 @@ def _generic_descriptors(graph, node):
                  'pixels' if name.endswith(('.x', '.y')) or name in {
                      'expand', 'edge_expand', 'edge_feather', 'edge_radius', 'amplitude'}
                  or name == 'feather' and node.kind == 'matte' else
-                 'seconds' if name in {'time_seconds', 'time_delta_seconds'} else
+                 'seconds' if name in {'time_seconds', 'time_delta_seconds', 'shard_duration', 'tear_duration'} else
+                 'canvas_heights_per_second_squared' if name in {'shard_gravity', 'tear_gravity'} else
+                 'canvas_extents_per_second' if name in {'shard_scatter', 'tear_separation'} else
+                 'degrees_per_second' if name in {'shard_spin', 'tear_spin'} else
                  'degrees' if name == 'rotation' else 'radians' if name == 'phase' else
                  'integer' if integer else 'ratio')
         rows[name] = _number(value, default, bounds, integer=integer, units=units, active=active)
-    if node.kind == 'transition' and isinstance(node.config.get('timing'), dict):
+    if node.kind in {'transition', 'layer_transition'} and isinstance(node.config.get('timing'), dict):
         timing = node.config['timing']
         for key in sorted(TIMING_ENUMS.keys() | TIMING_RANGES.keys()):
             if key == 'preset' and 'keys' in timing:

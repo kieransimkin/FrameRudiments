@@ -11,6 +11,10 @@ SHARD_DEFAULTS = {
     'shard_scatter': .22, 'shard_spin': 180.0,
 }
 SHARD_FIELDS = frozenset(SHARD_DEFAULTS)
+SHARD_CONTROL_RANGES = {
+    'shard_duration': (.05, 4), 'shard_gravity': (0, 40),
+    'shard_scatter': (0, 4), 'shard_spin': (0, 1440),
+}
 TEAR_DEFAULTS = {
     'tear_axis': 'vertical', 'tear_position': .5, 'tear_jaggedness': .035,
     'tear_segments': 32, 'tear_seed': 41, 'tear_duration': .65,
@@ -19,6 +23,15 @@ TEAR_DEFAULTS = {
 }
 TEAR_FIELDS = frozenset(TEAR_DEFAULTS)
 LAYER_TRANSITION_FIELDS = SHARD_FIELDS | TEAR_FIELDS
+TEAR_CONTROL_RANGES = {
+    'tear_duration': (.05, 4), 'tear_gravity': (0, 40),
+    'tear_separation': (0, 4), 'tear_spin': (0, 1440), 'tear_open_fraction': (.05, .5),
+}
+
+
+def layer_transition_control_ranges(config):
+    return dict(TEAR_CONTROL_RANGES if config.get('transition_style', 'shatter') == 'tear'
+                else SHARD_CONTROL_RANGES)
 MAX_PIXELS = 33_177_600
 MAX_TILE_PIXELS = 4_194_304
 MAX_CACHED_PIXELS = 1_048_576
@@ -35,8 +48,7 @@ def validate_layer_transition(config):
         _validate_tear(config)
         return
     limits = {'progress': (0, 1), 'shard_columns': (2, 64), 'shard_rows': (1, 64),
-              'shard_seed': (0, 2**32-1), 'shard_duration': (.05, 4),
-              'shard_gravity': (0, 40), 'shard_scatter': (0, 4), 'shard_spin': (0, 1440)}
+              'shard_seed': (0, 2**32-1), **SHARD_CONTROL_RANGES}
     for name, (low, high) in limits.items():
         value = config.get(name, SHARD_DEFAULTS.get(name, 0))
         if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
@@ -52,9 +64,7 @@ def _validate_tear(config):
     if not isinstance(axis, str) or axis not in {'vertical', 'horizontal'}:
         raise ValueError('tear_axis must be vertical or horizontal')
     limits = {'progress': (0, 1), 'tear_position': (.15, .85), 'tear_jaggedness': (0, .12),
-              'tear_segments': (4, 128), 'tear_seed': (0, 2**32-1), 'tear_duration': (.05, 4),
-              'tear_gravity': (0, 40), 'tear_separation': (0, 4), 'tear_spin': (0, 1440),
-              'tear_open_fraction': (.05, .5)}
+              'tear_segments': (4, 128), 'tear_seed': (0, 2**32-1), **TEAR_CONTROL_RANGES}
     for name, (low, high) in limits.items():
         value = config.get(name, TEAR_DEFAULTS.get(name, 0))
         if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:

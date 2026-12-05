@@ -18,6 +18,7 @@ from .io import fields, integer, number, sha256
 from .modulation import RudimentModulations
 from .scoped_effects import EffectStage, MAX_STAGES
 from .visualiser_compositing import composite_stage, validate_stage_composite
+from .visualiser_parameters import VisualiserModulations
 
 ASSETS = Path(__file__).with_name("visualiser_assets")
 PRESETS = ("feedback", "kaleidoscope", "julia")
@@ -100,6 +101,7 @@ def effect_specs(project):
                 "engine",
                 "preset",
                 "input_mix",
+                "modulations",
                 "seed",
                 "trusted_preset",
                 "preset_timeline",
@@ -172,6 +174,7 @@ def effect_specs(project):
                 engine=engine,
                 preset=ref,
                 input_mix=number(cfg.get("input_mix", 0.65), "input mix", minimum=0.001, maximum=1),
+                modulations=deepcopy(cfg.get('modulations', [])),
                 seed=integer(cfg.get("seed", 0), "visualiser seed", maximum=2**32 - 1),
                 preset_timeline=resolved_timeline,
                 mesh_width=integer(
@@ -341,6 +344,7 @@ class ButterchurnBackend:
         profile_root = Path(os.environ.get("FRAMERUDIMENTS_BROWSER_PROFILE_ROOT") or work).resolve()
         profile_root.mkdir(parents=True, exist_ok=True)
         self.size, self.fps, self.process_handle = size, fps, None
+        self.mix = mix
         self.feedback_pixels = None
         self.log = (
             Path(work) / f"butterchurn-{seed}-{len(list(Path(work).glob('butterchurn-*.log')))}.log"
@@ -399,6 +403,9 @@ class ButterchurnBackend:
     def process(self, image, context, pcm):
         return self.advance(image, context, pcm, capture=True)
 
+    def set_input_mix(self, value):
+        self.mix = number(value, 'Butterchurn input mix', minimum=.001, maximum=1)
+
     def advance(self, image, context, pcm, *, capture=False):
         def encode(data):
             return base64.b64encode(data).decode("ascii")
@@ -415,6 +422,7 @@ class ButterchurnBackend:
                 command="frame",
                 time=context.output_seconds,
                 capture=capture,
+                mix=self.mix,
                 rgba=rgba,
                 feedback_rgba=encode(feedback) if feedback is not None else None,
                 left=encode(left),
@@ -482,6 +490,11 @@ class EffectChain:
         self.composite_modulation_targets = []
         self.composite_modulation_evidence = []
         self.composite_modulation_report = {}
+        self.parameter_modulations = [VisualiserModulations(project, spec, context_at) for spec in specs]
+        self.parameter_modulation_report = {}
+        for driver in self.parameter_modulations:
+            if driver.files:
+                project.inputs.extend(driver.files)
         for spec in specs:
             rows = (spec.get("composite") or {}).get("modulations", [])
             if rows and context_at is None:
@@ -550,6 +563,9 @@ class EffectChain:
                 )
                 backend = factories[spec["engine"]](*backend_args, **backend_kwargs)
                 self.backends.append(backend)
+                if self.parameter_modulations[len(self.backends) - 1].controls_input and not callable(
+                        getattr(backend, 'set_input_mix', None)):
+                    raise ValueError('Visualiser backend does not support input mix modulation')
                 self.processing_sizes.append(size)
         except BaseException:
             self.close()
@@ -572,6 +588,11 @@ class EffectChain:
         if self.hooks is not None:
             self.hooks.begin()
         for index, backend in enumerate(self.backends):
+            driver = self.parameter_modulations[index]
+            input_mix, palette_grade, parameter_report = driver.apply(context, self.specs[index])
+            if driver.controls_input:
+                backend.set_input_mix(input_mix)
+            self.parameter_modulation_report[index] = parameter_report
             timeline = self.specs[index].get("preset_timeline", [])
             position = self.preset_timeline_positions[index]
             while position < len(timeline) and context.source_seconds >= timeline[position]["at_source_seconds"]:
@@ -627,7 +648,7 @@ class EffectChain:
                 if feedback.size != size:
                     feedback = feedback.resize(size, Image.Resampling.LANCZOS)
                 backend.set_feedback(feedback)
-            image = apply_palette_grade(image, self.specs[index].get("output_palette_grade"))
+            image = apply_palette_grade(image, palette_grade)
             if self.hooks is not None:
                 image = self.hooks.apply(index, "output", image, context)
             composite = self.specs[index].get("composite")
@@ -678,6 +699,9 @@ class EffectChain:
                 if evidence
             },
             composite_modulation_last_values=self.composite_modulation_report,
+            parameter_modulations={index: driver.evidence for index, driver in
+                                   enumerate(self.parameter_modulations) if driver.evidence},
+            parameter_modulation_last_values=self.parameter_modulation_report,
             feedback_hook_writeback=(
                 "processed engine frame is written into the retained feedback target before the next frame"
                 if self.hooks is not None and self.hooks.feedback_enabled

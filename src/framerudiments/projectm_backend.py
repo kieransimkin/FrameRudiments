@@ -222,6 +222,10 @@ class ProjectMBackend:
             )
         )
 
+    def set_input_mix(self, value):
+        from .io import number
+        self.mix = number(value, 'projectM input mix', minimum=.001, maximum=1)
+
     def process(self, image, context, pcm, *, capture=True):
         gl = self.gl
         self.glfw.make_context_current(self.window)

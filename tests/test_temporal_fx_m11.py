@@ -170,8 +170,10 @@ def test_modulated_strength_routes_through_same_native_modulator_contract():
     # The native adapter is separately tested by the Project/Compositor
     # integration cases; here we exercise the strength-combination contract
     # using an explicit synthetic output, without a fake recording file.
-    owner.drivers['temporal_fx.motion_echoes.strength'] = SimpleNamespace(
-        output=lambda _context: (1, {'synthetic': True}), combine='set', weight=1)
+    target = 'temporal_fx.motion_echoes.strength'
+    driver = SimpleNamespace(output=lambda _context: (1, {'synthetic': True}), combine='set', weight=1)
+    owner.drivers[target] = driver
+    owner.controls.bindings.append((target, driver, None, None))
     plan=owner.plan(2)
     images={k:frame(k) for k in plan.source_frames}
     result,report=owner.apply(images,plan,SimpleNamespace(source_seconds=2))
