@@ -93,6 +93,104 @@ real-time throughput claim; measure the selected scene and quality settings.
 
 ## Native API, evidence and qualification
 
+### Wave modulation
+
+Water layers accept up to 32 independent `modulations`, using the existing
+DanceRudiments sampler, transfer curves, range mapping, weights, combine modes,
+lag and past-frame smoothing. A driver can be a named motion or a hash-pinned
+native recording exported by StemLab. Select any recorded dimension by name,
+including an individual FFT bucket; the three-axis sprite projection does not
+limit access to the recording's other bands.
+
+![Actual bass-band, peak, native-bounce and combined water output](media/water-modulation.png)
+
+[Play the four-second native 60 fps comparison](media/water-modulation.mp4).
+The synthetic 110 Hz/1800 Hz source was actually analysed by StemLab. The four
+panels use its bass FFT band, its peak envelope, a native bounce, and a combined
+bass/high-band/native-wind binding. [Accessible description](media/water-modulation-transcript.md).
+Audio FFT analysis and the ocean renderer's FFT model are separate operations.
+No private music or inferred musical approval is present.
+
+Prepare source-pinned controls without separating stems or downloading models:
+
+```sh
+stemlab record-rudiment master.wav --bpm 120 --bpm-confirmed --beat-zero 0 \
+  --frequency-bands 32 --normalize global --no-harness --output fft-controls
+stemlab record-rudiment master.wav --bpm 120 --bpm-confirmed --beat-zero 0 \
+  --axis peak=master --mode peak --normalize global --no-harness --output peak-controls
+```
+
+Use the recording paths in each `report.json`, pin their actual SHA-256 hashes,
+and select bands from the saved frequency boundaries. A previously analysed
+stem or source can supply a different driver without repeating separation.
+Raw FFT arrays are not native recording files.
+
+```json
+{
+  "id": "ocean", "type": "material", "kind": "water", "method": "fft",
+  "bounds": [0, 0, 1920, 1080],
+  "style": {"seed": 17, "amplitude": 0.8, "choppiness": 0.4},
+  "modulations": [
+    {"id": "bass-height", "motion": {"kind": "recording", "file": {
+       "path": "fft-controls/recordings/audio_recording.json", "sha256": "<actual SHA-256>"}},
+     "axis": "band_000", "target": "style.amplitude", "range": [0.05, 2],
+     "curve": "linear", "smoothing_frames": 3},
+    {"id": "peak-drive", "motion": {"kind": "recording", "file": {
+       "path": "peak-controls/recordings/audio_recording.json", "sha256": "<actual SHA-256>"}},
+     "axis": "peak", "target": "style.drive", "range": [0.15, 1], "curve": "linear"},
+    {"id": "rhythmic-chop", "motion": {"kind": "named", "pattern": "circle", "rate": 0.25},
+     "axis": "x", "target": "style.choppiness", "range": [0.1, 0.85]}
+  ]
+}
+```
+
+StemLab envelope/FFT recordings normally map zero amplitude to -1 and the
+selected normalization reference to +1. Use `linear` for that mapping;
+`absolute` would rectify the bipolar coordinate and turn quiet samples up.
+Signed waveform recordings have different semantics. Entirely silent axes are
+stored at native neutral zero: they map to the midpoint, so omit those axes
+when selecting an intensity driver. Preserve each recording's normalization,
+gain, source hash, frequency boundaries and finite source interval.
+
+| Numeric `style.*` target | Range |
+| --- | --- |
+| `amplitude`, `choppiness` | 0–4; 0–0.95 |
+| `wind_speed`, `wind_direction` | 0.1–60; -360–360 |
+| `camera_height`, `horizon` | 0.5–30; 0.1–0.8 |
+| `roughness`, `fog_density` | 0.04–1; 0–0.1 |
+| `transmission`, `reference_detail`, `refraction` | 0–1; 0–1; 0–0.05 |
+| `drive`, `progress`, `opacity` | 0–1 each; intensity, visible alpha and layer alpha |
+
+Relative bindings combine with the normalized base settings and sampled
+envelopes in the listed order. Final values are validated every frame.
+Method, seed, grid, patch size, colour/vector settings and assets remain fixed;
+unsupported targets fail before loading a recording or allocating the GPU.
+The standalone API accepts the same continuous renderer fields through
+`water.render(source_seconds, controls={"amplitude": 1.4, "choppiness": 0.8})`.
+
+Both Gerstner and ocean FFT fields are reconstructed from the same seed and
+original source seconds with the selected settings. Only one controlled field
+is cached beside the baseline. Wind changes alter the spectrum/directions;
+smooth the driver when a gradual field transition is wanted. There is no new
+clock, audio retiming or accumulated simulation state. Recordings retain their
+own native BPM, origin and non-looping bounds even when an excerpt repeats;
+procedural motion keeps its existing source/continuous repeat-clock choice.
+
+Per-frame values and driver provenance appear in `rudiment-analysis.jsonl` and
+the normal material manifest, including cache hits. Reproduce the real example:
+
+```sh
+python scripts/render_water_modulation_demo.py new-water-modulation \
+  --font /path/to/licensed-font.ttf --ffmpeg /path/to/ffmpeg \
+  --stemlab-python /path/to/stemlab/python
+```
+
+The helper measures the bounded render first, retains active-caller ownership
+below fifteen minutes, and checks 240 distinct decoded frames at 60 fps.
+No generated illustration is needed: the video demonstrates the actual change.
+
+### Standalone rendering
+
 ```python
 from framerudiments import HydroWeatherRenderer
 

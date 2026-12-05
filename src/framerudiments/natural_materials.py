@@ -255,6 +255,7 @@ class NaturalMaterialLayer:
                 "backend_settings",
                 "blend_mode",
                 "drive",
+                "modulations",
             },
             "material layer",
         )
@@ -284,6 +285,14 @@ class NaturalMaterialLayer:
         size = (self.bounds[2] - self.bounds[0], self.bounds[3] - self.bounds[1])
         if kind not in {"fire", "ice", "fog", "snow", "water", "rain"}:
             raise ValueError("Material kind must be fire, ice, fog, snow, water or rain")
+        self.modulations = None
+        if "modulations" in cfg:
+            if kind != "water":
+                raise ValueError("Material modulations currently require kind water")
+            from .water_modulation import WaterModulations
+            self.modulations = WaterModulations(project, cfg["modulations"], context_at)
+            for ref in self.modulations.files:
+                project.ref({key: ref[key] for key in ("path", "sha256")})
         drive = cfg.get("drive", 1)
         self.drive = validate_envelope(drive) if isinstance(drive, dict) else number(
             drive, "material drive", minimum=0, maximum=1)
@@ -327,6 +336,8 @@ class NaturalMaterialLayer:
                 raise ValueError("Fire backend settings require kind fire")
             self.material = NaturalMaterial(size, "ice", **cfg.get("style", {}))
         self.evidence = self.material.evidence
+        if self.modulations is not None:
+            self.evidence["modulations"] = self.modulations.evidence
         project.ref({"path": str(Path(__file__).resolve()), "sha256": sha256(__file__)})
 
     def draw(self, image, ctx):
@@ -340,9 +351,16 @@ class NaturalMaterialLayer:
         )
         drive = sample_envelope(self.drive, ctx.source_seconds) if isinstance(self.drive, tuple) else self.drive
         options = {"drive": drive} if self.material.kind in {"water", "rain"} else {}
+        opacity = self.opacity
+        modulation_report = None
+        if self.modulations is not None:
+            values, modulation_report = self.modulations.apply(ctx, {
+                **self.material.control_defaults, "drive": drive, "progress": amount, "opacity": opacity})
+            amount, opacity = values.pop("progress"), values.pop("opacity")
+            options = {"drive": values.pop("drive"), "controls": values}
         tile = self.material.render(ctx.source_seconds, amount=amount, **options)
-        if self.opacity != 1:
-            tile.putalpha(tile.getchannel("A").point(lambda v: round(v * self.opacity)))
+        if opacity != 1:
+            tile.putalpha(tile.getchannel("A").point(lambda v: round(v * opacity)))
         bb = tile.getchannel("A").getbbox()
         self.frame_report = {
             "kind": self.material.kind,
@@ -351,6 +369,8 @@ class NaturalMaterialLayer:
             "bounds": self.bounds,
             **(getattr(self.material, "frame_report", None) or {}),
         }
+        if modulation_report is not None:
+            self.frame_report["modulations"] = modulation_report
         if not bb:
             return None
         image.alpha_composite(tile, self.bounds[:2])
