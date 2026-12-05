@@ -16,6 +16,13 @@ renders reproduce the same trajectory. [Actual 60 fps demo](docs/media/shooting-
 
 **Beat-synchronised visualisation, compositing and video rendering — driven by real DanceRudiments motion and source-pinned StemLab timing.**
 
+New 0.4.47: [modulate water from StemLab FFT bands, peak recordings and native
+DanceRudiments](docs/water-and-rain.md#wave-modulation). Independently bind wave
+height, choppiness, wind and surface controls on the original source clock.
+[Actual 60 fps comparison](docs/media/water-modulation.mp4).
+
+![Actual FFT, peak, named-motion and combined water modulation](docs/media/water-modulation.png)
+
 New 0.4.44: [Gerstner/FFT water and exposure-aware depth rain](docs/water-and-rain.md)
 as ordinary native 4K material layers, with source-time intensity envelopes,
 optional pinned backplate reflections and existing fog/matte/effect composition.
