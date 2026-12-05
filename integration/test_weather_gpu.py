@@ -53,6 +53,25 @@ def weather_project(tmp_path):
     return path
 
 
+def test_prefix_seek_matches_every_prior_weather_draw_with_real_shutter_samples(tmp_path):
+    path = weather_project(tmp_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["render_quality"] = {"enabled": True, "spatial_scale": 2, "temporal_samples": 4}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    sequential = Compositor(Project.load(path))
+    direct = Compositor(Project.load(path))
+    try:
+        for frame in range(151):
+            expected, _ = sequential.frame(frame)
+        actual, context = direct.frame(150)
+        assert context.source_seconds == 2.5
+        assert actual.tobytes() == expected.tobytes()
+        assert direct.frame_reports() == sequential.frame_reports()
+    finally:
+        sequential.close()
+        direct.close()
+
+
 def test_compositor_screen_blend_cache_two_contexts_and_original_clock(tmp_path):
     path = weather_project(tmp_path)
     project = Project.load(path)

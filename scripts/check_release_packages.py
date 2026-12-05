@@ -15,6 +15,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_SOURCE = (
+    "src/framerudiments/resume.py", "tests/test_resume_seek.py",
     "src/framerudiments/material_controls.py", "src/framerudiments/material_modulation.py",
     "tests/test_material_modulation.py", "integration/test_material_modulation_gpu.py",
     "scripts/render_material_modulation_demo.py", "docs/material-modulation.md",
