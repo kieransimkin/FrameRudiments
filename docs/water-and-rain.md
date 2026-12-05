@@ -1,5 +1,8 @@
 # Water, waves and rain
 
+Rain also accepts the shared FFT, peak and DanceRudiments bindings; see
+[weather and fire modulation](material-modulation.md) for the exact controls.
+
 Native `water` and `rain` material layers share FrameRudiments' source clock,
 layer caches, masks, animation, effects graph, quality sampling and encoder.
 Choose an explicit ocean method and combine it with the existing

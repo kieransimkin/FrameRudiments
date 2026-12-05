@@ -1,3 +1,16 @@
+# FrameRudiments 0.4.50 — music-driven weather and fire
+
+- Extend the existing FFT, peak and native DanceRudiments bindings to rain,
+  fog, snow and all six fire methods. Water keeps its compatible API.
+- Validate continuous targets per method before recording I/O or GPU allocation.
+  Retain native ranges, curves, lag, smoothing, combinations and finite bounds
+  through source-time seeking, repeats and layer-cache hits.
+- Add rain streak controls, fog density, snow density/size and detached fire
+  appearance controls. Simulation and atlas clocks/history stay fixed. Volume
+  fire restores its own GL context alongside other GPU materials.
+- Add required native GPU/cache/encode coverage and an actual 60 fps demo,
+  reusing verified StemLab analysis. See [the control guide](docs/material-modulation.md).
+
 # FrameRudiments 0.4.47 — source-driven waves
 
 - Water layers bind up to 32 native DanceRudiments modulators to continuous wave,

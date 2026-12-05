@@ -15,6 +15,11 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_SOURCE = (
+    "src/framerudiments/material_controls.py", "src/framerudiments/material_modulation.py",
+    "tests/test_material_modulation.py", "integration/test_material_modulation_gpu.py",
+    "scripts/render_material_modulation_demo.py", "docs/material-modulation.md",
+    "docs/media/material-modulation.png", "docs/media/material-modulation.mp4",
+    "docs/media/material-modulation-transcript.md",
     "src/framerudiments/water_modulation.py", "tests/test_water_modulation.py",
     "integration/test_hydro_weather_gpu.py", "scripts/render_water_modulation_demo.py",
     "docs/water-and-rain.md", "docs/media/water-modulation.png", "docs/media/water-modulation.mp4",

@@ -1,5 +1,12 @@
 # FrameRudiments
 
+New 0.4.50: [FFT, peak and DanceRudiments modulation for rain, fog, snow and
+all six fire methods](docs/material-modulation.md). Combine independent drivers
+with validated controls on the existing source clock.
+[Actual four-panel 60 fps demonstration](docs/media/material-modulation.mp4).
+
+![Actual music-driven rain, fog, snow and fire](docs/media/material-modulation.png)
+
 SRT sidecars preserve the frame ledger's plain UTF-8 text, including apostrophes,
 quotes and non-ASCII characters. See [subtitle text and delivery](docs/subtitle-text.md)
 for the file contract and checks before replacing an existing caption track.
