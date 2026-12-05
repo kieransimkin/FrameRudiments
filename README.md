@@ -1,5 +1,10 @@
 # FrameRudiments
 
+New: [source-clocked shooting stars](docs/shooting-star.md) move a supplied
+transparent sprite with a seeded origin and fading path-matched after-images.
+Local sprite rotation preserves its aspect and anchor; seeking and chunked
+renders reproduce the same trajectory. [Actual 60 fps demo](docs/media/shooting-star.mp4).
+
 **Beat-synchronised visualisation, compositing and video rendering — driven by real DanceRudiments motion and source-pinned StemLab timing.**
 
 New 0.4.44: [Gerstner/FFT water and exposure-aware depth rain](docs/water-and-rain.md)

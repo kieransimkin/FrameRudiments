@@ -183,6 +183,14 @@ states, radial layouts, deterministic animation-cell selection and native
 DanceRudiment modulation of numeric style properties. See
 [sprite visualisations](sprite-visualisations.md).
 
+## Source-clocked shooting stars
+
+`type: "shooting-star"` is a native source-beat layer with a checksum-pinned
+transparent sprite, seeded per-cycle origin, travelling head and fading
+path-matched echoes. It rotates the sprite about a local anchor and preserves
+aspect; seek, chunk and repeat sampling is stateless. See
+[configuration, actual 60 fps demo and limits](shooting-star.md).
+
 ## Particle and smoke emitters
 
 `layers` may include `{ "type": "emitter", "id": "haze", "kind": "smoke", ... }`.
