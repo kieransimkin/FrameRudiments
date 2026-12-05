@@ -1,3 +1,14 @@
+# FrameRudiments 0.4.46 — plain UTF-8 subtitles
+
+- Preserve the frame ledger's plain UTF-8 text in SRT delivery files. Basic
+  consumers no longer receive HTML entity codes in place of apostrophes,
+  quotation marks, ampersands or angle brackets.
+- Keep the original frame intervals, clears, simultaneous-event precedence,
+  Unicode, line breaks and separate ASS escaping. Do not decode arbitrary
+  entity-shaped source text or alter existing delivered files automatically.
+- Add exact file-content regressions and illustrated replacement/readback
+  guidance. The existing source soundtrack and rendered video are unchanged.
+
 # FrameRudiments 0.4.45 — moving shooting stars
 
 - Add a native source-beat shooting-star layer with seeded cycle origins,
