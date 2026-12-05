@@ -1,6 +1,6 @@
 # Music-driven rain, fog, snow and fire
 
-FrameRudiments 0.4.50 extends the [wave bindings](water-and-rain.md#wave-modulation)
+FrameRudiments 0.4.51 extends the [wave bindings](water-and-rain.md#wave-modulation)
 to rain, fog, snow and all six fire methods. Up to 32 independent `modulations`
 can combine saved StemLab FFT dimensions, peak recordings and native
 DanceRudiments motions on the same effect.

@@ -1,6 +1,6 @@
 # FrameRudiments
 
-New 0.4.50: [FFT, peak and DanceRudiments modulation for rain, fog, snow and
+New 0.4.51: [FFT, peak and DanceRudiments modulation for rain, fog, snow and
 all six fire methods](docs/material-modulation.md). Combine independent drivers
 with validated controls on the existing source clock.
 [Actual four-panel 60 fps demonstration](docs/media/material-modulation.mp4).

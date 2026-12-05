@@ -1,4 +1,4 @@
-# FrameRudiments 0.4.50 — music-driven weather and fire
+# FrameRudiments 0.4.51 — music-driven weather and fire
 
 - Extend the existing FFT, peak and native DanceRudiments bindings to rain,
   fog, snow and all six fire methods. Water keeps its compatible API.
