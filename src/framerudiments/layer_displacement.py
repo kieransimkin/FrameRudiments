@@ -52,6 +52,7 @@ class LayerDisplacement:
             total = sum(v * a for v, a in zip(values, coverage))
             denom = sum(coverage)
             mean = total / denom if denom else 127.5
-            offset = round(((mean / 255) * 2 - 1) * amount)
-            output.paste(image.crop((0, y, image.width, y + 1)), (offset, y))
+            offset = ((mean / 255) * 2 - 1) * amount
+            from .transforms import place_rgba
+            place_rgba(output, image.crop((0, y, image.width, y + 1)), (offset, y))
         return output

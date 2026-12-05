@@ -128,10 +128,9 @@ class SpriteBank:
 
     def tile(self, index, width, height, *, angle=0, alpha=1, tint=None, tint_strength=1, effects=None):
         index = integer(index, "sprite tile index", minimum=0, maximum=self.columns * self.rows - 1)
-        width = integer(width, "sprite tile width", minimum=1, maximum=1024)
-        height = integer(height, "sprite tile height", minimum=1, maximum=1024)
-        angle = round(angle, 2)  # native modulation can animate sub-five-degree rotation
-        alpha = round(_clip(alpha) * 32) / 32
+        width = number(width, "sprite tile width", minimum=1, maximum=1024)
+        height = number(height, "sprite tile height", minimum=1, maximum=1024)
+        alpha = _clip(alpha)
         tint = tuple(tint) if tint else None
         tint_strength = round(_clip(tint_strength) * 32) / 32
         # Frame-local renderers cache by complete effective sprite appearance.
@@ -139,7 +138,7 @@ class SpriteBank:
         effects = effects or {}
         effect_key = tuple(
             sorted(
-                (name, round(value, 3) if isinstance(value, float) else value)
+                (name, value)
                 for name, value in effects.items()
             )
         )
@@ -164,9 +163,14 @@ class SpriteBank:
         # Grade the actual atlas cell, not the surrounding composited frame.
         if effects:
             tile = _sprite_grade(tile, effects)
-        if tile.size != (width, height):
+        fractional_size = width != int(width) or height != int(height)
+        if fractional_size:
+            from .transforms import transform_rgba
+            tile = transform_rgba(tile, scale=(width/tile.width, height/tile.height),
+                                  size=(math.ceil(width), math.ceil(height)))
+        elif tile.size != (width, height):
             tile = tile.resize(
-                (width, height), Image.Resampling.NEAREST if self.pixelated else Image.Resampling.LANCZOS
+                (int(width), int(height)), Image.Resampling.NEAREST if self.pixelated else Image.Resampling.LANCZOS
             )
         if effects:
             tile = _sprite_transform(tile, effects, self.pixelated)
@@ -275,8 +279,8 @@ def _sprite_halo(tile, cfg):
     shadow = cfg.get("sprite_shadow", 0)
     if not glow and not outline and not shadow:
         return tile
-    dx = round(cfg.get("sprite_shadow_x", 2))
-    dy = round(cfg.get("sprite_shadow_y", 3))
+    dx = cfg.get("sprite_shadow_x", 2)
+    dy = cfg.get("sprite_shadow_y", 3)
     pad = min(80, int(math.ceil(max(glow * 2, outline + 2, shadow * 2 + abs(dx), shadow * 2 + abs(dy)))))
     canvas = Image.new("RGBA", (tile.width + 2 * pad, tile.height + 2 * pad))
     x, y = pad, pad
@@ -285,7 +289,8 @@ def _sprite_halo(tile, cfg):
         alpha = tile.getchannel("A")
         shadow_colour = Image.new("RGBA", tile.size, (0, 0, 0, 0))
         shadow_colour.putalpha(alpha.point(lambda v: round(v * cfg.get("sprite_shadow_opacity", 0.6))))
-        shadow_layer.alpha_composite(shadow_colour, (x + dx, y + dy))
+        from .transforms import place_rgba
+        place_rgba(shadow_layer, shadow_colour, (x + dx, y + dy))
         canvas.alpha_composite(shadow_layer.filter(ImageFilter.GaussianBlur(shadow)))
     if glow:
         glow_layer = Image.new("RGBA", canvas.size)
@@ -305,8 +310,13 @@ def _sprite_halo(tile, cfg):
 
 def blit(canvas, tile, cx, cy, *, blend="normal", anchor_x=0, anchor_y=0):
     """Clip sprite halo to viewport; never allow negative-destination exceptions."""
-    x = round(cx - tile.width * (0.5 + anchor_x / 2))
-    y = round(cy - tile.height * (0.5 + anchor_y / 2))
+    from .transforms import sample_rgba_tile
+    sampled = sample_rgba_tile(tile, (cx, cy),
+        anchor=(tile.width*(.5+anchor_x/2), tile.height*(.5+anchor_y/2)),
+        clip=(0, 0, canvas.width, canvas.height))
+    if sampled is None:
+        return
+    tile, (x, y) = sampled
     left, top = max(0, x), max(0, y)
     right, bottom = min(canvas.width, x + tile.width), min(canvas.height, y + tile.height)
     if right <= left or bottom <= top:
@@ -574,7 +584,7 @@ class SpriteRenderer(_Viewport):
             index = (self.sprite_index + self.sprite_palette_shift + position % self.animation_frames) % (
                 self.bank.columns * self.bank.rows
             )
-        side = self.sprite_size if size is None else max(1, round(size))
+        side = self.sprite_size if size is None else max(1, size)
         tint = None
         if self.colour_mode != "original":
             colour = self.colours[column % len(self.colours)]
@@ -583,8 +593,8 @@ class SpriteRenderer(_Viewport):
             tint = colour
         if self.sprite_tint_colour is not None:
             tint = ImageColor.getcolor(self.sprite_tint_colour, "RGBA")
-        tw = max(1, round((width if width is not None else side) * self.sprite_scale * self.sprite_scale_x))
-        th = max(1, round((height if height is not None else side) * self.sprite_scale * self.sprite_scale_y))
+        tw = max(1, (width if width is not None else side) * self.sprite_scale * self.sprite_scale_x)
+        th = max(1, (height if height is not None else side) * self.sprite_scale * self.sprite_scale_y)
         if tw > 1024 or th > 1024:
             raise ValueError("Effective sprite tile exceeds the 1024-pixel safety limit")
         effects = {

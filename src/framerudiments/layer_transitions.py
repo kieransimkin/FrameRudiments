@@ -132,12 +132,7 @@ def render_layer_transition(image, config):
         centre = (bounds[0] + (tile_bounds[0]+tile_bounds[2])/2,
                   bounds[1] + (tile_bounds[1]+tile_bounds[3])/2)
         dx, dy, angle = shard_transform(config, ordinal, centre, image.size, progress)
-        rotated = (tile if abs(angle) < 1e-12 else
-                   tile.convert('RGBa').rotate(angle, resample=Image.Resampling.BICUBIC, expand=True).convert('RGBA'))
-        x, y = round(centre[0]+dx-rotated.width/2), round(centre[1]+dy-rotated.height/2)
-        left, top = max(0, x), max(0, y)
-        right, bottom = min(image.width, x+rotated.width), min(image.height, y+rotated.height)
-        if right > left and bottom > top:
-            clipped = rotated.crop((left-x, top-y, right-x, bottom-y))
-            result.alpha_composite(clipped, (left, top))
+        from .transforms import place_rgba
+        place_rgba(result, tile, (centre[0]+dx, centre[1]+dy), rotation=angle,
+                   anchor=(tile.width/2, tile.height/2))
     return result

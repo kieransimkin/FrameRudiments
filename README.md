@@ -1,5 +1,12 @@
 # FrameRudiments
 
+New 0.4.56: [subpixel camera/layer transforms, coherent thin rain and grouped
+shooting-star entrances](docs/subpixel-motion.md), preserving fractional motion
+from DanceRudiments, recordings, keyframes and other controls through sampling.
+[Actual four-panel 60fps demonstration](docs/media/subpixel-meteor.mp4).
+
+![Actual native subpixel motion, rain and meteor reveal](docs/media/subpixel-meteor.png)
+
 0.4.52 stages checksum-pinned native dependencies that omit an optional byte
 count, including weather implementation modules, in the ordinary working cache.
 Hashes and explicitly declared sizes remain checked. See the

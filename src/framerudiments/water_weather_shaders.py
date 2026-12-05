@@ -81,14 +81,14 @@ void main(){
 """
 
 RAIN_VERTEX = """#version 330
-out vec2 quad;out float intensity;
+    out vec2 drop_pixel;flat out vec2 drop_half;flat out float intensity;
 uniform float seconds, aspect, density, shutter_seconds, fall_speed, wind, drive;
 uniform vec2 resolution, light_position, seed;
 float hash(float p){return fract(sin(p*127.1+dot(seed,vec2(.731,13.97)))*43758.5453);}
 void main(){
     vec2 corners[6]=vec2[6](vec2(-1,-1),vec2(1,-1),vec2(-1,1),
                            vec2(-1,1),vec2(1,-1),vec2(1,1));
-    quad=corners[gl_VertexID];
+    vec2 quad=corners[gl_VertexID];
     float id=float(gl_InstanceID), depth=mod(id,3.0);
     float speed=fall_speed/18.0/(1.0+depth*.75);
     float horizontal=wind*.025/(1.0+depth*.75);
@@ -98,7 +98,9 @@ void main(){
     vec2 direction=normalize(velocity), side=vec2(-direction.y,direction.x);
     float half_length=max(.6,length(velocity)*shutter_seconds*.5);
     float half_width=max(.25,resolution.y/1080.0*(.85-depth*.2));
-    vec2 pixel=center*resolution+direction*quad.y*half_length+side*quad.x*half_width;
+    vec2 raster_half=vec2(half_width+1.0,half_length+1.0);
+    drop_pixel=quad*raster_half;drop_half=vec2(half_width,half_length);
+    vec2 pixel=center*resolution+direction*drop_pixel.y+side*drop_pixel.x;
     float illuminated=.18+.82*exp(-length((center-light_position)*vec2(aspect,1))*1.5);
     float admitted=1.0-step(clamp(density*drive,0,1),hash(id+53.1));
     intensity=admitted*illuminated*(.72-depth*.18);
@@ -107,11 +109,19 @@ void main(){
 """
 
 RAIN_FRAGMENT = """#version 330
-in vec2 quad;in float intensity;out vec4 colour;
+in vec2 drop_pixel;flat in vec2 drop_half;flat in float intensity;out vec4 colour;
+float tent_integral(float x,float radius){
+    float q=clamp(x/radius,-1.0,1.0);
+    return radius*(q<0.0?.5*(q+1.0)*(q+1.0):.5+q-.5*q*q);
+}
 void main(){
     if(intensity<=0)discard;
-    float across=exp(-quad.x*quad.x*3.5);
-    float along=smoothstep(-1.0,-.65,quad.y)*(1.0-smoothstep(.3,1.0,quad.y));
+    // Integrate the narrow streak across the actual projected pixel footprint.
+    // A subpixel drop fades continuously instead of missing all sample centres.
+    float footprint=max(abs(dFdx(drop_pixel.x))+abs(dFdy(drop_pixel.x)),.001);
+    float across=(tent_integral(drop_pixel.x+footprint*.5,drop_half.x)
+                 -tent_integral(drop_pixel.x-footprint*.5,drop_half.x))/footprint;
+    float along=clamp(drop_half.y+.5-abs(drop_pixel.y),0.0,1.0);
     colour=vec4(.65,.79,.9,clamp(across*along*intensity,0,.88));
 }
 """

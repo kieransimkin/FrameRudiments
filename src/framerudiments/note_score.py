@@ -4,6 +4,7 @@ from bisect import bisect_right
 from PIL import Image, ImageDraw
 from .io import fields, integer, number, sha256
 from .note_view_support import ids, label, text
+from .transforms import place_rgba
 
 
 class ScoreView:
@@ -172,10 +173,11 @@ class ScoreView:
         scale = min(w * 0.94 / page["width"], h * 0.8 / page["height"])
         if not self.allow_upscale:
             scale = min(scale, supersampling)
-        size = (max(1, round(page["width"] * scale)), max(1, round(page["height"] * scale)))
-        image = self._image(index).resize(size, Image.Resampling.LANCZOS)
-        ox, oy = round((w - size[0]) / 2), round((h - size[1]) / 2)
-        canvas.alpha_composite(image, (ox, oy))
+        size = (page["width"] * scale, page["height"] * scale)
+        ox, oy = (w - size[0]) / 2, (h - size[1]) / 2
+        image = self._image(index)
+        place_rgba(canvas, image, (w/2, h/2), scale=scale,
+                   anchor=(image.width/2, image.height/2))
         draw = ImageDraw.Draw(canvas)
         for glyph in glyphs:
             _p, box, _indices = self.glyphs[glyph]

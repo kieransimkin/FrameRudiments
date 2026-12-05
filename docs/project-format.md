@@ -102,13 +102,19 @@ Motion kinds:
 * `recording`: pinned native recording `file`, optional one-to-three named
   `axes`. Its BPM, beat zero and negative start pip stay authoritative. Outside
   capture `outside` is `error` by default, or explicitly `neutral`. Rate,
-  phase and interpolation overrides are rejected.
+  and phase overrides are rejected. `interpolate: true` optionally blends
+  adjacent native recording samples on this same source clock, holding the
+  final sample without extrapolation.
 
 `interpolate: true` on named/table/match routes explicitly blends adjacent
-integer native samples for old compositor parity. Default sampling is native
+integer native samples for continuous movement. Default sampling is native
 integer-pip. Named/table `repeat_clock` is `continuous` by default; `source`
 replays the source phase each cycle. Recorded and matched motion always use
 absolute source time.
+
+All native image positioning and scaling retain fractional values through the
+[subpixel sampler](subpixel-motion.md), including control-driven transforms.
+`layer_animations` also supports fractional `scale`, `scale_x` and `scale_y`.
 
 A layer with `type: "bars"`, `bounds` and a recording motion displays every
 dimension on a signed -1..+1 scale, including Fourier buckets. It does not

@@ -12,6 +12,7 @@ from PIL import Image, ImageColor, ImageFilter
 from .io import fields, number, integer
 from .post_effects import POST_RANGES, apply_post_effects
 from .quality_effects import QUALITY_RANGES, apply_quality_effects
+from .transforms import affine_rgba
 
 
 PALETTES = {
@@ -119,7 +120,10 @@ class VisualStyle:
     """Stateless, bounded spatial gradients + hue/saturation/level/image transforms."""
 
     def __init__(self, config):
-        fields(config, {"palette", "gradient", *VISUAL_RANGES}, "visual style")
+        fields(config, {"palette", "gradient", "transform_sampling", *VISUAL_RANGES}, "visual style")
+        self.transform_sampling = config.get('transform_sampling', 'subpixel')
+        if not isinstance(self.transform_sampling, str) or self.transform_sampling not in {'subpixel', 'legacy'}:
+            raise ValueError('visual transform_sampling must be subpixel or legacy')
         self.palette = palette(config["palette"]) if "palette" in config else None
         for key, (lo, hi, default) in VISUAL_RANGES.items():
             setattr(self, key, number(config.get(key, default), f"visual {key}", minimum=lo, maximum=hi))
@@ -241,9 +245,20 @@ class VisualStyle:
 
     def _transform(self, image):
         w, h = image.size
+        sx, sy = self.scale * self.scale_x, self.scale * self.scale_y
+        if self.transform_sampling == 'subpixel':
+            if sx == sy == 1 and not self.rotation and not self.offset_x and not self.offset_y:
+                return image
+            angle = math.radians(self.rotation)
+            cs, sn = math.cos(angle), math.sin(angle)
+            # Preserve the legacy rotation-then-scale order, without rounding
+            # either the extent or placement, and resample exactly once.
+            a, b, d, e = cs/sx, -sn/sy, sn/sx, cs/sy
+            px, py = w/2+self.offset_x*w, h/2+self.offset_y*h
+            return affine_rgba(image, (w, h),
+                               (a, b, w/2-a*px-b*py, d, e, h/2-d*px-e*py))
         if self.rotation:
             image = image.rotate(self.rotation, resample=Image.Resampling.BICUBIC, expand=False)
-        sx, sy = self.scale * self.scale_x, self.scale * self.scale_y
         if sx != 1 or sy != 1 or self.offset_x or self.offset_y:
             sw = max(1, round(w * sx))
             sh = max(1, round(h * sy))

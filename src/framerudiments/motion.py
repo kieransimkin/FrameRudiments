@@ -72,6 +72,8 @@ class Motion:
         if dr.PIPS_PER_BEAT != 64:
             raise ValueError("Native DanceRudiments must use 64 pips per beat")
         self.config = config
+        if 'interpolate' in config and type(config['interpolate']) is not bool:
+            raise ValueError('motion interpolate must be boolean')
         self.kind = config.get("kind", "named")
         self.rate = number(config.get("rate", NAMED_MOTION_FIELDS['rate']['default']), "motion rate",
                            minimum=NAMED_MOTION_FIELDS['rate']['minimum'])
@@ -112,9 +114,9 @@ class Motion:
         elif self.kind == "recording":
             from dancerudiments_authoring.recording import load_recording
 
-            if self.rate != 1 or self.phase != 0 or self.origin != 0 or config.get("interpolate", False):
+            if self.rate != 1 or self.phase != 0 or self.origin != 0:
                 raise ValueError(
-                    "Recordings use their own source clock; no rate, phase or interpolation override"
+                    "Recordings use their own source clock; no rate or phase override"
                 )
             recording = load_recording(self.file["path"])
             self.recording = recording.to_native()
@@ -153,12 +155,18 @@ class Motion:
 
     def recording_values(self, source_seconds):
         r = self.recording
-        pip = math.floor((source_seconds - r.beat_zero_seconds) * r.bpm / 60 * 64)
+        position = (source_seconds - r.beat_zero_seconds) * r.bpm / 60 * 64
+        pip = math.floor(position)
         if not r.start_pip <= pip < r.start_pip + r.sample_count:
             if self.config.get("outside", "error") == "neutral":
                 return [0.0] * len(self.dimensions)
             raise ValueError(f"Source time {source_seconds} is outside non-looping recording")
-        return r.sample(pip)
+        values = r.sample(pip)
+        if self.config.get('interpolate', False) and pip+1 < r.start_pip+r.sample_count:
+            following = r.sample(pip+1)
+            fraction = position-pip
+            return [a+(b-a)*fraction for a, b in zip(values, following)]
+        return values
 
     @property
     def value_dimensions(self):

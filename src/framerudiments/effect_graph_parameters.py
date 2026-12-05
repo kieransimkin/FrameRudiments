@@ -17,6 +17,7 @@ from .effect_graph_spectral import (
     BAND_COLOUR_PROPERTIES, BAND_FLOAT_PROPERTIES, MAX_OFFSET, SPECTRAL_SPACES,
 )
 from .effect_graph_transition_geometry import GEOMETRIC_STYLES, GEOMETRY_RANGES
+from .effect_graph_transition_meteor import METEOR_DEFAULTS, METEOR_RANGES
 from .effect_graph_transition_mattes import MATTE_TRANSITION_ONLY
 from .effect_graph_transition_spectral import (
     COLOUR_FIELDS, MASK_SOURCES, MAX_ECHOES, SCALAR_FIELDS, VECTOR_FIELDS,
@@ -30,12 +31,15 @@ GENERIC_DEFAULTS = {
     'expand': 0, 'mask_opacity': 1, 'edge_expand': 0, 'edge_feather': 0,
     'edge_decontaminate': 0, 'edge_radius': 3,
 }
+GENERIC_DEFAULTS.update(METEOR_DEFAULTS)
 
 
 def generic_control_bounds(kind, name):
     """The scalar bounds used by EffectGraph's actual frame-local resolver."""
     if kind == 'transition' and name in GEOMETRY_RANGES:
         return GEOMETRY_RANGES[name]
+    if kind == 'transition' and name in METEOR_RANGES:
+        return METEOR_RANGES[name]
     if name.startswith('center.'):
         return (0, 1)
     if name.endswith(('.x', '.y')):
@@ -60,6 +64,8 @@ def generic_control_bounds(kind, name):
 def _transition_applicability(config, name):
     """Separate structurally applicable controls from temporarily dormant ones."""
     style = config.get('transition_style', 'dissolve')
+    if name in METEOR_RANGES:
+        return style == 'shooting_star', style == 'shooting_star'
     if name in {'opacity', 'progress', 'transition_style'} or name.startswith('timing.'):
         return True, True
     if style == 'gl_transition':
@@ -84,9 +90,9 @@ def _transition_applicability(config, name):
     if name.startswith('center.'):
         return True, style == 'radial' or style in GEOMETRIC_STYLES - {'liquid'}
     if name == 'direction':
-        return True, style == 'wipe' or style in GEOMETRIC_STYLES
+        return True, style in {'wipe', 'shooting_star'} or style in GEOMETRIC_STYLES
     if name == 'feather':
-        return True, style in {'wipe', 'radial', 'matte', *GEOMETRIC_STYLES}
+        return True, style in {'wipe', 'radial', 'matte', 'shooting_star', *GEOMETRIC_STYLES}
     return True, True
 
 
@@ -138,7 +144,7 @@ def _generic_descriptors(graph, node):
                      'expand', 'edge_expand', 'edge_feather', 'edge_radius', 'amplitude'}
                  or name == 'feather' and node.kind == 'matte' else
                  'seconds' if name in {'time_seconds', 'time_delta_seconds'} else
-                 'degrees' if name == 'rotation' else 'radians' if name == 'phase' else
+                 'degrees' if name in {'rotation', 'star_angle'} else 'radians' if name == 'phase' else
                  'integer' if integer else 'ratio')
         rows[name] = _number(value, default, bounds, integer=integer, units=units, active=active)
     if node.kind == 'transition' and isinstance(node.config.get('timing'), dict):

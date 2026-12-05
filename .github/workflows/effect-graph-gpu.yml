@@ -80,6 +80,14 @@ jobs:
               print('GPU renderer:', gpu.capabilities.renderer)
               print('OpenGL version:', gpu.capabilities.context_version)
           PY
+      - name: Require continuous thin-streak rain at preview and native 4K sizes
+        run: python integration/qualify_subpixel_rain.py --output subpixel-rain-qualification.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: subpixel-rain-qualification
+          path: subpixel-rain-qualification.json
+          if-no-files-found: error
       - name: Run real GPU-versus-CPU parity tests
         run: >-
           python -m pytest -q

@@ -29,4 +29,4 @@ def lyric_placements(
         else:
             u = 1 - (1 - min(1, (frame - following) / transition)) ** 3
             x, phase = centre + (width + margin - centre) * u, "exit"
-        yield index, round(x), phase
+        yield index, x, phase
