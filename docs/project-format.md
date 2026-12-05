@@ -247,6 +247,9 @@ a full-line captions block and a selected native one-axis Rudiment bounce driver
 particle options support constant emission, timed word/cue bursts and trigger-driven
 appearance changes. `travel_mode: "between_words"` can use the pinned next-word
 timestamp to follow a smooth pre-hit arc and land exactly on the word frame;
+its default `gap_policy: "bridge"` keeps the decorative cursor/trail visible
+through sung-word release gaps without extending the highlights. Explicit
+`gap_policy: "hide"` preserves the former gap visibility;
 see [full schema and examples](rich-lyric-effects.md).
 
 ## Optional full-frame effects

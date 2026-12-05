@@ -4,6 +4,7 @@ recursive-include tests *.py
 include tests/fixtures/weather-reference.json
 include examples/isf-tint.fs
 recursive-include examples/text-materials *.json *.png
+include examples/word_indicator_gap_comparison.py
 recursive-include examples gl-transition-*.glsl
 
 recursive-include integration *.py *.mjs

@@ -1,0 +1,14 @@
+{
+  "version": "0.4.49",
+  "fps": 60,
+  "frames": 240,
+  "dimensions": [
+    960,
+    300
+  ],
+  "video_sha256": "03d2e49a5787917a5e2d0b069384d97ef32a76891c0807a10efd481e0a75f808",
+  "font_sha256": "427a4d3bdddbc57eab6ee9c88b278408141acb01d86fd8ca71f2c3a806118ecd",
+  "indicator_module_sha256": "9f033e90f3b09a56f2de4e6d9ac130bd6f08040ce85115048a333a33917d55cd",
+  "source": "Authored synthetic three-word text and three tone pulses; same native acoustic ledger on both sides.",
+  "comparison": "Only gap_policy differs: hide on the left, bridge on the right. Highlights clear in both gaps."
+}
