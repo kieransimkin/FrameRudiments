@@ -1,3 +1,21 @@
+# FrameRudiments 0.4.44 — water, waves and rain
+
+- Add bounded seeded Gerstner and Phillips/FFT displacement fields, with
+  source-time deep-water dispersion, upward normals and compression whitecaps.
+- Render native displaced ocean geometry with Fresnel reflection, bounded
+  specular highlights, distance haze and optional pinned LDR backplate input.
+  Preserve source surface detail through refracted sampling, with explicit
+  translucency and correctly decoded sRGB colour authoring.
+- Add individually seeded rain streaks at three depths, with explicit shutter,
+  wind, illumination and density; preserve actual 4K framebuffer allocation.
+- Compose through ordinary material layers, source-time drive envelopes,
+  independent caches, masks, effects and fractional quality samples. No new
+  audio detector, wall clock, model download or silent appearance fallback.
+- Add research comparisons, an actual synthetic 60 fps demonstration and
+  required CPU/GPU, back-seek, allocation, cleanup, cache and encoded checks.
+- These are bounded appearance techniques, not a breaking-wave, shore,
+  collision or measured-droplet simulator. Perceptual acceptance is separate.
+
 # FrameRudiments 0.4.43 — native 4K weather
 
 - Render fog and snow into native 3840×2160 framebuffers with a preserved
