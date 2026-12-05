@@ -10,7 +10,7 @@
   source hash, render setting and final decode/seam check.
 - Scope aggregate composition metadata to the new suffix, retain prefix
   sidecars and distinguish reused/skipped/replayed frames. Derive ETAs from
-  new work only. Allow only independently hash-checked relocation of the three
+  new work only. Allow only independently hash-checked relocation of the four
   unchanged weather modules, retaining the original plan.
 - Qualify real native GPU seek/shutter parity and real-FFmpeg resumed/reference
   equality at 60 fps. This maintenance line is for compatible existing films;

@@ -55,7 +55,7 @@ all chunk receipts, source checks, full decode, frame-grid QA and decoded seams
 still cover the complete assembled video. An ETA measures newly performed work
 and remains unknown until the first new frame finishes.
 
-An isolated compatible runtime may relocate the three weather implementation
+An isolated compatible runtime may relocate the four weather implementation
 modules. Admission requires matching metadata, names and hashes, checks both old
 and new files, permits no other plan difference, records the relocation and
 leaves `plan.json` untouched. A changed module, source, quality option or missing

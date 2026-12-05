@@ -39,11 +39,11 @@ def prefix_strategy(project, *, scene=None, renderers=None):
     }
 
 
-_RELOCATABLE = {"weather_renderer.py", "weather_shaders.py", "weather_simulation.py"}
+_RELOCATABLE = {"natural_materials.py", "weather_renderer.py", "weather_shaders.py", "weather_simulation.py"}
 
 
 def equivalent_runtime_inputs(existing, candidate):
-    """Admit only byte-identical relocation of the three pinned weather modules.
+    """Admit only byte-identical relocation of the four pinned weather modules.
 
     No project, asset, source hash, input order, missing file, rendering option or
     changed implementation is accepted. Preserve the original plan on disk.
