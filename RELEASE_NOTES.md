@@ -1,3 +1,21 @@
+# FrameRudiments 0.4.43.post1 — compatible seek-safe resume
+
+- Backport conservative prefix seeking for native sprites, text, fog and snow.
+  Retain the exact 0.4.43 rendering implementations and quality contracts.
+- Retain an interrupted encoder's exact verified delivery/margin reservations
+  after exclusive lease acquisition, avoiding a second complete allocation.
+  Preserve and reject partial or mismatched allocations for inspection.
+- Preserve full pixel replay for visualisers, custom drawing, temporal post
+  effects, graphs and other unqualified features. Keep every saved chunk,
+  source hash, render setting and final decode/seam check.
+- Scope aggregate composition metadata to the new suffix, retain prefix
+  sidecars and distinguish reused/skipped/replayed frames. Derive ETAs from
+  new work only. Allow only independently hash-checked relocation of the four
+  unchanged weather modules, retaining the original plan.
+- Qualify real native GPU seek/shutter parity and real-FFmpeg resumed/reference
+  equality at 60 fps. This maintenance line is for compatible existing films;
+  use the current stable line for new projects.
+
 # FrameRudiments 0.4.43 — native 4K weather
 
 - Render fog and snow into native 3840×2160 framebuffers with a preserved

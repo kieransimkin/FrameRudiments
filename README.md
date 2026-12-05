@@ -1,5 +1,11 @@
 # FrameRudiments
 
+0.4.43.post1 is a compatible maintenance release for pinned 0.4.43 films.
+It resumes qualified native sprite/text/fog/snow projects at the first missing
+chunk while retaining saved bytes, rendering implementations and quality.
+Sequential effects still replay. See [resume admission](docs/chunked-rendering.md#seek-safe-resume).
+Use the current stable line for new projects.
+
 **Beat-synchronised visualisation, compositing and video rendering — driven by real DanceRudiments motion and source-pinned StemLab timing.**
 
 New 0.4.43: [native 4K fog and snow](docs/weather.md#native-4k-weather), including DPR 2,

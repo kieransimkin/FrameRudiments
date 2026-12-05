@@ -14,11 +14,11 @@ a rendered campaign frame or proof of a particular production run.*
 ## Continuity contract
 
 - Every frame keeps its absolute project number, source time and beat time.
-- Composition, temporal supersampling, long-shutter accumulation and visualiser
-  feedback advance sequentially from frame zero.
+- History-dependent composition and visualiser feedback advance sequentially
+  from frame zero. Qualified source-seekable projects can omit prefix painting.
 - Resume accepts only an exact project and chunk-plan match. It verifies the
-  contiguous completed receipt prefix, replays those frames without encoding,
-  then writes the first missing chunk.
+  contiguous completed receipt prefix, chooses the conservative replay or
+  qualified seek path below, then writes the first missing chunk.
 - Chunks contain H.264 video only, start at timestamp zero and use compatible
   stream parameters. The original programme audio is sliced, repeated and
   faded once during final assembly.
@@ -31,6 +31,55 @@ This preserves gap-free playback, source-time alignment and composed frame
 continuity. Independently encoded H.264 chunks are not promised to be
 byte-identical to one monolithic H.264 encode; decoded seam verification proves
 that assembly did not drop, duplicate or alter the boundary frames.
+
+## Seek-safe resume
+
+Versions 0.4.53 and the compatible 0.4.43.post1 maintenance backport avoid
+re-rasterising finalized frames for projects made from
+native sprites, text and fog/snow materials, including ordinary native motion,
+element transforms and genuine source-time supersampling. The weather engine
+reconstructs the same seeded 60 Hz simulation steps on seek; it omits the old
+GPU draws, image blends, shutter integration and finishing passes.
+
+The admission rule fails closed. Custom scenes/renderers, external visualisers,
+feedback, temporal post effects, effect/vision graphs, word indicators and
+unqualified layer types retain complete pixel replay. It does not skip history
+merely because an effect has a time parameter. Other material kinds are not yet
+admitted. Render quality, dimensions, frame rate and encoder settings stay fixed.
+
+`resume-strategy.json` and the final manifest identify retained frames, skipped
+prefix frames and actual replayed frames separately. Aggregate composition
+bounds/text states cover only `composition_metadata_scope`; saved prefix
+analysis sidecars remain separately hashed and retained. Encoded checkpoints,
+all chunk receipts, source checks, full decode, frame-grid QA and decoded seams
+still cover the complete assembled video. An ETA measures newly performed work
+and remains unknown until the first new frame finishes.
+
+An isolated compatible runtime may relocate the four weather implementation
+modules. Admission requires matching metadata, names and hashes, checks both old
+and new files, permits no other plan difference, records the relocation and
+leaves `plan.json` untouched. A changed module, source, quality option or missing
+original file still fails. This does not authorize switching an active job or
+upgrading rendering implementations with different hashes.
+
+After an encoding process exits without cleanup, resume can retain that same
+job's existing physical final-payload and two margin allocations. The native
+runner first acquires the exclusive OS lease, checks every owner/path/budget
+field and allocation receipt/size, requires an existing plan and an already
+released cache payload, then archives the original status and records adoption.
+It performs no replacement allocation. Partial, foreign or mismatched files
+are rejected and preserved for inspection. Source/chunk validation still runs
+before rendering; this reservation check does not approve the video. Ordinary
+failures that already released their reservations use the fresh-allocation path.
+
+The focused real-FFmpeg regression interrupts a native 60 fps render after a
+complete chunk, then resumes with 2x spatial and four real temporal samples. It
+proves that only suffix frame callbacks run, the saved chunk hash is unchanged,
+all decoded frames match an independent reference, and full decode/seams pass.
+The [actual native weather demonstration](media/weather.mp4) illustrates the
+unchanged effect. A separate before/after visual movie would show identical
+pictures; the architecture illustration and execution/pixel checks provide the
+useful performance evidence. Host timing is not a universal speed guarantee.
 
 ## Fractional frame periods and assembly timing
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime, timezone
 import gc
 import hashlib
@@ -239,6 +240,11 @@ class WorkingCache:
                 raise FileExistsError(f"Working cache already contains this job; inspect or use --resume: {self.job}")
             self.job.mkdir()
         self.lease.acquire()
+        try:
+            retained = self._retained_reservations(previous) if resume else None
+        except BaseException:
+            self.lease.close()
+            raise
         self._status = dict(
             schema="framerudiments.work-cache.v1",
             job_id=self.job_id,
@@ -254,16 +260,60 @@ class WorkingCache:
             resumed=bool(resume),
             updated_at=_now(),
         )
-        self._write_status(force=True)
         try:
-            self._reserve_all()
+            if retained:
+                archive = self.job / ("reservations-before-resume-" +
+                                      datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + ".json")
+                write_json(archive, previous)
+                self._status.update(
+                    reservations=retained,
+                    reservation_adoption={"previous_status": str(archive),
+                        "sha256": sha256(archive), "exclusive_lease": True,
+                        "cache_payload": "already replaced by retained render bytes"},
+                    phase="retaining validated reservations from interrupted encoding",
+                )
+                self._write_status(force=True)
+            else:
+                self._write_status(force=True)
+                self._reserve_all()
         except BaseException:
-            self.release_reservations()
+            if not retained:
+                self.release_reservations()
             self._status.update(state="failed", phase="space reservation failed")
             self._write_status(force=True)
             self.lease.close()
             raise
         return self.output
+
+    def _retained_reservations(self, previous):
+        """Keep an interrupted encoder's allocations after obtaining its lease.
+
+        Partial/foreign/mismatched allocations stay untouched for inspection.
+        Normal failures already release everything and use fresh allocation.
+        """
+        if not any(path.exists() for path in self.reservations.values()):
+            return None
+        identity = {
+            "schema": "framerudiments.work-cache.v1", "job_id": self.job_id,
+            "cache_root": str(self.cache_root), "job_directory": str(self.job),
+            "cached_output": str(self.output), "final_output": str(self.final_output),
+            "reserve_bytes": self.reserve_bytes, "margin_bytes": self.margin_bytes,
+            "min_free_bytes": self.min_free_bytes,
+            "state": "rendering",
+        }
+        if any(previous.get(key) != value for key, value in identity.items()):
+            raise ValueError("Retained reservations differ from the interrupted cache owner")
+        if not (self.output / "plan.json").is_file() or self.reservations["cache_payload"].exists():
+            raise ValueError("Retained reservations are not at an encoding checkpoint")
+        records = previous.get("reservations", {})
+        for key, path in self.reservations.items():
+            size = self.reserve_bytes if key.endswith("payload") else self.margin_bytes
+            expected = dict(path=str(path), bytes=size, physically_written=True)
+            if records.get(key) != expected:
+                raise ValueError("Retained reservation receipt differs: " + key)
+            if key != "cache_payload" and (not path.is_file() or path.stat().st_size != size):
+                raise ValueError("Retained reservation file differs: " + key)
+        return deepcopy(records)
 
     def _reserve_all(self):
         for key in ("cache_payload", "cache_margin", "final_payload", "final_margin"):
