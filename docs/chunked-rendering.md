@@ -62,6 +62,16 @@ leaves `plan.json` untouched. A changed module, source, quality option or missin
 original file still fails. This does not authorize switching an active job or
 upgrading rendering implementations with different hashes.
 
+After an encoding process exits without cleanup, resume can retain that same
+job's existing physical final-payload and two margin allocations. The native
+runner first acquires the exclusive OS lease, checks every owner/path/budget
+field and allocation receipt/size, requires an existing plan and an already
+released cache payload, then archives the original status and records adoption.
+It performs no replacement allocation. Partial, foreign or mismatched files
+are rejected and preserved for inspection. Source/chunk validation still runs
+before rendering; this reservation check does not approve the video. Ordinary
+failures that already released their reservations use the fresh-allocation path.
+
 The focused real-FFmpeg regression interrupts a native 60 fps render after a
 complete chunk, then resumes with 2x spatial and four real temporal samples. It
 proves that only suffix frame callbacks run, the saved chunk hash is unchanged,

@@ -2,6 +2,9 @@
 
 - Backport conservative prefix seeking for native sprites, text, fog and snow.
   Retain the exact 0.4.43 rendering implementations and quality contracts.
+- Retain an interrupted encoder's exact verified delivery/margin reservations
+  after exclusive lease acquisition, avoiding a second complete allocation.
+  Preserve and reject partial or mismatched allocations for inspection.
 - Preserve full pixel replay for visualisers, custom drawing, temporal post
   effects, graphs and other unqualified features. Keep every saved chunk,
   source hash, render setting and final decode/seam check.
