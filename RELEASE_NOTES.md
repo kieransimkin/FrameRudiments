@@ -1,3 +1,14 @@
+# FrameRudiments 0.4.51 — complete native input-cache admission
+
+- Derive the byte count for native path/SHA-256 dependencies before staging,
+  including weather provider implementation modules. Retain canonical source
+  identities and complete the live cache inventory.
+- Preserve hash validation and rejection of an explicitly incorrect size; no
+  image, motion, source clock, caption or encoding settings change.
+- Add focused regressions for a hash-only dependency, a changed source and an
+  incorrect declared size. The [working-cache guide](docs/chunked-rendering.md#working-cache-placement)
+  retains the existing architecture illustration and synthetic execution checks.
+
 # FrameRudiments 0.4.49 — continuous word followers
 
 - Keep between-word cursors and their live particle trails visible during

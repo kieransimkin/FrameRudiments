@@ -1,5 +1,10 @@
 # FrameRudiments
 
+0.4.51 stages checksum-pinned native dependencies that omit an optional byte
+count, including weather implementation modules, in the ordinary working cache.
+Hashes and explicitly declared sizes remain checked. See the
+[working-cache contract](docs/chunked-rendering.md#working-cache-placement).
+
 0.4.49 fixes word-follower dropouts during explicit sung-word release gaps.
 `travel_mode: "between_words"` now keeps the decorative cursor and its live
 particles travelling between word onsets, while highlights still clear at the

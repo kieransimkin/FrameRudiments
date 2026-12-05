@@ -136,6 +136,16 @@ PATH --expect-empty` before a new unrelated job and after handoff; a nonempty
 cache without a known live owner is a hold for inspection, not permission to
 delete it.
 
+Native dependencies may arrive as checksum-pinned `{path, sha256}` records,
+including provider implementation modules registered by weather layers.
+From 0.4.51 the cache derives a missing byte count before staging, retains it
+beside the canonical source identity and completes the live cache reference.
+An explicit byte count is still validated rather than replaced; every staged
+file must match the pinned hash. The synthetic cache tests cover hash-only
+admission, changed source bytes and an incorrect declared size. The architecture
+diagram above illustrates this staging boundary; it is not a screenshot of a
+particular campaign run.
+
 Newly prepared jobs keep canonical input paths and hashes in `plan.json`,
 including dependencies registered during compositor setup. Staged paths are
 recorded in `input-cache.json`. A retained job can be checked after moving its
