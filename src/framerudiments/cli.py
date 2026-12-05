@@ -58,6 +58,10 @@ def main(argv=None):
     profiling.add_argument("--model", action="append", choices=("clip", "dinov2", "blip", "ocr"), default=[])
     profiling.add_argument("--max-edge", type=int, default=256)
     commands.add_parser("renderers", help="List available built-in rudiment renderers")
+    controls = commands.add_parser('effect-controls', help='Audit the full native effect/control catalogue without rendering')
+    controls.add_argument('--section', choices=('renderers', 'graph', 'materials', 'visual', 'temporal',
+                                                'particles', 'full_frame', 'composition'))
+    controls.add_argument('--output', help='Write the JSON catalogue to this path')
     commands.add_parser("sprites", help="List installed sprite atlases and their checksums")
     isf = commands.add_parser("inspect-isf", help="Read declared ISF shader inputs without running GLSL")
     isf.add_argument("shader", help="Local ISF fragment file")
@@ -233,6 +237,13 @@ def main(argv=None):
                 return 2
         elif args.command == "renderers":
             print(json.dumps(default_renderers().names))
+        elif args.command == 'effect-controls':
+            from .effect_controls_catalogue import effect_controls_catalogue
+            result = effect_controls_catalogue(args.section)
+            if args.output:
+                write_json(args.output, result)
+            else:
+                print(json.dumps(result, sort_keys=True, allow_nan=False))
         elif args.command == "sprites":
             from .sprite_renderers import _manifest
 

@@ -14,6 +14,7 @@ from math import ceil, cos, floor, isfinite, radians, sin
 from PIL import Image
 
 from .io import fields, integer, number
+from .parameter_modulation import ParameterModulations
 from .quality_effects import linear_shutter_composite
 
 SCHEMA = 'framerudiments.native-temporal-fx.v1'
@@ -25,7 +26,35 @@ MAX_ECHOES = 12
 MAX_BLUR_SAMPLES = 12
 _ALLOWED = {'boundary', 'time_remap', 'motion_echoes', 'directional_blur', 'slit_scan', 'modulations'}
 _ORDER = ('time_remap', 'motion_echoes', 'directional_blur', 'slit_scan')
-_STRENGTHS = ('motion_echoes', 'directional_blur', 'slit_scan')
+TEMPORAL_CONTROL_RANGES = {
+    'motion_echoes': {'count': (1, MAX_ECHOES), 'delay_frames': (1, MAX_HISTORY),
+                     'decay': (0, 1), 'strength': (0, 1),
+                     'shift_x': (-96, 96), 'shift_y': (-96, 96)},
+    'directional_blur': {'samples': (2, MAX_BLUR_SAMPLES), 'history_frames': (1, MAX_HISTORY),
+                         'angle_degrees': (-360, 360), 'distance_px': (0, 96),
+                         'falloff': (0, 8), 'strength': (0, 1)},
+    'slit_scan': {'strips': (2, MAX_STRIPS), 'history_frames': (1, MAX_HISTORY),
+                  'strength': (0, 1)},
+}
+TEMPORAL_INTEGERS = {'count', 'delay_frames', 'samples', 'history_frames', 'strips'}
+TEMPORAL_CHOICES = {'slit_scan': {'axis': ['x', 'y'], 'reverse': [False, True]}}
+
+
+def temporal_parameter_descriptors(config):
+    rows = {}
+    for stage, ranges in TEMPORAL_CONTROL_RANGES.items():
+        if stage not in config:
+            continue
+        for name, bounds in ranges.items():
+            rows[f'temporal_fx.{stage}.{name}'] = {
+                'type': 'integer' if name in TEMPORAL_INTEGERS else 'number',
+                'range': list(bounds), 'clamp': name == 'strength',
+                'constraint': 'count * delay_frames <= 32' if stage == 'motion_echoes' else None,
+            }
+        for name, choices in TEMPORAL_CHOICES.get(stage, {}).items():
+            rows[f'temporal_fx.{stage}.{name}'] = {
+                'type': 'boolean' if type(choices[0]) is bool else 'enum', 'choices': list(choices)}
+    return rows
 
 
 def _rational(value):
@@ -133,6 +162,11 @@ class TemporalFXPlan:
     roles: tuple[tuple[str, tuple[tuple[int, Fraction], ...]], ...]
     source_frames: tuple[int, ...]
     limits: dict
+    parameters: tuple = ()
+    modulation_values: tuple = ()
+
+    def settings(self):
+        return {stage: dict(values) for stage, values in self.parameters}
 
     def document(self):
         return {'schema': SCHEMA, 'frame': self.frame,
@@ -158,30 +192,37 @@ class NativeTemporalFX:
         if self.span <= 0:
             raise ValueError('temporal_fx requires a positive source repeat span')
         self.config = _settings(project, config)
-        rows = config.get('modulations', [])
-        if not isinstance(rows, list) or len(rows) > len(_STRENGTHS):
-            raise ValueError('temporal_fx modulations must be a list of at most three strength drivers')
-        self.drivers = {}
-        for row in rows:
-            if not isinstance(row, dict):
-                raise ValueError('temporal_fx modulation must be an object')
-            target = row.get('target')
-            if target not in {f'temporal_fx.{key}.strength' for key in _STRENGTHS
-                              if key in self.config} or target in self.drivers:
-                raise ValueError('temporal_fx driver target must name one unique configured strength')
-            proxy = {**row, 'target': 'visual.opacity'}
-            proxy.setdefault('range', [0, 1])
-            from .modulation import _Modulator
-            self.drivers[target] = _Modulator(proxy, project, context_at)
-        self.files = [ref for driver in self.drivers.values() for ref in driver.motion.files]
+        self.context_at = context_at
+        self.controls = ParameterModulations(project, config.get('modulations', []), context_at,
+            temporal_parameter_descriptors(self.config), label='temporal_fx')
+        self.drivers = {target: driver for target, driver, _, _ in self.controls.bindings}
+        self.files = self.controls.files
         self.evidence = {'schema': SCHEMA, 'order': list(_ORDER),
             'settings': {key: ({**value, 'rate': list(value['rate'])} if key == 'time_remap' else value)
                          if isinstance(value, dict) else value for key, value in self.config.items()},
-            'modulations': [{**driver.evidence, 'target': target}
-                            for target, driver in self.drivers.items()],
+            'modulations': self.controls.evidence,
+            'controlled_history_ceiling': MAX_HISTORY if self._controls_history() else None,
             'sampling': 'observed_native_RGB8_frames_with_exact_rational_interpolation',
             'feedback': 'feed_temporal_output_to_existing_native_recurrence_if_configured',
             'not_optical_flow': True}
+
+    def _controls_history(self):
+        return any(target.rsplit('.', 1)[-1] in {'count', 'delay_frames', 'history_frames'}
+                   for target in self.drivers)
+
+    def parameters(self, frame):
+        base = {f'temporal_fx.{stage}.{name}': value
+                for stage in TEMPORAL_CONTROL_RANGES if stage in self.config
+                for name, value in self.config[stage].items()}
+        values, report = self.controls.apply(self.context_at(frame), base) if self.drivers else (base, {})
+        config = {key: dict(value) if isinstance(value, dict) else value
+                  for key, value in self.config.items()}
+        for target, value in values.items():
+            _, stage, name = target.split('.')
+            config[stage][name] = value
+        # Joint constraints and integer admission are identical to static input.
+        project = type('TemporalProject', (), {'frame_count': self.frame_count})()
+        return _settings(project, config), report
 
     def _cycle(self, frame):
         if self.config['boundary'] == 'programme':
@@ -214,17 +255,18 @@ class NativeTemporalFX:
 
     def plan(self, frame):
         _frame(frame, self.frame_count)
+        config, reports = self.parameters(frame)
         roles = [('base', self._samples(frame, frame))]
-        echo = self.config.get('motion_echoes')
+        echo = config.get('motion_echoes')
         if echo:
             roles.extend((f'echo:{i}', self._samples(frame, frame - i * echo['delay_frames']))
                          for i in range(1, echo['count'] + 1))
-        blur = self.config.get('directional_blur')
+        blur = config.get('directional_blur')
         if blur:
             roles.extend((f'blur:{i}', self._samples(frame,
                           frame - round(Fraction(i * blur['history_frames'], blur['samples'] - 1))))
                          for i in range(1, blur['samples']))
-        slit = self.config.get('slit_scan')
+        slit = config.get('slit_scan')
         if slit:
             roles.extend((f'slit:{i}', self._samples(frame, frame - round(Fraction(
                 (slit['strips'] - 1 - i if slit['reverse'] else i) * slit['history_frames'],
@@ -248,23 +290,10 @@ class NativeTemporalFX:
             {'unique_frame_taps': len(unique), 'retained_rgb_bytes_upper_bound': size_bytes,
              'estimated_rgb_buffers': retained_buffers,
              'limit_frame_taps': MAX_SOURCE_FRAMES, 'limit_rgb_bytes': MAX_SOURCE_BYTES,
-             'boundary': self.config['boundary']})
-
-    def _strengths(self, context):
-        values = {stage: self.config[stage]['strength'] for stage in _STRENGTHS
-                  if stage in self.config}
-        reports = {}
-        for target, driver in self.drivers.items():
-            result = driver.output(context)
-            if result is None:
-                continue
-            from .modulation import _combine
-            value, native_value = result
-            stage = target.split('.')[1]
-            values[stage] = max(0, min(1, _combine(
-                values[stage], value, driver.combine, driver.weight)))
-            reports[target] = {'value': values[stage], 'native_value': native_value}
-        return values, reports
+             'boundary': self.config['boundary']},
+            tuple((stage, tuple(config[stage].items())) for stage in TEMPORAL_CONTROL_RANGES
+                  if stage in config),
+            tuple((target, tuple(value.items())) for target, value in reports.items()))
 
     def apply(self, frame_images, plan, context):
         """Compose detached, identical-sized native frames without mutating inputs."""
@@ -291,11 +320,14 @@ class NativeTemporalFX:
             return memo[role]
 
         output = sample('base').copy()
-        strengths, native_reports = self._strengths(context)
+        # Use exactly the parameters that admitted the taps, sampled once at
+        # the target encoded frame before any historical pixels were read.
+        config = plan.settings() if plan.parameters else self.config
+        native_reports = {target: dict(values) for target, values in plan.modulation_values}
         applied = []
-        echo = self.config.get('motion_echoes')
+        echo = config.get('motion_echoes')
         if echo:
-            weight = strengths['motion_echoes']
+            weight = echo['strength']
             prior = []
             weights = []
             for k in range(1, echo['count'] + 1):
@@ -314,9 +346,9 @@ class NativeTemporalFX:
                     [1 - weight, *(weight * w / sw for w in weights)], strength=1)
             applied.append({'effect': 'motion_echoes', 'count': len(prior),
                             'delay_frames': echo['delay_frames'], 'strength': weight})
-        blur = self.config.get('directional_blur')
+        blur = config.get('directional_blur')
         if blur:
-            weight = strengths['directional_blur']
+            weight = blur['strength']
             taps = []
             weights = []
             for k in range(1, blur['samples']):
@@ -332,9 +364,9 @@ class NativeTemporalFX:
                 output = linear_shutter_composite([output, exposure], [1 - weight, weight], strength=1)
             applied.append({'effect': 'directional_blur', 'observed_taps': len(taps),
                             'history_frames': blur['history_frames'], 'strength': weight})
-        slit = self.config.get('slit_scan')
+        slit = config.get('slit_scan')
         if slit:
-            weight = strengths['slit_scan']
+            weight = slit['strength']
             if weight:
                 mosaic = output.copy()
                 limit = self.size[0 if slit['axis'] == 'x' else 1]
@@ -353,7 +385,8 @@ class NativeTemporalFX:
         return output, {'schema': SCHEMA, 'frame': plan.frame,
             'ordered_stages': [key for key in _ORDER if key in self.config],
             'sources': list(plan.source_frames), 'roles': plan.document()['roles'],
-            'stages': applied, 'modulations': native_reports, 'source_seconds': context.source_seconds,
+            'stages': applied, 'parameters': plan.settings(),
+            'modulations': native_reports, 'source_seconds': context.source_seconds,
             'scope': 'after_native_shutter_before_feedback_and_output_AA'}
 
 
@@ -378,12 +411,18 @@ def temporal_fx_bounds(config):
     echo = config.get('motion_echoes') or {}
     blur = config.get('directional_blur') or {}
     slit = config.get('slit_scan') or {}
-    if echo:
+    if 'motion_echoes' in config:
         past = max(past, echo.get('count', 3) * echo.get('delay_frames', 2))
-    if blur:
+    if 'directional_blur' in config:
         past = max(past, blur.get('history_frames', 4))
-    if slit:
+    if 'slit_scan' in config:
         past = max(past, slit.get('history_frames', 8))
+    # Dynamic tap counts/delays stay inside the same admitted 32-frame budget.
+    # Include this ceiling before adding a remap window's displacement.
+    if any(isinstance(row, dict) and isinstance(row.get('target'), str)
+           and row['target'].rsplit('.', 1)[-1] in {'count', 'delay_frames', 'history_frames'}
+           for row in config.get('modulations', [])):
+        past = max(past, MAX_HISTORY)
     remap = config.get('time_remap')
     if remap:
         start = remap.get('output_start', 0)

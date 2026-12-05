@@ -63,6 +63,12 @@ class RendererRegistry:
     def names(self):
         return tuple(self._factories)
 
+    def parameter_descriptors(self, name):
+        if name not in self._factories:
+            raise ValueError('Unknown rudiment renderer')
+        from .renderer_parameters import renderer_parameter_descriptors
+        return renderer_parameter_descriptors(self._factories[name])
+
     def create(self, name, size, style):
         if not isinstance(name, str) or name not in self._factories:
             raise ValueError(f"Unknown rudiment renderer: {name}; available: {', '.join(self.names)}")
@@ -536,7 +542,7 @@ class RudimentLayer:
         )
         self.history_stride = integer(cfg.get("history_stride", 1), "history stride", minimum=1, maximum=120)
         from .visual_style import VisualStyle
-        from .modulation import RudimentModulations
+        from .renderer_modulation import RendererModulations
 
         self._registry = registry
         self._renderer_name = cfg["renderer"]
@@ -559,9 +565,12 @@ class RudimentLayer:
                 context_at,
                 base_style=self.base_style,
                 base_visual=self.visual_config,
+                validate_style=lambda style: registry.create(self._renderer_name, self._size, style),
             )
         else:
-            self.modulations = RudimentModulations(project, cfg.get("modulations", []), context_at)
+            self.modulations = RendererModulations(project, cfg.get("modulations", []), context_at,
+                registry=registry, name=self._renderer_name, size=self._size,
+                base_style=self.base_style, base_visual=self.visual_config)
         project.inputs.extend(self.modulations.files)
         self._styled_renderers = {}
         self._hires_renderers = {}

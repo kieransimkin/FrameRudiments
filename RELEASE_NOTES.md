@@ -14,6 +14,42 @@
 - Include focused regressions and an actual synthetic60fps demonstration. See
   [the motion and reveal contract](docs/subpixel-motion.md) for limits and migration.
 
+# FrameRudiments 0.4.55 — catalogue-wide native parameter controls
+
+- Export the rendering registries with `effect-controls`: every registered
+  visualiser, graph effect/transition variant, material, particle, temporal
+  and full-frame effect owner. Distinguish numeric controls, validated choices,
+  configuration-specific fields, structural identities and existing adapters.
+- Add ice scale/turbulence/glow/intensity, shatter/tear movement and authored timing
+  controls; preserve seeded partitions and source clocks. Extend valid numeric
+  binding intervals without changing native motion sampling, lag or FIR.
+- Add prevalidated renderer appearance choices and native integer rounding.
+  Existing sprite asset/theme pinning and bounded renderer caches remain owned
+  by their current adapters.
+- Extend native temporal FX from strengths to bounded count/delay/history,
+  translations, angle/distance/falloff, strip count and axis/reverse choices.
+  Resolve a parameter snapshot before tap admission and preserve it through
+  composition; include controlled history in cache invalidation bounds.
+- Modulate actual Butterchurn/projectM input injection and palette-grade amount
+  and RGB stop components. Keep engine/preset identity, sequential replay and
+  exact frame/PCM clocks. Exercise both actual bridges in required GPU CI.
+- Retain focused native tests and [actual 60 fps demonstrations](docs/effect-controls-catalogue.md).
+
+# FrameRudiments 0.4.54 — seek-safe chunk resume
+
+- Retain an interrupted encoder's verified delivery/margin reservations after
+  exclusive lease acquisition. Reject and preserve mismatched allocations.
+- Skip painting the verified saved prefix for native sprite/text/fog/snow
+  projects. Weather rebuilds its identical seeded 60 Hz state on source seek.
+- Retain full replay for custom drawing, visualisers, feedback, effect graphs
+  and unqualified layers. Preserve quality, source clocks, chunk bytes and QA.
+- Record reused, skipped and replayed frames separately; scope aggregate
+  composition metadata to the newly composed suffix and retain prefix sidecars.
+- Calculate resumed ETAs from new work only. Allow relocated weather modules
+  only when both old and new bytes match the same hash and all other plan
+  fields match. The original plan remains immutable.
+- Add real-FFmpeg resumed/reference pixel comparisons and conservative guards.
+
 # FrameRudiments 0.4.53 — two-half tearing layer exits
 
 - Add `layer_transition` style `tear`: a seeded jagged seam opens, then two

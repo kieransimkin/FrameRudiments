@@ -59,6 +59,9 @@ class NaturalMaterial:
             value = number(settings.get(key, default), "material " + key, minimum=lo, maximum=hi)
             setattr(self, key, value)
             self.settings[key] = value
+        from .material_controls import material_control_ranges
+        self.control_defaults = {key: getattr(self, key)
+                                 for key in material_control_ranges(self.kind, 'stylized')}
         self.internal = tuple(max(2, round(v * self.resolution)) for v in self.size)
         if math.prod(self.internal) > 1_048_576:
             raise ValueError("Material internal field exceeds one megapixel; lower resolution")
@@ -175,7 +178,16 @@ class NaturalMaterial:
         alpha = coverage * (0.22 + 0.35 * frost + 0.4 * cracks + grain * 0.08)
         return self._image(rgb, alpha)
 
-    def render(self, seconds, *, front=0.96, amount=1):
+    def render(self, seconds, *, front=0.96, amount=1, controls=None):
+        if controls is not None:
+            from copy import copy
+            from .material_controls import material_control_ranges, validate_material_controls
+            values = validate_material_controls(
+                controls, material_control_ranges(self.kind, "stylized"), self.kind)
+            view = copy(self)
+            for name, value in values.items():
+                setattr(view, name, value)
+            return view.render(seconds, front=front, amount=amount)
         front = number(front, "material front", minimum=-0.5, maximum=1.5)
         amount = number(amount, "material amount", minimum=0, maximum=1)
         self._time(seconds)  # Validate even at zero amount.
@@ -296,8 +308,6 @@ class NaturalMaterialLayer:
         drive = cfg.get("drive", 1)
         self.drive = validate_envelope(drive) if isinstance(drive, dict) else number(
             drive, "material drive", minimum=0, maximum=1)
-        if "drive" in cfg and kind == "ice":
-            raise ValueError("Material drive requires water, rain, fog, snow or fire")
         if kind in {"water", "rain"}:
             if any(k in cfg for k in ("repeat", "backend_settings")):
                 raise ValueError("Hydro materials do not accept fire backend settings")
@@ -358,9 +368,9 @@ class NaturalMaterialLayer:
                 **self.material.control_defaults, "drive": drive, "progress": amount, "opacity": opacity})
             amount, opacity = values.pop("progress"), values.pop("opacity")
             options = {"drive": values.pop("drive"), "controls": values}
-        # Weather and fire drive are visible intensity. Their existing wind,
+        # Material drive is visible intensity. The existing wind,
         # particle, fluid and atlas clocks keep their authored source history.
-        if self.material.kind in {"fire", "fog", "snow"}:
+        if self.material.kind in {"fire", "ice", "fog", "snow"}:
             drive = options.pop("drive", drive)
             tile = self.material.render(ctx.source_seconds, amount=amount * drive, **options)
         else:

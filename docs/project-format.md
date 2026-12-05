@@ -338,3 +338,11 @@ for layer fields, explicit highway maps, note/CC64 semantics, SMF import and own
 The [arrangement and note suite](note-suite.md) defines track filters, named
 parts, authored pad/fret/glyph mappings and bounded note-on particles, with
 actual native screenshots and 60 fps demonstrations.
+
+The [effect and transition control audit](effect-controls-catalogue.md) exports
+the full native registry with `effect-controls`. It documents numeric/choice
+routes for retained StemLab FFT/peaks and native DanceRudiments, ice/shatter and
+temporal controls, and actual full-frame engine input/palette consumers. Shared
+constructor fields, configuration-specific applicability and fixed source,
+allocation and history identities remain explicit. The guide includes actual
+60 fps demonstrations and the reproduction path.

@@ -18,6 +18,7 @@ REQUIRED_SOURCE = (
     "docs/subpixel-motion.md", "docs/media/subpixel-meteor.png", "docs/media/subpixel-meteor.mp4",
     "tests/test_subpixel_transforms.py", "tests/test_meteor_reveal.py",
     "tests/test_recording_fractional_motion.py", "integration/qualify_subpixel_rain.py",
+    "src/framerudiments/resume.py", "tests/test_resume_seek.py",
     "src/framerudiments/material_controls.py", "src/framerudiments/material_modulation.py",
     "tests/test_material_modulation.py", "integration/test_material_modulation_gpu.py",
     "scripts/render_material_modulation_demo.py", "docs/material-modulation.md",

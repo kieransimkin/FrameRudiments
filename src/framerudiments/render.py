@@ -23,6 +23,7 @@ from .progress import ProgressReporter
 from .subtitles import export_subtitles
 from .visualisers import EffectChain
 from .work_cache import WorkingCache, stage_project_inputs
+from .resume import equivalent_runtime_inputs, prefix_strategy
 
 
 def _exception_details(exc):
@@ -246,7 +247,14 @@ def _prepare(project, output, ffmpeg, ffprobe, scene, renderers, *, resume=False
         existing = json.loads((output / "plan.json").read_text(encoding="utf-8"))
         # Older jobs can still resume at their original cache location.
         if existing != canonical_plan and existing != previous_plan_format:
-            raise ValueError("Chunked resume project differs from the prepared plan")
+            relocated = equivalent_runtime_inputs(existing, canonical_plan)
+            if relocated is None:
+                raise ValueError("Chunked resume project differs from the prepared plan")
+            write_json(output / "resume-runtime-relocation.json", {
+                "schema": "framerudiments.runtime-input-relocation.v1",
+                "relocations": relocated,
+                "original_plan_preserved": True,
+            })
     if not resume:
         output.mkdir(parents=True, exist_ok=False)
         (output / "qa").mkdir()
@@ -914,6 +922,16 @@ def _render_chunked(
     active_frame = None
     phase = "replaying finalized prefix and rendering chunks"
     replayed = completed[-1]["end_frame_exclusive"] if completed else 0
+    resume_policy = prefix_strategy(p, scene=scene, renderers=renderers)
+    first_frame = replayed if resume_policy["strategy"] == "seek" else 0
+    resume_policy.update(
+        retained_frames=replayed,
+        skipped_prefix_frames=first_frame,
+        replayed_prefix_frames=replayed - first_frame,
+        composition_metadata_scope={"start_frame": first_frame, "end_frame_exclusive": p.frame_count},
+        prefix_analysis="Retained immutable per-chunk sidecars; not recomposed for aggregate bounds",
+    )
+    _write_json_atomic(out / "resume-strategy.json", resume_policy)
     prefix = dict(
         completed_chunks=len(completed),
         total_chunks=len(plan["chunks"]),
@@ -935,7 +953,8 @@ def _render_chunked(
             mode="chunked-sequential",
             interval_seconds=progress_interval_seconds,
         ).start(
-            "replaying finalized prefix" if replayed else "rendering chunks",
+            "replaying finalized prefix" if replayed and not first_frame else "rendering chunks",
+            completed_frames=first_frame,
             finalized_frames=replayed,
         )
         effects = (
@@ -950,7 +969,7 @@ def _render_chunked(
             if compositor.effect_specs
             else None
         )
-        for n in range(p.frame_count):
+        for n in range(first_frame, p.frame_count):
             active_frame = n
             progress.active(n)
             if replayed and n == replayed:
@@ -1027,7 +1046,8 @@ def _render_chunked(
                         total_chunks=len(plan["chunks"]),
                         completed_frames=chunk["end_frame_exclusive"],
                         total_frames=p.frame_count,
-                        replayed_frames=replayed,
+                        replayed_frames=replayed - first_frame,
+                        reused_frames=replayed,
                     ),
                 )
                 progress.phase(
@@ -1102,7 +1122,9 @@ def _render_chunked(
                 json.loads(_chunk_paths(out / "chunks", item["index"])[2].read_text(encoding="utf-8"))
                 for item in chunks
             ],
-            replayed_frames=replayed,
+            replayed_frames=replayed - first_frame,
+            reused_frames=replayed,
+            prefix_resume=resume_policy,
             composition=compositor.evidence(),
             layer_cache=getattr(compositor, "layer_cache_stats", lambda: None)(),
             full_frame_effects=effects.evidence() if effects else None,
