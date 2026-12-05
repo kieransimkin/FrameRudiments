@@ -109,6 +109,7 @@ class WordIndicator:
                 "travel_frames",
                 "travel_mode",
                 "travel_arc",
+                "gap_policy",
                 "bounce",
                 "rotation",
                 "particles",
@@ -147,6 +148,11 @@ class WordIndicator:
         self.travel_mode = config.get("travel_mode", "after_hit")
         if self.travel_mode not in {"after_hit", "between_words"}:
             raise ValueError("Indicator travel_mode must be after_hit or between_words")
+        self.gap_policy = config.get(
+            "gap_policy", "bridge" if self.travel_mode == "between_words" else "hide"
+        )
+        if not isinstance(self.gap_policy, str) or self.gap_policy not in {"bridge", "hide"}:
+            raise ValueError("Indicator gap_policy must be bridge or hide")
         self.travel_arc = number(
             config.get("travel_arc", 0), "indicator travel arc", minimum=0, maximum=250
         )
@@ -154,6 +160,8 @@ class WordIndicator:
         timed_words = [
             row for row in project.words if row.get("text") and row.get("word_index") is not None
         ]
+        self._position_words = timed_words
+        self._position_frames = [row["frame"] for row in timed_words]
         for current, following in zip(timed_words, timed_words[1:]):
             if (
                 current.get("cycle") == following.get("cycle")
@@ -308,6 +316,7 @@ class WordIndicator:
                 "mode": self.travel_mode,
                 "frames": self.travel,
                 "arc_pixels": self.travel_arc,
+                "gap_policy": self.gap_policy,
                 "landing_authority": "next encoded word frame" if self.travel_mode == "between_words" else None,
             },
             bounce=self.bounce.evidence if self.bounce else None,
@@ -339,10 +348,32 @@ class WordIndicator:
             numeric[key] = number(numeric[key], f"modulated {key}", minimum=lo, maximum=hi)
         return numeric, report
 
+    def _position_word(self, ctx):
+        """Decorative position only; never extend the acoustic/highlight state."""
+        if ctx.word is not None or self.gap_policy == "hide":
+            return ctx.word
+        line = ctx.lyric
+        if not line or not line.get("text"):
+            return None
+        index = bisect_right(self._position_frames, ctx.frame) - 1
+        if index < 0:
+            return None
+        word = self._position_words[index]
+        key = (word["frame"], word.get("source_order"), word.get("cycle"))
+        following = self._next_words.get(key)
+        if (
+            following is not None
+            and word.get("line_frame") == line.get("frame")
+            and word.get("cycle") == line.get("cycle")
+            and word["frame"] <= ctx.frame < following["frame"]
+        ):
+            return word
+        return None
+
     @lru_cache(maxsize=4096)
     def _centre(self, frame):
         ctx = self.context_at(frame)
-        word, line = ctx.word, ctx.lyric
+        word, line = self._position_word(ctx), ctx.lyric
         if not word or not line or not line.get("text") or word.get("word_index") is None:
             return None
         positions = word_centres(self.block, line["text"])
@@ -555,6 +586,7 @@ class WordIndicator:
         centre = self._centre(ctx.frame)
         if centre is None:
             return None
+        position_word = self._position_word(ctx)
         x, y, parameters = centre
         effects = self._profile_at(ctx.frame)
         layer = Image.new("RGBA", image.size)
@@ -578,14 +610,16 @@ class WordIndicator:
         self.frame_report = dict(
             kind="word-indicator",
             frame=ctx.frame,
-            word=ctx.word["text"],
-            word_index=ctx.word["word_index"],
+            word=position_word["text"],
+            word_index=position_word["word_index"],
             center=[round(x, 3), round(y, 3)],
             particles_births=born,
             particles_active=active,
             cue_trigger=ctx.frame in self._events["cue"],
             word_trigger=ctx.frame in self._events["word"],
             travel_mode=self.travel_mode,
-            landed=ctx.frame == ctx.word["frame"],
+            landed=bool(ctx.word and ctx.frame == ctx.word["frame"]),
         )
+        if ctx.word is None:
+            self.frame_report.update(bridged_gap=True, sung_word_active=False)
         return layer.getchannel("A").getbbox()

@@ -251,6 +251,145 @@ def test_between_word_arc_lands_on_the_next_word_frame(project):
     assert obj.frame_report["travel_mode"] == "between_words"
 
 
+def word_release_gaps(project):
+    """Keep the line visible while the sung words explicitly release."""
+    for frame in (20, 50, 80, 110):
+        project.words.append({"frame": frame, "text": "", "cycle": 0,
+                              "source_order": 100 + frame, "word_index": None,
+                              "line_frame": None})
+    project.words.sort(key=lambda row: row["frame"])
+    words = WordTrack(project.words)
+    original = project.context
+
+    def context(frame):
+        ctx = original(frame)
+        ctx.word = words.at(frame, ctx.lyric)
+        return ctx
+
+    project.context = context
+    return project
+
+
+@pytest.mark.parametrize("frame", [20, 24, 34, 50, 64, 80, 94])
+def test_between_word_follower_bridges_explicit_releases_without_highlighting(project, frame):
+    word_release_gaps(project)
+    original_words = [row.copy() for row in project.words]
+    ctx = project.context(frame)
+    assert ctx.word is None
+    obj = indicator(project, block(project, {}), travel_mode="between_words", travel_arc=18)
+    painted = image()
+    assert obj.draw(painted, ctx) is not None
+    assert painted.getbbox() is not None
+    assert obj.frame_report["bridged_gap"] is True
+    assert obj.frame_report["sung_word_active"] is False
+    assert obj.frame_report["word_trigger"] is False
+    assert obj.frame_report["landed"] is False
+    assert ctx.word is None and project.context(frame).word is None
+    assert WordTrack(project.words).state(frame, ctx.lyric)["active"] is None
+    assert project.words == original_words
+
+
+def test_bridged_follower_keeps_live_trail_and_reconstructs_on_seek(project):
+    word_release_gaps(project)
+    obj = indicator(project, block(project, {}), travel_mode="between_words",
+                    particles={"mode": "continuous", "rate": 60,
+                               "lifetime_frames": 25, "seed": 412, "trail": 4})
+    first, again = image(), image()
+    obj.draw(first, project.context(24))
+    assert obj.frame_report["particles_births"] > 0
+    assert obj.frame_report["particles_active"] > 0
+    obj.draw(image(), project.context(95))
+    obj.draw(again, project.context(24))
+    assert first.tobytes() == again.tobytes()
+
+
+def test_bridged_travel_still_lands_on_the_real_next_word(project):
+    word_release_gaps(project)
+    obj = indicator(project, block(project, {}), travel_mode="between_words", travel_frames=20)
+    before, landed = obj._centre(34), obj._centre(35)
+    assert before and landed and before[0] < landed[0]
+    assert landed[0] == pytest.approx(word_centres(obj.block, project.lyrics[0]["text"])[1][0])
+    obj.draw(image(), project.context(35))
+    assert obj.frame_report["landed"] is True
+    assert obj.frame_report["word_trigger"] is True
+
+
+def test_bridge_uses_scaled_native_word_frames_for_temporal_sampling(project):
+    word_release_gaps(project)
+    for row in project.words:
+        row["frame"] *= 2
+        if row.get("line_frame") is not None:
+            row["line_frame"] *= 2
+    project.fps *= 2
+    project.frame_count *= 2
+    project._time_sampling_factor = 2
+    track = WordTrack(project.words)
+    original = project.context
+
+    def context(frame):
+        ctx = original(frame)
+        ctx.source_seconds = ctx.output_seconds = frame / project.fps
+        ctx.beat = ctx.source_seconds * 2
+        ctx.word = track.at(frame, ctx.lyric)
+        return ctx
+
+    project.context = context
+    obj = indicator(project, block(project, {}), travel_mode="between_words", travel_frames=18)
+    assert context(48).word is None
+    assert obj.draw(image(), context(48)) is not None
+    assert obj.frame_report["bridged_gap"] is True
+    obj.draw(image(), context(70))
+    assert obj.frame_report["landed"] is True
+
+
+@pytest.mark.parametrize("frame", [0, 4, 110, 120, 149])
+def test_bridge_never_extends_before_first_word_or_after_last_release(project, frame):
+    word_release_gaps(project)
+    obj = indicator(project, block(project, {}), travel_mode="between_words")
+    assert obj.draw(image(), project.context(frame)) is None
+    assert obj.frame_report is None
+
+
+@pytest.mark.parametrize("cycle_change", [False, True])
+def test_bridge_never_crosses_a_new_line_or_cycle(project, cycle_change):
+    word_release_gaps(project)
+    following = dict(frame=130, text="Lights", cycle=int(cycle_change),
+                     word_index=0, line_frame=0 if cycle_change else 125,
+                     line_order=0 if cycle_change else 1, source_order=200)
+    project.words.append(following)
+    obj = indicator(project, block(project, {}), travel_mode="between_words")
+    assert obj._centre(120) is None
+
+
+def test_lyric_clear_stops_bridge_inside_a_word_gap(project):
+    word_release_gaps(project)
+    original = project.context
+
+    def context(frame):
+        ctx = original(frame)
+        if frame >= 22:
+            ctx.lyric = {"frame": 22, "text": "", "cycle": 0}
+        return ctx
+
+    project.context = context
+    obj = indicator(project, block(project, {}), travel_mode="between_words")
+    assert obj.draw(image(), context(21)) is not None
+    assert obj.draw(image(), context(22)) is None
+
+
+@pytest.mark.parametrize("config", [{}, {"travel_mode": "between_words", "gap_policy": "hide"}])
+def test_legacy_gap_hiding_is_available(project, config):
+    word_release_gaps(project)
+    obj = indicator(project, block(project, {}), **config)
+    assert obj._centre(24) is None
+
+
+@pytest.mark.parametrize("bad", [None, False, "extend_highlight", [], {}])
+def test_invalid_indicator_gap_policy_is_rejected(project, bad):
+    with pytest.raises(ValueError, match="gap_policy"):
+        indicator(project, block(project, {}), gap_policy=bad)
+
+
 def test_constant_particles_stay_on_and_word_events_trigger_bursts(project):
     obj = indicator(
         project,
