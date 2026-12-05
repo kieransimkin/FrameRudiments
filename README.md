@@ -7,6 +7,13 @@ with validated controls on the existing source clock.
 
 ![Actual music-driven rain, fog, snow and fire](docs/media/material-modulation.png)
 
+0.4.49 fixes word-follower dropouts during explicit sung-word release gaps.
+`travel_mode: "between_words"` now keeps the decorative cursor and its live
+particles travelling between word onsets, while highlights still clear at the
+original releases. [Gap policy, limits and native comparison](docs/word-indicator-gaps.md).
+
+[![Actual synthetic comparison of a disappearing and continuous follower](docs/media/word-indicator-gaps.png)](docs/word-indicator-gaps.md)
+
 SRT sidecars preserve the frame ledger's plain UTF-8 text, including apostrophes,
 quotes and non-ASCII characters. See [subtitle text and delivery](docs/subtitle-text.md)
 for the file contract and checks before replacing an existing caption track.

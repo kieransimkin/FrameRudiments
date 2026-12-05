@@ -11,6 +11,17 @@
 - Add required native GPU/cache/encode coverage and an actual 60 fps demo,
   reusing verified StemLab analysis. See [the control guide](docs/material-modulation.md).
 
+# FrameRudiments 0.4.49 — continuous word followers
+
+- Keep between-word cursors and their live particle trails visible during
+  explicit sung-word release gaps within the same visible lyric line.
+- Preserve acoustic word states, highlight releases, exact next-word landings,
+  source clocks, first/last-word boundaries, lyric clears and repeat identity.
+- Add `gap_policy: bridge|hide`. Between-word travel defaults to bridging;
+  after-hit travel retains hiding, and explicit hide preserves legacy output.
+- Add gap/trail/seek/line/cycle regressions and an actual synthetic 60 fps
+  comparison. Private recordings, artwork and release adapters remain separate.
+
 # FrameRudiments 0.4.47 — source-driven waves
 
 - Water layers bind up to 32 native DanceRudiments modulators to continuous wave,

@@ -93,6 +93,7 @@ DanceRudiment axis to the y-coordinate. The cursor may use a `spark`, `orb`,
     "opacity": 1,
     "travel_frames": 10,
     "travel_mode": "between_words",
+    "gap_policy": "bridge",
     "travel_arc": 24,
     "offset_x": 0,
     "offset_y": 14,
@@ -131,7 +132,14 @@ behaviour, moving from the preceding word after the new timestamp. Use
 the next encoded word timestamp; `travel_arc` (0–250 pixels) adds a sine-shaped
 lift that is zero at both ends, so the sprite lands exactly on the next word
 frame. This uses only the pinned word ledger and does not infer timing from the
-audio. Selecting `bounce.axis` projects one native
+audio. `gap_policy: "bridge"` keeps the decorative follower and its live particles
+visible across explicit word-release gaps inside the same visible line. It is
+the default for `between_words`; `after_hit` retains `gap_policy: "hide"` by
+default. Bridging never extends a highlight, starts before the first word,
+continues after the last word's release, or crosses a line/cycle boundary.
+Use explicit `gap_policy: "hide"` to reproduce the old visibility behaviour.
+[Actual native comparison and limitations](word-indicator-gaps.md).
+Selecting `bounce.axis` projects one native
 DanceRudiment dimension only; captured recordings retain their own source
 clock, and rhythmic named/table motions use the corrected BPM map if enabled.
 
