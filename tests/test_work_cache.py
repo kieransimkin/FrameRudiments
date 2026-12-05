@@ -24,6 +24,43 @@ def test_checksum_pinned_inputs_are_copied_and_live_paths_switch_to_cache(tmp_pa
     project.verify_inputs()
 
 
+def test_hash_only_native_dependency_gets_verified_byte_count(tmp_path):
+    source = tmp_path / "native-provider.py"
+    source.write_bytes(b"# synthetic native provider identity\n")
+    project = Project.__new__(Project)
+    project.inputs = [dict(path=str(source), sha256=sha256(source))]
+    project.canonical_inputs = None
+    evidence = stage_project_inputs(project, tmp_path / "cache-inputs")
+    assert project.canonical_inputs == [dict(
+        path=str(source), sha256=sha256(source), bytes=source.stat().st_size,
+    )]
+    assert project.inputs[0]["bytes"] == source.stat().st_size
+    assert Path(project.inputs[0]["path"]).read_bytes() == source.read_bytes()
+    assert evidence["bytes"] == source.stat().st_size
+    project.verify_inputs()
+
+
+def test_hash_only_dependency_still_rejects_changed_source(tmp_path):
+    source = tmp_path / "native-provider.py"
+    source.write_bytes(b"expected implementation")
+    project = Project.__new__(Project)
+    project.inputs = [dict(path=str(source), sha256=sha256(source))]
+    project.canonical_inputs = None
+    source.write_bytes(b"changed implementation")
+    with pytest.raises(ValueError, match="Cached input hash mismatch"):
+        stage_project_inputs(project, tmp_path / "cache-inputs")
+
+
+def test_declared_dependency_size_is_not_silently_replaced(tmp_path):
+    source = tmp_path / "native-provider.py"
+    source.write_bytes(b"expected implementation")
+    project = Project.__new__(Project)
+    project.inputs = [dict(path=str(source), sha256=sha256(source), bytes=1)]
+    project.canonical_inputs = None
+    with pytest.raises(ValueError, match="Existing cached input differs"):
+        stage_project_inputs(project, tmp_path / "cache-inputs")
+
+
 @pytest.mark.parametrize("legacy", [False, True], ids=["moved-cache", "legacy-plan"])
 def test_prepare_stages_inputs_and_keeps_resume_plan_independent_of_cache(monkeypatch, tmp_path, legacy):
     module = importlib.import_module("framerudiments.render")

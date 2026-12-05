@@ -1,6 +1,6 @@
 """Offline frame composition on a traceable musical clock."""
 
-__version__ = "0.4.51"
+__version__ = "0.4.52"
 
 from .project import Project
 from .render import render, preflight

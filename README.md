@@ -1,5 +1,10 @@
 # FrameRudiments
 
+0.4.52 stages checksum-pinned native dependencies that omit an optional byte
+count, including weather implementation modules, in the ordinary working cache.
+Hashes and explicitly declared sizes remain checked. See the
+[working-cache contract](docs/chunked-rendering.md#working-cache-placement).
+
 New 0.4.51: [FFT, peak and DanceRudiments modulation for rain, fog, snow and
 all six fire methods](docs/material-modulation.md). Combine independent drivers
 with validated controls on the existing source clock.

@@ -42,3 +42,4 @@ models/
 
 # Per-project native layer pixel caches are private working data
 .layer-cache/
+.task-tmp/

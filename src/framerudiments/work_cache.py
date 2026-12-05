@@ -101,7 +101,13 @@ def stage_project_inputs(project, directory):
     directory.mkdir(parents=True, exist_ok=True)
     if project.canonical_inputs is not None:
         raise RuntimeError("Project inputs have already been staged")
-    canonical = [dict(item) for item in project.inputs]
+    # Native providers also pin implementation modules as path/SHA records.
+    # Byte counts are optional evidence at admission, then required by the
+    # cache inventory. Preserve an explicitly declared size for validation.
+    canonical = [
+        dict(item, bytes=item.get("bytes", Path(item["path"]).stat().st_size))
+        for item in project.inputs
+    ]
     project.canonical_inputs = canonical
     entries = []
     seen = set()
@@ -119,6 +125,7 @@ def stage_project_inputs(project, directory):
         if target.stat().st_size != source["bytes"] or sha256(target) != source["sha256"]:
             raise ValueError(f"Existing cached input differs from its source: {target}")
         live["path"] = str(target)
+        live["bytes"] = source["bytes"]
         identity = (source["path"], source["sha256"])
         if identity not in seen:
             entries.append(
