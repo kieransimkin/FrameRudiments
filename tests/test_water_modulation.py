@@ -138,8 +138,8 @@ def test_material_passes_effective_values_and_retains_driver_evidence(tmp_path, 
     assert layer.evidence["modulations"][0]["motion"]["file"]["sha256"]
 
 
-@pytest.mark.parametrize("kind", ["rain", "fog", "snow", "fire", "ice"])
+@pytest.mark.parametrize("kind", ["ice"])
 def test_material_modulations_do_not_silently_enable_unimplemented_backends(tmp_path, kind):
-    with pytest.raises(ValueError, match="require kind water"):
+    with pytest.raises(ValueError, match="requires water, rain, fog, snow or fire"):
         NaturalMaterialLayer(project(tmp_path), dict(
             id="other", type="material", kind=kind, bounds=[0, 0, 64, 64], modulations=[]), context)

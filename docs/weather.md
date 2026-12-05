@@ -1,5 +1,8 @@
 # Flowing fog and depth snow
 
+For FFT, peak and DanceRudiments bindings to density, particle size, appearance
+and layer intensity, see [material modulation](material-modulation.md).
+
 FrameRudiments 0.4.41 adds GPU `fog` and `snow` material layers, ported from
 the [Santa Flies Tonight EPK](https://kieransimkin.co.uk/santa-flies-tonight/).
 The original five-octave fog shader, three snow masks, perspective, depth,

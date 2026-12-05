@@ -9,6 +9,19 @@
   incorrect declared size. The [working-cache guide](docs/chunked-rendering.md#working-cache-placement)
   retains the existing architecture illustration and synthetic execution checks.
 
+# FrameRudiments 0.4.51 — music-driven weather and fire
+
+- Extend the existing FFT, peak and native DanceRudiments bindings to rain,
+  fog, snow and all six fire methods. Water keeps its compatible API.
+- Validate continuous targets per method before recording I/O or GPU allocation.
+  Retain native ranges, curves, lag, smoothing, combinations and finite bounds
+  through source-time seeking, repeats and layer-cache hits.
+- Add rain streak controls, fog density, snow density/size and detached fire
+  appearance controls. Simulation and atlas clocks/history stay fixed. Volume
+  fire restores its own GL context alongside other GPU materials.
+- Add required native GPU/cache/encode coverage and an actual 60 fps demo,
+  reusing verified StemLab analysis. See [the control guide](docs/material-modulation.md).
+
 # FrameRudiments 0.4.50 — layer shards with gravity
 
 - Add a unary `layer_transition` node and public RGBA API for seeded triangular

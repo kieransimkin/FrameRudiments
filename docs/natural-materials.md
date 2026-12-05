@@ -1,5 +1,8 @@
 # Five fire methods and ice
 
+For FFT, peak and DanceRudiments appearance bindings across all six fire methods
+including stylized fire, see [material modulation](material-modulation.md).
+
 For the source-faithful GPU `fog` and `snow` material layers added in 0.4.41,
 see [flowing fog and depth snow](weather.md), with actual rendered media and
 the original-browser comparison. Their screen blend and wind settings are
