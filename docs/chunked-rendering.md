@@ -138,7 +138,7 @@ delete it.
 
 Native dependencies may arrive as checksum-pinned `{path, sha256}` records,
 including provider implementation modules registered by weather layers.
-From 0.4.51 the cache derives a missing byte count before staging, retains it
+From 0.4.52 the cache derives a missing byte count before staging, retains it
 beside the canonical source identity and completes the live cache reference.
 An explicit byte count is still validated rather than replaced; every staged
 file must match the pinned hash. The synthetic cache tests cover hash-only

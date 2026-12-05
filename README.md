@@ -1,9 +1,14 @@
 # FrameRudiments
 
-0.4.51 stages checksum-pinned native dependencies that omit an optional byte
+0.4.52 stages checksum-pinned native dependencies that omit an optional byte
 count, including weather implementation modules, in the ordinary working cache.
 Hashes and explicitly declared sizes remain checked. See the
 [working-cache contract](docs/chunked-rendering.md#working-cache-placement).
+
+New: [layer shatter with gravity](docs/layer-transitions.md) cuts a transparent
+text/sprite layer into seeded triangular shards, retaining its paint and alpha.
+Source-time ballistic motion is deterministic on seek and chunk replay.
+[Actual silent 60 fps demonstration](docs/media/layer-shatter.mp4).
 
 0.4.49 fixes word-follower dropouts during explicit sung-word release gaps.
 `travel_mode: "between_words"` now keeps the decorative cursor and its live

@@ -1,4 +1,4 @@
-# FrameRudiments 0.4.51 — complete native input-cache admission
+# FrameRudiments 0.4.52 — complete native input-cache admission
 
 - Derive the byte count for native path/SHA-256 dependencies before staging,
   including weather provider implementation modules. Retain canonical source
@@ -8,6 +8,18 @@
 - Add focused regressions for a hash-only dependency, a changed source and an
   incorrect declared size. The [working-cache guide](docs/chunked-rendering.md#working-cache-placement)
   retains the existing architecture illustration and synthetic execution checks.
+
+# FrameRudiments 0.4.50 — layer shards with gravity
+
+- Add a unary `layer_transition` node and public RGBA API for seeded triangular
+  shatter exits. Shards retain source pixels/alpha and rotate under analytic
+  canvas-scaled gravity, with exact source/clear endpoints and no warm-up state.
+- Reuse native progress controls and beat timing; keep caption scheduling and
+  existing full-frame scene transitions in adapters. Bound grids, pixels,
+  durations and geometry caches; preserve glyph holes and premultiplied edges.
+- Report the CPU reference honestly in auto planning and reject strict GPU.
+  Add deterministic, alpha, physics and compositor regression checks plus an
+  actual generic 60 fps demonstration. No private song media is distributed.
 
 # FrameRudiments 0.4.49 — continuous word followers
 
