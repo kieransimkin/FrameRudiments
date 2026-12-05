@@ -1,3 +1,16 @@
+# FrameRudiments 0.4.53 — seek-safe chunk resume
+
+- Skip painting the verified saved prefix for native sprite/text/fog/snow
+  projects. Weather rebuilds its identical seeded 60 Hz state on source seek.
+- Retain full replay for custom drawing, visualisers, feedback, effect graphs
+  and unqualified layers. Preserve quality, source clocks, chunk bytes and QA.
+- Record reused, skipped and replayed frames separately; scope aggregate
+  composition metadata to the newly composed suffix and retain prefix sidecars.
+- Calculate resumed ETAs from new work only. Allow relocated weather modules
+  only when both old and new bytes match the same hash and all other plan
+  fields match. The original plan remains immutable.
+- Add real-FFmpeg resumed/reference pixel comparisons and conservative guards.
+
 # FrameRudiments 0.4.52 — complete native input-cache admission
 
 - Derive the byte count for native path/SHA-256 dependencies before staging,
