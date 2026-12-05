@@ -13,6 +13,8 @@ optional pinned backplate reflections and existing fog/matte/effect composition.
 [Actual 60 fps demonstration](docs/media/water-weather.mp4).
 
 [![Actual water and rain method gallery](docs/media/water-weather.png)](docs/water-and-rain.md)
+Reusable [painted-text recipe](docs/textured-lettering.md): masked pigment grain,
+seeded uneven edges, bevel and shadow using the existing native text/effect graph.
 
 New 0.4.43: [native 4K fog and snow](docs/weather.md#native-4k-weather), including DPR 2,
 bounded canvases and a hardware texture-limit check. Source equations and clocks stay unchanged.

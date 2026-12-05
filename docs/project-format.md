@@ -43,6 +43,7 @@ retain their selected cadence. See [Canvas presentation](canvas-presentation.md)
 | `audio` | `source` file reference, verified `sample_rate`, start-inclusive `start_sample`, end-exclusive `end_sample`, optional positive integer `repeats` and `fade_seconds`. |
 | `clock` | `bpm`, `beat_grid` or source-bound `beat_alignment` file reference; `authority`, `status` (`confirmed`, `estimated`, `synthetic`), optional `origin` in source seconds and `phase_status`. A reading owns its BPM/origin and cannot be combined with `beat_grid` or `origin`. |
 | `font` | Pinned default TTF/OTF for authored text; text blocks may override via their own pinned `font`. |
+| Text materials | Reuse alpha-masked pigment texture, fixed uneven edges and rich-text relief through the [painted-lettering graph and appearance recipe](textured-lettering.md). |
 | `lyrics`, `cues` | Separate LRC references; `.cue` files are also supported for structural cues. |
 | `word_lyrics`, `word_captions`, `word_indicator` | Word LRC source, optional word lane, and word-following sprite/effects. |
 | `render_quality` | High-quality default: 4× source-vector/font raster, 8 distinct source-time samples per encoded frame and 3-pass edge-aware finishing; explicit `enabled`, `spatial_scale` (1–4), `temporal_samples` (1–8), and AA controls lower the quality for chosen projects. |

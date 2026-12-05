@@ -1,0 +1,14 @@
+{
+  "kind": "actual native still comparison",
+  "size": [
+    1920,
+    1080
+  ],
+  "font_family": [
+    "Sedgwick Ave Display",
+    "Regular"
+  ],
+  "texture_sha256": "27afd41e1182da6d8df8addb4f0bfd306f066ce7f4e307bf7a3f1c37ad5b35be",
+  "output_sha256": "9a20a0f91c6d64b5a13ca6e99336441bc2c3ed5a8f341e5b9ae94e50dc4c938d",
+  "animation": "Static material comparison; no motion or frame-rate claim."
+}

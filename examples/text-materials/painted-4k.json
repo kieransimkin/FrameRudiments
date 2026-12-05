@@ -1,0 +1,52 @@
+{
+  "nodes": [
+    {
+      "id": "text",
+      "type": "source"
+    },
+    {
+      "id": "paint",
+      "type": "source"
+    },
+    {
+      "id": "rough-edges",
+      "type": "spatial_warp",
+      "inputs": [
+        "text"
+      ],
+      "warp_type": "turbulence",
+      "warp_amplitude": [
+        3,
+        5
+      ],
+      "warp_scale": [
+        37,
+        83
+      ],
+      "warp_seed": 41,
+      "warp_octaves": 3,
+      "warp_phase": 0,
+      "warp_border": "transparent",
+      "warp_mix": 1
+    },
+    {
+      "id": "painted-text",
+      "type": "layer_style",
+      "inputs": [
+        "rough-edges",
+        "paint"
+      ],
+      "style_type": "pattern_overlay",
+      "pattern_kind": "texture",
+      "style_blend": "multiply",
+      "style_strength": 0.92,
+      "pattern_scale": [
+        1228,
+        691
+      ],
+      "pattern_wrap": "mirror",
+      "overlay_space": "canvas"
+    }
+  ],
+  "output": "painted-text"
+}
