@@ -40,7 +40,7 @@ from .effect_graph_filter import (
     filter_control_apply, filter_control_base, render_filter, validate_filter,
 )
 from .effect_graph_transitions import render_transition
-from .layer_transitions import SHARD_FIELDS, validate_layer_transition, render_layer_transition
+from .layer_transitions import LAYER_TRANSITION_FIELDS, validate_layer_transition, render_layer_transition
 from .gl_transitions import GL_TRANSITION_FIELDS, validate_gl_transition
 from .effect_graph_transition_chains import expand_transition_chains
 from .effect_graph_transition_timing import (
@@ -149,7 +149,7 @@ class EffectGraph:
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
-                               'timing', 'wash_variant', *SHARD_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
+                               'timing', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
             if kind != 'transition' and METEOR_FIELDS.intersection(entry):
@@ -174,8 +174,8 @@ class EffectGraph:
                 raise ValueError('raster properties require a raster_effect node')
             if kind != 'filter' and FILTER_FIELDS & entry.keys():
                 raise ValueError('filter properties require a filter node')
-            if kind != 'layer_transition' and SHARD_FIELDS & entry.keys():
-                raise ValueError('shard properties require a layer_transition node')
+            if kind != 'layer_transition' and LAYER_TRANSITION_FIELDS & entry.keys():
+                raise ValueError('layer-transition properties require a layer_transition node')
             if kind == 'layer_transition':
                 validate_layer_transition(entry)
             if 'timing' in entry and kind not in {'transition', 'layer_transition'}:
@@ -836,7 +836,7 @@ class EffectGraph:
                     if gpu_backend is not None:
                         from .effect_graph_gpu import GPUUnsupported
                         if gpu_strict:
-                            raise GPUUnsupported('layer_transition shatter uses the CPU reference')
+                            raise GPUUnsupported('layer_transition uses the CPU reference')
                         gpu_backend.last_dispatch['cpu_fallbacks'] += 1
                     result = render_layer_transition(inputs[0], config)
                 elif kind == 'transition':

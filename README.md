@@ -7,6 +7,12 @@ from DanceRudiments, recordings, keyframes and other controls through sampling.
 
 ![Actual native subpixel motion, rain and meteor reveal](docs/media/subpixel-meteor.png)
 
+0.4.53 adds a reusable two-half tear exit for RGBA layers: a seeded jagged rip,
+followed by separation, rotation and analytic gravity. Use it for a sign or
+another isolated layer, then choreograph its intact slide-up return in the
+programme. See [layer transitions](docs/layer-transitions.md) and the native
+60 fps demonstration. Existing shatter exits remain available.
+
 0.4.52 stages checksum-pinned native dependencies that omit an optional byte
 count, including weather implementation modules, in the ordinary working cache.
 Hashes and explicitly declared sizes remain checked. See the

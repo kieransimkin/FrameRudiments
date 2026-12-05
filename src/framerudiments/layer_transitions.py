@@ -11,17 +11,29 @@ SHARD_DEFAULTS = {
     'shard_scatter': .22, 'shard_spin': 180.0,
 }
 SHARD_FIELDS = frozenset(SHARD_DEFAULTS)
+TEAR_DEFAULTS = {
+    'tear_axis': 'vertical', 'tear_position': .5, 'tear_jaggedness': .035,
+    'tear_segments': 32, 'tear_seed': 41, 'tear_duration': .65,
+    'tear_gravity': 9., 'tear_separation': .26, 'tear_spin': 60.,
+    'tear_open_fraction': .18,
+}
+TEAR_FIELDS = frozenset(TEAR_DEFAULTS)
+LAYER_TRANSITION_FIELDS = SHARD_FIELDS | TEAR_FIELDS
 MAX_PIXELS = 33_177_600
 MAX_TILE_PIXELS = 4_194_304
 MAX_CACHED_PIXELS = 1_048_576
 
 
 def validate_layer_transition(config):
-    allowed = SHARD_FIELDS | {'id', 'type', 'inputs', 'progress', 'opacity', 'mode', 'timing', 'transition_style'}
+    style = config.get('transition_style', 'shatter') if isinstance(config, dict) else None
+    if not isinstance(style, str) or style not in {'shatter', 'tear'}:
+        raise ValueError('layer_transition supports shatter or tear')
+    allowed = (SHARD_FIELDS if style == 'shatter' else TEAR_FIELDS) | {'id', 'type', 'inputs', 'progress', 'opacity', 'mode', 'timing', 'transition_style'}
     if not isinstance(config, dict) or set(config) - allowed:
         raise ValueError('unknown layer_transition property')
-    if config.get('transition_style', 'shatter') != 'shatter':
-        raise ValueError('layer_transition supports shatter')
+    if style == 'tear':
+        _validate_tear(config)
+        return
     limits = {'progress': (0, 1), 'shard_columns': (2, 64), 'shard_rows': (1, 64),
               'shard_seed': (0, 2**32-1), 'shard_duration': (.05, 4),
               'shard_gravity': (0, 40), 'shard_scatter': (0, 4), 'shard_spin': (0, 1440)}
@@ -33,6 +45,113 @@ def validate_layer_transition(config):
             raise ValueError(f'{name} must be an integer')
     if config.get('shard_columns', 16) * config.get('shard_rows', 3) > 256:
         raise ValueError('shatter allows at most 512 triangular shards')
+
+
+def _validate_tear(config):
+    axis = config.get('tear_axis', 'vertical')
+    if not isinstance(axis, str) or axis not in {'vertical', 'horizontal'}:
+        raise ValueError('tear_axis must be vertical or horizontal')
+    limits = {'progress': (0, 1), 'tear_position': (.15, .85), 'tear_jaggedness': (0, .12),
+              'tear_segments': (4, 128), 'tear_seed': (0, 2**32-1), 'tear_duration': (.05, 4),
+              'tear_gravity': (0, 40), 'tear_separation': (0, 4), 'tear_spin': (0, 1440),
+              'tear_open_fraction': (.05, .5)}
+    for name, (low, high) in limits.items():
+        value = config.get(name, TEAR_DEFAULTS.get(name, 0))
+        if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
+            raise ValueError(f'{name} must be finite in [{low}, {high}]')
+        if name in {'tear_seed', 'tear_segments'} and type(value) is not int:
+            raise ValueError(f'{name} must be an integer')
+
+
+def _tear_partition(width, height, axis, position, jaggedness, segments, seed):
+    """Complementary masks share a seeded, irregular seam; no duplicate alpha."""
+    import numpy as np
+
+    if width * height > 16_777_216 or min(width, height) < 2:
+        raise ValueError('tear foreground must be at least 2x2 and at most 16,777,216 pixels')
+    along, across = (height, width) if axis == 'vertical' else (width, height)
+    rng = random.Random(seed)
+    count = min(segments, along-1)
+    knots = np.linspace(0, along-1, count+1)
+    cuts = [max(1, min(across-1, round((position+rng.uniform(-jaggedness, jaggedness))*across))) for _ in knots]
+    seam = np.rint(np.interp(np.arange(along), knots, cuts)).astype('int32')
+    selected = np.arange(across)[None, :] < seam[:, None]
+    if axis == 'horizontal':
+        selected = selected.T
+    first = Image.fromarray(selected.astype('uint8')*255)
+    second = ImageChops.invert(first)
+    return (first, second), tuple(int(value) for value in seam)
+
+
+@lru_cache(maxsize=8)
+def _small_tear_partition(width, height, axis, position, jaggedness, segments, seed):
+    return _tear_partition(width, height, axis, position, jaggedness, segments, seed)
+
+
+def tear_transform(config, ordinal, canvas, progress):
+    """Two rigid halves separate after the rip; displacement uses source seconds."""
+    t = max(0., progress-config.get('tear_open_fraction', .18))*config.get('tear_duration', .65)
+    side = -1 if ordinal == 0 else 1
+    gravity = .5*config.get('tear_gravity', 9.)*canvas[1]*t*t
+    speed = side*config.get('tear_separation', .26)*t
+    dx, dy = ((speed*canvas[0], gravity) if config.get('tear_axis', 'vertical') == 'vertical'
+              else (0., gravity+speed*canvas[1]))
+    return dx, dy, side*config.get('tear_spin', 60.)*t
+
+
+def _composite_rigid(result, tile, centre, transform):
+    dx, dy, angle = transform
+    radians = math.radians(angle)
+    rotated_width = math.ceil(abs(math.cos(radians))*tile.width+abs(math.sin(radians))*tile.height)+2
+    rotated_height = math.ceil(abs(math.sin(radians))*tile.width+abs(math.cos(radians))*tile.height)+2
+    if abs(angle) >= 1e-12 and rotated_width*rotated_height > MAX_PIXELS:
+        raise ValueError('tear rotated half exceeds pixel budget')
+    from .transforms import place_rgba
+    place_rgba(result, tile, (centre[0]+dx, centre[1]+dy), rotation=angle,
+               anchor=(tile.width/2, tile.height/2))
+
+
+def _render_tear(image, config, progress, bounds):
+    original = image.crop(bounds)
+    partition = _small_tear_partition if original.width*original.height <= MAX_CACHED_PIXELS else _tear_partition
+    axis = config.get('tear_axis', 'vertical')
+    masks, seam = partition(original.width, original.height, axis,
+        config.get('tear_position', .5), config.get('tear_jaggedness', .035),
+        config.get('tear_segments', 32), config.get('tear_seed', 41))
+    opening = config.get('tear_open_fraction', .18)
+    result = Image.new('RGBA', image.size)
+    if progress < opening:
+        # A growing transparent crack follows the same seam before pieces fall.
+        tile = original.copy()
+        alpha = tile.getchannel('A')
+        count = max(1, round(len(seam)*progress/opening))
+        path = [(cut, index) if axis == 'vertical' else (index, cut)
+                for index, cut in enumerate(seam[:count])]
+        if len(path) > 1:
+            ImageDraw.Draw(alpha).line(path, fill=0, width=max(1, round(min(original.size)*.012)))
+        tile.putalpha(alpha)
+        result.alpha_composite(tile, bounds[:2])
+        return result
+    fade = min(1., (1-progress)/.12)
+    for ordinal, mask in enumerate(masks):
+        tile = original.copy()
+        alpha = ImageChops.multiply(tile.getchannel('A'), mask)
+        # Keep the opened crack visible at the exact change from ripping to
+        # falling, even when displacement rounds to zero on a small canvas.
+        path = [(cut, index) if axis == 'vertical' else (index, cut)
+                for index, cut in enumerate(seam)]
+        ImageDraw.Draw(alpha).line(path, fill=0, width=max(1, round(min(original.size)*.012)))
+        piece_bounds = alpha.getbbox()
+        if piece_bounds is None:
+            continue
+        if fade < 1:
+            alpha = alpha.point(lambda value: round(value*fade))
+        tile.putalpha(alpha)
+        tile = tile.crop(piece_bounds)
+        centre = (bounds[0]+(piece_bounds[0]+piece_bounds[2])/2,
+                  bounds[1]+(piece_bounds[1]+piece_bounds[3])/2)
+        _composite_rigid(result, tile, centre, tear_transform(config, ordinal, image.size, progress))
+    return result
 
 
 def _partition(width, height, columns, rows, seed):
@@ -100,13 +219,13 @@ def shard_transform(config, ordinal, centre, canvas, progress):
 def render_layer_transition(image, config):
     """Return a new RGBA layer; progress 0 is exact input, 1 is fully clear.
 
-    Blank pixels and glyph counters remain transparent. Each input texel belongs
-    to exactly one jittered triangular piece. Progress is supplied by the native
-    clock/control resolver, so seeks and chunk replay need no previous frames.
+    Blank pixels and glyph counters remain transparent. Shatter uses jittered
+    triangles; tear opens a jagged seam before two halves fall. Progress is
+    supplied by the native clock/control resolver, so replay needs no history.
     """
     validate_layer_transition(config)
-    if image.mode != 'RGBA' or image.width * image.height > MAX_PIXELS:
-        raise ValueError('shatter requires bounded RGBA input (at most 33,177,600 pixels)')
+    if image.mode != 'RGBA' or image.width * image.height > MAX_PIXELS or max(image.size) > 16384:
+        raise ValueError('layer_transition requires bounded RGBA input (at most 33,177,600 pixels, 16,384 per side)')
     progress = config.get('progress', 0)
     if progress == 0:
         return image.copy()
@@ -114,6 +233,8 @@ def render_layer_transition(image, config):
     bounds = image.getchannel('A').getbbox()
     if progress == 1 or bounds is None:
         return result
+    if config.get('transition_style') == 'tear':
+        return _render_tear(image, config, progress, bounds)
     original = image.crop(bounds)
     columns = config.get('shard_columns', 16)
     rows = config.get('shard_rows', 3)

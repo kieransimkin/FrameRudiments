@@ -145,3 +145,15 @@ def test_native_footage_fire_height_control_retains_fractional_scale():
         renderer.flame_height = .45+n*.0005
         frames.append(renderer._footage(1).tobytes())
     assert len(set(frames)) == len(frames)
+
+
+def test_rigid_tear_half_does_not_round_its_native_trajectory():
+    from framerudiments.layer_transitions import _composite_rigid
+
+    frames = []
+    for n in range(16):
+        frame = Image.new('RGBA', (60, 40))
+        _composite_rigid(frame, dot(), (25, 20), (n*.1, n*.07, 0))
+        frames.append(frame)
+    assert len({f.tobytes() for f in frames}) == len(frames)
+    assert np.max(np.abs(centre(frames[-1])-centre(frames[0])-[1.5, 1.05])) < .045
