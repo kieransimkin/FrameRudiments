@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="250" viewBox="0 0 960 250" role="img" aria-labelledby="title desc">
+<title id="title">FrameRudiments waits for storage without advancing the video clock</title><desc id="desc">Generated explanation: rendering enters a paused state on low space, checks again in 300 seconds, and resumes the same frame when capacity returns. Saved chunks stay intact.</desc>
+<rect width="960" height="250" fill="#101725"/>
+<g font-family="sans-serif" fill="#edf5ff" text-anchor="middle"><text x="480" y="35" font-size="23">Same source frame. Same quality. Saved chunks retained.</text>
+<g stroke="#7fcddd" stroke-width="2" fill="#203447"><rect x="30" y="76" width="240" height="85" rx="12"/><rect x="360" y="76" width="240" height="85" rx="12"/><rect x="690" y="76" width="240" height="85" rx="12"/></g>
+<g font-size="21"><text x="150" y="111">Rendering</text><text x="480" y="111">Paused: low space</text><text x="810" y="111">Resume same frame</text></g><g font-size="15"><text x="150" y="140">Check free-space floor</text><text x="480" y="140">Check again in 300 seconds</text><text x="810" y="140">When enough space is free</text></g>
+<g stroke="#7fcddd" stroke-width="3"><path d="M278 119h67m-10-7 10 7-10 7M609 119h67m-10-7 10 7-10 7" fill="none"/></g>
+<text x="480" y="208" font-size="17">Still low? Wait another five minutes. No frame or chunk is marked complete.</text></g></svg>

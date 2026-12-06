@@ -5,7 +5,6 @@ from os import PathLike
 import subprocess
 import json
 import hashlib
-import shutil
 import traceback
 import gc
 from copy import deepcopy
@@ -24,6 +23,7 @@ from .subtitles import export_subtitles
 from .visualisers import EffectChain
 from .work_cache import WorkingCache, stage_project_inputs
 from .resume import equivalent_runtime_inputs, prefix_strategy
+from .storage_wait import retry_storage, wait_for_space
 
 
 def _exception_details(exc):
@@ -399,6 +399,7 @@ def preflight(
         compositor.close()
 
 
+@retry_storage
 def render(
     project,
     output,
@@ -475,6 +476,7 @@ def render(
                 progress_interval_seconds=progress_interval_seconds,
                 input_cache=cache.inputs if cache else None,
                 layer_cache=layer_cache,
+                min_free_bytes=min_free_bytes,
             )
         if cache:
             result = cache.promote(result)
@@ -521,6 +523,7 @@ def _render_single(
     progress_interval_seconds=10.0,
     input_cache=None,
     layer_cache=None,
+    min_free_bytes=536870912,
 ):
     p, out, ffmpeg, ffprobe, compositor = _prepare(
         project, output, ffmpeg, ffprobe, scene, renderers, input_cache=input_cache,
@@ -569,7 +572,9 @@ def _render_single(
             for n in range(p.frame_count):
                 active_frame = n
                 progress.active(n)
+                wait_for_space(out, min_free_bytes, progress=progress)
                 image, context = compositor.frame(n, apply_quality=False)
+                wait_for_space(out, min_free_bytes, progress=progress)
                 if effects:
                     if n in selected:
                         image.save(out / "qa" / f"composed-{n:08}.png")
@@ -972,6 +977,7 @@ def _render_chunked(
         for n in range(first_frame, p.frame_count):
             active_frame = n
             progress.active(n)
+            wait_for_space(out, min_free_bytes, progress=progress)
             if replayed and n == replayed:
                 progress.phase("rendering chunks", completed_frames=n, finalized_frames=replayed)
             chunk = next(
@@ -980,11 +986,6 @@ def _render_chunked(
                 if item["start_frame"] <= n < item["end_frame_exclusive"]
             )
             if n == chunk["start_frame"] and chunk["index"] >= first_missing:
-                if shutil.disk_usage(out).free < min_free_bytes:
-                    raise RuntimeError(
-                        f"Free space guard stopped before chunk {chunk['index']}; "
-                        f"need at least {min_free_bytes} bytes free"
-                    )
                 active_chunk = chunk
                 final_chunk, partial, _, log_path = _chunk_paths(out / "chunks", chunk["index"])
                 if final_chunk.exists() or partial.exists():
@@ -997,6 +998,7 @@ def _render_chunked(
                 )
                 process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
             image, context = compositor.frame(n, apply_quality=False)
+            wait_for_space(out, min_free_bytes, progress=progress)
             if effects:
                 if n in selected and not (out / "qa" / f"composed-{n:08}.png").exists():
                     image.save(out / "qa" / f"composed-{n:08}.png")
@@ -1067,10 +1069,7 @@ def _render_chunked(
         concat = out / "chunks.txt"
         _concat_file(concat, chunks)
         required = sum(_chunk_paths(out / "chunks", item["index"])[0].stat().st_size for item in chunks)
-        if shutil.disk_usage(out).free < required + min_free_bytes:
-            raise RuntimeError(
-                "Final assembly free-space guard stopped before mux; completed chunks are resumable"
-            )
+        wait_for_space(out, required + min_free_bytes, progress=progress)
         phase = "assembling encoded candidate"
         progress.phase(phase, completed_frames=p.frame_count, finalized_frames=p.frame_count)
         candidate, final = out / "candidate.mp4", out / "video.mp4"

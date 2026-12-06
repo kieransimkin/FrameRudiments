@@ -14,6 +14,7 @@ import shutil
 import time
 
 from .io import sha256, write_json
+from .storage_wait import RECHECK_SECONDS, disk_full, wait_for_space
 
 
 RESERVATION_DIRECTORY = ".framerudiments-reservations"
@@ -329,18 +330,37 @@ class WorkingCache:
             if path.exists():
                 raise FileExistsError(f"Stale or active reservation exists: {path}")
             required = size + self.min_free_bytes
-            free = shutil.disk_usage(path.parent.parent).free
-            if free < required:
-                raise OSError(f"Insufficient space for {key}: need {required} free bytes, found {free}")
+            def waiting(required_bytes, free_bytes):
+                self._status.update(state="paused", phase="waiting for disk space",
+                                    storage_wait=dict(required_bytes=required_bytes, free_bytes=free_bytes,
+                                                      recheck_seconds=RECHECK_SECONDS))
+                try:
+                    self._write_status(force=True)
+                except OSError as error:
+                    if not disk_full(error):
+                        raise
+            wait_for_space(path.parent.parent, required, on_wait=waiting)
+            self._status.update(state="preparing")
+            self._status.pop("storage_wait", None)
             self._status["phase"] = f"allocating {key.replace('_', ' ')}"
             self._status["reservation_completed_bytes"] = 0
             self._status["reservation_total_bytes"] = size
             self._write_status(force=True)
-            _allocated_file(
-                path,
-                size,
-                progress=lambda completed: self._reservation_progress(completed),
-            )
+            while True:
+                try:
+                    _allocated_file(
+                        path, size,
+                        progress=lambda completed: self._reservation_progress(completed),
+                    )
+                    break
+                except OSError as error:
+                    if not disk_full(error):
+                        raise
+                    waiting(required, shutil.disk_usage(path.parent.parent).free)
+                    time.sleep(RECHECK_SECONDS)
+                    wait_for_space(path.parent.parent, required, on_wait=waiting)
+                    self._status.update(state="preparing")
+                    self._status.pop("storage_wait", None)
         self._status["reservations"] = {
             key: dict(path=str(path), bytes=path.stat().st_size, physically_written=True)
             for key, path in self.reservations.items()

@@ -54,6 +54,10 @@ class ProgressReporter:
         self._active_frame = None
         self._finalized_frames = 0
         self._error = None
+        self._storage_wait = None
+        self._pause_started = None
+        self._paused_seconds = 0.0
+        self._resume_phase = None
 
     def start(self, phase, *, completed_frames=0, finalized_frames=0):
         if self._thread is not None:
@@ -114,6 +118,32 @@ class ProgressReporter:
                 self._finalized_frames = finalized_frames
             self._active_frame = None
             self._emit_locked()
+
+    def pause_for_storage(self, required_bytes, free_bytes, recheck_seconds):
+        self._raise_thread_error()
+        with self._lock:
+            if self._pause_started is None:
+                self._pause_started = time.monotonic()
+                self._resume_phase = self._phase
+            self._state = "paused"
+            self._phase = "waiting for disk space"
+            self._storage_wait = dict(
+                required_bytes=required_bytes, free_bytes=free_bytes,
+                recheck_seconds=recheck_seconds,
+                next_check_at=(datetime.now(timezone.utc)+timedelta(seconds=recheck_seconds)).isoformat(),
+            )
+            self._emit_locked()
+
+    def resume_from_storage(self):
+        self._raise_thread_error()
+        with self._lock:
+            if self._pause_started is not None:
+                self._paused_seconds += time.monotonic()-self._pause_started
+                self._pause_started = None
+                self._state = "running"
+                self._phase = self._resume_phase
+                self._storage_wait = None
+                self._emit_locked()
 
     def fail(self, error, *, phase=None, frame=None):
         self._stop_thread()
@@ -187,8 +217,13 @@ class ProgressReporter:
         elapsed = max(0.0, time.monotonic() - self._started_monotonic)
         completed = self._completed_frames
         worked = completed - self._initial_completed_frames
-        average = elapsed / worked if worked else None
+        paused = self._paused_seconds
+        if self._pause_started is not None:
+            paused += time.monotonic()-self._pause_started
+        average = max(0, elapsed-paused) / worked if worked else None
         remaining = average * (self.total_frames - completed) if average is not None else None
+        if self._state == "paused":
+            remaining = None
         completion = now + timedelta(seconds=remaining) if remaining is not None else None
         return dict(
             schema="framerudiments.render-progress.v1",
@@ -209,4 +244,6 @@ class ProgressReporter:
             estimated_remaining_seconds=round(remaining, 3) if remaining is not None else None,
             estimated_completion_at=completion.isoformat() if completion is not None else None,
             error=self._error,
+            paused_seconds=round(paused, 3),
+            storage_wait=self._storage_wait,
         )

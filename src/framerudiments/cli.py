@@ -154,7 +154,8 @@ def main(argv=None):
             )
             item.add_argument("--resume", action="store_true", help="Resume a finalized chunk prefix")
             item.add_argument(
-                "--min-free-gib", type=float, default=0.5, help="Reserved free disk space"
+                "--min-free-gib", type=float, default=0.5,
+                help="Free-space floor; pause below it and recheck every five minutes"
             )
             item.add_argument(
                 "--work-cache",
