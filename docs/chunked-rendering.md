@@ -32,6 +32,54 @@ continuity. Independently encoded H.264 chunks are not promised to be
 byte-identical to one monolithic H.264 encode; decoded seam verification proves
 that assembly did not drop, duplicate or alter the boundary frames.
 
+## Low-space pause and resume
+
+Version 0.4.57 makes capacity waiting standard for native render jobs, including
+OS-owned background renders. `--min-free-gib` retains its configured free-space
+floor; it now pauses below that floor instead of abandoning the active job.
+Every paused job checks again after **300 seconds** and resumes automatically
+when the required space is available. A check that still finds too little space
+starts another five-minute wait. No new scheduling service is required.
+
+![Generated explanation of the storage pause state](media/storage-pause.svg)
+
+*Generated state diagram, not a production screenshot. Focused tests also run
+an actual encoded video through a simulated capacity interruption, verifying
+unchanged frame order and passing full-decode QA. The five-minute delay is
+replaced with a test clock in that fixture; the production delay is 300 seconds.*
+
+The renderer checks before composing each frame and again after composition,
+before its checkpoint/encode writes. It stops advancing the source frame and
+stops feeding FFmpeg while waiting. The existing encoder can drain its bounded
+pending frames, so the free-space floor must include encoder, checkpoint and
+status-write headroom. Render quality, audio bounds, lyrics, seeds and feedback
+state remain unchanged. The paused interval is excluded from the speed estimate;
+the completion ETA is unavailable until rendering resumes.
+
+`render-progress.json` records `state: "paused"`, `phase: "waiting for disk space"`,
+the unchanged completed/finalized frame counts, and `storage_wait` fields for
+required/free bytes, the 300-second interval and the next check time. Normal
+progress heartbeats continue. Cache reservation admission also waits for its
+complete allocation, and final assembly waits for the candidate plus the free
+floor. Verified cache delivery also checks between copy blocks and retries only
+an incomplete destination file after an actual capacity error. Its paused state
+is recorded in `work-cache.json`, outside the immutable render tree whose hashes
+are being checked. These states are neither successful completion nor artistic approval.
+
+If another writer wins the last-byte race and the encoder actually exits with
+an explicit disk-full error, a chunked job uses native resume automatically.
+It preserves and verifies its finalized prefix, quarantines the incomplete
+chunk, and reconstructs/replays state as required before retrying that chunk.
+That recovery may repeat unfinished work; it does not append to a damaged MP4.
+Unrelated source, permission and encoder errors still fail with their evidence.
+
+Keep full peak reservations and the original OS ownership policy. A storage
+wait does not create disk capacity or authorize deleting other jobs, moving
+masters, reducing quality or publishing media. Leave enough scheduler execution
+time for both the expected render and capacity waits. Existing frozen runtimes
+remain unchanged; adopting this policy for an already-running older runtime
+requires a separately verified guard or an explicit recovery boundary.
+
 ## Seek-safe resume
 
 Versions 0.4.54 and the compatible 0.4.43.post1 maintenance backport avoid

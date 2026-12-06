@@ -14,6 +14,7 @@ import shutil
 import time
 
 from .io import sha256, write_json
+from .storage_wait import RECHECK_SECONDS, _waiting_snapshot, disk_full, storage_message, wait_for_space
 
 
 RESERVATION_DIRECTORY = ".framerudiments-reservations"
@@ -329,18 +330,38 @@ class WorkingCache:
             if path.exists():
                 raise FileExistsError(f"Stale or active reservation exists: {path}")
             required = size + self.min_free_bytes
-            free = shutil.disk_usage(path.parent.parent).free
-            if free < required:
-                raise OSError(f"Insufficient space for {key}: need {required} free bytes, found {free}")
+            def waiting(required_bytes, free_bytes):
+                self._status.update(state="paused", phase="waiting for disk space",
+                                    storage_wait=dict(required_bytes=required_bytes, free_bytes=free_bytes,
+                                                      recheck_seconds=RECHECK_SECONDS))
+                _waiting_snapshot(self.output, required_bytes, free_bytes)
+                try:
+                    self._write_status(force=True)
+                except OSError as error:
+                    if not disk_full(error):
+                        raise
+            wait_for_space(path.parent.parent, required, on_wait=waiting)
+            self._status.update(state="preparing")
+            self._status.pop("storage_wait", None)
             self._status["phase"] = f"allocating {key.replace('_', ' ')}"
             self._status["reservation_completed_bytes"] = 0
             self._status["reservation_total_bytes"] = size
             self._write_status(force=True)
-            _allocated_file(
-                path,
-                size,
-                progress=lambda completed: self._reservation_progress(completed),
-            )
+            while True:
+                try:
+                    _allocated_file(
+                        path, size,
+                        progress=lambda completed: self._reservation_progress(completed),
+                    )
+                    break
+                except OSError as error:
+                    if not disk_full(error):
+                        raise
+                    waiting(required, shutil.disk_usage(path.parent.parent).free)
+                    time.sleep(RECHECK_SECONDS)
+                    wait_for_space(path.parent.parent, required, on_wait=waiting)
+                    self._status.update(state="preparing")
+                    self._status.pop("storage_wait", None)
         self._status["reservations"] = {
             key: dict(path=str(path), bytes=path.stat().st_size, physically_written=True)
             for key, path in self.reservations.items()
@@ -374,7 +395,7 @@ class WorkingCache:
             return
         self._status["updated_at"] = _now()
         write_json(self.status_path, self._status)
-        print(
+        storage_message(
             f"FrameRudiments cache: state={self._status['state']} phase={self._status['phase']} "
             f"job={self.job}",
             file=__import__("sys").stderr,
@@ -408,21 +429,62 @@ class WorkingCache:
         )
         copied = 0
 
+        def waiting(required, free):
+            # The render tree has already been inventoried for exact delivery.
+            # Keep delivery status outside it; changing render-progress here
+            # would invalidate that immutable source inventory.
+            self._status.update(state="paused", phase="waiting for disk space",
+                                storage_wait=dict(required_bytes=required, free_bytes=free,
+                                                  recheck_seconds=RECHECK_SECONDS))
+            try:
+                self._write_status(force=True)
+            except OSError as error:
+                if not disk_full(error):
+                    raise
+
+        def copying():
+            if self._status["state"] == "paused":
+                self._status.pop("storage_wait", None)
+                self._status.update(state="promoting", phase="copying verified cached output to final drive")
+                self._write_status(force=True)
+
         def copy_file(source, destination):
             nonlocal copied
             source, destination = Path(source), Path(destination)
-            with source.open("rb") as reader, destination.open("xb") as writer:
-                while block := reader.read(4 * 1024 * 1024):
-                    writer.write(block)
-                    copied += len(block)
+            before = copied
+            while True:
+                wait_for_space(destination.parent, source.stat().st_size+self.min_free_bytes, on_wait=waiting)
+                wait_for_space(self.job, self.min_free_bytes, on_wait=waiting)
+                copying()
+                try:
+                    with source.open("rb") as reader, destination.open("xb") as writer:
+                        while block := reader.read(4 * 1024 * 1024):
+                            wait_for_space(destination.parent, len(block)+self.min_free_bytes, on_wait=waiting)
+                            wait_for_space(self.job, self.min_free_bytes, on_wait=waiting)
+                            copying()
+                            writer.write(block)
+                            copied += len(block)
+                            self._status["completed_bytes"] = copied
+                            self._write_status()
+                        writer.flush()
+                        os.fsync(writer.fileno())
+                    shutil.copystat(source, destination)
+                    return str(destination)
+                except OSError as error:
+                    if not disk_full(error):
+                        raise
+                    # Retry only this unverified partial file. Already copied
+                    # files and the entire verified render stay intact.
+                    destination.unlink(missing_ok=True)
+                    copied = before
                     self._status["completed_bytes"] = copied
-                    self._write_status()
-                writer.flush()
-                os.fsync(writer.fileno())
-            shutil.copystat(source, destination)
-            return str(destination)
+                    waiting(source.stat().st_size+self.min_free_bytes,
+                            shutil.disk_usage(destination.parent).free)
+                    time.sleep(RECHECK_SECONDS)
 
         try:
+            wait_for_space(self.final_output.parent, total_copy_bytes+self.min_free_bytes, on_wait=waiting)
+            copying()
             shutil.copytree(self.output, staging, copy_function=copy_file)
             target_inventory = _tree_inventory(staging)
             if target_inventory != source_inventory:

@@ -1,5 +1,10 @@
 # FrameRudiments
 
+New 0.4.57: [low-space pause and automatic resume](docs/chunked-rendering.md#low-space-pause-and-resume).
+Background renders keep their completed chunks, source clock and quality, wait
+five minutes between capacity checks, then continue automatically. Progress says
+`paused`, rather than reporting a storage wait as completion or a render failure.
+
 New 0.4.56: [subpixel camera/layer transforms, coherent thin rain and grouped
 shooting-star entrances](docs/subpixel-motion.md), preserving fractional motion
 from DanceRudiments, recordings, keyframes and other controls through sampling.

@@ -1,3 +1,17 @@
+# FrameRudiments 0.4.57 — wait for storage, then resume
+
+- Make low-space waiting standard: stop advancing source frames, check capacity
+  every five minutes, and continue automatically with the same clocks, quality
+  and completed chunks. Check within chunks, before allocation/mux and during
+  verified delivery; preserve already copied files when a partial copy must retry.
+- Report paused storage waits and the next capacity check in native progress;
+  keep heartbeats and exclude waiting time from render-speed estimates.
+- If a chunked encoder actually exits with an explicit disk-full error, retain
+  and verify its completed prefix and use native resume for the unfinished chunk.
+  Unrelated failures still preserve their original error evidence.
+- Cover simulated capacity waits with a real encoded video and full-decode QA,
+  source reconstruction, cancellation, cache admission and resumed progress tests.
+
 # FrameRudiments 0.4.56 — fractional motion and shooting-star reveals
 
 - Share an associated-alpha affine sampler across camera, sprite, visualiser,
