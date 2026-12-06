@@ -103,7 +103,9 @@ def retry_storage(render):
         from .chunking import should_chunk
         from .project import Project
         from .work_cache import WorkingCache
-        original = project if isinstance(project, Project) else Project.load(project)
+        # Let the original runner load path inputs inside its error-evidence
+        # boundary. Eager validation here would bypass its closed candidate gate.
+        original = project if isinstance(project, Project) else None
         # Work-cache staging mutates live input references. Rebuild each attempt
         # from the original authored data, retaining the original source identity.
         data = deepcopy(getattr(original, 'data', None))
@@ -114,22 +116,29 @@ def retry_storage(render):
             try:
                 return render(current, output, **kwargs)
             except Exception as error:
-                if data is None:
-                    raise
-                use_chunks = should_chunk(original) if kwargs.get('chunked') is None else kwargs['chunked']
-                active = Path(output)
-                if kwargs.get('work_cache') is not None:
-                    active = WorkingCache(kwargs['work_cache'], output,
-                                          reserve_bytes=kwargs['reserve_bytes'],
-                                          min_free_bytes=kwargs.get('min_free_bytes', 536870912)).output
-                if not use_chunks or not (active/'chunk-plan.json').is_file():
-                    raise
                 encoder_error = (
                     isinstance(error, (BrokenPipeError, subprocess.CalledProcessError))
                     or isinstance(error, OSError) and error.errno in (errno.EINVAL, errno.EPIPE)
                     or isinstance(error, RuntimeError) and 'FFmpeg failed' in str(error)
                 )
+                if not disk_full(error) and not encoder_error:
+                    raise
+                active = Path(output)
+                if kwargs.get('work_cache') is not None:
+                    active = WorkingCache(kwargs['work_cache'], output,
+                                          reserve_bytes=kwargs['reserve_bytes'],
+                                          min_free_bytes=kwargs.get('min_free_bytes', 536870912)).output
+                if not (active/'chunk-plan.json').is_file():
+                    raise
                 if not disk_full(error) and not (encoder_error and encoder_disk_full(active)):
+                    raise
+                if original is None:
+                    original = Project.load(project)
+                    data, base, project_path = deepcopy(original.data), original.base, original.path
+                if data is None:
+                    raise
+                use_chunks = should_chunk(original) if kwargs.get('chunked') is None else kwargs['chunked']
+                if not use_chunks:
                     raise
                 # The old encoder has already been closed by the native handler.
                 # Native resume quarantines its incomplete chunk and validates the
