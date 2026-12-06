@@ -76,9 +76,12 @@ def test_storage_wait_does_not_inflate_render_speed_estimate(tmp_path, monkeypat
 
 
 def test_full_disk_detection_is_specific_and_bounded(tmp_path):
+    import shutil
     assert space.disk_full(OSError(errno.ENOSPC, 'full'))
     assert not space.disk_full(OSError(errno.EACCES, 'denied'))
     assert not space.disk_full(BrokenPipeError())
+    assert space.disk_full(shutil.Error([('source', 'target', '[Errno 28] No space left on device')]))
+    assert not space.disk_full(shutil.Error([('source', 'target', '[Errno 13] Permission denied')]))
     (tmp_path/'encode.log').write_text('encoder unavailable')
     assert not space.encoder_disk_full(tmp_path)
     (tmp_path/'chunks').mkdir()
@@ -175,6 +178,53 @@ def test_cache_retry_wait_replaces_failed_progress_with_paused_state(tmp_path, m
     monkeypatch.setattr('framerudiments.work_cache.wait_for_space', admission)
     try:
         cache.prepare(resume=True)
+    finally:
+        cache.release_reservations()
+        cache.lease.close()
+
+
+def test_verified_delivery_retries_only_incomplete_file_after_full_disk(tmp_path, monkeypatch):
+    import importlib
+    from framerudiments.io import sha256, write_json
+    from framerudiments.work_cache import WorkingCache
+    module = importlib.import_module('framerudiments.work_cache')
+    cache = WorkingCache(tmp_path/'cache', tmp_path/'delivery/render', reserve_bytes=128*1024,
+                         min_free_bytes=0)
+    cache.prepare()
+    cache.begin_render()
+    cache.output.mkdir()
+    (cache.output/'qa').mkdir()
+    movie = cache.output/'video.mp4'
+    movie.write_bytes(b'synthetic verified video')
+    result = dict(state='technical-QA passed', frames=1,
+                  output=dict(path=str(movie), sha256=sha256(movie), bytes=movie.stat().st_size))
+    write_json(cache.output/'manifest.json', result)
+    write_json(cache.output/'candidate-health.json', dict(artifacts=[result['output']]))
+    progress = cache.output/'render-progress.json'
+    write_json(progress, dict(state='completed', completed_frames=1, finalized_frames=1))
+    progress_hash = sha256(progress)
+    original = module.shutil.copystat
+    failed = []
+    sleeps = []
+    def capacity_once(source, target, **kwargs):
+        if str(source).endswith('video.mp4') and not failed:
+            failed.append(True)
+            raise OSError(errno.ENOSPC, 'controlled destination capacity failure')
+        return original(source, target, **kwargs)
+    def sleep(seconds):
+        sleeps.append(seconds)
+        assert cache._status['state'] == 'paused'
+        assert cache._status['storage_wait']['recheck_seconds'] == 300
+        assert sha256(progress) == progress_hash
+    monkeypatch.setattr(module.shutil, 'copystat', capacity_once)
+    monkeypatch.setattr(module.time, 'sleep', sleep)
+    try:
+        promoted = cache.promote(result)
+        assert sleeps == [300]
+        assert sha256(progress) == progress_hash
+        assert sha256(cache.final_output/'render-progress.json') == progress_hash
+        assert promoted['output']['sha256'] == sha256(cache.final_output/'video.mp4')
+        assert (cache.final_output/'video.mp4').read_bytes() == b'synthetic verified video'
     finally:
         cache.release_reservations()
         cache.lease.close()

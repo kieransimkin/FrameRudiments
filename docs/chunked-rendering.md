@@ -61,7 +61,10 @@ the unchanged completed/finalized frame counts, and `storage_wait` fields for
 required/free bytes, the 300-second interval and the next check time. Normal
 progress heartbeats continue. Cache reservation admission also waits for its
 complete allocation, and final assembly waits for the candidate plus the free
-floor. These states are neither successful completion nor artistic approval.
+floor. Verified cache delivery also checks between copy blocks and retries only
+an incomplete destination file after an actual capacity error. Its paused state
+is recorded in `work-cache.json`, outside the immutable render tree whose hashes
+are being checked. These states are neither successful completion nor artistic approval.
 
 If another writer wins the last-byte race and the encoder actually exits with
 an explicit disk-full error, a chunked job uses native resume automatically.

@@ -2,7 +2,8 @@
 
 - Make low-space waiting standard: stop advancing source frames, check capacity
   every five minutes, and continue automatically with the same clocks, quality
-  and completed chunks. Check within chunks, before allocation and before mux.
+  and completed chunks. Check within chunks, before allocation/mux and during
+  verified delivery; preserve already copied files when a partial copy must retry.
 - Report paused storage waits and the next capacity check in native progress;
   keep heartbeats and exclude waiting time from render-speed estimates.
 - If a chunked encoder actually exits with an explicit disk-full error, retain

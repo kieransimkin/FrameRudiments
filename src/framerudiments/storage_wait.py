@@ -20,6 +20,12 @@ def disk_full(error):
         seen.add(id(error))
         if getattr(error, 'errno', None) == errno.ENOSPC or getattr(error, 'winerror', None) == 112:
             return True
+        if isinstance(error, shutil.Error) and error.args and isinstance(error.args[0], list):
+            for row in error.args[0]:
+                if isinstance(row, (list, tuple)) and len(row) == 3 and str(row[2]).startswith(
+                    ('[Errno 28]', '[WinError 112]', '[WinError 39]')
+                ):
+                    return True
         error = error.__cause__ or error.__context__
     return False
 

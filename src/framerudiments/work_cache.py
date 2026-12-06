@@ -429,21 +429,62 @@ class WorkingCache:
         )
         copied = 0
 
+        def waiting(required, free):
+            # The render tree has already been inventoried for exact delivery.
+            # Keep delivery status outside it; changing render-progress here
+            # would invalidate that immutable source inventory.
+            self._status.update(state="paused", phase="waiting for disk space",
+                                storage_wait=dict(required_bytes=required, free_bytes=free,
+                                                  recheck_seconds=RECHECK_SECONDS))
+            try:
+                self._write_status(force=True)
+            except OSError as error:
+                if not disk_full(error):
+                    raise
+
+        def copying():
+            if self._status["state"] == "paused":
+                self._status.pop("storage_wait", None)
+                self._status.update(state="promoting", phase="copying verified cached output to final drive")
+                self._write_status(force=True)
+
         def copy_file(source, destination):
             nonlocal copied
             source, destination = Path(source), Path(destination)
-            with source.open("rb") as reader, destination.open("xb") as writer:
-                while block := reader.read(4 * 1024 * 1024):
-                    writer.write(block)
-                    copied += len(block)
+            before = copied
+            while True:
+                wait_for_space(destination.parent, source.stat().st_size+self.min_free_bytes, on_wait=waiting)
+                wait_for_space(self.job, self.min_free_bytes, on_wait=waiting)
+                copying()
+                try:
+                    with source.open("rb") as reader, destination.open("xb") as writer:
+                        while block := reader.read(4 * 1024 * 1024):
+                            wait_for_space(destination.parent, len(block)+self.min_free_bytes, on_wait=waiting)
+                            wait_for_space(self.job, self.min_free_bytes, on_wait=waiting)
+                            copying()
+                            writer.write(block)
+                            copied += len(block)
+                            self._status["completed_bytes"] = copied
+                            self._write_status()
+                        writer.flush()
+                        os.fsync(writer.fileno())
+                    shutil.copystat(source, destination)
+                    return str(destination)
+                except OSError as error:
+                    if not disk_full(error):
+                        raise
+                    # Retry only this unverified partial file. Already copied
+                    # files and the entire verified render stay intact.
+                    destination.unlink(missing_ok=True)
+                    copied = before
                     self._status["completed_bytes"] = copied
-                    self._write_status()
-                writer.flush()
-                os.fsync(writer.fileno())
-            shutil.copystat(source, destination)
-            return str(destination)
+                    waiting(source.stat().st_size+self.min_free_bytes,
+                            shutil.disk_usage(destination.parent).free)
+                    time.sleep(RECHECK_SECONDS)
 
         try:
+            wait_for_space(self.final_output.parent, total_copy_bytes+self.min_free_bytes, on_wait=waiting)
+            copying()
             shutil.copytree(self.output, staging, copy_function=copy_file)
             target_inventory = _tree_inventory(staging)
             if target_inventory != source_inventory:
