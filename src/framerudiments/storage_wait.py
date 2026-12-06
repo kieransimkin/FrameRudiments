@@ -11,6 +11,7 @@ import time
 
 
 RECHECK_SECONDS = 300
+_COPY_TREE_ERROR = shutil.Error
 
 
 def disk_full(error):
@@ -20,7 +21,7 @@ def disk_full(error):
         seen.add(id(error))
         if getattr(error, 'errno', None) == errno.ENOSPC or getattr(error, 'winerror', None) == 112:
             return True
-        if isinstance(error, shutil.Error) and error.args and isinstance(error.args[0], list):
+        if isinstance(error, _COPY_TREE_ERROR) and error.args and isinstance(error.args[0], list):
             for row in error.args[0]:
                 if isinstance(row, (list, tuple)) and len(row) == 3 and str(row[2]).startswith(
                     ('[Errno 28]', '[WinError 112]', '[WinError 39]')
@@ -28,6 +29,15 @@ def disk_full(error):
                     return True
         error = error.__cause__ or error.__context__
     return False
+
+
+def storage_message(*args, **kwargs):
+    """A full redirected log must not abort the capacity wait itself."""
+    try:
+        print(*args, **kwargs)
+    except OSError as error:
+        if not disk_full(error):
+            raise
 
 
 def encoder_disk_full(output):
@@ -97,7 +107,7 @@ def wait_for_space(path, required_bytes, *, progress=None, retry_snapshot=None, 
             progress.pause_for_storage(required_bytes, free, RECHECK_SECONDS)
         elif retry_snapshot is not None:
             _waiting_snapshot(retry_snapshot, required_bytes, free)
-        print(f'FrameRudiments paused: disk has {free} bytes free; '
+        storage_message(f'FrameRudiments paused: disk has {free} bytes free; '
               f'need {required_bytes}; checking again in {RECHECK_SECONDS} seconds',
               file=sys.stderr, flush=True)
         time.sleep(RECHECK_SECONDS)

@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import threading
 import time
+from .storage_wait import storage_message
 
 
 class ProgressReporter:
@@ -203,7 +204,7 @@ class ProgressReporter:
                 time.sleep(0.05)
         eta = value["estimated_remaining_seconds"]
         eta_text = "unknown" if eta is None else f"{eta:.1f}s"
-        print(
+        storage_message(
             "FrameRudiments progress: "
             f"{value['completed_frames']}/{value['total_frames']} "
             f"({value['percent']:.1f}%) phase={value['phase']} "

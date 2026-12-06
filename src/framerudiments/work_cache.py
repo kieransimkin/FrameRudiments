@@ -14,7 +14,7 @@ import shutil
 import time
 
 from .io import sha256, write_json
-from .storage_wait import RECHECK_SECONDS, _waiting_snapshot, disk_full, wait_for_space
+from .storage_wait import RECHECK_SECONDS, _waiting_snapshot, disk_full, storage_message, wait_for_space
 
 
 RESERVATION_DIRECTORY = ".framerudiments-reservations"
@@ -395,7 +395,7 @@ class WorkingCache:
             return
         self._status["updated_at"] = _now()
         write_json(self.status_path, self._status)
-        print(
+        storage_message(
             f"FrameRudiments cache: state={self._status['state']} phase={self._status['phase']} "
             f"job={self.job}",
             file=__import__("sys").stderr,

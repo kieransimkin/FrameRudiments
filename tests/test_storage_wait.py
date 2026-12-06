@@ -75,6 +75,28 @@ def test_storage_wait_does_not_inflate_render_speed_estimate(tmp_path, monkeypat
         reporter.close()
 
 
+def test_full_redirected_log_cannot_abort_storage_wait(tmp_path, monkeypatch):
+    class FullLog:
+        def write(self, text):
+            raise OSError(errno.ENOSPC, 'redirected log is full')
+        def flush(self):
+            raise OSError(errno.ENOSPC, 'redirected log is full')
+    free = iter([0, 100])
+    monkeypatch.setattr(space, 'shutil', SimpleNamespace(disk_usage=lambda _: SimpleNamespace(free=next(free))))
+    monkeypatch.setattr(space.sys, 'stderr', FullLog())
+    sleeps = []
+    monkeypatch.setattr(space, 'time', SimpleNamespace(sleep=sleeps.append))
+    reporter = ProgressReporter(tmp_path, 10, mode='chunked-sequential', stream=FullLog())
+    reporter.start('rendering chunks', completed_frames=3, finalized_frames=3)
+    try:
+        space.wait_for_space(tmp_path, 100, progress=reporter)
+        assert sleeps == [300]
+        value = json.loads(reporter.path.read_text())
+        assert value['state'] == 'running' and value['completed_frames'] == 3
+    finally:
+        reporter.close()
+
+
 def test_full_disk_detection_is_specific_and_bounded(tmp_path):
     import shutil
     assert space.disk_full(OSError(errno.ENOSPC, 'full'))
