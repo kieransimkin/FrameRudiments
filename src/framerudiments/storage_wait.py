@@ -51,6 +51,8 @@ def encoder_disk_full(output):
 def _waiting_snapshot(output, required, free):
     """A closed failed attempt has no heartbeat; retain a paused retry snapshot."""
     path = Path(output)/'render-progress.json'
+    if not path.is_file():
+        return
     try:
         value = json.loads(path.read_text(encoding='utf-8'))
         value.update(state='paused', phase='waiting for disk space', error=None,

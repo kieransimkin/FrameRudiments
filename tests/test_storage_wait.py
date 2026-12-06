@@ -154,6 +154,32 @@ def test_cache_admission_waits_instead_of_failing(tmp_path, monkeypatch):
         cache.lease.close()
 
 
+def test_cache_retry_wait_replaces_failed_progress_with_paused_state(tmp_path, monkeypatch):
+    from framerudiments.work_cache import WorkingCache
+    cache = WorkingCache(tmp_path/'cache', tmp_path/'delivery/render', reserve_bytes=8192,
+                         min_free_bytes=0)
+    cache.prepare()
+    cache.output.mkdir()
+    (cache.output/'plan.json').write_text('{}')
+    (cache.output/'render-progress.json').write_text(json.dumps(dict(
+        state='failed', error='No space left on device', completed_frames=40, finalized_frames=30)))
+    cache.fail(OSError(errno.ENOSPC, 'synthetic interruption'))
+    cache = WorkingCache(tmp_path/'cache', tmp_path/'delivery/render', reserve_bytes=8192,
+                         min_free_bytes=0)
+    def admission(path, required, **kwargs):
+        kwargs['on_wait'](required, 0)
+        progress = json.loads((cache.output/'render-progress.json').read_text())
+        assert progress['state'] == 'paused' and progress['error'] is None
+        assert progress['completed_frames'] == 40 and progress['finalized_frames'] == 30
+        assert progress['storage_wait']['recheck_seconds'] == 300
+    monkeypatch.setattr('framerudiments.work_cache.wait_for_space', admission)
+    try:
+        cache.prepare(resume=True)
+    finally:
+        cache.release_reservations()
+        cache.lease.close()
+
+
 def test_real_chunked_encode_pauses_between_frames_then_passes_qa(tmp_path, monkeypatch):
     import os
     if not os.environ.get('FRAMERUDIMENTS_FFMPEG'):

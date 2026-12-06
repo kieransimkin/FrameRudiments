@@ -14,7 +14,7 @@ import shutil
 import time
 
 from .io import sha256, write_json
-from .storage_wait import RECHECK_SECONDS, disk_full, wait_for_space
+from .storage_wait import RECHECK_SECONDS, _waiting_snapshot, disk_full, wait_for_space
 
 
 RESERVATION_DIRECTORY = ".framerudiments-reservations"
@@ -334,6 +334,7 @@ class WorkingCache:
                 self._status.update(state="paused", phase="waiting for disk space",
                                     storage_wait=dict(required_bytes=required_bytes, free_bytes=free_bytes,
                                                       recheck_seconds=RECHECK_SECONDS))
+                _waiting_snapshot(self.output, required_bytes, free_bytes)
                 try:
                     self._write_status(force=True)
                 except OSError as error:
