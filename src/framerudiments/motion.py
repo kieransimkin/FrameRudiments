@@ -48,6 +48,17 @@ class Motion:
         import dancerudiments as dr
 
         self.dr, self.clock = dr, clock
+        self.signal = None
+        if isinstance(config, dict) and config.get("kind") in ("beat-envelope", "analysis"):
+            from .music_motion import AnalysisMotion, BeatEnvelope
+
+            self.kind, self.config = config["kind"], config
+            self.signal = (BeatEnvelope(config, clock) if self.kind == "beat-envelope" else
+                           AnalysisMotion(config, base))
+            self.files = self.signal.files
+            self.recording = None
+            self.evidence = dict(config=config, signal=self.signal.evidence, native=native_identity())
+            return
         fields(
             config,
             {
@@ -170,6 +181,8 @@ class Motion:
 
     @property
     def value_dimensions(self):
+        if self.signal is not None:
+            return self.signal.dimensions
         return tuple(self.dimensions) if self.recording else ("x", "y", "z")
 
     def values(self, source_seconds, *, continuous_beat=None):
@@ -179,6 +192,8 @@ class Motion:
         return self.sample(source_seconds, continuous_beat=continuous_beat)
 
     def sample(self, source_seconds, *, continuous_beat=None):
+        if self.signal is not None:
+            return self.signal.values(source_seconds, continuous_beat)
         if self.kind == "composite":
             values = tuple(
                 child.sample(source_seconds, continuous_beat=continuous_beat)[axis]

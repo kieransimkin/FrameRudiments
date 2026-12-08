@@ -134,7 +134,7 @@ PREY = {
 }
 SCHEDULER = {
     "spawn_enabled": choices(True, False, True),
-    "spawn_mode": choices("beat", "beat", "signal", "beat-gated", "beat-or-signal"),
+    "spawn_mode": choices("beat", "beat", "signal", "beat-gated", "beat-or-signal", "cue"),
     "every_beats": scalar(.25, 4096, 4),
     "phase_beat": scalar(-10000000, 10000000, 0),
     "max_active": scalar(1, 8, 2, "integer"),
@@ -201,9 +201,14 @@ def overrides(values, descriptors, label):
 def _in_window(motion, sample, current):
     if motion.kind == "composite":
         return all(_in_window(child, sample, current) for child, _ in motion.channels)
+    if motion.kind in ("match", "recording", "analysis") and (
+            abs((sample.output_seconds-sample.source_seconds)
+                -(current.output_seconds-current.source_seconds)) > 1e-5):
+        # FIR taps from a previous excerpt repeat must not smear across the cut.
+        return False
     if motion.kind == "match" and not motion.config.get("allow_outside_match", False):
         return motion.window[0] <= sample.source_seconds <= current.source_seconds < motion.window[1]
-    if motion.kind == "recording" and sample.source_seconds > current.source_seconds:
+    if motion.kind in ("recording", "analysis") and sample.source_seconds > current.source_seconds:
         return False
     return True
 

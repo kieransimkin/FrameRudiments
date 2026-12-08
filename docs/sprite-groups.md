@@ -4,7 +4,8 @@ Add a native `sprite-group` layer to a FrameRudiments project to give many
 instances of a transparent sprite their own heading and local neighbours.
 This page covers the original four modes and the control system. See the
 [behaviour mixer](sprite-behaviours.md) for all 32 modes, mixable algorithms,
-and a generator for new combinations.
+and a generator for new combinations. The [musical timing guide](sprite-music.md)
+covers swung beat envelopes, StemLab spectral bands, onset holds, and real-song examples.
 
 | `mode` | Default movement |
 | --- | --- |
@@ -147,7 +148,7 @@ pattern can select continuous or excerpt-local phase with `repeat_clock`.
 Spin is integrated in degrees per second. A mode change supplies a different
 flocking preset for controls you haven't overridden and doesn't reset the
 population. Predator creation supports `beat` (regular grid), `signal` (rising
-crossing), `beat-gated` (grid while signal is high), and `beat-or-signal`
+crossing), `cue` (timed cue only), `beat-gated` (grid while signal is high), and `beat-or-signal`
 (either, coalesced if both land on one tick). Cooldown and hysteresis suppress
 repeat firing. If cadence changes during a song, the scheduler accumulates
 phase rather than regenerating all past spawn events. Lifetime is sampled at

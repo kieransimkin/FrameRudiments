@@ -73,6 +73,16 @@ jobs:
           python scripts/demo_sprite_behaviours.py "$RUNNER_TEMP/sprite-behaviour-atlas" --ffmpeg "$(command -v ffmpeg)" --pages _site/sprite-behaviours
           python -m framerudiments sprite-behaviours --generate 128 --seed 42 --output _site/sprite-behaviours/recipes.json
           test -s _site/sprite-behaviours/index.html && test -s _site/sprite-behaviours/video.mp4 && test -s _site/sprite-behaviours/recipes.json
+      - name: Render sprite music controls against the pinned StemLab demo songs
+        run: |
+          python -m pip install --no-deps 'danceflow-stemlab==1.15.0'
+          python -m pip install 'soundfile>=0.12' scipy 'librosa==0.11.0'
+          ruff check src/framerudiments/music_motion.py scripts/demo_sprite_music_sync.py tests/test_music_motion.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python scripts/demo_sprite_music_sync.py --output "$RUNNER_TEMP/sprite-music" --ffmpeg "$(command -v ffmpeg)" --pages _site/sprite-music
+          test -s _site/sprite-music/index.html
+          for track in arcadians star-lights truth; do
+            test -s "_site/sprite-music/$track/video.mp4" && test -s "_site/sprite-music/$track/evidence.json" || exit 1
+          done
       - name: Generate particles and smoke gallery
         run: python scripts/generate_particle_gallery.py --output _site
       - name: Generate variable-tempo and word-timing gallery

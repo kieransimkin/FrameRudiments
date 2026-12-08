@@ -20,6 +20,7 @@ from .sprite_behaviours import (
 from .sprite_group_controls import (
     Controls, PREY, PREDATOR, SCHEDULER, defaults, individual_bindings, overrides, with_assets,
 )
+from .sprite_cues import SpriteCues
 from .transforms import place_rgba
 
 
@@ -82,7 +83,8 @@ class SpriteGroupLayer:
         fields(cfg, {"id", "type", "mode", "asset", "variants", "bounds", "count", "width",
                      "seed", "opacity", "orient_to_motion", "heading_offset", "perception_radius",
                      "separation_radius", "controls", "modulations", "individuals", "predator",
-                     "start_seconds", "end_seconds", "cue_labels", "route", "obstacles"}, "sprite-group")
+                     "start_seconds", "end_seconds", "cue_labels", "route", "obstacles",
+                     "cue_file", "cue_actions"}, "sprite-group")
         self.cfg, self.id, self.project = cfg, cfg["id"], project
         self.frame_report = None
         self.mode = cfg.get("mode", "flock")
@@ -129,6 +131,7 @@ class SpriteGroupLayer:
                                                {k: v for k, v in prey.items() if k != "count"},
                                                "style.", 160)
         self.predator = None
+        pg = None
         self.pred_sprites = []
         self.pred_assets = []
         self.pred_parts = {}
@@ -158,6 +161,9 @@ class SpriteGroupLayer:
                                                   {k: v for k, v in pg.items() if k not in SCHEDULER},
                                                   "predator.", 8)
             self.pred_sprites = [self._load(ref, styles["width"]) for ref in self.pred_assets]
+        self.cue_program = SpriteCues(project, cfg, prey, pg)
+        self.variable_cadence |= self.cue_program.uses_cadence
+        self.stable_grid_ids &= not (self.cue_program.uses_spawn or self.cue_program.switches_spawn)
         theta = Random(self.seed).random() * math.tau
         rng = Random(self.seed)
         rng.random()
@@ -214,8 +220,18 @@ class SpriteGroupLayer:
 
     def _context(self, tick):
         frame = Fraction(tick * self.project.fps, STEP_HZ)
-        return SimpleNamespace(frame=tick, source_seconds=self.project.source_time(frame),
-                               output_seconds=tick / STEP_HZ, beat=self.project.continuous_beat(frame))
+        seconds = self.project.source_time(frame)
+        cue, enters = None, False
+        if self.cue_program.events:
+            t = Fraction(tick, STEP_HZ)
+            old = Fraction(tick-1, STEP_HZ)
+            elapsed = self.project.slice_duration
+            starts = not tick or t // elapsed != old // elapsed
+            previous = (self.project.start_sample/self.project.sample_rate if starts else
+                        self.project.source_time(frame-Fraction(self.project.fps, STEP_HZ)))
+            cue, enters = self.cue_program.at(seconds, previous, restarted=starts)
+        return SimpleNamespace(frame=tick, source_seconds=seconds, output_seconds=tick/STEP_HZ,
+                               beat=self.project.continuous_beat(frame), cue=cue, cue_enters=enters)
 
     def _style(self, tick):
         return self._at(tick)[0:2]
@@ -224,30 +240,41 @@ class SpriteGroupLayer:
         if tick == self._control_tick:
             return self._control_value
         context = self._context(tick)
-        group, report = self.modulations.sample(context, self.controls)
-        group = self._profile(group, self.controls["mode"],
-                              self.authored | {key[6:] for key in report})
+        cue = context.cue
+        cue_group = cue.style if cue is not None else {}
+        before = self._profile({**self.controls, **cue_group}, self.controls["mode"],
+                               self.authored | set(cue_group)) if cue_group else self.controls
+        group, report = self.modulations.sample(context, before)
+        group = self._profile(group, before["mode"], self.authored | set(cue_group) | {key[6:] for key in report})
         predator = None
         if self.pred_controls is not None:
-            predator, notes = self.pred_controls.sample(context, self.predator)
+            cue_predator = cue.predator if cue is not None else {}
+            before = {**self.predator, **cue_predator} if cue_predator else self.predator
+            predator, notes = self.pred_controls.sample(context, before)
             report = {**report, **notes}
-            if self.legacy_pred_speed:
+            if self.legacy_pred_speed and "speed" not in cue_predator:
                 predator = {**predator, "speed": group["predator_speed"]}
         self._control_tick = tick
         self._control_value = group, report, predator, context
         return self._control_value
 
     def _individual(self, index, base, bank, context):
-        if index not in bank:
+        cue = context.cue
+        cue_parts = (cue.individuals if bank is self.individuals else cue.predator_individuals) if cue else {}
+        timed = cue_parts.get(index)
+        if index not in bank and timed is None:
             return base, {}
-        changes, drivers = bank[index]
-        style, report = drivers.sample(context, {**base, **changes})
+        changes, drivers = bank.get(index, ({}, None))
+        changes = {**changes, **timed} if timed is not None else changes
+        style = {**base, **changes}
+        style, report = drivers.sample(context, style) if drivers is not None else (style, {})
         if "mode" in base and style["mode"] != base["mode"]:
             # Keep explicit shared controls/drivers when changing only the
             # individual's preset rather than its authored coefficients.
             group_keys = {key[6:] for key in self._control_value[1] if key.startswith("style.")}
             style = self._profile(style, base["mode"],
-                                  self.authored | set(changes) | group_keys | {key[6:] for key in report})
+                                  self.authored | set(changes) | group_keys | {key[6:] for key in report}
+                                  | (set(cue.style) if cue is not None else set()))
         return style, report
 
     def _birth(self, i, style):
@@ -329,11 +356,15 @@ class SpriteGroupLayer:
                    if existing_trigger else level > 0 and level >= threshold)
         fired = trigger and not existing_trigger
         mode = cfg["spawn_mode"]
-        if mode == "signal":
+        if mode == "cue":
+            births = []
+        elif mode == "signal":
             births = [(None, beat)] if fired else []
         elif mode == "beat-gated" and not trigger:
             births = []
         elif mode == "beat-or-signal" and fired and not births:
+            births = [(None, beat)]
+        if context.cue_enters and context.cue.spawn_predator and not births:
             births = [(None, beat)]
         if not cfg["spawn_enabled"]:
             births = []
@@ -529,11 +560,16 @@ class SpriteGroupLayer:
 
     def draw(self, image, ctx):
         self.frame_report = None
-        if not self.start <= ctx.source_seconds < self.end or (
-                self.cues is not None and (not ctx.cue or ctx.cue["text"] not in self.cues)):
+        if not self.start <= ctx.source_seconds < self.end:
             return None
         tick, remainder = divmod(ctx.frame * STEP_HZ, self.project.fps)
         substep = remainder / (self.project.fps * STEP_HZ)
+        group, report, predator, context = self._at(tick)
+        if self.cues is not None:
+            visible_label = (context.cue.label if context.cue is not None else None) if "cue_file" in self.cfg else (
+                ctx.cue["text"] if ctx.cue else None)
+            if visible_label not in self.cues:
+                return None
         state = self._state(tick)
         group, report, predator, context = self._at(tick)
         union = None
@@ -565,16 +601,19 @@ class SpriteGroupLayer:
             style, notes = self._individual(i, group, self.individuals, context)
             if style["enabled"]:
                 paint(body, style, self.sprites)
-            if i in self.individuals:
+            if i in self.individuals or (context.cue is not None and i in context.cue.individuals):
                 individually[f"style.{i}"] = dict(controls=style, modulations=notes)
         for actor in state.predators:
             style, notes = self._individual(actor.slot, predator, self.pred_parts, context)
             paint(actor.body, style, self.pred_sprites)
-            if actor.slot in self.pred_parts:
+            if actor.slot in self.pred_parts or (
+                    context.cue is not None and actor.slot in context.cue.predator_individuals):
                 individually[f"predator.{actor.slot}"] = dict(controls=style, modulations=notes)
         self.frame_report = dict(type="sprite-group", mode=group["mode"], tick=tick, count=len(state.bodies),
                                  beat=state.beat, bounds=union, controls=group, modulations=report,
                                  predator_controls=predator, individuals=individually,
+                                 cue=({"label": context.cue.label, "source_seconds": context.cue.source_seconds,
+                                       "entered": context.cue_enters} if context.cue is not None else None),
                                  predators=[{"event": p.event, "birth_beat": p.birth} for p in state.predators])
         return union
 
@@ -612,6 +651,7 @@ class SpriteGroupLayer:
                     variants=self.variants,
                     bounds=self.bounds, count=self.controls["count"], controls=self.controls,
                     route=self.cfg.get("route", DEFAULT_ROUTE), obstacles=self.cfg.get("obstacles", []),
+                    cue_file=self.cue_program.ref, cue_events=len(self.cue_program.events),
                     modulations=self.modulations.evidence, predator=self.predator,
                     predator_assets=self.pred_assets,
                     predator_modulations=self.pred_controls.evidence if self.pred_controls else [],

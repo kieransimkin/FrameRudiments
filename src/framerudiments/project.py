@@ -194,7 +194,8 @@ class Project:
                 raise ValueError("Project phase authority conflicts with the saved reading")
             self.clock = BeatClock(bpm=self.alignment["bpm"], origin=self.alignment["first_beat_seconds"])
         else:
-            grid = beat_grid(self.ref(cfg["beat_grid"])["path"]) if "beat_grid" in cfg else None
+            grid = (beat_grid(self.ref(cfg["beat_grid"])["path"], source_sha256=self.audio_ref["sha256"])
+                    if "beat_grid" in cfg else None)
             self.clock = BeatClock(bpm=cfg.get("bpm"), origin=cfg.get("origin", 0), beats=grid)
         self.font_ref = self.ref(data["font"]) if "font" in data else None
         if (
