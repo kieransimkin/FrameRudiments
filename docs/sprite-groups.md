@@ -176,3 +176,5 @@ one slot visually larger:
   ]
 }
 ```
+
+Group members and predators can also [play beat-synced sprite sheets](sprite-animation.md), with slot offsets bindable to motions or timed cues.

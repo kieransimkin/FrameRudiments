@@ -8,7 +8,8 @@ class NoteImpactsView:
     def __init__(self, layer, settings):
         fields(
             settings,
-            {"kind", "style", "particles_per_note", "max_events", "max_particles", "origin_y"},
+            {"kind", "style", "particles_per_note", "max_events", "max_particles", "origin_y",
+             "particle_sprite", "particle_atlas", "sprite_animation"},
             "note impacts",
         )
         self.layer = layer
@@ -42,6 +43,7 @@ class NoteImpactsView:
                 bounds=list(layer.bounds),
                 style={**style, "rate": 0, "emitter_width": 0, "emitter_height": 0},
                 emission={"mode": "continuous"},
+                **{k: settings[k] for k in ("particle_sprite", "particle_atlas", "sprite_animation") if k in settings},
             ),
             layer.context_at or (lambda _frame: None),
         )
@@ -49,6 +51,7 @@ class NoteImpactsView:
         self.lookup = {id(n): i for i, n in enumerate(layer.timeline.notes)}
         self.frame_report = {}
         self.evidence = dict(
+            sprite_animation=settings.get("sprite_animation"),
             shared_engine="framerudiments.particle_engine.ParticleEmitter",
             trigger="one bounded burst per source note-on; no note-off suppression of zero-duration hits",
             particles_per_note=self.count,
@@ -63,7 +66,7 @@ class NoteImpactsView:
     def close(self):
         self.emitter.close()
 
-    def draw(self, canvas, now, notes, active, sounding):
+    def draw(self, canvas, now, notes, active, sounding, *, context=None):
         events = [n for n in notes if 0 <= now - n.start_seconds < self.horizon]
         events.sort(key=lambda n: (n.start_seconds, self.lookup[id(n)]), reverse=True)
         chosen = events[: self.max_events]
@@ -85,6 +88,7 @@ class NoteImpactsView:
                     colour=self.layer._colour(note),
                     max_active=self.max_particles - total,
                     raster_scale=w / 480,
+                    animation_context=context,
                 )
                 total += result["active"]
                 if total >= self.max_particles:

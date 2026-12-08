@@ -15,6 +15,7 @@ import random
 
 from PIL import Image, ImageDraw, ImageFilter
 
+from .sprite_animation import SpriteSheet
 from .io import fields, integer, number
 from .motion import Motion
 from .modulation import RudimentModulations
@@ -98,6 +99,7 @@ class WordIndicator:
             config,
             {
                 "sprite",
+                "sprite_animation",
                 "glyph",
                 "size",
                 "colour",
@@ -129,15 +131,19 @@ class WordIndicator:
         if self.glyph not in {"spark", "orb", "star", "diamond", "ring"}:
             raise ValueError("Unknown indicator glyph")
         self.sprite_ref = project.ref(config["sprite"]) if "sprite" in config else None
+        self.sprite = self.sheet = None
         if self.sprite_ref:
             with Image.open(self.sprite_ref["path"]) as source:
-                if source.width > 1024 or source.height > 1024 or source.width < 2 or source.height < 2:
-                    raise ValueError("Indicator sprite dimensions must be between 2 and 1024")
-                self.sprite = source.convert("RGBA")
-            if self.sprite.getchannel("A").getbbox() is None:
-                raise ValueError("Word indicator sprite must have visible pixels")
-        else:
-            self.sprite = None
+                if "sprite_animation" in config:
+                    self.sheet = SpriteSheet(source, config["sprite_animation"], min_cell=2, max_cell=1024)
+                else:
+                    if not all(2 <= side <= 1024 for side in source.size):
+                        raise ValueError("Indicator sprite dimensions must be between 2 and 1024")
+                    self.sprite = source.convert("RGBA")
+                    if self.sprite.getchannel("A").getbbox() is None:
+                        raise ValueError("Word indicator sprite must have visible pixels")
+        elif "sprite_animation" in config:
+            raise ValueError("Indicator sprite_animation requires sprite")
         self.position = config.get("position", "above")
         if self.position not in {"above", "below", "on"}:
             raise ValueError("Indicator position must be above, below or on")
@@ -235,9 +241,23 @@ class WordIndicator:
                 "cue_labels",
                 "cue_file",
                 "trail",
+                "sprite",
+                "sprite_animation",
             },
             "word indicator particles",
         )
+        self.particle_sheet = self.particle_sprite = self.particle_ref = None
+        if "sprite" in particle:
+            self.particle_ref = project.ref(particle["sprite"])
+            with Image.open(self.particle_ref["path"]) as source:
+                if "sprite_animation" in particle:
+                    self.particle_sheet = SpriteSheet(source, particle["sprite_animation"], min_cell=2, max_cell=1024)
+                else:
+                    if not all(2 <= side <= 1024 for side in source.size):
+                        raise ValueError("Indicator particle sprite dimensions must be between 2 and 1024")
+                    self.particle_sprite = source.convert("RGBA")
+        elif "sprite_animation" in particle:
+            raise ValueError("Indicator particle sprite_animation requires sprite")
         self.particle_mode = particle.get("mode", "off")
         if self.particle_mode not in {"off", "continuous", "word", "cue", "hybrid"}:
             raise ValueError("Particles mode must be off/continuous/word/cue/hybrid")
@@ -308,6 +328,9 @@ class WordIndicator:
         self.frame_report = None
         self.evidence = dict(
             sprite=self.sprite_ref,
+            sprite_animation=config.get("sprite_animation"),
+            particle_sprite=self.particle_ref,
+            particle_sprite_animation=particle.get("sprite_animation"),
             font=self.font_ref,
             glyph=self.glyph,
             mode=self.particle_mode,
@@ -440,11 +463,12 @@ class WordIndicator:
                         state[key] = profile[key]
         return state
 
-    def _symbol(self, size, colour, rotation):
+    def _symbol(self, size, colour, rotation, sprite=None):
         desired_size = max(2, min(256, size))
         size = math.ceil(desired_size)
-        if self.sprite is not None:
-            tile = self.sprite.resize((size, size), Image.Resampling.LANCZOS)
+        sprite = self.sprite if sprite is None else sprite
+        if sprite is not None:
+            tile = sprite.resize((size, size), Image.Resampling.LANCZOS)
             tint = Image.new("RGBA", tile.size, colour)
             mixed = Image.blend(tile, tint, 0.35)
             mixed.putalpha(tile.getchannel("A"))
@@ -478,9 +502,11 @@ class WordIndicator:
         extent = math.ceil(desired_size*(abs(math.cos(angle))+abs(math.sin(angle))))
         return transform_rgba(tile, scale=desired_size/size, rotation=rotation, size=(extent, extent))
 
-    def _particles(self, canvas, frame):
+    def _particles(self, canvas, frame, context=None):
         if self.particle_mode == "off":
             return 0, 0
+        loop = self.particle_sheet.loop if self.particle_sheet else None
+        beat = loop.beat(context if context is not None else self.context_at(frame), self.project.clock) if loop else None
         born, count = 0, 0
         first = max(0, frame - self.particle_lifetime + 1)
         for n in range(first, frame + 1):
@@ -549,8 +575,18 @@ class WordIndicator:
                     shape = "star"
                 desired_size = max(3, 2*size+1)
                 shape_mask = _shape_mask(shape, math.ceil(desired_size), 70 if shape == "soft" else 10)
-                tile = Image.new("RGBA", shape_mask.size, colour)
-                tile.putalpha(shape_mask.point(lambda value: round(value * a)))
+                source = self.particle_sprite
+                if loop:
+                    slot = ident % 1000
+                    cell = loop.index(beat, slot=slot, birth=n, seed=self.seed + ident-slot)
+                    source = self.particle_sheet.cell(cell)
+                if source is not None:
+                    tile = source.resize(shape_mask.size, Image.Resampling.LANCZOS)
+                    alpha = tile.getchannel("A")
+                else:
+                    tile = Image.new("RGBA", shape_mask.size, colour)
+                    alpha = shape_mask
+                tile.putalpha(alpha.point(lambda value: round(value * a)))
                 from .transforms import stroke_rgba, transform_rgba
                 tile = transform_rgba(tile, scale=desired_size/tile.width)
                 if self.particle_trail:
@@ -574,6 +610,11 @@ class WordIndicator:
         from .transforms import place_rgba
         place_rgba(canvas, tile, (x, y))
 
+    def close(self):
+        for asset in (self.sprite, self.sheet, self.particle_sprite, self.particle_sheet):
+            if asset is not None:
+                asset.close()
+
     def draw(self, image, ctx):
         self.frame_report = None
         if not 0 <= ctx.frame < self.project.frame_count:
@@ -585,10 +626,15 @@ class WordIndicator:
         x, y, parameters = centre
         effects = self._profile_at(ctx.frame)
         layer = Image.new("RGBA", image.size)
-        born, active = self._particles(layer, ctx.frame)
+        born, active = self._particles(layer, ctx.frame, ctx)
         colour = effects["indicator_colour"] or self.colour
         size = parameters["indicator_size"] * effects["indicator_scale"]
-        tile = self._symbol(size, colour, parameters["rotation"])
+        cell = None
+        if self.sheet:
+            loop = self.sheet.loop
+            cell = loop.index(loop.beat(ctx, self.project.clock))
+        tile = self._symbol(size, colour, parameters["rotation"],
+                            self.sheet.cell(cell) if self.sheet is not None else None)
         opacity = parameters["indicator_opacity"] * effects["opacity"]
         tile.putalpha(tile.getchannel("A").point(lambda a: round(a * opacity)))
         glow = parameters["indicator_glow"] + effects["glow"]
@@ -604,6 +650,7 @@ class WordIndicator:
         image.alpha_composite(layer)
         self.frame_report = dict(
             kind="word-indicator",
+            animation_cell=cell,
             frame=ctx.frame,
             word=position_word["text"],
             word_index=position_word["word_index"],

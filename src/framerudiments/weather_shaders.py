@@ -87,3 +87,31 @@ def desktop(source, *, vertex=False):
     if not vertex:
         source = "out vec4 weatherColour;\n" + source.replace("gl_FragColor", "weatherColour")
     return "#version 330\n" + source
+
+
+def snow_atlas_shaders():
+    """Retain the snow vertex motion; select a registered atlas tile per point."""
+    vertex = SNOW_VERTEX_WEBGL.replace(
+        "attribute vec3 aPosition;", "attribute float aCell; varying float vCell; attribute vec3 aPosition;"
+    ).replace("vec3 p=aPosition;", "vCell=aCell; vec3 p=aPosition;")
+    fragment = """
+      uniform sampler2D uAtlas;
+      uniform vec2 uGrid;
+      uniform vec2 uCellPixels;
+      varying float vCell; varying float vAlpha; varying float vSeed;
+      varying float vShape; varying float vWarmth; varying float vSpin;
+      void main(){
+        vec2 q=gl_PointCoord-vec2(.5);
+        float cs=cos(vSpin),sn=sin(vSpin);
+        vec2 p=mat2(cs,-sn,sn,cs)*q+vec2(.5);
+        if(any(lessThan(p,vec2(0.))) || any(greaterThan(p,vec2(1.)))) discard;
+        vec2 cell=vec2(mod(vCell,uGrid.x),floor(vCell/uGrid.x));
+        vec2 inside=(vec2(.5)+p*(uCellPixels-vec2(1.)))/uCellPixels;
+        vec4 texel=texture(uAtlas,(cell+inside)/uGrid);
+        float alpha=texel.a*vAlpha*(.82+vSeed*.18);
+        if(alpha<.012 || vShape<0.) discard;
+        vec3 tint=mix(vec3(1.),vec3(1.,.80,.60),vWarmth*.24);
+        gl_FragColor=vec4(texel.rgb*tint,alpha);
+      }"""
+    # Keep the original vertex layout while still referencing both attributes.
+    return vertex, fragment

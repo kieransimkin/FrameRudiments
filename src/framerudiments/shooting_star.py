@@ -9,6 +9,7 @@ from PIL import Image
 from .effects import alpha_scaled
 from .io import fields, integer, number, rectangle
 from .transforms import place_rgba
+from .sprite_animation import SpriteSheet
 
 
 def _pair(value, label, *, minimum=-4, maximum=4):
@@ -29,7 +30,7 @@ class ShootingStarLayer:
                      "opacity", "seed", "cycle_beats", "origin_beat", "origin",
                      "origin_jitter", "travel", "head_start", "head_end", "echoes",
                      "echo_opacity", "echo_fade", "echo_power", "start_seconds",
-                     "end_seconds", "cue_labels"}, "shooting-star")
+                     "end_seconds", "cue_labels", "sprite_animation"}, "shooting-star")
         if cfg.get("type") != "shooting-star":
             raise ValueError("Expected shooting-star layer")
         self.id, self.cfg, self.project = cfg["id"], cfg, project
@@ -56,8 +57,15 @@ class ShootingStarLayer:
         self.start = number(cfg.get("start_seconds", 0), "start_seconds", minimum=0)
         self.end = number(cfg["end_seconds"], "end_seconds", minimum=self.start) if "end_seconds" in cfg else math.inf
         self.asset = project.ref(cfg["asset"])
+        self.sheet = None
         with Image.open(self.asset["path"]) as source:
-            sprite = source.convert("RGBA")
+            if "sprite_animation" in cfg:
+                if cfg.get("crop_alpha"):
+                    raise ValueError("Use shared cell registration instead of crop_alpha with sprite_animation")
+                self.sheet = SpriteSheet(source, cfg["sprite_animation"])
+                sprite = self.sheet.cell(0)
+            else:
+                sprite = source.convert("RGBA")
         if cfg.get("crop_alpha", False):
             box = sprite.getchannel("A").getbbox()
             if box is None:
@@ -122,10 +130,19 @@ class ShootingStarLayer:
     def draw(self, image, ctx):
         events = self.events(ctx)
         union = None
+        loop = self.sheet.loop if self.sheet else None
+        beat = loop.beat(ctx, self.project.clock) if loop else None
         for row in events:
             if row["opacity"] <= 0:
                 continue
-            actual = place_rgba(image, alpha_scaled(self.sprite, row['opacity']), row['position'],
+            sprite = self.sprite
+            if loop:
+                # Echoes retain the cell shown when the moving head passed.
+                slot = round(row["sample"]*(self.echoes+1)) if row["kind"] == "echo" else 0
+                cell = loop.index(beat-row["age"]*self.cycle, slot=slot, seed=self.seed)
+                sprite = self.sheet.cell(cell)
+                row["animation_cell"] = cell
+            actual = place_rgba(image, alpha_scaled(sprite, row['opacity']), row['position'],
                                 scale=self.scale, rotation=self.rotation, anchor=self.anchor, clip=self.bounds)
             if actual is None:
                 continue
@@ -137,11 +154,15 @@ class ShootingStarLayer:
         return union
 
     def close(self):
-        self.sprite.close()
+        if self.sheet:
+            self.sheet.close()
+        else:
+            self.sprite.close()
 
     @property
     def evidence(self):
         return dict(type="shooting-star", asset=self.asset, seed=self.seed,
+                    sprite_animation=self.cfg.get("sprite_animation"),
                     cycle_beats=self.cycle, origin_beat=self.origin_beat,
                     origin=self.origin, origin_jitter=self.jitter, travel=self.travel,
                     head_start=self.head_start, head_end=self.head_end, echoes=self.echoes,

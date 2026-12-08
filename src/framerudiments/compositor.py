@@ -30,6 +30,7 @@ from .layer_displacement import LayerDisplacement
 from .note_renderers import NoteLayer
 from .shooting_star import ShootingStarLayer
 from .sprite_groups import SpriteGroupLayer
+from .sprite_animation import SpriteSheet
 from .transforms import sample_rgba_tile, place_rgba
 
 
@@ -182,6 +183,7 @@ class Sprite:
                 "motion",
                 "mapping",
                 "atlas",
+                "sprite_animation",
                 "opacity",
                 "trail",
                 "start_seconds",
@@ -220,14 +222,23 @@ class Sprite:
         }
         if abs(self.mapping["scale"]) >= 1:
             raise ValueError("Scale amplitude must keep the sprite's size positive")
+        self.sheet = None
         if self.kind == "bars":
+            if "sprite_animation" in cfg:
+                raise ValueError("Bars do not render sprite sheets")
             if not self.motion or not self.motion.recording:
                 raise ValueError("Bars require a native N-dimensional recording")
             self.image = None
             return
         self.asset = project.ref(cfg["asset"])
         with Image.open(self.asset["path"]) as image:
-            self.image = image.convert("RGBA")
+            if "sprite_animation" in cfg:
+                if "atlas" in cfg or cfg.get("crop_alpha"):
+                    raise ValueError("sprite_animation cannot be combined with legacy atlas or crop_alpha")
+                self.sheet = SpriteSheet(image, cfg["sprite_animation"])
+                self.image = None
+            else:
+                self.image = image.convert("RGBA")
         if cfg.get("crop_alpha", False):
             box = self.image.getchannel("A").getbbox()
             if box is None:
@@ -249,7 +260,7 @@ class Sprite:
 
     @lru_cache(maxsize=16)
     def transformed(self, index, width, rotation):
-        im = self.image
+        im = self.sheet.cell(index) if self.sheet is not None else self.image
         if self.atlas:
             im = atlas_cell(im, columns=self.atlas["columns"], rows=self.atlas["rows"], index=index)
         sampled = sample_rgba_tile(im, (0, 0), scale=width/im.width, rotation=rotation,
@@ -285,12 +296,16 @@ class Sprite:
             return self.bounds
         v = self.motion.sample(ctx.source_seconds, continuous_beat=ctx.beat) if self.motion else (0, 0, 0)
         index = 0
-        if self.atlas:
+        if self.sheet is not None:
+            index = self.sheet.loop.index(self.sheet.loop.beat(ctx, self.project.clock))
+        elif self.atlas:
             phase = (ctx.beat + self.atlas.get("phase_beats", 0)) * 16 / self.atlas["cycle_ticks"]
             index = math.floor((phase % 1) * self.atlas["count"])
         width = self.width * (1 + v[self.axes["scale_axis"]] * self.mapping["scale"])
         source = (atlas_cell(self.image, columns=self.atlas['columns'], rows=self.atlas['rows'], index=index)
                   if self.atlas else self.image)
+        if self.sheet is not None:
+            source = self.sheet.cell(index)
         sampled = sample_rgba_tile(alpha_scaled(source, self.opacity),
             (self.center[0]+v[self.axes['x_axis']]*self.mapping['dx'],
              self.center[1]+v[self.axes['y_axis']]*self.mapping['dy']),
@@ -312,6 +327,13 @@ class Sprite:
             raise ValueError(f"Frame {ctx.frame}: {self.id} transformed alpha {bounds} exceeds {self.bounds}")
         image.alpha_composite(im, (x, y))
         return bounds
+
+
+    def close(self):
+        if self.sheet is not None:
+            self.sheet.close()
+        elif self.image is not None:
+            self.image.close()
 
 
 class Compositor:
@@ -929,8 +951,10 @@ class Compositor:
         if virtual is not None:
             virtual.close()
         for layer in self.layers:
-            if isinstance(layer, (NaturalMaterialLayer, ParticleEmitter, NoteLayer, ShootingStarLayer, SpriteGroupLayer)):
+            if isinstance(layer, (NaturalMaterialLayer, ParticleEmitter, NoteLayer, ShootingStarLayer, SpriteGroupLayer, Sprite)):
                 layer.close()
+        for layer in self.lyric_art.values():
+            layer.close()
         # Method-level lru_cache instances retain ``self`` and Pillow font
         # objects. Clear them explicitly so a staged Windows font can be
         # removed when a working-cache job completes.
@@ -938,6 +962,7 @@ class Compositor:
         Sprite.transformed.cache_clear()
         if self.word_indicator:
             type(self.word_indicator)._centre.cache_clear()
+            self.word_indicator.close()
         from .super_sampling import _ScaledText
 
         _ScaledText.layout.cache_clear()

@@ -10,7 +10,7 @@ from .visual_style import VisualStyle
 # fixed. Appearance choices are checked by the actual renderer constructor.
 STATIC_STYLE_FIELDS = frozenset({
     'backend', 'geometry', 'terrain_source', 'spectral_deform',
-    'sprite_asset', 'sprite_columns', 'sprite_rows',
+    'sprite_asset', 'sprite_columns', 'sprite_rows', 'sprite_animation',
 })
 
 

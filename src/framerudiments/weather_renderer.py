@@ -5,7 +5,8 @@ from pathlib import Path
 
 from PIL import Image, ImageFilter
 
-from .io import fields, integer, number, sha256
+from .io import fields, file_ref, integer, number, sha256
+from .sprite_animation import SpriteSheet
 from .weather_simulation import WeatherSimulation
 from .material_controls import material_control_ranges, validate_material_controls
 from . import weather_shaders as shaders
@@ -37,6 +38,8 @@ class WeatherRenderer:
                 "contrast",
                 "density",
                 "particle_size",
+                "particle_sprite",
+                "sprite_animation",
             },
             "weather style",
         )
@@ -46,6 +49,17 @@ class WeatherRenderer:
         if math.prod(self.size) > MAX_WEATHER_PIXELS:
             raise ValueError("Weather output exceeds sixteen megapixels")
         self.kind = kind
+        self.sheet = None
+        self.sprite_loop = None
+        self.sprite_ref = None
+        if "particle_sprite" in settings or "sprite_animation" in settings:
+            if kind != "snow" or "particle_sprite" not in settings:
+                raise ValueError("Snow sprite_animation requires kind snow and particle_sprite")
+            self.sprite_ref = file_ref(settings["particle_sprite"], Path("."))
+            with Image.open(self.sprite_ref["path"]) as source:
+                self.sheet = SpriteSheet(source, settings.get("sprite_animation", {}), max_cell=1024)
+                self.sprite_loop = self.sheet.loop
+
         self.dpr = number(settings.get("dpr", 1), "weather DPR", minimum=0.5, maximum=2)
         self.offset = number(
             settings.get("time_offset_seconds", 0), "weather time offset", minimum=0, maximum=600
@@ -87,6 +101,10 @@ class WeatherRenderer:
                 __import__(WeatherSimulation.__module__, fromlist=["x"]).__file__,
             )
         ]
+        if self.sprite_ref:
+            self.inputs.append(self.sprite_ref)
+            sampler = Path(__file__).with_name("sprite_animation.py")
+            self.inputs.append({"path": str(sampler), "sha256": sha256(sampler)})
         try:
             import moderngl
             import numpy as np
@@ -108,6 +126,14 @@ class WeatherRenderer:
                 )
             vertex = shaders.FOG_VERTEX_WEBGL if kind == "fog" else shaders.SNOW_VERTEX_WEBGL
             fragment = shaders.FOG_FRAGMENT_WEBGL if kind == "fog" else shaders.SNOW_FRAGMENT_WEBGL
+            if self.sheet:
+                vertex, fragment = shaders.snow_atlas_shaders()
+                if max(self.sheet.image.size) > texture_limit:
+                    raise ValueError("Snow atlas exceeds GPU texture limit")
+                self.atlas = self.ctx.texture(self.sheet.image.size, 4, data=self.sheet.image.tobytes())
+                self.resources.append(self.atlas)
+                self.atlas.filter = (moderngl.LINEAR, moderngl.LINEAR)
+                self.atlas.repeat_x = self.atlas.repeat_y = False
             self.program = self.ctx.program(
                 vertex_shader=shaders.desktop(vertex, vertex=True), fragment_shader=shaders.desktop(fragment)
             )
@@ -122,20 +148,25 @@ class WeatherRenderer:
                 self.resources.append(self.vbo)
                 self.vao = self.ctx.simple_vertex_array(self.program, self.vbo, "aPosition")
             else:
-                self.vbo = self.ctx.buffer(reserve=self.simulation.count * 8 * 4)
+                self.vbo = self.ctx.buffer(reserve=self.simulation.count * (9 if self.sheet else 8) * 4)
+                if self.sheet:
+                    self.program["uAtlas"].value = 1
+                    self.program["uGrid"].value = (self.sheet.columns, self.sheet.rows)
+                    self.program["uCellPixels"].value = self.sheet.size
                 self.resources.append(self.vbo)
                 self.vao = self.ctx.vertex_array(
                     self.program,
                     [
                         (
                             self.vbo,
-                            "3f 1f 1f 1f 1f 1f",
+                            "3f 1f 1f 1f 1f 1f" + (" 1f" if self.sheet else ""),
                             "aPosition",
                             "aSize",
                             "aAlpha",
                             "aSeed",
                             "aShape",
                             "aWarmth",
+                            *(("aCell",) if self.sheet else ()),
                         )
                     ],
                 )
@@ -172,7 +203,7 @@ class WeatherRenderer:
             self.close()
             raise
 
-    def render(self, seconds, *, amount=1, controls=None):
+    def render(self, seconds, *, amount=1, controls=None, beat=None):
         if self.closed:
             raise RuntimeError("Weather renderer is closed")
         t = number(seconds, "weather source time", minimum=0, maximum=600) + self.offset
@@ -198,8 +229,19 @@ class WeatherRenderer:
                 self.ctx.enable(self.gl.BLEND | self.gl.PROGRAM_POINT_SIZE)
                 self.ctx.blend_func = self.gl.SRC_ALPHA, self.gl.ONE_MINUS_SRC_ALPHA
                 attributes[:, 0] *= values["particle_size"]
-                self.vbo.write(self.np.column_stack((positions, attributes)).astype("f4").tobytes())
+                columns = (positions, attributes)
                 visible = math.floor(self.simulation.count * values["density"])
+                if self.sheet:
+                    beat = number(beat if beat is not None else (0 if len(self.sprite_loop.frames) == 1 else None),
+                                  "snow sprite animation beat")
+                    cells = self.np.array([self.sprite_loop.index(beat, slot=i, seed=self.simulation.seed)
+                                           for i in range(visible)], dtype="f4")
+                    columns = (positions[:visible], attributes[:visible], cells)
+                    self.atlas.use(1)
+                    self.ctx.blend_func = (self.gl.SRC_ALPHA, self.gl.ONE_MINUS_SRC_ALPHA,
+                                           self.gl.ONE, self.gl.ONE_MINUS_SRC_ALPHA)
+                if visible:
+                    self.vbo.write(self.np.column_stack(columns).astype("f4").tobytes())
                 if visible:
                     self.vao.render(mode=self.gl.POINTS, vertices=visible)
             raw = self.target.read(components=4, alignment=1)
@@ -256,5 +298,7 @@ class WeatherRenderer:
             finally:
                 context.release()
         self.resources = []
+        if self.sheet:
+            self.sheet.close()
         if hasattr(self, "evidence"):
             self.evidence["cleanup_verified"] = True

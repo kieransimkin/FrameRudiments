@@ -52,6 +52,7 @@ retain their selected cadence. See [Canvas presentation](canvas-presentation.md)
 | `captions` | `box` [left,top,right,bottom], `font_size`, optional `min_font_size`, `colour`, `panel`, `stroke`, `line_spacing`, `mode` (`current` or `neighbours`). |
 | `identity` | List of `{text, style}`; each style uses the same text-block fields as captions. |
 | `layers` | Ordered sprite, legacy bar and modular rudiment layers described below. |
+| Beat-synced sprite sheets | [`sprite_animation` and individual frame offsets](sprite-animation.md) across image-backed sprite and particle renderers. |
 | Group sprite motion | Use `type: "sprite-group"` for [swarming, flocking, shoaling and schooling](sprite-groups.md), with native Rudiment steering and beat-driven predators. |
 | Native radial petals | Use `type: "rudiment", renderer: "rangoli"` with independent scale/spin/lift axes; see [rangoli configuration and actual demo](rangoli.md). |
 | `visualiser_routing` | Optional per-element GPU input/overlay policies. Feed continuously, only for first N native pips after visibility onset, or never; see [routing](visualiser-routing.md). |

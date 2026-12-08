@@ -33,6 +33,7 @@ APPEARANCE = {
     "green": scalar(0, 4, 1),
     "blue": scalar(0, 4, 1),
     "asset_index": scalar(0, 0, 0, "integer"),
+    "animation_frame_offset": scalar(-65536, 65536, 0, "integer"),
 }
 KINEMATICS = {
     "position_x": scalar(0, 1, .5),

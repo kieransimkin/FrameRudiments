@@ -166,3 +166,30 @@ def test_encoded_weather_preserves_source_offset_fps_and_distinct_frames(tmp_pat
         assert np.mean(np.abs(frames[15].astype(float) - np.asarray(expected))) < 4
     finally:
         compositor.close()
+
+
+def test_snow_shader_animates_atlas_cells_with_independent_slot_offsets(tmp_path):
+    from contextlib import closing
+    from PIL import Image
+    from framerudiments.io import sha256
+
+    sheet = Image.new("RGBA", (80, 20))
+    for i, colour in enumerate(("red", "lime", "blue", "yellow")):
+        sheet.paste(colour, (i*20, 0, (i+1)*20, 20))
+    path = tmp_path/"snow-atlas.png"
+    sheet.save(path)
+    ref = dict(path=str(path), sha256=sha256(path))
+    with closing(WeatherRenderer((120, 90), "snow", count=160, particle_sprite=ref,
+                                 sprite_animation=dict(columns=4, rows=1, cycle_beats=1))) as synchronous, closing(
+        WeatherRenderer((120, 90), "snow", count=160, particle_sprite=ref,
+                        sprite_animation=dict(columns=4, rows=1, cycle_beats=1, offset_step=1))
+    ) as staggered:
+        a = staggered.render(.4, beat=0)
+        b = staggered.render(.4, beat=.5)
+        red = np.asarray(synchronous.render(.4, beat=0))
+        blue = np.asarray(synchronous.render(.4, beat=.5))
+        assert red[..., 0].max() > 0 and red[..., 2].max() == 0
+        assert blue[..., 2].max() > 0 and blue[..., 0].max() == 0
+        assert a.getbbox() and b.getbbox()
+        assert a.tobytes() != b.tobytes() and staggered.render(.4, beat=1).tobytes() == a.tobytes()
+        assert a.tobytes() != Image.fromarray(red).tobytes()

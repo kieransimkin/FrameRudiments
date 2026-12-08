@@ -65,6 +65,10 @@ transparent sprite with a seeded origin and fading path-matched after-images.
 Local sprite rotation preserves its aspect and anchor; seeking and chunked
 renders reproduce the same trajectory. [Actual 60 fps demo](docs/media/shooting-star.mp4).
 
+[Beat-synced sprite sheets](docs/sprite-animation.md) let sprites, group members,
+predators and particles share the song’s tempo with independent frame offsets.
+[Watch the CI gallery](https://kieransimkin.github.io/FrameRudiments/sprite-animations/).
+
 Render swarms, flocks, shoals and schools with the native [sprite-group layer](docs/sprite-groups.md).
 Sprites turn to face their velocity. Apply saved Rudiment matches or peak recordings
 to a whole group, individual sprites, or predator slots. Predators can enter on beat

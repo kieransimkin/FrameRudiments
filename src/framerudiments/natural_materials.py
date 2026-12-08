@@ -203,7 +203,7 @@ class NaturalMaterial:
             img = glow
         return img
 
-    def burn(self, image, seconds, progress):
+    def burn(self, image, seconds, progress, **render_options):
         if self.kind != "fire":
             raise ValueError("Burn requires the fire material")
         if image.mode != "RGBA" or image.size != self.size:
@@ -227,7 +227,7 @@ class NaturalMaterial:
         )
         result = Image.composite(Image.new("RGBA", self.size, (29, 8, 3, 255)), image, scorch)
         result.putalpha(ImageChops.multiply(image.getchannel("A"), mask))
-        flame = self.render(seconds, front=front, amount=min(1, p * 12, (1 - p) * 8))
+        flame = self.render(seconds, front=front, amount=min(1, p * 12, (1 - p) * 8), **render_options)
         result.alpha_composite(flame)
         return result
 
@@ -279,6 +279,7 @@ class NaturalMaterialLayer:
             raise ValueError("Material bounds must be integer pixels")
         self.bounds = tuple(map(int, raw))
         self.motion = None
+        self.clock = project.clock
         self.frame_report = None
         self.start = number(cfg.get("start_seconds", 0), "material start", minimum=0)
         self.end = number(cfg.get("end_seconds", 86400), "material end", minimum=self.start)
@@ -324,7 +325,11 @@ class NaturalMaterialLayer:
             if any(k in cfg for k in ("method", "asset", "repeat", "backend_settings")):
                 raise ValueError("Fire backend settings do not apply to weather")
             from .weather_renderer import WeatherRenderer
-            self.material = WeatherRenderer(size, kind, **cfg.get("style", {}))
+            style = dict(cfg.get("style", {}))
+            if "particle_sprite" in style:
+                style["particle_sprite"] = {k: v for k, v in project.ref(style["particle_sprite"]).items()
+                                            if k in ("path", "sha256")}
+            self.material = WeatherRenderer(size, kind, **style)
             project.inputs.extend(self.material.inputs)
         elif kind == "fire":
             from .fire_renderer import FireRenderer
@@ -372,6 +377,8 @@ class NaturalMaterialLayer:
         # particle, fluid and atlas clocks keep their authored source history.
         if self.material.kind in {"fire", "ice", "fog", "snow"}:
             drive = options.pop("drive", drive)
+            if loop := getattr(self.material, "sprite_loop", None):
+                options["beat"] = loop.beat(ctx, self.clock)
             tile = self.material.render(ctx.source_seconds, amount=amount * drive, **options)
         else:
             tile = self.material.render(ctx.source_seconds, amount=amount, **options)

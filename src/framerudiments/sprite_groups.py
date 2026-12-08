@@ -21,6 +21,7 @@ from .sprite_group_controls import (
     Controls, PREY, PREDATOR, SCHEDULER, defaults, individual_bindings, overrides, with_assets,
 )
 from .sprite_cues import SpriteCues
+from .sprite_animation import SpriteSheet
 from .transforms import place_rgba
 
 
@@ -84,7 +85,7 @@ class SpriteGroupLayer:
                      "seed", "opacity", "orient_to_motion", "heading_offset", "perception_radius",
                      "separation_radius", "controls", "modulations", "individuals", "predator",
                      "start_seconds", "end_seconds", "cue_labels", "route", "obstacles",
-                     "cue_file", "cue_actions"}, "sprite-group")
+                     "cue_file", "cue_actions", "sprite_animation"}, "sprite-group")
         self.cfg, self.id, self.project = cfg, cfg["id"], project
         self.frame_report = None
         self.mode = cfg.get("mode", "flock")
@@ -125,7 +126,7 @@ class SpriteGroupLayer:
         self.controls = styles
         self.asset = variants[0]
         self.variants = variants[1:]
-        self.sprites = [self._load(ref, styles["width"]) for ref in variants]
+        self.sprites = [self._load(ref, styles["width"], cfg.get("sprite_animation")) for ref in variants]
         self.modulations = Controls(project, cfg.get("modulations", []), self._context, prey, "style.")
         self.individuals = individual_bindings(project, cfg.get("individuals", []), self._context,
                                                {k: v for k, v in prey.items() if k != "count"},
@@ -141,7 +142,7 @@ class SpriteGroupLayer:
         self.stable_grid_ids = True
         if "predator" in cfg:
             pred = cfg["predator"]
-            fields(pred, {*PREDATOR, "asset", "variants", "modulations", "individuals"}, "sprite-group predator")
+            fields(pred, {*PREDATOR, "asset", "variants", "modulations", "individuals", "sprite_animation"}, "sprite-group predator")
             self.pred_assets = self._references(project, pred.get("asset"), pred.get("variants", []))
             pg = with_assets(PREDATOR, len(self.pred_assets))
             styles = defaults(pg)
@@ -160,7 +161,11 @@ class SpriteGroupLayer:
             self.pred_parts = individual_bindings(project, pred.get("individuals", []), self._context,
                                                   {k: v for k, v in pg.items() if k not in SCHEDULER},
                                                   "predator.", 8)
-            self.pred_sprites = [self._load(ref, styles["width"]) for ref in self.pred_assets]
+            if "sprite_animation" in pred and not self.pred_assets:
+                raise ValueError("Predator sprite animation needs an asset")
+            self.pred_sprites = [
+                self._load(ref, styles["width"], pred.get("sprite_animation")) for ref in self.pred_assets
+            ]
         self.cue_program = SpriteCues(project, cfg, prey, pg)
         self.variable_cadence |= self.cue_program.uses_cadence
         self.stable_grid_ids &= not (self.cue_program.uses_spawn or self.cue_program.switches_spawn)
@@ -189,8 +194,10 @@ class SpriteGroupLayer:
         return [project.ref(ref) for ref in ([main] if main is not None else []) + variants]
 
     @staticmethod
-    def _load(ref, width):
+    def _load(ref, width, animation):
         with Image.open(ref["path"]) as source:
+            if animation is not None:
+                return SpriteSheet(source, animation, max_cell=1024)
             # place_rgba rotates about the centre; constrain output, not just x.
             height = source.height * width / source.width
             if width * width + height * height > 1024**2:
@@ -574,11 +581,19 @@ class SpriteGroupLayer:
         group, report, predator, context = self._at(tick)
         union = None
 
-        def paint(body, style, sprites):
+        animation_cells = {}
+
+        def paint(body, style, sprites, slot, scope):
             nonlocal union
             if not sprites or not style["visible"] or not style["opacity"]:
                 return
             sprite = sprites[style["asset_index"]]
+            if isinstance(sprite, SpriteSheet):
+                loop = sprite.loop
+                index = loop.index(loop.beat(ctx, self.project.clock), slot=slot, seed=self.seed,
+                                   offset=style["animation_frame_offset"])
+                animation_cells[f"{scope}.{slot}"] = index
+                sprite = sprite.cell(index)
             body = self._advance(body, body.vx, body.vy, dt=substep, spin=style["spin"],
                                  boundary=style["boundary"]) if substep else body
             position = (self.bounds[0]+self.unit_size*body.x, self.bounds[1]+self.unit_size*body.y)
@@ -600,12 +615,12 @@ class SpriteGroupLayer:
         for i, body in enumerate(state.bodies):
             style, notes = self._individual(i, group, self.individuals, context)
             if style["enabled"]:
-                paint(body, style, self.sprites)
+                paint(body, style, self.sprites, i, "style")
             if i in self.individuals or (context.cue is not None and i in context.cue.individuals):
                 individually[f"style.{i}"] = dict(controls=style, modulations=notes)
         for actor in state.predators:
             style, notes = self._individual(actor.slot, predator, self.pred_parts, context)
-            paint(actor.body, style, self.pred_sprites)
+            paint(actor.body, style, self.pred_sprites, actor.slot, "predator")
             if actor.slot in self.pred_parts or (
                     context.cue is not None and actor.slot in context.cue.predator_individuals):
                 individually[f"predator.{actor.slot}"] = dict(controls=style, modulations=notes)
@@ -615,6 +630,8 @@ class SpriteGroupLayer:
                                  cue=({"label": context.cue.label, "source_seconds": context.cue.source_seconds,
                                        "entered": context.cue_enters} if context.cue is not None else None),
                                  predators=[{"event": p.event, "birth_beat": p.birth} for p in state.predators])
+        if animation_cells:
+            self.frame_report["animation_cells"] = animation_cells
         return union
 
     def _raster(self, sprite, style):
@@ -624,20 +641,20 @@ class SpriteGroupLayer:
         key = (id(sprite), gains)
         if key in self._rasters:
             self._rasters.move_to_end(key)
-            return self._rasters[key]
+            return self._rasters[key][1]
         if gains[:3] == (1, 1, 1):
             raster = alpha_scaled(sprite, gains[3])
         else:
             table = [min(255, round(i*gain)) for gain in gains for i in range(256)]
             raster = sprite.point(table)
-        self._rasters[key] = raster
+        self._rasters[key] = (sprite, raster)
         if len(self._rasters) > 8:
             _, dropped = self._rasters.popitem(last=False)
-            dropped.close()
+            dropped[1].close()
         return raster
 
     def close(self):
-        for raster in self._rasters.values():
+        for _, raster in self._rasters.values():
             raster.close()
         self._rasters.clear()
         for sprite in self.sprites + self.pred_sprites:
@@ -648,7 +665,8 @@ class SpriteGroupLayer:
     @property
     def evidence(self):
         return dict(type="sprite-group", mode=self.mode, seed=self.seed, asset=self.asset,
-                    variants=self.variants,
+                    variants=self.variants, sprite_animation=self.cfg.get("sprite_animation"),
+                    predator_sprite_animation=self.cfg.get("predator", {}).get("sprite_animation"),
                     bounds=self.bounds, count=self.controls["count"], controls=self.controls,
                     route=self.cfg.get("route", DEFAULT_ROUTE), obstacles=self.cfg.get("obstacles", []),
                     cue_file=self.cue_program.ref, cue_events=len(self.cue_program.events),

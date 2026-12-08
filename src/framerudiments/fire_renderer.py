@@ -10,6 +10,7 @@ from PIL import Image, ImageColor, ImageFilter
 from .natural_materials import NaturalMaterial
 from .io import file_ref, number, sha256
 from .fire_assets import FireAtlas
+from .sprite_animation import BeatSpriteLoop
 from .material_controls import material_control_ranges, validate_material_controls
 from .transforms import affine_rgba, place_rgba
 
@@ -37,6 +38,7 @@ class FireRenderer(NaturalMaterial):
         palette=None,
         palette_vertical=0,
         backend_settings=None,
+        sprite_animation=None,
         **settings,
     ):
         if method not in METHODS:
@@ -67,6 +69,7 @@ class FireRenderer(NaturalMaterial):
         self.repeat = repeat
         self.atlas = None
         self.backend = None
+        self.sprite_loop = None
         self.inputs = []
         options = {} if backend_settings is None else backend_settings
         if not isinstance(options, dict):
@@ -86,6 +89,10 @@ class FireRenderer(NaturalMaterial):
                 raise ValueError("Mantaflow method requires its actual bake provenance")
         elif asset is not None:
             raise ValueError("Only footage, sprites and mantaflow accept an atlas")
+        if sprite_animation is not None:
+            if self.atlas is None or not repeat:
+                raise ValueError("Fire sprite_animation requires a looping atlas-backed method")
+            self.sprite_loop = BeatSpriteLoop(sprite_animation, self.atlas.frames)
         if method == "fluid_2d":
             from .fire_fluid import FluidFire
 
@@ -97,13 +104,14 @@ class FireRenderer(NaturalMaterial):
         elif method == "stylized" and options:
             raise ValueError("Stylized fire uses ordinary material settings")
         if method == "sprites":
-            self._make_emitter()
+            self._make_emitter(sprite_animation)
         self.evidence.update(
             method=method,
             warmth_grade=self.warmth,
             palette=self.palette_source,
             palette_vertical=self.palette_vertical,
             repeat=repeat,
+            sprite_animation=sprite_animation,
             asset=self.atlas.evidence if self.atlas else None,
             backend="opengl"
             if method == "volume"
@@ -116,6 +124,8 @@ class FireRenderer(NaturalMaterial):
         modules = ["natural_materials.py", "fire_renderer.py", "fire_assets.py", "material_controls.py"]
         if method in {"fluid_2d", "volume"}:
             modules.append("fire_fluid.py" if method == "fluid_2d" else "fire_volume.py")
+        if self.sprite_loop:
+            modules.append("sprite_animation.py")
         if method == "sprites":
             modules.append("particle_engine.py")
         sources = [
@@ -125,7 +135,7 @@ class FireRenderer(NaturalMaterial):
         self.inputs.extend(sources)
         self.evidence["implementation"] = sources
 
-    def _make_emitter(self):
+    def _make_emitter(self, sprite_animation):
         from .particle_engine import ParticleEmitter
         from .compositor import FrameContext
         from fractions import Fraction
@@ -195,10 +205,12 @@ class FireRenderer(NaturalMaterial):
                 "secondary_colour": "#FFFFFF",
             },
         }
+        if sprite_animation is not None:
+            config["sprite_animation"] = sprite_animation
         self.emitter = ParticleEmitter(p, config, context)
         self.emitter_context = context
 
-    def _footage(self, seconds):
+    def _footage(self, seconds, beat):
         image = Image.new("RGBA", self.size)
         base_h = max(8, self.size[1] * self.flame_height)
         cw, ch = self.atlas.cell_size
@@ -214,7 +226,8 @@ class FireRenderer(NaturalMaterial):
             h = max(8, base_h * scale)
             w = max(4, h * cw / ch)
             t = seconds * speed + ((code >> 17) % 997) / 137
-            tile = self.atlas.frame_at(t, repeat=self.repeat)
+            tile = (self.atlas.cell(self.sprite_loop.index(beat, slot=i, seed=self.seed))
+                    if self.sprite_loop else self.atlas.frame_at(t, repeat=self.repeat))
             if code & 1:
                 tile = tile.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
             angle = ((code >> 23) % 7) - 3
@@ -225,7 +238,7 @@ class FireRenderer(NaturalMaterial):
                        anchor=(cw*.18, ch))
         return image
 
-    def render(self, seconds, *, front=0.96, amount=1, controls=None):
+    def render(self, seconds, *, front=0.96, amount=1, controls=None, beat=None):
         values = {**self.control_defaults, **validate_material_controls(
             {} if controls is None else controls, self.control_ranges, "fire")}
         # A detached parameter view shares owned resources but never changes
@@ -233,7 +246,9 @@ class FireRenderer(NaturalMaterial):
         view = copy(self)
         for key, value in values.items():
             setattr(view, key, value)
-        tile = view._render(seconds, front=front, amount=amount)
+        if self.sprite_loop:
+            beat = number(beat, "fire sprite animation beat")
+        tile = view._render(seconds, front=front, amount=amount, beat=beat)
         if self.method in {"sprites", "fluid_2d", "volume"}:
             ratio = values["flame_height"] / self.flame_height
             if ratio != 1:
@@ -244,7 +259,7 @@ class FireRenderer(NaturalMaterial):
                                  fire_controls=values)
         return tile
 
-    def _render(self, seconds, *, front=0.96, amount=1):
+    def _render(self, seconds, *, front=0.96, amount=1, beat=None):
         if self.closed:
             raise RuntimeError("Fire renderer is closed")
         seconds = number(seconds, "fire source seconds", minimum=0, maximum=86400)
@@ -256,12 +271,12 @@ class FireRenderer(NaturalMaterial):
         if not amount:
             return Image.new("RGBA", self.size)
         if self.method in {"footage", "mantaflow"}:
-            tile = self._footage(seconds)
+            tile = self._footage(seconds, beat)
         elif self.method == "sprites":
             t = seconds + 1.2
             canvas = Image.new("RGBA", self.internal)
             n = round(t * 60)
-            self.emitter.draw(canvas, self.emitter_context(n))
+            self.emitter.draw(canvas, self.emitter_context(n), animation_beat=beat)
             tile = canvas
         else:
             tile = self.backend.frame(seconds)

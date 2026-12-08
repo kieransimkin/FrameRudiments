@@ -83,6 +83,14 @@ jobs:
           for track in arcadians star-lights truth; do
             test -s "_site/sprite-music/$track/video.mp4" && test -s "_site/sprite-music/$track/evidence.json" || exit 1
           done
+      - name: Test, render and verify beat-synced sprite sheets
+        run: |
+          ruff check src/framerudiments/sprite_animation.py scripts/demo_sprite_animation.py tests/test_sprite_animation.py
+          python -m pytest -q tests/test_sprite_animation.py
+          python scripts/demo_sprite_animation.py "$RUNNER_TEMP/sprite-animations" --ffmpeg "$(command -v ffmpeg)" --pages _site/sprite-animations
+          for asset in index.html video.mp4 poster.png sheet.png evidence.json; do
+            test -s "_site/sprite-animations/$asset" || exit 1
+          done
       - name: Generate particles and smoke gallery
         run: python scripts/generate_particle_gallery.py --output _site
       - name: Generate variable-tempo and word-timing gallery

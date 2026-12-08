@@ -57,12 +57,14 @@ class LayerSurfaces:
                 dep['config'] = getattr(layer, 'cache_config', cfg)
                 # Note intervals read their own pinned timeline and seconds. They
                 # do not consume lyrics, musical phase, another layer or PCM.
+                if 'sprite_animation' in cfg.get('impacts', {}):
+                    dep['timing'] = timing
                 if cfg.get('labels'):
                     dep['font'] = data.get('font')
                 if 'cue_labels' in cfg:
                     dep['cues'] = p.cues
             elif kind in ('sprite', 'bars'):
-                dynamic = any(k in cfg for k in ('motion', 'atlas', 'start_seconds', 'end_seconds', 'cue_labels'))
+                dynamic = any(k in cfg for k in ('motion', 'atlas', 'sprite_animation', 'start_seconds', 'end_seconds', 'cue_labels'))
                 if dynamic:
                     dep['timing'] = timing
                     if 'cue_labels' in cfg:
@@ -152,6 +154,8 @@ class LayerSurfaces:
                 stamp = dict(output_seconds=ctx.output_seconds,
                              source_seconds=ctx.source_seconds,
                              cue=ctx.cue if 'cue_labels' in cfg else None)
+                if 'sprite_animation' in cfg.get('impacts', {}):
+                    stamp.update(beat=ctx.beat, source_beat=ctx.source_beat)
             elif cfg.get('type', 'sprite') in ('sprite', 'bars'):
                 stamp = ('static' if key in self.static else
                          dict(frame=ctx.frame, source_seconds=ctx.source_seconds, beat=ctx.beat,

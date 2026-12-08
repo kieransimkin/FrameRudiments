@@ -21,6 +21,7 @@ from .io import integer, number
 from .rudiment_renderers import _Viewport
 from .spectrum import analyse_spectrum
 from .sprite_catalogue import SPRITE_SPECS
+from .sprite_animation import BeatSpriteLoop
 
 SPRITE_DIRECTORY = Path(__file__).with_name("sprite_assets")
 ROWS = {"segment": 0, "dot": 1, "tube": 2, "crystal": 3, "icon": 4, "spark": 5, "block": 6, "flame": 7}
@@ -413,6 +414,7 @@ class SpriteRenderer(_Viewport):
             "sprite_blend",
             "sprite_tint_colour",
             "sprite_outline_colour",
+            "sprite_animation",
             *SPRITE_NUMERIC,
         }
         super().__init__(size, style, allowed)
@@ -516,6 +518,9 @@ class SpriteRenderer(_Viewport):
         if self.asset is not None and not isinstance(self.asset, dict):
             raise ValueError("sprite_asset must be a pinned {path, sha256} file reference")
         self.bank = None
+        self.loop = (BeatSpriteLoop(style["sprite_animation"], self.asset_columns*self.asset_rows if self.asset else 64)
+                     if "sprite_animation" in style else None)
+        self._clock = None
         self.frame_report = None
         self._stamps = 0
         if self.asset is None:
@@ -526,6 +531,7 @@ class SpriteRenderer(_Viewport):
         self.area(1)
 
     def prepare(self, project):
+        self._clock = getattr(project, "clock", None)
         if self.asset is not None:
             # Fully hashed, source-bound user artwork. No arbitrary path loading.
             ref = project.ref(self.asset)
@@ -584,6 +590,9 @@ class SpriteRenderer(_Viewport):
             index = (self.sprite_index + self.sprite_palette_shift + position % self.animation_frames) % (
                 self.bank.columns * self.bank.rows
             )
+        if self.loop:
+            index = self.loop.index(self._animation_beat, slot=self._stamps-1, seed=self.seed,
+                                    offset=round(self.sprite_animation_phase))
         side = self.sprite_size if size is None else max(1, size)
         tint = None
         if self.colour_mode != "original":
@@ -1056,6 +1065,8 @@ class SpriteRenderer(_Viewport):
     def render(self, frame):
         self._stamps = 0
         self.frame_report = None
+        if self.loop:
+            self._animation_beat = self.loop.beat(frame.context, self._clock)
         canvas = self.image()
         if self.family == "spectrum":
             self._spectrum(canvas, frame)

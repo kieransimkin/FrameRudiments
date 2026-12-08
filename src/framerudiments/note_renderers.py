@@ -223,7 +223,8 @@ class NoteLayer:
         size = ((right - left) * scale, (bottom - top) * scale)
         canvas = Image.new("RGBA", size, self.panel)
         if self.extra is not None:
-            self.extra.draw(canvas, now, notes, active, sounding)
+            options = {"context": ctx} if self.view == "note-impacts" else {}
+            self.extra.draw(canvas, now, notes, active, sounding, **options)
         elif self.view == "piano-roll":
             self._piano(canvas, now, notes, active)
         else:
