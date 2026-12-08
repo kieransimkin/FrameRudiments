@@ -1,5 +1,7 @@
 # FrameRudiments
 
+[Hosted Ubuntu CI dependency setup and troubleshooting](docs/ci-render-dependencies.md).
+
 New 0.4.57: [low-space pause and automatic resume](docs/chunked-rendering.md#low-space-pause-and-resume).
 Background renders keep their completed chunks, source clock and quality, wait
 five minutes between capacity checks, then continue automatically. Progress says

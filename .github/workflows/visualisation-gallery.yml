@@ -24,7 +24,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Install font for compositor effects tests
+      - name: Install FFmpeg and font for renderer and gallery tests
+        timeout-minutes: 40
         run: |
           bash scripts/install_ci_render_dependencies.sh
           echo 'FRAMERUDIMENTS_TEST_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf' >> "$GITHUB_ENV"

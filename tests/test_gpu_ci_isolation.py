@@ -103,13 +103,13 @@ def test_visualiser_setup_ceiling_covers_bounded_installer(workflow_name, job, s
     """Archive retries must not consume the GPU qualification job's test budget."""
     installer = (CI.parents[2] / "scripts/install_ci_render_dependencies.sh").read_text(encoding="utf-8")
     caps = re.findall(r"timeout --signal=TERM --kill-after=(\d+)s (\d+)s", installer)
-    assert len(caps) == installer.count("sudo timeout") == 3, "Review every native setup command bound"
-    repo, update, install = [(int(cap) + int(grace)) for grace, cap in caps]
+    assert len(caps) == installer.count("sudo timeout") == 4, "Review every native setup command bound"
+    repo, update, download, install = [(int(cap) + int(grace)) for grace, cap in caps]
     loop = re.search(r"for attempt in ([\d ]+); do", installer)
     attempts = [int(value) for value in loop.group(1).split()]
     assert attempts == list(range(1, len(attempts) + 1))
     backoff = int(re.search(r"sleep \$\(\(attempt \* (\d+)\)\)", installer).group(1))
-    setup_max_seconds = repo + len(attempts) * (update + install) + sum(attempts[:-1]) * backoff
+    setup_max_seconds = repo + len(attempts) * (update + download) + install + sum(attempts[:-1]) * backoff
     gpu_job = CI.with_name(workflow_name).read_text(encoding="utf-8").split(f"  {job}:\n", 1)[1]
     job_minutes = int(re.search(r"^    timeout-minutes: (\d+)$", gpu_job, re.MULTILINE).group(1))
     setup_step = gpu_job.split(f"      - name: {step}\n", 1)[1]

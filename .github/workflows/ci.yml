@@ -87,6 +87,9 @@ jobs:
           (Split-Path $ffmpeg -Parent) >> $env:GITHUB_PATH
       - run: python -m pip install -e '.[dev,colour_aov,timeline_otio,vision]' 'onnx>=1.17,<2'
       - run: ruff check .
+      - name: Test Ubuntu mirror fallback without touching apt
+        if: runner.os == 'Linux' && matrix.python == '3.13'
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q integration/test_ci_render_dependencies.py
       - name: Verify patch validation workflow contract
         run: python -m pytest -q tests/test_patch_validation.py
       # Hardware-dependent GPU tests run in required effect-graph-parity; keep the CPU no-skip gate strict.
