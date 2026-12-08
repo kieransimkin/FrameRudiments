@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw
 from .effects import alpha_scaled, transformed_bounds
 from .io import fields, integer, number
 from .modulation import RudimentModulations
+from .particle_timing import EPSILON, schedule_particle_targets
 from .sprite_animation import SpriteSheet
 from .visual_style import VisualStyle
 
@@ -19,24 +20,22 @@ EVENTS = frozenset({"birth", "apex", "impact", "death"})
 MAX_NODES = 16
 MAX_GRAPH_DEPTH = 5
 MAX_EVENT_TREE = 4096
-MAX_ROOTS = 100_000
 MAX_WORK = 24_000
-EPSILON = 1e-9
 
 
-def _seconds_for_beat(clock, value, first, last):
-    """Invert the canonical (possibly nonuniform) beat map without reanalysing PCM."""
-    if abs(clock.beat_at(first) - value) < EPSILON:
-        return first
-    if abs(clock.beat_at(last) - value) < EPSILON:
-        return last
-    for _ in range(48):
-        mid = (first + last) / 2
-        if clock.beat_at(mid) < value:
-            first = mid
+def _apex_age(vy, gravity, drag, life):
+    if vy >= 0 or gravity <= 0 or gravity*life+vy*math.exp(-drag*life) < 0:
+        return None
+    if drag == 0:
+        return -vy/gravity
+    low, high = 0., life
+    for _ in range(45):
+        t = (low+high)/2
+        if gravity*t+vy*math.exp(-drag*t) < 0:
+            low = t
         else:
-            last = mid
-    return (first + last) / 2
+            high = t
+    return (low+high)/2
 
 
 def _pos(value, label):
@@ -54,6 +53,7 @@ class Child:
 
 @dataclass(frozen=True)
 class Node:
+    name: str
     style: dict
     region: tuple
     motion: str
@@ -66,6 +66,7 @@ class Node:
     impact: float | None
     children: tuple
     mods: RudimentModulations
+    live: object
     count_limit: int
     life_limit: float
     sprite: object
@@ -87,6 +88,7 @@ class Particle:
     angle: float
     phase: float
     colour: tuple
+    pigment: tuple
     end: float
 
     def at(self, age, aspect):
@@ -145,7 +147,7 @@ class ParticleProgram:
         asset_pixels = 0
         for name, spec in definitions.items():
             fields(spec, {"style", "region", "motion", "trail", "impact_y", "children", "modulations",
-                          "particle_sprite", "sprite_animation"}, "particle program node")
+                          "particle_sprite", "sprite_animation", "live_modulations"}, "particle program node")
             raw_style = spec.get("style", {})
             if not isinstance(raw_style, dict):
                 raise ValueError("Particle node style must be an object")
@@ -208,6 +210,18 @@ class ParticleProgram:
                 if driver.scope != "style" or driver.property not in PARAMETERS:
                     raise ValueError("Particle node modulation needs an existing numeric style target")
             self.project.inputs.extend(mods.files)
+            live = None
+            if "live_modulations" in spec:
+                from .particle_live_controls import LiveParticleControls
+
+                live = LiveParticleControls(self.project, spec["live_modulations"], owner.context_at)
+                self.project.inputs.extend(live.files)
+                if not live.enabled:
+                    live = None
+                if impact is not None and any(isinstance(row.get("target"), str) and
+                        row["target"] in {"style.path_y", "style.path_rotation", "style.path_scale"}
+                        for row in spec["live_modulations"]):
+                    raise ValueError("Impact-plane particles cannot move vertically off the physical plane via live pose")
             count_limit = self._upper("burst_count", style, mods, PARAMETERS["burst_count"][1])
             life_limit = self._upper("lifetime", style, mods, PARAMETERS["lifetime"][1])
             sprite = sheet = None
@@ -228,26 +242,30 @@ class ParticleProgram:
                             raise ValueError("Particle node sprite has no visible pixels")
             elif "sprite_animation" in spec:
                 raise ValueError("Particle node sprite_animation needs particle_sprite")
-            self.nodes[name] = Node(style, (shape, rx, ry), motion_kind, centre, turns, contraction,
-                                    points, arrival, trail_style, impact, tuple(links), mods,
+            self.nodes[name] = Node(name, style, (shape, rx, ry), motion_kind, centre, turns, contraction,
+                                    points, arrival, trail_style, impact, tuple(links), mods, live,
                                     round(count_limit), life_limit, sprite, sheet)
 
         schedule = config.get("schedule")
-        fields(schedule, {"beats", "rate", "cue_labels", "clock", "lead_seconds"}, "particle program schedule")
-        sources = [k for k in ("beats", "rate", "cue_labels") if k in schedule]
+        fields(schedule, {"beats", "rate", "cue_labels", "grid", "signal", "clock", "lead_seconds", "quantize",
+                          "align_event"}, "particle program schedule")
+        sources = [k for k in ("beats", "rate", "cue_labels", "grid", "signal") if k in schedule]
         if len(sources) != 1:
-            raise ValueError("Choose one particle schedule: beats, rate or cue_labels")
-        if "clock" in schedule and sources[0] != "beats":
-            raise ValueError("Only a beat schedule can select a beat clock")
+            raise ValueError("Choose one particle schedule: beats, grid, signal, rate or cue_labels")
+        if sources[0] == "rate" and set(schedule) != {"rate"}:
+            raise ValueError("Continuous particle schedules use rate only")
         self.rate = number(schedule["rate"], "program rate", minimum=.01, maximum=240) if "rate" in schedule else None
         if self.rate is not None:
             # A native numeric modulator must combine against the authored schedule rate.
             owner.base["rate"] = self.rate
         self.rate_modulated = self.rate is not None and any(
             driver.target == "style.rate" for driver in (*owner.mods.drivers, *self.nodes[self.root].mods.drivers))
-        if self.rate and "lead_seconds" in schedule:
-            raise ValueError("Continuous particle schedules do not take lead_seconds")
-        self.roots = self._timed_roots(schedule) if self.rate is None else ()
+        if schedule.get("align_event") in ("apex", "death"):
+            self._validate_alignment(schedule["align_event"])
+        self.root_marks = schedule_particle_targets(schedule, owner, self._event_lead) if self.rate is None else ()
+        self.roots = tuple(mark.launch for mark in self.root_marks)
+        self.target_marks = tuple(sorted(self.root_marks,key=lambda mark: mark.target))
+        self.target_times = tuple(mark.target for mark in self.target_marks)
         cost, horizon, seen = self._audit(self.root, (), force_one=self.rate is not None)
         if seen != self.nodes.keys():
             raise ValueError("Particle program contains nodes unreachable from root")
@@ -265,6 +283,9 @@ class ParticleProgram:
                              max_program_particles=cost, history_seconds=horizon, assets=assets,
                              node_modulations={name: node.mods.evidence for name, node in self.nodes.items()
                                                if node.mods.drivers},
+                             live_modulations={name: node.live.evidence for name, node in self.nodes.items()
+                                               if node.live is not None},
+                             scheduled_targets=len(self.target_marks),
                              policy="exact-clock scheduled roots, seeded analytic trajectories, bounded child DAG")
 
     def _upper(self, key, style, mods, maximum):
@@ -293,56 +314,30 @@ class ParticleProgram:
                 raise ValueError("Particle program exceeds the per-event tree budget")
         return count * (1 if force_one else node.count_limit), node.life_limit+span, seen
 
-    def _timed_roots(self, schedule):
-        from .particle_engine import _read_cues, _selected
-        p = self.project
-        start, end = p.start_sample/p.sample_rate, p.end_sample/p.sample_rate
-        duration = end-start
-        lead = number(schedule.get("lead_seconds", 0), "particle event lead seconds", minimum=0, maximum=12)
-        clock = schedule.get("clock", "source")
-        if clock not in ("source", "continuous"):
-            raise ValueError("Particle beat clock must be source or continuous")
-        cue_times = None
-        if "cue_labels" in schedule:
-            patterns = schedule["cue_labels"]
-            if (not isinstance(patterns, list) or not 1 <= len(patterns) <= 64 or
-                    any(not isinstance(label, str) or not label for label in patterns)):
-                raise ValueError("Particle cue schedule needs 1–64 label patterns")
-            ref = p.data.get("cues")
-            if ref is None:
-                raise ValueError("Particle cue schedule needs pinned project cues")
-            cues = _read_cues(p.ref(ref)["path"], source_sha=p.audio_ref["sha256"])
-            cue_times = [float(event.second) for event in cues if start <= event.second < end and _selected(event, patterns)]
-        else:
-            raw = schedule["beats"]
-            if not isinstance(raw, list) or not 1 <= len(raw) <= 4096:
-                raise ValueError("Particle beat schedule needs 1–4096 beat numbers")
-            beats = sorted(number(value, "particle schedule beat") for value in raw)
-            start_beat, end_beat = p.clock.beat_at(start), p.clock.beat_at(end)
+    def _validate_alignment(self, kind):
+        node = self.nodes[self.root]
+        if not any(link.event == kind for link in node.children):
+            raise ValueError(f"align_event {kind!r} needs a matching root child link")
+        if node.impact is not None:
+            raise ValueError("Impact planes can end flight early and cannot be used with align_event")
+        if kind == "apex":
+            if node.motion != "ballistic":
+                raise ValueError("Apex alignment needs ballistic motion")
+            if node.live and any(row.get("target") in {"style.path_y", "style.path_rotation", "style.path_scale"}
+                                 for row in node.live.evidence):
+                raise ValueError("Live vertical pose can move the visible apex away from the beat")
 
-        roots = []
-        nominal_cache = {}
-        for cycle in range(p.repeats):
-            if cue_times is not None:
-                source_times = cue_times
-            else:
-                shift = cycle*(end_beat-start_beat) if clock == "continuous" else 0
-                first = bisect_left(beats, start_beat+shift-EPSILON)
-                last = bisect_left(beats, end_beat+shift-EPSILON)
-                if shift not in nominal_cache:
-                    source_times = tuple(_seconds_for_beat(p.clock, beat-shift, start, end)
-                                         for beat in beats[first:last])
-                    if shift == 0:
-                        nominal_cache[shift] = source_times
-                else:
-                    source_times = nominal_cache[shift]
-            for when in source_times:
-                launch = when-lead
-                if start-EPSILON <= launch < end-EPSILON and self.owner.start-EPSILON <= launch < self.owner.end:
-                    roots.append(max(0., launch-start)+cycle*duration)
-                    if len(roots) > MAX_ROOTS:
-                        raise ValueError("Particle program schedules too many root events")
-        return tuple(sorted(roots))
+    def _event_lead(self, kind, target):
+        style = self._style(self.nodes[self.root], target)
+        if kind == "death":
+            return style["lifetime"]
+        if any(style[key] for key in ("spread", "speed_variance", "turbulence")):
+            raise ValueError("Apex alignment needs an unperturbed ballistic launch with no spread or speed variance")
+        vy = style["speed"]*math.sin(math.radians(style["direction"]))
+        age = _apex_age(vy, style["gravity"], style["drag"], style["lifetime"])
+        if age is None:
+            raise ValueError("Apex alignment needs a rising particle that reaches its apex during its lifetime")
+        return age
 
     @staticmethod
     def _seed(seed, event, ordinal):
@@ -409,23 +404,15 @@ class ParticleProgram:
                         node.points[ordinal % len(node.points)] if node.points else None,
                         style["size"]*rng.uniform(.7, 1.3),
                         style["rotation"]+style["rotation_randomness"]*rng.random(), phase,
-                        (*rgb, base_rgb[3]), style["lifetime"])
+                        (*rgb, base_rgb[3]), base_rgb, style["lifetime"])
 
     def _ballistic_events(self, particle):
         life = particle.end
         node = particle.node
         vy = particle.velocity[1]
         gravity, drag = particle.style["gravity"], particle.style["drag"]
-        apex, impact = None, None
-        if vy < 0 and gravity > 0 and gravity*life+vy*math.exp(-drag*life) >= 0:
-            low, high = 0., life
-            for _ in range(30):
-                t = (low+high)/2
-                if gravity*t+vy*math.exp(-drag*t) < 0:
-                    low = t
-                else:
-                    high = t
-            apex = (low+high)/2
+        apex = _apex_age(vy, gravity, drag, life)
+        impact = None
         if node.impact is not None:
             low = apex or 0.
             # Bracket the first downward crossing, including visibly turbulent arcs.
@@ -455,9 +442,12 @@ class ParticleProgram:
 
         def spawn(name, when, seed, origin=None, inherited=(0., 0.), *, single=False, is_root=False):
             nonlocal root_count
-            style = self._style(self.nodes[name], when)
             node = self.nodes[name]
+            mark = self.root_marks[root_id] if is_root and self.root_marks else None
+            style = self._style(node, mark.target if mark is not None and mark.event else when)
             count = 1 if single else style["burst_count"]
+            if mark is not None and count:
+                count = max(1, round(count*mark.accent))
             if is_root:
                 root_count = count
             for ordinal in range(count):
@@ -473,9 +463,13 @@ class ParticleProgram:
                            "death": actor.end if impact is None else None}[link.event]
                     if age is None or age > actor.end+EPSILON:
                         continue
-                    point = actor.at(age, self.aspect)
+                    pose = self._live(actor, age)[1] if actor.node.live is not None else None
+                    point = self._position(actor, age, pose)
                     before_age, after_age = max(0., age-1e-4), age+1e-4
-                    prev, later = actor.at(before_age, self.aspect), actor.at(after_age, self.aspect)
+                    # Do not convert a frame-addressed pose discontinuity into an
+                    # unbounded velocity impulse. Inherit the physical tangent.
+                    prev = self._position(actor, before_age, pose)
+                    later = self._position(actor, after_age, pose)
                     inherit = tuple((b-a)*link.inheritance/(after_age-before_age) for a,b in zip(prev, later))
                     events.append((when+age, link.event))
                     spawn(link.node, when+age, self._seed(actor.seed, i, ordinal), point, inherit)
@@ -491,8 +485,26 @@ class ParticleProgram:
             self._cache_weight -= max(1, len(popped_particles)+len(popped_events))
         return result
 
-    def _appearance(self, actor, age):
-        st = actor.style
+    def _live(self, actor, age, frame=None):
+        live = actor.node.live
+        if live is None:
+            return actor.style, None, {}
+        if frame is None:
+            frame = self._ctx(actor.birth+age)[0]
+        # The live controls combine against the authored trail's own neutral values.
+        return live.sample(frame, {**actor.style, "trail_opacity": actor.node.trail[2],
+                                   "trail_width": actor.node.trail[3]})
+
+    def _position(self, actor, age, pose=None):
+        point = actor.at(age, self.aspect)
+        if pose is not None:
+            from .particle_live_controls import transform_position
+
+            centre = actor.node.centre if actor.node.motion in {"orbit","vortex"} else actor.position
+            return transform_position(point, centre, pose, self.aspect)
+        return point
+
+    def _appearance(self, actor, age, st, pose):
         u = age/st["lifetime"]
         alpha = st["opacity"]*actor.colour[3]/255
         if st["fade_in"]:
@@ -501,20 +513,32 @@ class ParticleProgram:
             alpha *= min(1, (1-u)/st["fade_out"])
         if st["pulse_frequency"]:
             alpha *= 1-st["pulse_amount"]*(.5-.5*math.cos(math.tau*st["pulse_frequency"]*age))
-        size = min(256, max(1, actor.size*max(.15, 1+age*st["size_growth"])))
-        return (*actor.at(age, self.aspect), size, actor.angle+st["spin"]*age, alpha, actor.colour[:3], age)
+        size = min(256, max(1, actor.size*(st["size"]/actor.style["size"])*max(.15, 1+age*st["size_growth"])))
+        angle = actor.angle+(st["rotation"]-actor.style["rotation"])+st["spin"]*age
+        colour = actor.colour[:3]
+        if any(st[x] != actor.style[x] for x in ("hue","saturation","brightness")):
+            h,s,v = rgb_to_hsv(*(x/255 for x in actor.pigment[:3]))
+            colour = tuple(round(c*255) for c in hsv_to_rgb((h+st["hue"]/360)%1,
+                           min(1,s*st["saturation"]),min(1,v*st["brightness"])))
+        return (*self._position(actor, age, pose), size, angle, alpha, colour, age)
 
-    def _trail(self, draw, actor, age, opacity, size):
+    def _trail(self, draw, actor, age, info, style):
         span, samples, strength, scale = actor.node.trail
+        strength, scale = style.get("trail_opacity", strength), style.get("trail_width", scale)
+        opacity, size, colour = info[4], info[2], info[5]
         if not span or not age or not opacity or not strength:
             return
         a = max(0., age-span)
         w, h = self.owner.size
-        pts = [actor.at(a+(age-a)*i/samples, self.aspect) for i in range(samples+1)]
-        pts = [(round(x*(w-1)), round(y*(h-1))) for x,y in pts]
+        pts = []
+        for i in range(samples+1):
+            t = a+(age-a)*i/samples
+            pose = self._live(actor,t)[1] if actor.node.live is not None else None
+            x,y = self._position(actor,t,pose)
+            pts.append((round(x*(w-1)),round(y*(h-1))))
         for i, (p, q) in enumerate(zip(pts, pts[1:]), start=1):
             z = i/samples
-            draw.line((p,q), fill=(*actor.colour[:3], round(255*opacity*strength*z)),
+            draw.line((p,q), fill=(*colour, round(255*opacity*strength*z)),
                       width=max(1, round(size*scale*z*self.owner.raster_scale)))
 
     def draw(self, canvas, ctx):
@@ -527,6 +551,7 @@ class ParticleProgram:
         events, cells, active = Counter(), Counter(), Counter()
         dropped = births = total = 0
         pending = []
+        live_reports = {}
         # Evaluate one extra frame's worth so reports include events between video samples.
         for root, when in self._root_events(max(0., now-self.horizon-1/self.project.fps), now+EPSILON):
             if self.rate is not None:
@@ -546,33 +571,41 @@ class ParticleProgram:
                     dropped += 1
                     continue
                 age = max(0., age)
-                info = self._appearance(actor, age)
-                self._trail(ink, actor, age, info[4], info[2])
-                pending.append((actor, info))
+                style, pose, report = self._live(actor, age, ctx.frame)
+                if report:
+                    live_reports.setdefault(actor.node.name, report)
+                info = self._appearance(actor, age, style, pose)
+                self._trail(ink, actor, age, info, style)
+                pending.append((actor, info, style))
                 active[actor.node.motion] += 1
                 total += 1
         viewport.alpha_composite(trail_plane)
-        for actor, info in pending:
+        for actor, info, style in pending:
             sprite = actor.node.sprite
+            offset = style.get("sprite_frame_offset", 0)
             if actor.node.sheet is not None:
                 loop = actor.node.sheet.loop
-                index = loop.index(loop.beat(ctx, self.project.clock), slot=actor.ordinal, birth=actor.slot_birth, seed=actor.seed)
+                index = loop.index(loop.beat(ctx, self.project.clock), slot=actor.ordinal, birth=actor.slot_birth, seed=actor.seed, offset=offset)
                 cells[str(index)] += 1
                 sprite = actor.node.sheet.cell(index)
             parent_cell = None
             if sprite is None and owner.sprite_loop:
                 loop = owner.sprite_loop
-                parent_cell = loop.index(loop.beat(ctx, self.project.clock), slot=actor.ordinal, birth=actor.slot_birth, seed=actor.seed)
+                parent_cell = loop.index(loop.beat(ctx, self.project.clock), slot=actor.ordinal, birth=actor.slot_birth, seed=actor.seed, offset=offset)
                 cells[str(parent_cell)] += 1
-            owner._stamp(viewport, info, actor.style, cell=parent_cell, sprite_override=sprite)
+            owner._stamp(viewport, info, style, cell=parent_cell, sprite_override=sprite)
         _, visual, mods = owner._parameters_at(ctx.frame)
         if visual:
             viewport = VisualStyle(visual).apply(viewport)
         if owner.opacity != 1:
             viewport = alpha_scaled(viewport, owner.opacity)
         canvas.alpha_composite(viewport, owner.bounds[:2])
+        a = bisect_right(self.target_times, previous+EPSILON)
+        b = bisect_right(self.target_times, now+EPSILON)
         owner.frame_report = dict(kind="particle-emitter", program=True, type=owner.kind, frame=ctx.frame,
                                   births=births, active=total, active_paths=dict(active), events=dict(events),
+                                  beat_targets=[mark.report() for mark in self.target_marks[a:b]],
+                                  live_modulations=live_reports,
                                   animation_cells=dict(cells), dropped_due_to_cap=dropped, modulations=mods,
                                   viewport=list(owner.bounds), raster_scale=owner.raster_scale)
         if viewport.getchannel("A").getbbox():
@@ -583,6 +616,8 @@ class ParticleProgram:
         self._cache.clear()
         self._cache_weight = 0
         for node in self.nodes.values():
+            if node.live is not None:
+                node.live.clear()
             if node.sprite is not None:
                 node.sprite.close()
             if node.sheet is not None:

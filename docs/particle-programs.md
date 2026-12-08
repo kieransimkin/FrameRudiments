@@ -23,8 +23,8 @@ its pinned assets, a poster, the video, and a native frame-event ledger.
 ## Small example
 
 This is a complete layer for a 480 × 270 project. In this synthetic example the
-fixed-time ascent lasts half a second, so put the chosen **apex** on a downbeat
-by setting `lead_seconds: 0.5`. Beat times are always resolved on the enclosing
+fixed-time ascent lasts half a second. Set `align_event: "apex"` to derive
+the anticipation from the trajectory rather than entering it by hand. Beat times are always resolved on the enclosing
 project clock, including a nonuniform StemLab beat map.
 
 ```json
@@ -36,7 +36,7 @@ project clock, including a nonuniform StemLab beat map.
   "style": { "seed": 41, "fade_in": 0 },
   "program": {
     "root": "comet",
-    "schedule": { "beats": [2, 4, 6], "lead_seconds": 0.5 },
+    "schedule": { "beats": [2, 4, 6], "align_event": "apex" },
     "nodes": {
       "comet": {
         "style": {
@@ -63,18 +63,41 @@ project clock, including a nonuniform StemLab beat map.
 
 ### Scheduling, paths and events
 
-- Choose one schedule: `beats`, continuous `rate` (particles per second), or
-  `cue_labels` (glob patterns against pinned project cues). `beats` accepts
-  `clock: "source"` (default, plays the same source beats on each repeat) or
-  `"continuous"` (one programme beat axis). Cue and beat schedules use exact
-  event times within the excerpt; `lead_seconds` subtracts a fixed anticipation
-  interval. Roots anticipated outside the excerpt are not played.
+- Choose one schedule: explicit `beats`, an accented/swung `grid`, continuous
+  `rate` (particles per second), a pinned cue file via `cue_labels`, or native
+  `signal` crossings. Time-based schedules default to the original `source`
+  beat, or can follow the stitched `continuous` beat across repeated excerpts.
+  Continuous `rate` uses seconds and cannot be combined with other schedules.
+- A `grid` supports `every_beats`, integer `subdivision`, `phase_beats`,
+  `swing` and cyclic `accents`. For example, `every_beats: 1, subdivision: 2,
+  swing: 0.2, accents: [1, 0.5, 0, 0.25]` creates swung eighths whose active
+  cells scale each root burst; zero omits a slot. Beat interpolation always uses the project clock.
+- To put a **visible event** on a marked beat, choose `align_event: "apex"` or
+  `"death"` on a timed schedule and supply the corresponding root child link.
+  The engine solves the lead from that root's native style sampled at the
+  target. Apex alignment needs upward ballistic motion, downward gravity, and
+  zero spread, velocity variance and turbulence; it supports drag. Death
+  alignment uses the root lifetime and cannot be interrupted by an impact plane.
+  Without alignment you can still specify a fixed `lead_seconds`. Anticipation
+  that would launch outside the excerpt does not create a root.
+- For off-grid cues or peaks, `quantize` optionally snaps to the nearest,
+  previous or next beat cell using subdivision, phase and swing. A snap is
+  accepted only within `window_beats`, never across an excerpt boundary.
+  Multiple hits that snap to the same cell produce one trigger per schedule.
+- A `signal` consumes native `motion` plus an `axis`, `threshold`, lower
+  `release`, and `cooldown_beats`. It can take a saved StemLab peak, a spectral
+  band, a named Rudiment or a beat envelope. A sustained value does not
+  retrigger until rearmed. By default an axis already high at the start
+  does not fabricate a crossing; use `fire_at_start: true` to include that
+  first hit explicitly. `sample_hz` controls the fixed search rate, 10–120 Hz,
+  independent of render FPS. No new audio analysis runs during rendering.
 - Node style uses the [ordinary numeric and colour controls](particle-smoke.md).
   A node's style overrides the corresponding layer-level values. Each node can
   also declare its own `modulations` with numeric `style.*` targets using
   native beat inputs, recorded peaks or spectrum, and Rudiments. Style and
   motion inputs are sampled on the active frame grid at birth, then held for
-  that particle's lifetime. Continuous schedules support native rate modulation
+  that particle's lifetime, except that an event-aligned root uses target-time
+  style to calculate and preserve its anticipation. Continuous schedules support native rate modulation
   with a seeded 120 Hz event lattice. Timed bursts use the root's `burst_count`.
 - Birth regions are `point`, `ring`, `disc`, `box` or `line`. Use radius
   and optionally `radius_y`; positions are expressed in normalized viewport
@@ -97,11 +120,50 @@ project clock, including a nonuniform StemLab beat map.
   A node can use its own pinned `particle_sprite` or
   [beat-looped grid](sprite-animation.md) with independent slot offsets.
 
+### Control already-flying particles
+
+Use `live_modulations` on each node when changes must affect existing particles,
+not just new births. Supported targets include `style.path_x`,
+`style.path_y`, `style.path_rotation`, `style.path_scale`, `style.opacity`,
+`style.size`, `style.hue`, `style.brightness`, `style.saturation`,
+`style.rotation`, `style.spin`, `style.softness`, `style.stretch`, the two
+pulse controls, `style.trail_width`, `style.trail_opacity`, and
+`style.sprite_frame_offset`. These use the same native source axis, transfer
+range, combine operator and causal smoothing as birth controls.
+
+```json
+"live_modulations": [
+  {
+    "target": "style.path_x",
+    "axis": "x",
+    "range": [-0.04, 0.04],
+    "motion": {"kind": "named", "pattern": "circle", "rate": 0.5}
+  },
+  {
+    "target": "style.trail_opacity",
+    "axis": "pulse",
+    "range": [0.1, 0.85],
+    "motion": {"kind": "beat-envelope", "hold": 0.05, "release": 0.2}
+  }
+]
+```
+
+Historical trail points use the live pose at their own frame. Children emit
+from where the parent is drawn at the event; inherited velocity takes the
+path tangent without treating a pose step as a physical impulse. Live pose
+is not a physical force. For nodes with a floor contact plane, and for
+beat-aligned apices, live vertical pose/rotation/scaling are rejected so
+paint cannot drift away from the timed physical event.
+
 Graphs are acyclic, with at most 16 nodes, five levels and bounded histories,
 event descendants and live sprites. They rebuild the same seeded analytic paths
 on cold seek; retained root trees only accelerate replay. Frame reports count
 root births, child trigger occurrences, active particles and selected atlas
-cells. New code does not modify existing layer types, audio, or cue files.
+cells. `beat_targets` lists the exact target/launch times separately from observed
+child triggers; `live_modulations` records which nodes and values drove a frame.
+The gallery changes tempo mid-scene, verifies observed alignment and uses native
+pixel comparisons to prove each of the eight live-control examples. New code
+does not modify existing layer types, audio, or cue files.
 
 To build all eight examples from the repository:
 
@@ -110,6 +172,6 @@ python scripts/demo_particle_programs.py ./particle-programs-build \
     --pages ./particle-programs-site --jobs 2
 ```
 
-The gallery uses generated graphics and an authored click track, not song-audio
+The gallery uses generated graphics and a variable-tempo authored click track, not song-audio
 inference. With a portable project unpacked into its own directory, render its
 `project.json` with the regular FrameRudiments render command.

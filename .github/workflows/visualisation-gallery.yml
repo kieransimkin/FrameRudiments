@@ -94,8 +94,8 @@ jobs:
       - name: Render and verify eight native particle choreography examples
         run: |
           ruff check scripts/demo_particle_programs.py scripts/particle_fx_kinetic.py scripts/particle_fx_magic.py
-          ruff check src/framerudiments/particle_program.py tests/test_particle_program.py
-          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_particle_program.py
+          ruff check src/framerudiments/particle_program.py src/framerudiments/particle_timing.py src/framerudiments/particle_live_controls.py tests/test_particle_program.py tests/test_particle_timing.py tests/test_particle_live_controls.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_particle_program.py tests/test_particle_timing.py tests/test_particle_live_controls.py
           python scripts/demo_particle_programs.py "$RUNNER_TEMP/particle-programs" --pages _site/particle-programs --jobs 2
           for asset in index.html montage.mp4 evidence.json; do
             test -s "_site/particle-programs/$asset" || exit 1

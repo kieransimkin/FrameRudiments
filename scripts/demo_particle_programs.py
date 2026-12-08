@@ -3,6 +3,7 @@
 import argparse
 from array import array
 from concurrent.futures import ProcessPoolExecutor
+from copy import deepcopy
 from fractions import Fraction
 from hashlib import sha256
 from html import escape
@@ -21,7 +22,10 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 from framerudiments import Compositor, Project, render
 
 SIZE = (480, 270)
-FPS, SECONDS, SAMPLE_RATE, BPM = 60, 4, 16000, 120
+FPS, SECONDS, SAMPLE_RATE = 60, 4, 16000
+BEAT_SECONDS = (0.0, 0.5, 1.0, 1.5, 2.0, 2.4, 2.8, 3.2, 3.6, 4.0)
+# Distinct deliberately off-grid marks for an audible cue quantization demo.
+SPELL_CUES = (1.22, 2.57)
 ORDER = (
     "fireworks",
     "fountains",
@@ -66,8 +70,8 @@ def _preflight(root):
 def _write_click(path):
     # Authored reference tones, no song audio or live DSP assets.
     samples = array("h", [0]) * (SAMPLE_RATE * SECONDS)
-    for beat in range(BPM * SECONDS // 60):
-        start = beat * SAMPLE_RATE * 60 // BPM
+    for beat, source_seconds in enumerate(BEAT_SECONDS[:-1]):
+        start = round(source_seconds * SAMPLE_RATE)
         pitch = 320 if beat % 4 == 0 else 235
         for i in range(1430):
             samples[start + i] = round(
@@ -100,9 +104,12 @@ def _make_project(root, title, build):
         }
 
     _write_click(root / "click.wav")
+    cues = [(value, "PULSE") for value in BEAT_SECONDS[:-1]]
+    cues.extend((value, "SPELL") for value in SPELL_CUES)
     (root / "cues.lrc").write_text(
-        "".join(f"[00:{beat / 2:05.2f}]PULSE\n" for beat in range(8)), encoding="utf-8"
+        "".join(f"[00:{value:05.2f}]{label}\n" for value, label in sorted(cues)), encoding="utf-8"
     )
+    _json(root / "beats.json", {"beats": list(BEAT_SECONDS)})
     _title_art(root, title)
     layers = build(root, pin)
     if not any(layer.get("type") == "emitter" and layer.get("program") for layer in layers):
@@ -125,7 +132,11 @@ def _make_project(root, title, build):
         fps=FPS,
         background=dict(colour="#071420"),
         render_quality=dict(enabled=False),
-        clock=dict(bpm=BPM, status="synthetic", authority="exact authored 120 BPM click"),
+        clock=dict(
+            beat_grid=pin("beats.json"),
+            status="synthetic",
+            authority="exact authored click: 120 BPM to 150 BPM at beat 4",
+        ),
         cues=pin("cues.lrc"),
         audio=dict(
             source=pin("click.wav"), sample_rate=SAMPLE_RATE, end_sample=SAMPLE_RATE * SECONDS, fade_seconds=0
@@ -223,7 +234,12 @@ def _verify_video(video, ffmpeg, ffprobe, size):
         or sum(s["codec_type"] == "audio" for s in streams) != 1
     ):
         raise RuntimeError(f"Unexpected playback format for {video.name}: {streams}")
-    return {"frames": SECONDS * FPS, "fps": FPS, "size": list(size), "audio": "synthetic click, 120 BPM"}
+    return {
+        "frames": SECONDS * FPS,
+        "fps": FPS,
+        "size": list(size),
+        "audio": "synthetic click, 120 to 150 BPM at beat 4",
+    }
 
 
 def _event_counts(value, path=""):
@@ -234,7 +250,56 @@ def _event_counts(value, path=""):
         yield path, value
 
 
-def _receipts(ledger, data, preferred_frame):
+def _fixture_time(beat):
+    left = int(beat)
+    return BEAT_SECONDS[left] + (beat - left) * (BEAT_SECONDS[left + 1] - BEAT_SECONDS[left])
+
+
+def _expected_starts(schedules):
+    """Independently predict the click-demo frames for cue and subdivision examples."""
+    result = {}
+    for key, schedule in schedules.items():
+        rule = schedule.get("quantize")
+        if rule and "cue_labels" in schedule:
+            per_beat = rule["subdivision"]
+            times = []
+            for authored in SPELL_CUES:
+                left = next(
+                    i
+                    for i in range(len(BEAT_SECONDS) - 1)
+                    if BEAT_SECONDS[i] <= authored < BEAT_SECONDS[i + 1]
+                )
+                beat = left + (authored - BEAT_SECONDS[left]) / (BEAT_SECONDS[left + 1] - BEAT_SECONDS[left])
+                snapped = math.floor(beat * per_beat + 0.5) / per_beat
+                times.append(
+                    _fixture_time(snapped) if abs(beat - snapped) <= rule["window_beats"] else authored
+                )
+            result[key] = ("quantized_cues", times)
+        if rule and "signal" in schedule:
+            # The demo's saved pulse pattern opens the rising gate on each marked cell.
+            spec = schedule["signal"]
+            pulse = spec["motion"]
+            phase, accents = pulse.get("phase_beats", 0), pulse["accents"]
+            beats = [
+                i + phase
+                for i in range(len(BEAT_SECONDS) - 1)
+                if 0 <= i + phase < len(BEAT_SECONDS) - 1
+                and 2 * accents[i % len(accents)] - 1 >= spec["threshold"]
+            ]
+            result[key] = ("quantized_signal", [_fixture_time(beat) for beat in beats])
+        grid = schedule.get("grid")
+        if grid:
+            step = grid["every_beats"] / grid["subdivision"]
+            active_beats = []
+            for index in range(math.ceil((len(BEAT_SECONDS) - 1) / step)):
+                beat = grid.get("phase_beats", 0) + step * (index + (grid["swing"] if index % 2 else 0))
+                if grid["accents"][index % len(grid["accents"])] and 0 <= beat < len(BEAT_SECONDS) - 1:
+                    active_beats.append(beat)
+            result[key] = ("swung_grid", [_fixture_time(beat) for beat in active_beats])
+    return result
+
+
+def _receipts(ledger, data, preferred_frame, clock):
     expected = {
         layer["id"]: {
             edge["event"] for node in layer["program"]["nodes"].values() for edge in node.get("children", [])
@@ -246,6 +311,17 @@ def _receipts(ledger, data, preferred_frame):
         key: {"active_peak": 0, "frames_active": 0, "births": 0, "event_peak": {}, "first_event_frames": {}}
         for key in expected
     }
+    schedules = {
+        layer["id"]: layer["program"]["schedule"] for layer in data["layers"] if layer.get("program")
+    }
+    aligned = {
+        key: (rule["align_event"], rule["beats"])
+        for key, rule in schedules.items()
+        if rule.get("align_event")
+    }
+    starts = _expected_starts(schedules)
+    samples = {key: [] for key in aligned}
+    active_starts = {key: [] for key in starts}
     best, best_frame = -1, 0
     seen = set()
     preferred_has_particles = False
@@ -262,13 +338,25 @@ def _receipts(ledger, data, preferred_frame):
                     continue
                 stat = stats[key]
                 active = int(row.get("active", 0))
-                stat["births"] += int(row.get("births", 0))
+                count = int(row.get("births", 0))
+                stat["births"] += count
+                if count and key in starts:
+                    active_starts[key].append(frame)
                 stat["active_peak"] = max(stat["active_peak"], active)
                 stat["frames_active"] += int(active > 0)
                 score += active
                 for event, count in _event_counts(row.get("events", {})):
                     stat["event_peak"][event] = max(stat["event_peak"].get(event, 0), count)
                     stat["first_event_frames"].setdefault(event, frame)
+                    if key in aligned and event == aligned[key][0]:
+                        samples[key].append(
+                            {
+                                "frame": frame,
+                                "output_seconds": record["output_seconds"],
+                                "source_seconds": record["source_seconds"],
+                                "observed_beat": clock.beat_at(record["source_seconds"]),
+                            }
+                        )
             if frame == preferred_frame:
                 preferred_has_particles = score > 0
             if score > best:
@@ -281,24 +369,56 @@ def _receipts(ledger, data, preferred_frame):
             raise RuntimeError(
                 f"Particle program {key!r} lacks native activity or expected events {sorted(missing)}: {row}"
             )
+    for key, (event, beats) in aligned.items():
+        observed = samples[key]
+        if len(observed) != len(beats) or any(
+            abs(row["observed_beat"] - target) > 1e-7 for row, target in zip(observed, beats)
+        ):
+            raise RuntimeError(f"{key} {event} missed requested beats {beats}: {observed}")
+        stats[key]["beat_lock"] = {
+            "event": event,
+            "target_beats": beats,
+            "samples": observed,
+        }
+    for key, (kind, times) in starts.items():
+        observed = active_starts[key]
+        # The renderer records the first encoded frame at/after the fractional target.
+        frames = [math.ceil(t * FPS - 1e-8) for t in times]
+        if observed != frames:
+            raise RuntimeError(f"{key} {kind} roots missed expected frames {frames}: {observed}")
+        stats[key][kind] = {
+            "target_source_seconds": times,
+            "observed_birth_frames": observed,
+        }
     return preferred_frame if preferred_has_particles else best_frame, stats
 
 
 def _verify_visible(root, data, frame):
-    """Reject a stage that logs events but whose particles paint no visible pixels."""
+    """Read back visible particles and an actual pixel change from the live drivers."""
     without = {**data, "layers": [layer for layer in data["layers"] if not layer.get("program")]}
+    static_drivers = deepcopy(data)
+    for layer in static_drivers["layers"]:
+        for node in layer.get("program", {}).get("nodes", {}).values():
+            node.pop("live_modulations", None)
     pictures = []
-    for settings in (data, without):
+    for settings in (data, without, static_drivers):
         comp = Compositor(Project(settings, root), layer_cache=False)
         try:
             pictures.append(comp.frame(frame)[0].convert("RGB"))
         finally:
             comp.close()
-    r, g, b = ImageChops.difference(*pictures).split()
-    changed = sum(ImageChops.lighter(r, ImageChops.lighter(g, b)).histogram()[8:])
-    if changed < 8:
-        raise RuntimeError(f"Particle program is not visibly different from its backdrop on frame {frame}")
-    return changed
+
+    def difference(first, second):
+        r, g, b = ImageChops.difference(first, second).split()
+        return sum(ImageChops.lighter(r, ImageChops.lighter(g, b)).histogram()[8:])
+
+    visible = difference(pictures[0], pictures[1])
+    modulated = difference(pictures[0], pictures[2])
+    if visible < 8 or modulated < 8:
+        raise RuntimeError(
+            f"Insufficient native particle or live modulation proof on frame {frame}: {visible=}, {modulated=}"
+        )
+    return visible, modulated
 
 
 def _build_one(slug, work, site, ffmpeg, ffprobe):
@@ -308,8 +428,9 @@ def _build_one(slug, work, site, ffmpeg, ffprobe):
     _preflight(dest)
     project_path, data = _make_project(root, title, build)
     out = root / "encoded"
+    project = Project.load(project_path)
     render(
-        Project.load(project_path),
+        project,
         out,
         ffmpeg=ffmpeg,
         ffprobe=ffprobe,
@@ -320,8 +441,8 @@ def _build_one(slug, work, site, ffmpeg, ffprobe):
     )
     video = out / "video.mp4"
     media = _verify_video(video, ffmpeg, ffprobe, SIZE)
-    frame, effects = _receipts(out / "rudiment-analysis.jsonl", data, POSTER_FRAME[slug])
-    changed_pixels = _verify_visible(root, data, frame)
+    frame, effects = _receipts(out / "rudiment-analysis.jsonl", data, POSTER_FRAME[slug], project.clock)
+    changed_pixels, modulated_pixels = _verify_visible(root, data, frame)
     _run(
         [
             ffmpeg,
@@ -347,6 +468,7 @@ def _build_one(slug, work, site, ffmpeg, ffprobe):
         "description": description,
         "poster_frame": frame,
         "changed_native_pixels_at_poster": changed_pixels,
+        "live_motion_pixels_at_poster": modulated_pixels,
         "media": media,
         "particle_programs": effects,
         "video_sha256": sha256(video.read_bytes()).hexdigest(),
@@ -422,7 +544,9 @@ main{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 26rem)
 article{{background:#101f33;border:1px solid #25394f;padding:1rem;border-radius:.85rem}}
 </style>
 <h1>Particle choreography</h1>
-<p>Native FrameRudiments renders with an authored 120 BPM click. Every download includes the project
+<p>Native FrameRudiments renders with an authored click that steps from 120 to 150 BPM at the fourth beat.
+The firework apexes stay on their target beats through the change, and live DanceRudiment controls move
+or reshape particles already in flight. Every download includes the project
 and its checksum-pinned fixtures, ready to open or render with the matching FrameRudiments source.</p>
 {showcase}
 <p><a href="../">Visualisation gallery</a> · <a href="evidence.json">Playback and particle event evidence</a></p>
@@ -459,7 +583,10 @@ def main(argv=None):
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
             results = [r.result() for r in [pool.submit(_build_one, *row) for row in inputs]]
     montage = _montage(site, args.ffmpeg, args.ffprobe) if len(results) == len(ORDER) else None
-    _json(site / "evidence.json", {"examples": results, "montage": montage})
+    _json(
+        site / "evidence.json",
+        {"examples": results, "montage": montage, "beat_grid_source_seconds": list(BEAT_SECONDS)},
+    )
     _write_page(site, results, montage)
 
 
