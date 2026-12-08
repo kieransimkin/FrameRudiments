@@ -67,6 +67,12 @@ jobs:
           ruff check src/framerudiments/sprite_groups.py src/framerudiments/sprite_group_controls.py scripts/demo_sprite_groups.py
           python scripts/demo_sprite_groups.py "$RUNNER_TEMP/sprite-groups" --ffmpeg "$(command -v ffmpeg)" --pages _site/sprite-groups
           test -s _site/sprite-groups/index.html && test -s _site/sprite-groups/poster.png && test -s _site/sprite-groups/video.mp4
+      - name: Render the sprite behaviour atlas and generate hybrid recipes
+        run: |
+          ruff check src/framerudiments/sprite_behaviours.py scripts/demo_sprite_behaviours.py tests/test_sprite_behaviours.py
+          python scripts/demo_sprite_behaviours.py "$RUNNER_TEMP/sprite-behaviour-atlas" --ffmpeg "$(command -v ffmpeg)" --pages _site/sprite-behaviours
+          python -m framerudiments sprite-behaviours --generate 128 --seed 42 --output _site/sprite-behaviours/recipes.json
+          test -s _site/sprite-behaviours/index.html && test -s _site/sprite-behaviours/video.mp4 && test -s _site/sprite-behaviours/recipes.json
       - name: Generate particles and smoke gallery
         run: python scripts/generate_particle_gallery.py --output _site
       - name: Generate variable-tempo and word-timing gallery

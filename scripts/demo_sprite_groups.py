@@ -42,12 +42,12 @@ to gate predator births, and a separate spin driver for one fish.</p>
 """, encoding="utf-8")
 
 
-def main():
+def main(argv=None, *, atlas=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
     parser.add_argument("--ffmpeg", type=Path, required=True)
     parser.add_argument("--pages", type=Path, help="copy the verified demo to a public gallery folder")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root, prefix="probe-") as tmp:
@@ -69,7 +69,7 @@ def main():
         img.save(root / name)
         return pin(name)
 
-    width, height, seconds, sample_rate = 768, 448, 6, 16000
+    width, height, seconds, sample_rate = 768, 448, 6 if atlas is None else 5, 16000
     background = Image.new("RGB", (width, height), "#081623")
     ui = ImageDraw.Draw(background)
     font = ImageFont.load_default(size=15)
@@ -102,6 +102,9 @@ def main():
                                    modulations=[dict(target="predator.trigger_level", motion=peak,
                                                      axis="peak", range=[0, 1])])
     background.save(root / "background.png")
+    background_name = "background.png"
+    if atlas is not None:
+        width, height, layers, background_name = atlas(root, pin)
     samples = array("h")
     for i in range(seconds * sample_rate):
         phase = i % (sample_rate // 2)
@@ -113,19 +116,20 @@ def main():
         wav.setparams((1, 2, sample_rate, 0, "NONE", "not compressed"))
         wav.writeframes(samples.tobytes())
     data = dict(schema="framerudiments.project.v1", purpose="visualiser",
-                width=width, height=height, fps=60, render_quality=dict(temporal_samples=2),
+                width=width, height=height, fps=60, render_quality=dict(temporal_samples=1 if atlas else 2),
                 audio=dict(source=pin("beat.wav"), sample_rate=sample_rate, end_sample=len(samples),
                            fade_seconds=0), clock=dict(bpm=120, authority="synthetic click", status="synthetic"),
-                background=dict(image=pin("background.png")), layers=layers)
+                background=dict(image=pin(background_name)), layers=layers)
     path = root / "project.json"
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     project = Project.load(path)
-    comp = Compositor(project)
+    layer_cache = False if atlas else None
+    comp = Compositor(project, layer_cache=layer_cache)
     try:
         comp.frame(100)[0].save(root / "sprite-groups.png")
     finally:
         comp.close()
-    render(project, root / "encoded", ffmpeg=args.ffmpeg, preset="veryfast", chunked=False)
+    render(project, root / "encoded", ffmpeg=args.ffmpeg, preset="veryfast", chunked=False, layer_cache=layer_cache)
     if args.pages:
         write_page(root, args.pages)
 

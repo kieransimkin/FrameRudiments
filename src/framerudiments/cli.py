@@ -62,6 +62,10 @@ def main(argv=None):
     controls.add_argument('--section', choices=('renderers', 'graph', 'materials', 'visual', 'temporal',
                                                 'particles', 'full_frame', 'composition'))
     controls.add_argument('--output', help='Write the JSON catalogue to this path')
+    behaviours = commands.add_parser("sprite-behaviours", help="Export presets and generate hybrid sprite recipes")
+    behaviours.add_argument("--generate", type=int, default=0, help="Add up to 256 seeded hybrid recipes")
+    behaviours.add_argument("--seed", type=int, default=0)
+    behaviours.add_argument("--output", help="Write JSON to this path instead of standard output")
     commands.add_parser("sprites", help="List installed sprite atlases and their checksums")
     isf = commands.add_parser("inspect-isf", help="Read declared ISF shader inputs without running GLSL")
     isf.add_argument("shader", help="Local ISF fragment file")
@@ -245,6 +249,13 @@ def main(argv=None):
                 write_json(args.output, result)
             else:
                 print(json.dumps(result, sort_keys=True, allow_nan=False))
+        elif args.command == "sprite-behaviours":
+            from .sprite_group_controls import behaviour_catalogue
+            result = behaviour_catalogue(args.generate, args.seed)
+            if args.output:
+                write_json(args.output, result)
+            else:
+                print(json.dumps(result, indent=2, allow_nan=False))
         elif args.command == "sprites":
             from .sprite_renderers import _manifest
 

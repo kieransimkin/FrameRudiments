@@ -2,6 +2,9 @@
 
 Add a native `sprite-group` layer to a FrameRudiments project to give many
 instances of a transparent sprite their own heading and local neighbours.
+This page covers the original four modes and the control system. See the
+[behaviour mixer](sprite-behaviours.md) for all 32 modes, mixable algorithms,
+and a generator for new combinations.
 
 | `mode` | Default movement |
 | --- | --- |

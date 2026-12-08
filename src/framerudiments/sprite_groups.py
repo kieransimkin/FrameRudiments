@@ -1,7 +1,7 @@
 """Seeded local-neighbour sprite motion evaluated on a fixed output-time grid."""
 
 from bisect import bisect_right
-from collections import defaultdict, OrderedDict
+from collections import OrderedDict
 from dataclasses import dataclass, replace
 from fractions import Fraction
 import math
@@ -12,6 +12,11 @@ from PIL import Image
 
 from .effects import alpha_scaled
 from .io import fields, integer, number, rectangle
+from .sprite_behaviours import (
+    BASE_PROFILES, DEFAULT_ROUTE, MODES, Neighborhood, RECIPES, Route, avoidance_force, field_force,
+    leader_force, mix_forces, obstacles_from_config, phase_step, preset, social_force, target_force,
+    unit as _unit, vicsek_noise,
+)
 from .sprite_group_controls import (
     Controls, PREY, PREDATOR, SCHEDULER, defaults, individual_bindings, overrides, with_assets,
 )
@@ -20,13 +25,6 @@ from .transforms import place_rgba
 
 STEP_HZ = 60
 DT = 1 / STEP_HZ
-# perception radius, tight-space radius, cohesion, alignment, separation, wander
-PROFILES = {
-    "swarm": (.21, .045, 1.25, .03, .75, .8),
-    "flock": (.29, .070, .78, 1.45, 1.1, .27),
-    "shoal": (.32, .062, 1.65, .18, 1.0, .40),
-    "school": (.36, .085, .82, 2.75, 1.6, .075),
-}
 @dataclass(frozen=True, slots=True)
 class Body:
     x: float
@@ -35,6 +33,7 @@ class Body:
     vy: float
     phase: float = 0
     spin: float = 0
+    oscillator: float = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,11 +56,6 @@ class State:
     next_event: int = 0
     cadence_origin: float | None = None
     grid_watermark: int | None = None
-
-
-def _unit(x, y):
-    length = math.hypot(x, y)
-    return (x / length, y / length) if length else (0., 0.)
 
 
 def _reflect(x, v, limit):
@@ -88,12 +82,12 @@ class SpriteGroupLayer:
         fields(cfg, {"id", "type", "mode", "asset", "variants", "bounds", "count", "width",
                      "seed", "opacity", "orient_to_motion", "heading_offset", "perception_radius",
                      "separation_radius", "controls", "modulations", "individuals", "predator",
-                     "start_seconds", "end_seconds", "cue_labels"}, "sprite-group")
+                     "start_seconds", "end_seconds", "cue_labels", "route", "obstacles"}, "sprite-group")
         self.cfg, self.id, self.project = cfg, cfg["id"], project
         self.frame_report = None
         self.mode = cfg.get("mode", "flock")
-        if not isinstance(self.mode, str) or self.mode not in PROFILES:
-            raise ValueError("sprite-group mode must be swarm, flock, shoal or school")
+        if not isinstance(self.mode, str) or self.mode not in MODES:
+            raise ValueError(f"Unknown sprite-group mode: {self.mode}. Choose one of {MODES}")
         self.seed = integer(cfg.get("seed", 0), "sprite-group seed")
         self.bounds = rectangle(cfg.get("bounds", [0, 0, project.width, project.height]),
                                 "sprite-group bounds", project.width, project.height)
@@ -102,6 +96,8 @@ class SpriteGroupLayer:
         if self.unit_size < 1:
             raise ValueError("sprite-group bounds must span at least one pixel on each axis")
         self.extent = (span_x / self.unit_size, span_y / self.unit_size)
+        self.route = Route(cfg.get("route", DEFAULT_ROUTE), self.extent)
+        self.obstacles = obstacles_from_config(cfg.get("obstacles", []), self.extent)
         self.start = number(cfg.get("start_seconds", 0), "sprite-group start_seconds", minimum=0)
         self.end = number(cfg["end_seconds"], "sprite-group end_seconds", minimum=self.start) if (
             "end_seconds" in cfg) else math.inf
@@ -166,9 +162,10 @@ class SpriteGroupLayer:
         rng = Random(self.seed)
         rng.random()
         self.birth_noise = []
+        base_mode = self.mode if self.mode in BASE_PROFILES else RECIPES[self.mode][0]
         for _ in range(160):
             x, y = rng.uniform(-1, 1), rng.uniform(-1, 1)
-            heading = rng.uniform(-1, 1) if self.mode == "school" else rng.random() * 2 - 1
+            heading = rng.uniform(-1, 1) if base_mode == "school" else rng.random() * 2 - 1
             phase = rng.random() * math.tau
             self.birth_noise.append((x, y, heading, phase))
         self.school_heading = theta
@@ -200,19 +197,20 @@ class SpriteGroupLayer:
             return raster.resize(
                 (max(1, round(width)), max(1, round(height))), Image.Resampling.LANCZOS)
 
-    @staticmethod
-    def _preset(mode):
-        radius, personal, cohesion, alignment, separation, wander = PROFILES[mode]
-        return dict(mode=mode, perception_radius=radius, separation_radius=personal,
-                    cohesion=cohesion, alignment=alignment, separation=separation, wander=wander,
-                    birth_spread=.19 if mode in ("shoal", "school") else .42,
-                    heading_spread=math.degrees(.15) if mode == "school" else 180)
+    _preset = staticmethod(preset)
 
     @classmethod
     def _profile(cls, style, before, protected):
         if "mode" not in style or style["mode"] == before:
             return style
-        return {**style, **{k: v for k, v in cls._preset(style["mode"]).items() if k not in protected}}
+        # Reset old recipe-only defaults as well as applying new ones. Do
+        # not touch parameters explicitly set by the author or a driver.
+        old, new = cls._preset(before), cls._preset(style["mode"])
+        result = dict(style)
+        for key in old.keys() | new.keys():
+            if key not in protected:
+                result[key] = new[key] if key in new else PREY[key]["default"]
+        return result
 
     def _context(self, tick):
         frame = Fraction(tick * self.project.fps, STEP_HZ)
@@ -258,10 +256,12 @@ class SpriteGroupLayer:
         spread = style["birth_spread"]
         x = max(0, min(1, style["birth_x"] + x*spread)) * w
         y = max(0, min(1, style["birth_y"] + y*spread)) * h
-        heading = self.school_heading if style["mode"] == "school" else math.pi
+        mode = style["mode"]
+        base = RECIPES[mode][0] if mode in RECIPES else mode
+        heading = self.school_heading if base == "school" else math.pi
         angle = heading + math.radians(style["birth_heading"] + jitter*style["heading_spread"])
         speed = style["speed"] * (1 + style["speed_variation"] * (2*(i % 7)/6 - 1))
-        return Body(x, y, speed * math.cos(angle), speed * math.sin(angle), phase)
+        return Body(x, y, speed * math.cos(angle), speed * math.sin(angle), phase, oscillator=phase)
 
     def _start_state(self):
         group, _, predator, context = self._at(0)
@@ -363,15 +363,26 @@ class SpriteGroupLayer:
         return State(state.bodies, tuple(active[-cap:]), beat, cadence, trigger, last, counter,
                      origin, watermark)
 
-    def _advance(self, body, vx, vy, dt=DT, spin=0):
-        x, vx = _reflect(body.x + vx * dt, vx, self.extent[0])
-        y, vy = _reflect(body.y + vy * dt, vy, self.extent[1])
-        return Body(x, y, vx, vy, body.phase, (body.spin + spin*dt) % 360)
+    def _advance(self, body, vx, vy, dt=DT, spin=0, boundary="bounce"):
+        def edge_pos(position, speed, limit):
+            value = position + speed*dt
+            if boundary == "wrap":
+                return value % limit, speed
+            if boundary in ("slide", "clamp"):
+                clipped = max(0., min(limit, value))
+                return clipped, speed if clipped == value else 0.
+            return _reflect(value, speed, limit)
+        x, vx = edge_pos(body.x, vx, self.extent[0])
+        y, vy = edge_pos(body.y, vy, self.extent[1])
+        if boundary == "clamp" and (vx == 0 and x in (0, self.extent[0])
+                                    or vy == 0 and y in (0, self.extent[1])):
+            vx = vy = 0.
+        return replace(body, x=x, y=y, vx=vx, vy=vy, spin=(body.spin+spin*dt) % 360)
 
     def _controlled_step(self, body, vx, vy, style):
         vm = style["velocity_weight"]
         vx, vy = (vx*(1-vm) + style["velocity_x"]*vm, vy*(1-vm) + style["velocity_y"]*vm)
-        result = self._advance(body, vx, vy, spin=style["spin"])
+        result = self._advance(body, vx, vy, spin=style["spin"], boundary=style["boundary"])
         weight = style["position_weight"]
         if weight:
             x = result.x*(1-weight) + self.extent[0]*style["position_x"]*weight
@@ -383,44 +394,22 @@ class SpriteGroupLayer:
         group, _, predator, context = self._at(tick)
         bodies = state.bodies
         styles = [self._individual(i, group, self.individuals, context)[0] for i in range(len(bodies))]
-        active_bodies = [b for b, st in zip(bodies, styles) if st["enabled"]]
+        active = {i: b for i, (b, st) in enumerate(zip(bodies, styles)) if st["enabled"]}
+        active_order = tuple(active)
+        ranks = {i: rank for rank, i in enumerate(active_order)}
+        active_bodies = tuple(active.values())
+        cohorts = [st["cohort"] for st in styles]
         predators = [(p, self._individual(p.slot, predator, self.pred_parts, context)[0])
                      for p in state.predators] if predator is not None else []
         cell = max((st["perception_radius"] for st in styles), default=group["perception_radius"])
-        grid = defaultdict(list)
-        for b in active_bodies:
-            grid[int(b.x / cell), int(b.y / cell)].append(b)
-
+        neighbours = Neighborhood(tuple(active.items()), cell, self.extent)
         updated = []
         w, h = self.extent
-        for b, style in zip(bodies, styles):
+        for i, (b, style) in enumerate(zip(bodies, styles)):
             if not style["enabled"]:
                 updated.append(b)
                 continue
-            radius = style["perception_radius"]
-            personal = min(style["separation_radius"], radius)
-            cell_x, cell_y = int(b.x / cell), int(b.y / cell)
-            sx = sy = cx = cy = avx = avy = 0.
-            neighbours = 0
-            for i in range(cell_x - 1, cell_x + 2):
-                for j in range(cell_y - 1, cell_y + 2):
-                    for other in grid.get((i, j), ()):
-                        if other is b:
-                            continue
-                        dx, dy = other.x - b.x, other.y - b.y
-                        d2 = dx*dx + dy*dy
-                        if d2 >= radius*radius:
-                            continue
-                        cx += dx
-                        cy += dy
-                        avx += other.vx
-                        avy += other.vy
-                        neighbours += 1
-                        if 0 < d2 < personal*personal:
-                            d = math.sqrt(d2)
-                            factor = (1 - d/personal) / d
-                            sx -= dx * factor
-                            sy -= dy * factor
+            nearby = neighbours.near(i, b, style, cohorts)
             ax = ay = threat = 0.
             if style["response"] != "ignore":
                 direction = 1 if style["response"] == "flee" else -1
@@ -436,27 +425,47 @@ class SpriteGroupLayer:
                         force = direction * style["avoidance"] * intensity / distance
                         ax += dx * force
                         ay += dy * force
-            if neighbours:
-                cohesion = style["cohesion"] * max(0, 1 + style["reaction_cohesion"] * min(1, threat))
-                ax += (cohesion * cx / (neighbours * radius)
-                       + style["alignment"] * (avx / neighbours - b.vx)
-                       + style["separation"] * max(-2., min(2., sx)))
-                ay += (cohesion * cy / (neighbours * radius)
-                       + style["alignment"] * (avy / neighbours - b.vy)
-                       + style["separation"] * max(-2., min(2., sy)))
+            collision_candidates = neighbours.collisions(i, b, style["boundary"] == "wrap")
+            cx, cy = avoidance_force(b, collision_candidates, style, self.obstacles, i)
+            safety = ax+cx, ay+cy
+            ax, ay = social_force(b, nearby, style, threat)
+            if style["target_seek"] or style["target_flee"] or style["target_orbit"]:
+                tx, ty = target_force(b, style, self.extent)
+                ax += tx
+                ay += ty
+            if style["leader_strength"] or style["formation_strength"] or style["chain_strength"]:
+                lx, ly = leader_force(i, b, style, active, active_order, ranks)
+                ax += lx
+                ay += ly
+            if style["route_strength"] and (not style["route_leader_only"] or i == style["leader_slot"]):
+                rx, ry = self.route.force(b, style, state.beat)
+                ax += rx
+                ay += ry
+            if style["field_strength"]:
+                fx, fy = field_force(b, style, state.beat, self.extent)
+                ax += fx
+                ay += fy
             wander = b.phase + tick*DT*(style["wander_rate"] + b.phase*style["wander_variation"])
             ax += style["flow_x"] + style["wander"] * math.cos(wander)
             ay += style["flow_y"] + style["wander"] * math.sin(wander)
-            margin, edge = style["edge_margin"], style["edge_force"]
-            ax += edge*(max(0, margin-b.x)-max(0, b.x-w+margin))
-            ay += edge*(max(0, margin-b.y)-max(0, b.y-h+margin))
+            if style["boundary"] != "wrap":
+                margin, edge = style["edge_margin"], style["edge_force"]
+                ax += edge*(max(0, margin-b.x)-max(0, b.x-w+margin))
+                ay += edge*(max(0, margin-b.y)-max(0, b.y-h+margin))
+            ax, ay = mix_forces((ax, ay), safety, style["acceleration_limit"], style["rule_mix"])
             vx, vy = b.vx + DT*ax, b.vy + DT*ay
             nx, ny = _unit(vx, vy)
-            cruise = style["speed"] * (1 + style["reaction_speed"] * min(1, threat))
+            if style["vicsek_noise"] and style["vicsek_strength"]:
+                angle = style["vicsek_noise"]*vicsek_noise(self.seed, i, tick)*math.sqrt(DT)
+                c, s = math.cos(angle), math.sin(angle)
+                nx, ny = nx*c-ny*s, nx*s+ny*c
+            phase = phase_step(b, nearby, style, state.beat, DT)
+            phase_gain = 1+style["phase_speed"]*math.cos(phase)
+            cruise = style["speed"] * (1 + style["reaction_speed"] * min(1, threat)) * phase_gain
             response = style["speed_response"]
             v = min(cruise*style["max_speed_ratio"], max(cruise*style["min_speed_ratio"],
                     math.hypot(vx, vy)*(1-response) + cruise*response))
-            updated.append(self._controlled_step(b, nx*v, ny*v, style))
+            updated.append(replace(self._controlled_step(b, nx*v, ny*v, style), oscillator=phase))
         centroid = None
         if active_bodies and any(prop["chase_target"] == "centroid" for _, prop in predators):
             count = len(active_bodies)
@@ -534,9 +543,11 @@ class SpriteGroupLayer:
             if not sprites or not style["visible"] or not style["opacity"]:
                 return
             sprite = sprites[style["asset_index"]]
-            body = self._advance(body, body.vx, body.vy, dt=substep, spin=style["spin"]) if substep else body
+            body = self._advance(body, body.vx, body.vy, dt=substep, spin=style["spin"],
+                                 boundary=style["boundary"]) if substep else body
             position = (self.bounds[0]+self.unit_size*body.x, self.bounds[1]+self.unit_size*body.y)
-            factor = style["width"] / sprite.width
+            gain = 1+style.get("phase_scale", 0)*math.cos(body.oscillator)
+            factor = style["width"]*gain / sprite.width
             sx, sy = factor*style["scale_x"], factor*style["scale_y"]
             budget = min(1, 1024 / math.hypot(sx*sprite.width, sy*sprite.height))
             rotation = (_facing(body, style["heading_offset"], style["orient_to_motion"])
@@ -600,6 +611,7 @@ class SpriteGroupLayer:
         return dict(type="sprite-group", mode=self.mode, seed=self.seed, asset=self.asset,
                     variants=self.variants,
                     bounds=self.bounds, count=self.controls["count"], controls=self.controls,
+                    route=self.cfg.get("route", DEFAULT_ROUTE), obstacles=self.cfg.get("obstacles", []),
                     modulations=self.modulations.evidence, predator=self.predator,
                     predator_assets=self.pred_assets,
                     predator_modulations=self.pred_controls.evidence if self.pred_controls else [],

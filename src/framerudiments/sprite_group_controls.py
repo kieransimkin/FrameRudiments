@@ -1,7 +1,12 @@
 """Typed group and individual controls backed by the native motion sampler."""
 
+from copy import deepcopy
+from itertools import combinations
+from random import Random
+
 from .io import fields, integer, number
 from .parameter_modulation import ParameterModulations
+from .sprite_behaviours import FIELDS, FORMATIONS, MODES, preset
 
 
 def scalar(lo, hi, default, kind="number"):
@@ -36,11 +41,65 @@ KINEMATICS = {
     "velocity_x": scalar(-12, 12, 0),
     "velocity_y": scalar(-12, 12, 0),
     "velocity_weight": scalar(0, 1, 0),
+    "boundary": choices("bounce", "bounce", "wrap", "slide", "clamp"),
 }
 PREY = {
     **APPEARANCE, **KINEMATICS,
     "enabled": choices(True, False, True),
-    "mode": choices("flock", "swarm", "flock", "shoal", "school"),
+    "mode": choices("flock", *MODES),
+    "neighbour_mode": choices("metric", "metric", "topological", "hybrid"),
+    "neighbours": scalar(1, 32, 7, "integer"),
+    "social_scope": choices("all", "all", "same", "other"),
+    "cohort": scalar(0, 255, 0, "integer"),
+    "field_of_view": scalar(0, 360, 360),
+    "zone_weight": scalar(0, 1, 0),
+    "zone_align_radius": scalar(.02, 2, .18),
+    "vicsek_strength": scalar(0, 20, 0),
+    "vicsek_noise": scalar(0, 6, 0),
+    "morse_strength": scalar(0, 12, 0),
+    "morse_distance": scalar(.002, 2, .13),
+    "target_x": scalar(0, 1, .5),
+    "target_y": scalar(0, 1, .5),
+    "target_radius": scalar(.01, 2, .25),
+    "target_seek": scalar(0, 12, 0),
+    "target_flee": scalar(0, 12, 0),
+    "target_orbit": scalar(0, 12, 0),
+    "turn_direction": scalar(-1, 1, 1),
+    "arrival_radius": scalar(.005, 2, .18),
+    "leader_slot": scalar(0, 159, 0, "integer"),
+    "leader_strength": scalar(0, 12, 0),
+    "leader_distance": scalar(0, 2, .12),
+    "chain_strength": scalar(0, 12, 0),
+    "formation": choices("none", *FORMATIONS),
+    "formation_strength": scalar(0, 12, 0),
+    "formation_spacing": scalar(.005, 1, .075),
+    "route_mode": choices("timed", "timed", "ribbon"),
+    "route_strength": scalar(0, 12, 0),
+    "route_phase": scalar(-64, 64, 0),
+    "route_speed": scalar(-4, 4, .125),
+    "route_loop": choices(True, False, True),
+    "route_leader_only": choices(False, False, True),
+    "route_lookahead": scalar(-4, 4, .12),
+    "field_mode": choices("uniform", *FIELDS),
+    "field_strength": scalar(0, 12, 0),
+    "field_scale": scalar(.01, 80, 6),
+    "field_phase": scalar(-100, 100, 0),
+    "field_rate": scalar(-8, 8, 0),
+    "collision_strength": scalar(0, 12, 0),
+    "collision_radius": scalar(.005, 2, .1),
+    "collision_horizon": scalar(.01, 4, .5),
+    "obstacle_strength": scalar(0, 12, 0),
+    "obstacle_clearance": scalar(0, 2, .07),
+    "obstacle_horizon": scalar(0, 4, .42),
+    "rule_mix": choices("weighted", "weighted", "priority"),
+    "acceleration_limit": scalar(0, 48, 0),
+    "phase_rate": scalar(0, 16, .6),
+    "phase_sync": scalar(0, 24, 0),
+    "beat_lock": scalar(0, 24, 0),
+    "phase_beats": scalar(.25, 32, 1),
+    "phase_attraction": scalar(0, 12, 0),
+    "phase_speed": scalar(0, 1, 0),
+    "phase_scale": scalar(0, .9, 0),
     "count": scalar(1, 160, 36, "integer"),
     "speed": scalar(.01, 3, .28),
     "speed_variation": scalar(0, 1, .2),
@@ -187,3 +246,37 @@ def individual_bindings(project, rows, context, descriptors, prefix, maximum):
             raise ValueError("sprite-group individual modulation bank exceeds 192 bindings")
         result[index] = (changes, Controls(project, drivers, context, descriptors, prefix))
     return result
+
+
+def behaviour_catalogue(generate=0, seed=0):
+    """Read-only descriptor export and deterministic hybrid recipe generation."""
+    count = integer(generate, "generated behaviour count", maximum=256)
+    seed = integer(seed, "behaviour recipe seed")
+    base = defaults(PREY)
+    presets = {mode: {k: v for k, v in preset(mode).items() if k != "mode"} for mode in MODES}
+    rng = Random(seed)
+    variants = []
+    for slot, (a, b) in enumerate(rng.sample(list(combinations(MODES, 2)), count)):
+        mix = rng.uniform(.30, .70)
+        primary, secondary = (a, b) if mix < .5 else (b, a)
+        walk = {**base, **presets[a]}
+        dance = {**base, **presets[b]}
+        delta = {}
+        for key in sorted(presets[a].keys() | presets[b].keys()):
+            left, right = walk[key], dance[key]
+            kind = PREY[key]["type"]
+            if kind in ("boolean", "enum"):
+                left_defined, right_defined = key in presets[a], key in presets[b]
+                value = (left if left_defined else right) if left_defined != right_defined else (
+                    left if primary == a else right)
+            else:
+                value = left*(1-mix)+right*mix
+                if kind == "integer":
+                    value = round(value)
+            delta[key] = value
+        # Both radius pairs are already valid; interpolation preserves order.
+        variants.append(dict(id=f"{primary}-{secondary}-{slot+1:03}", mode=primary,
+                             controls=delta, parents=[a, b], blend=mix))
+    return dict(schema="framerudiments.sprite-behaviours.v1", seed=seed,
+                group_controls=deepcopy(PREY), predator_controls=deepcopy(PREDATOR),
+                presets=presets, generated=variants)
