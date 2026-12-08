@@ -65,6 +65,10 @@ transparent sprite with a seeded origin and fading path-matched after-images.
 Local sprite rotation preserves its aspect and anchor; seeking and chunked
 renders reproduce the same trajectory. [Actual 60 fps demo](docs/media/shooting-star.mp4).
 
+Render swarms, flocks, shoals and schools with the native [sprite-group layer](docs/sprite-groups.md).
+Sprites turn to face their velocity, Rudiment drivers steer the group, and predators can
+enter and accelerate on the beat.
+
 **Beat-synchronised visualisation, compositing and video rendering — driven by real DanceRudiments motion and source-pinned StemLab timing.**
 
 New 0.4.47: [modulate water from StemLab FFT bands, peak recordings and native

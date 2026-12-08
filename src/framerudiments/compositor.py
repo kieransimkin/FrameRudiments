@@ -29,6 +29,7 @@ from .layer_animation import LayerAnimations
 from .layer_displacement import LayerDisplacement
 from .note_renderers import NoteLayer
 from .shooting_star import ShootingStarLayer
+from .sprite_groups import SpriteGroupLayer
 from .transforms import sample_rgba_tile, place_rgba
 
 
@@ -353,6 +354,8 @@ class Compositor:
             if cfg.get("type") == "notes"
             else ShootingStarLayer(project, cfg, self.context)
             if cfg.get("type") == "shooting-star"
+            else SpriteGroupLayer(project, cfg, self.context)
+            if cfg.get("type") == "sprite-group"
             else Sprite(project, cfg)
             for cfg in project.data.get("layers", [])
         ]
@@ -903,7 +906,8 @@ class Compositor:
         reports = {
             layer.id: layer.frame_report
             for layer in self.layers
-            if isinstance(layer, (RudimentLayer, ParticleEmitter, NaturalMaterialLayer, NoteLayer, ShootingStarLayer))
+            if isinstance(layer, (RudimentLayer, ParticleEmitter, NaturalMaterialLayer, NoteLayer,
+                                  ShootingStarLayer, SpriteGroupLayer))
             and layer.frame_report is not None
         }
         if self.word_indicator and self.word_indicator.frame_report is not None:
@@ -925,7 +929,7 @@ class Compositor:
         if virtual is not None:
             virtual.close()
         for layer in self.layers:
-            if isinstance(layer, (NaturalMaterialLayer, ParticleEmitter, NoteLayer, ShootingStarLayer)):
+            if isinstance(layer, (NaturalMaterialLayer, ParticleEmitter, NoteLayer, ShootingStarLayer, SpriteGroupLayer)):
                 layer.close()
         # Method-level lru_cache instances retain ``self`` and Pillow font
         # objects. Clear them explicitly so a staged Windows font can be
@@ -992,6 +996,8 @@ class Compositor:
             rudiment_renderers={x.id: x.evidence for x in self.layers if isinstance(x, RudimentLayer)},
             **({'shooting_stars': {x.id: x.evidence for x in self.layers if isinstance(x, ShootingStarLayer)}}
                if any(isinstance(x, ShootingStarLayer) for x in self.layers) else {}),
+            **({'sprite_groups': {x.id: x.evidence for x in self.layers if isinstance(x, SpriteGroupLayer)}}
+               if any(isinstance(x, SpriteGroupLayer) for x in self.layers) else {}),
             **({'note_layers': {x.id: x.evidence for x in self.layers if isinstance(x, NoteLayer)}}
                if any(isinstance(x, NoteLayer) for x in self.layers) else {}),
             **(
