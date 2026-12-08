@@ -5,19 +5,48 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
+from shutil import copyfile
 import sys
 import tempfile
 import wave
 
 from PIL import Image, ImageDraw, ImageFont
+from dancerudiments_authoring.recording import Recording, RecordingClock, write_recording
 
 from framerudiments import Compositor, Project, render
+
+
+def write_page(root, destination):
+    """Copy only verified public outputs, not renderer working logs."""
+    destination.mkdir(parents=True, exist_ok=True)
+    copyfile(root / "sprite-groups.png", destination / "poster.png")
+    copyfile(root / "encoded" / "video.mp4", destination / "video.mp4")
+    (destination / "index.html").write_text("""<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprite groups · FrameRudiments</title>
+<style>
+body{color:#e4edff;background:#101b2e;font:1.05rem system-ui;margin:2rem auto;
+  max-width:54rem;padding:0 1rem}a{color:#8cf0dc}
+video{width:100%;border-radius:.6rem;background:#081623}
+</style>
+<h1>Group sprite motion</h1>
+<p>Watch a swarm, flock, shoal, and school react to beat-driven predators.
+The school also uses a native DanceRudiment to steer, a saved peak envelope
+to gate predator births, and a separate spin driver for one fish.</p>
+<video controls preload="metadata" poster="poster.png" aria-label="Four native sprite group modes">
+  <source src="video.mp4" type="video/mp4">
+</video>
+<p><a href="video.mp4">Open the video</a> · <a href="../">Back to the visualisation gallery</a></p>
+</html>
+""", encoding="utf-8")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
     parser.add_argument("--ffmpeg", type=Path, required=True)
+    parser.add_argument("--pages", type=Path, help="copy the verified demo to a public gallery folder")
     args = parser.parse_args()
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -57,8 +86,21 @@ def main():
                            bounds=[x+8, y+35, x+width//2-8, y+height//2-8],
                            predator=dict(asset=threat, width=36, every_beats=4, phase_beat=2,
                                          lifetime_beats=2.8, pulse=.85)))
+    envelope = tuple((1. if 64 <= pip % 128 < 72 else -1.,)
+                     for pip in range(seconds*128 + 1))
+    write_recording(root / "beat-peaks.json",
+                    Recording("demo_peaks", ("peak",), envelope,
+                              RecordingClock(120, "synthetic click", "confirmed", 0, "supplied", 0)))
+    peak = dict(kind="recording", file=pin("beat-peaks.json"), outside="neutral")
     layers[-1]["modulations"] = [dict(target="style.flow_x", axis="x", range=[-.55, .55],
                                       motion=dict(kind="named", pattern="circle", rate=.25))]
+    layers[-1]["individuals"] = [dict(index=0, controls=dict(width=29, green=1.5),
+                                     modulations=[dict(target="style.spin", motion=peak,
+                                                       axis="peak", range=[0, 180])])]
+    layers[-1]["predator"].update(spawn_mode="beat-gated", every_beats=2, phase_beat=1,
+                                   spawn_edge="left", movement="chase", lifetime_beats=1.5,
+                                   modulations=[dict(target="predator.trigger_level", motion=peak,
+                                                     axis="peak", range=[0, 1])])
     background.save(root / "background.png")
     samples = array("h")
     for i in range(seconds * sample_rate):
@@ -84,6 +126,9 @@ def main():
     finally:
         comp.close()
     render(project, root / "encoded", ffmpeg=args.ffmpeg, preset="veryfast", chunked=False)
+    if args.pages:
+        write_page(root, args.pages)
+
 
 
 if __name__ == "__main__":

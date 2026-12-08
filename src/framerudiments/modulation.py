@@ -221,13 +221,15 @@ class _Modulator:
             sampling="past encoded frames only",
         )
 
-    def output(self, context):
+    def output(self, context, *, sample_allowed=None):
         values = []
         for j in range(self.smoothing + 1):
             n = context.frame - self.lag - j * self.stride
             if n < 0:
                 break
             sample = self.context_at(n)
+            if sample_allowed is not None and not sample_allowed(self.motion, sample):
+                continue
             point = self.motion.values(sample.source_seconds, continuous_beat=sample.beat)[self.axis]
             values.append(number(point, "modulator native value", minimum=-1, maximum=1))
         if not values:

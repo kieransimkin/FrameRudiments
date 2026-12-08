@@ -2,16 +2,19 @@
 
 from bisect import bisect_right
 from collections import defaultdict, OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 import math
 from random import Random
+from types import SimpleNamespace
 
 from PIL import Image
 
 from .effects import alpha_scaled
 from .io import fields, integer, number, rectangle
-from .modulation import RudimentModulations
+from .sprite_group_controls import (
+    Controls, PREY, PREDATOR, SCHEDULER, defaults, individual_bindings, overrides, with_assets,
+)
 from .transforms import place_rgba
 
 
@@ -24,20 +27,6 @@ PROFILES = {
     "shoal": (.32, .062, 1.65, .18, 1.0, .40),
     "school": (.36, .085, .82, 2.75, 1.6, .075),
 }
-# motion units are short viewport sides per second (acceleration: per second squared).
-CONTROLS = {
-    "speed": (.01, 3, .28),
-    "cohesion": (0, 8, None),
-    "alignment": (0, 8, None),
-    "separation": (0, 8, None),
-    "wander": (0, 8, None),
-    "flow_x": (-4, 4, 0),
-    "flow_y": (-4, 4, 0),
-    "predator_speed": (.01, 3, .48),
-    "avoidance": (0, 12, 2.7),
-}
-
-
 @dataclass(frozen=True, slots=True)
 class Body:
     x: float
@@ -45,6 +34,7 @@ class Body:
     vx: float
     vy: float
     phase: float = 0
+    spin: float = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +42,8 @@ class Predator:
     event: int
     birth: float
     body: Body
+    lifetime: float | None = None
+    slot: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +51,12 @@ class State:
     bodies: tuple[Body, ...]
     predators: tuple[Predator, ...]
     beat: float
+    cadence: float | None = None
+    trigger: bool = False
+    last_spawn: float = -math.inf
+    next_event: int = 0
+    cadence_origin: float | None = None
+    grid_watermark: int | None = None
 
 
 def _unit(x, y):
@@ -87,96 +85,105 @@ class SpriteGroupLayer:
     motion = None
 
     def __init__(self, project, cfg, context_at):
-        fields(cfg, {"id", "type", "mode", "asset", "bounds", "count", "width",
+        fields(cfg, {"id", "type", "mode", "asset", "variants", "bounds", "count", "width",
                      "seed", "opacity", "orient_to_motion", "heading_offset", "perception_radius",
-                     "separation_radius", "controls", "modulations", "predator",
+                     "separation_radius", "controls", "modulations", "individuals", "predator",
                      "start_seconds", "end_seconds", "cue_labels"}, "sprite-group")
-        self.cfg, self.id, self.project, self.context_at = cfg, cfg["id"], project, context_at
+        self.cfg, self.id, self.project = cfg, cfg["id"], project
         self.frame_report = None
         self.mode = cfg.get("mode", "flock")
         if not isinstance(self.mode, str) or self.mode not in PROFILES:
             raise ValueError("sprite-group mode must be swarm, flock, shoal or school")
-        perception, personal, *profile = PROFILES[self.mode]
         self.seed = integer(cfg.get("seed", 0), "sprite-group seed")
-        self.count = integer(cfg.get("count", 36), "sprite-group count", minimum=1, maximum=160)
         self.bounds = rectangle(cfg.get("bounds", [0, 0, project.width, project.height]),
                                 "sprite-group bounds", project.width, project.height)
         span_x, span_y = self.bounds[2] - self.bounds[0], self.bounds[3] - self.bounds[1]
         self.unit_size = min(span_x, span_y)
+        if self.unit_size < 1:
+            raise ValueError("sprite-group bounds must span at least one pixel on each axis")
         self.extent = (span_x / self.unit_size, span_y / self.unit_size)
-        self.radius = number(cfg.get("perception_radius", perception), "perception_radius",
-                             minimum=.02, maximum=2)
-        self.personal = number(cfg.get("separation_radius", min(personal, self.radius)), "separation_radius",
-                               minimum=.005, maximum=self.radius)
-        self.opacity = number(cfg.get("opacity", 1), "sprite-group opacity", minimum=0, maximum=1)
-        self.orient = cfg.get("orient_to_motion", True)
-        if type(self.orient) is not bool:
-            raise ValueError("orient_to_motion must be boolean")
-        self.offset = number(cfg.get("heading_offset", 0), "heading_offset", minimum=-360, maximum=360)
         self.start = number(cfg.get("start_seconds", 0), "sprite-group start_seconds", minimum=0)
-        self.end = number(cfg["end_seconds"], "sprite-group end_seconds",
-                          minimum=self.start) if "end_seconds" in cfg else math.inf
+        self.end = number(cfg["end_seconds"], "sprite-group end_seconds", minimum=self.start) if (
+            "end_seconds" in cfg) else math.inf
         cues = cfg.get("cue_labels")
         if "cue_labels" in cfg and (not isinstance(cues, list) or any(type(x) is not str for x in cues)):
             raise ValueError("sprite-group cue_labels must be a list of strings")
         self.cues = frozenset(cues) if cues is not None else None
-        settings = cfg.get("controls", {})
-        fields(settings, set(CONTROLS), "sprite-group controls")
-        self.controls = {}
-        preset = dict(zip(("cohesion", "alignment", "separation", "wander"), profile))
-        for key, (lo, hi, default) in CONTROLS.items():
-            self.controls[key] = number(settings.get(key, preset.get(key, default)), key, minimum=lo, maximum=hi)
-        mods = cfg.get("modulations", [])
-        targets = {f"style.{key}" for key in CONTROLS}
-        if (not isinstance(mods, list) or any(
-                not isinstance(row, dict) or not isinstance(row.get("target"), str)
-                or row["target"] not in targets for row in mods)):
-            raise ValueError("sprite-group modulations must target a supported style.* motion control")
-        self.modulations = RudimentModulations(project, mods, context_at)
-        for ref in self.modulations.files:
-            if ref not in project.inputs:
-                project.inputs.append(ref)
 
+        variants = self._references(project, cfg["asset"], cfg.get("variants", []))
+        prey = with_assets(PREY, len(variants))
+        authored = cfg.get("controls", {})
+        verified = overrides(authored, prey, "group")
+        styles = {**defaults(prey), **self._preset(verified.get("mode", self.mode))}
+        legacy = {k: cfg[k] for k in ("count", "width", "opacity", "orient_to_motion", "heading_offset",
+                                      "perception_radius", "separation_radius") if k in cfg}
+        styles.update(overrides(legacy, prey, "group"))
+        styles.update(verified)
+        self.authored = set(legacy) | set(verified)
+        if "separation_radius" not in self.authored:
+            styles["separation_radius"] = min(styles["separation_radius"], styles["perception_radius"])
+        if styles["separation_radius"] > styles["perception_radius"]:
+            raise ValueError("separation_radius must not exceed perception_radius")
+        self.controls = styles
+        self.asset = variants[0]
+        self.variants = variants[1:]
+        self.sprites = [self._load(ref, styles["width"]) for ref in variants]
+        self.modulations = Controls(project, cfg.get("modulations", []), self._context, prey, "style.")
+        self.individuals = individual_bindings(project, cfg.get("individuals", []), self._context,
+                                               {k: v for k, v in prey.items() if k != "count"},
+                                               "style.", 160)
         self.predator = None
-        self.pred_sprite = None
-        self.pred_asset = None
+        self.pred_sprites = []
+        self.pred_assets = []
+        self.pred_parts = {}
+        self.pred_controls = None
+        self.variable_cadence = False
+        self.legacy_pred_speed = True
+        self.stable_grid_ids = True
         if "predator" in cfg:
             pred = cfg["predator"]
-            fields(pred, {"asset", "width", "heading_offset", "every_beats", "phase_beat",
-                          "lifetime_beats", "max_active", "avoid_radius", "pulse", "movement"},
-                   "sprite-group predator")
-            movement = pred.get("movement", "chase")
-            if movement not in ("chase", "patrol"):
-                raise ValueError("predator movement must be chase or patrol")
-            self.predator = dict(
-                every=number(pred.get("every_beats", 4), "predator every_beats", minimum=.25, maximum=4096),
-                phase=number(pred.get("phase_beat", 0), "predator phase_beat",
-                             minimum=-10000000, maximum=10000000),
-                lifetime=number(pred.get("lifetime_beats", 3), "predator lifetime_beats", minimum=.25,
-                                maximum=64),
-                maximum=integer(pred.get("max_active", 2), "predator max_active", minimum=1, maximum=8),
-                radius=number(pred.get("avoid_radius", .32), "predator avoid_radius", minimum=.01, maximum=2),
-                pulse=number(pred.get("pulse", .65), "predator pulse", minimum=0, maximum=2),
-                offset=number(pred.get("heading_offset", self.offset), "predator heading_offset",
-                              minimum=-360, maximum=360),
-                movement=movement,
-            )
-        width = number(cfg.get("width", 24), "sprite-group width", minimum=1, maximum=512)
-        self.asset = project.ref(cfg["asset"])
-        self.sprite = self._load(self.asset, width)
-        self.pred_width = None
-        if self.predator is not None and "asset" in pred:
-            self.pred_width = number(pred.get("width", min(width * 1.75, 512)), "predator width",
-                                     minimum=1, maximum=512)
-            self.pred_asset = project.ref(pred["asset"])
-            self.pred_sprite = self._load(self.pred_asset, self.pred_width)
-        elif self.predator is not None and ("width" in pred or "heading_offset" in pred):
-            raise ValueError("Predator width/heading_offset requires a predator asset")
-        self.width = width
+            fields(pred, {*PREDATOR, "asset", "variants", "modulations", "individuals"}, "sprite-group predator")
+            self.pred_assets = self._references(project, pred.get("asset"), pred.get("variants", []))
+            pg = with_assets(PREDATOR, len(self.pred_assets))
+            styles = defaults(pg)
+            styles.update(width=min(self.controls["width"] * 1.75, 512),
+                          heading_offset=self.controls["heading_offset"],
+                          opacity=self.controls["opacity"], orient_to_motion=self.controls["orient_to_motion"])
+            styles.update(overrides({k: v for k, v in pred.items() if k in pg}, pg, "predator"))
+            self.predator = styles
+            rows = pred.get("modulations", [])
+            self.pred_controls = Controls(project, rows, self._context, pg, "predator.")
+            targets = {row["target"] for row in rows}
+            self.variable_cadence = bool(targets & {"predator.every_beats", "predator.phase_beat"})
+            self.stable_grid_ids = (styles["spawn_mode"] == "beat" and styles["spawn_count"] == 1
+                                    and not targets & {"predator.spawn_mode", "predator.spawn_count"})
+            self.legacy_pred_speed = "speed" not in pred and "predator.speed" not in targets
+            self.pred_parts = individual_bindings(project, pred.get("individuals", []), self._context,
+                                                  {k: v for k, v in pg.items() if k not in SCHEDULER},
+                                                  "predator.", 8)
+            self.pred_sprites = [self._load(ref, styles["width"]) for ref in self.pred_assets]
+        theta = Random(self.seed).random() * math.tau
+        rng = Random(self.seed)
+        rng.random()
+        self.birth_noise = []
+        for _ in range(160):
+            x, y = rng.uniform(-1, 1), rng.uniform(-1, 1)
+            heading = rng.uniform(-1, 1) if self.mode == "school" else rng.random() * 2 - 1
+            phase = rng.random() * math.tau
+            self.birth_noise.append((x, y, heading, phase))
+        self.school_heading = theta
+        self._control_tick = None
+        self._rasters = OrderedDict()
         self._initial = self._start_state()
         self._latest = (0, self._initial)
         self._checkpoints = OrderedDict()
         self._checkpoint_ticks = []
+
+    @staticmethod
+    def _references(project, main, variants):
+        if not isinstance(variants, list) or len(variants) > 7:
+            raise ValueError("sprite-group variants must be a list of up to seven pinned sprites")
+        return [project.ref(ref) for ref in ([main] if main is not None else []) + variants]
 
     @staticmethod
     def _load(ref, width):
@@ -193,79 +200,207 @@ class SpriteGroupLayer:
             return raster.resize(
                 (max(1, round(width)), max(1, round(height))), Image.Resampling.LANCZOS)
 
-    def _beat(self, tick):
-        # Reuse the programme's measured/variable clock and repeat stitching, at
-        # exact fractional frame time so the integrator doesn't depend on FPS.
-        return self.project.continuous_beat(Fraction(tick * self.project.fps, STEP_HZ))
+    @staticmethod
+    def _preset(mode):
+        radius, personal, cohesion, alignment, separation, wander = PROFILES[mode]
+        return dict(mode=mode, perception_radius=radius, separation_radius=personal,
+                    cohesion=cohesion, alignment=alignment, separation=separation, wander=wander,
+                    birth_spread=.19 if mode in ("shoal", "school") else .42,
+                    heading_spread=math.degrees(.15) if mode == "school" else 180)
+
+    @classmethod
+    def _profile(cls, style, before, protected):
+        if "mode" not in style or style["mode"] == before:
+            return style
+        return {**style, **{k: v for k, v in cls._preset(style["mode"]).items() if k not in protected}}
+
+    def _context(self, tick):
+        frame = Fraction(tick * self.project.fps, STEP_HZ)
+        return SimpleNamespace(frame=tick, source_seconds=self.project.source_time(frame),
+                               output_seconds=tick / STEP_HZ, beat=self.project.continuous_beat(frame))
 
     def _style(self, tick):
-        if not self.modulations.drivers:
-            return self.controls, {}
-        frame = tick * self.project.fps // STEP_HZ
-        style, _, report = self.modulations.apply(self.context_at(frame), self.controls, {})
-        for key, (lo, hi, _) in CONTROLS.items():
-            style[key] = max(lo, min(hi, style[key]))
-        for entry in report.values():
-            entry["consumed_value"] = style[entry["target"][6:]]
+        return self._at(tick)[0:2]
+
+    def _at(self, tick):
+        if tick == self._control_tick:
+            return self._control_value
+        context = self._context(tick)
+        group, report = self.modulations.sample(context, self.controls)
+        group = self._profile(group, self.controls["mode"],
+                              self.authored | {key[6:] for key in report})
+        predator = None
+        if self.pred_controls is not None:
+            predator, notes = self.pred_controls.sample(context, self.predator)
+            report = {**report, **notes}
+            if self.legacy_pred_speed:
+                predator = {**predator, "speed": group["predator_speed"]}
+        self._control_tick = tick
+        self._control_value = group, report, predator, context
+        return self._control_value
+
+    def _individual(self, index, base, bank, context):
+        if index not in bank:
+            return base, {}
+        changes, drivers = bank[index]
+        style, report = drivers.sample(context, {**base, **changes})
+        if "mode" in base and style["mode"] != base["mode"]:
+            # Keep explicit shared controls/drivers when changing only the
+            # individual's preset rather than its authored coefficients.
+            group_keys = {key[6:] for key in self._control_value[1] if key.startswith("style.")}
+            style = self._profile(style, base["mode"],
+                                  self.authored | set(changes) | group_keys | {key[6:] for key in report})
         return style, report
 
-    def _start_state(self):
-        rng = Random(self.seed)
-        theta = rng.random() * math.tau
+    def _birth(self, i, style):
         w, h = self.extent
-        style, _ = self._style(0)
-        bodies = []
-        for i in range(self.count):
-            # Shoals and schools start closer together, without copying the
-            # strongly aligned initial heading of a school into a shoal.
-            spread = .19 if self.mode in ("shoal", "school") else .42
-            x = w * (.5 + rng.uniform(-spread, spread))
-            y = h * (.5 + rng.uniform(-spread, spread))
-            angle = (theta + rng.uniform(-.15, .15) if self.mode == "school"
-                     else rng.random() * math.tau)
-            v = style["speed"] * (.8 + .4 * (i % 7) / 6)
-            bodies.append(Body(x, y, v * math.cos(angle), v * math.sin(angle), rng.random() * math.tau))
-        beat = self._beat(0)
-        return State(tuple(bodies), self._spawn((), beat - 1e-9, beat), beat)
+        x, y, jitter, phase = self.birth_noise[i]
+        spread = style["birth_spread"]
+        x = max(0, min(1, style["birth_x"] + x*spread)) * w
+        y = max(0, min(1, style["birth_y"] + y*spread)) * h
+        heading = self.school_heading if style["mode"] == "school" else math.pi
+        angle = heading + math.radians(style["birth_heading"] + jitter*style["heading_spread"])
+        speed = style["speed"] * (1 + style["speed_variation"] * (2*(i % 7)/6 - 1))
+        return Body(x, y, speed * math.cos(angle), speed * math.sin(angle), phase)
 
-    def _spawn(self, predators, previous, beat):
-        cfg = self.predator
+    def _start_state(self):
+        group, _, predator, context = self._at(0)
+        bodies = tuple(self._birth(i, self._individual(i, group, self.individuals, context)[0])
+                       for i in range(group["count"]))
+        initial = State(bodies, (), context.beat - 1e-9)
+        return self._spawn(initial, (), context.beat, predator, context)
+
+    def _make_predator(self, event, slot, birth, cfg):
+        rng = Random((self.seed << 32) ^ event ^ 0xDA77)
+        random_edge = ("left", "right", "top", "bottom")[rng.randrange(4)]
+        jitter = rng.uniform(-1, 1)
+        edge = random_edge if cfg["spawn_edge"] == "random" else cfg["spawn_edge"]
+        w, h = self.extent
+        x, y = cfg["spawn_x"], cfg["spawn_y"]
+        spread = cfg["spawn_spread"]
+        def offset(n, j):
+            return max(0, min(1, n + j*spread))
+        coordinates = {
+            "left": (.001, offset(y, jitter)), "right": (.999, offset(y, jitter)),
+            "top": (offset(x, jitter), .001), "bottom": (offset(x, jitter), .999),
+            "point": (offset(x, jitter), offset(y, rng.uniform(-1, 1))),
+        }
+        x, y = coordinates[edge]
+        x, y = x*w, y*h
+        toward = math.atan2(h/2-y, w/2-x)
+        theta = toward + math.radians(cfg["spawn_heading"] + rng.uniform(-1, 1)*cfg["heading_spread"])
+        return Predator(event, birth, Body(x, y, math.cos(theta), math.sin(theta)), cfg["lifetime_beats"], slot)
+
+    def _spawn(self, state, moved, beat, cfg, context):
         if cfg is None:
-            return ()
-        active = [p for p in predators if beat - p.birth < cfg["lifetime"]]
-        first = math.floor((previous - cfg["phase"]) / cfg["every"]) + 1
-        last = math.floor((beat - cfg["phase"]) / cfg["every"])
-        # Large beat-grid steps cannot allocate an unbounded number of events.
-        for event in range(max(first, last - cfg["maximum"] + 1), last + 1):
-            birth = cfg["phase"] + event * cfg["every"]
-            if beat - birth >= cfg["lifetime"]:
+            return State(state.bodies, (), beat)
+        cap = cfg["max_active"]
+        # Lifetime is a birth parameter, so a subsequent control change cannot
+        # resurrect expired predators. The cap can retire the oldest at any tick.
+        active = [p for p in moved if beat - p.birth < (
+            p.lifetime if p.lifetime is not None else cfg["lifetime_beats"])][-cap:]
+        period, origin = cfg["every_beats"], cfg["phase_beat"]
+        previous = state.beat
+        cadence = state.cadence
+        last, counter = state.last_spawn, state.next_event
+        watermark = state.grid_watermark
+        if self.variable_cadence:
+            # Integrate changing period and phase; don't re-index against the start of a
+            # long song when a modulator moves this tick's interval.
+            shift = 0 if state.cadence_origin is None else origin-state.cadence_origin
+            increment = (max(0, beat - previous) - shift) / period
+            if cadence is None:
+                cadence = (previous - origin) / period
+            old_phase = cadence
+            cadence = old_phase + increment
+            first, end = math.floor(old_phase)+1, math.floor(cadence)
+            if watermark is not None:
+                first = max(first, watermark+1)
+            births = [(i, previous + (beat-previous)*(i-old_phase)/increment)
+                      for i in range(max(first, end-cap+1), end+1)] if increment > 0 else []
+            watermark = end if watermark is None else max(watermark, end)
+        else:
+            first = math.floor((previous-origin)/period) + 1
+            end = math.floor((beat-origin)/period)
+            births = [(i, origin+i*period) for i in range(max(first, end-cap+1), end+1)]
+        existing_trigger = state.trigger
+        level, threshold = cfg["trigger_level"], cfg["trigger_threshold"]
+        trigger = (level > max(0, threshold-cfg["trigger_hysteresis"])
+                   if existing_trigger else level > 0 and level >= threshold)
+        fired = trigger and not existing_trigger
+        mode = cfg["spawn_mode"]
+        if mode == "signal":
+            births = [(None, beat)] if fired else []
+        elif mode == "beat-gated" and not trigger:
+            births = []
+        elif mode == "beat-or-signal" and fired and not births:
+            births = [(None, beat)]
+        if not cfg["spawn_enabled"]:
+            births = []
+        for event, birth in births:
+            if birth-last+1e-9 < cfg["cooldown_beats"]:
                 continue
-            rng = Random((self.seed << 32) ^ event ^ 0xDA77)
-            edge = rng.randrange(4)
-            u = rng.uniform(.1, .9)
-            w, h = self.extent
-            x, y = ((.001*w, u*h), (.999*w, u*h), (u*w, .001*h), (u*w, .999*h))[edge]
-            dx, dy = _unit(w/2-x, h/2-y)
-            active.append(Predator(event, birth, Body(x, y, dx, dy)))
-        return tuple(active[-cfg["maximum"]:])
+            if beat-birth >= 64:
+                continue
+            batch = []
+            for _ in range(min(cfg["spawn_count"], cap)):
+                used = {p.slot for p in active+batch}
+                if len(used) >= cap:
+                    if cfg["overflow"] == "skip-new" or not active:
+                        break
+                    active.pop(0)
+                used = {p.slot for p in active+batch}
+                slot = next(i for i in range(8) if i not in used)
+                individual, _ = self._individual(slot, cfg, self.pred_parts, context)
+                if beat-birth >= individual["lifetime_beats"]:
+                    continue
+                event_id = event if self.stable_grid_ids else counter
+                batch.append(self._make_predator(event_id, slot, birth, individual))
+                counter += 1
+            if batch:
+                active.extend(batch)
+                last = birth
+        return State(state.bodies, tuple(active[-cap:]), beat, cadence, trigger, last, counter,
+                     origin, watermark)
 
-    def _advance(self, body, vx, vy, dt=DT):
+    def _advance(self, body, vx, vy, dt=DT, spin=0):
         x, vx = _reflect(body.x + vx * dt, vx, self.extent[0])
         y, vy = _reflect(body.y + vy * dt, vy, self.extent[1])
-        return Body(x, y, vx, vy, body.phase)
+        return Body(x, y, vx, vy, body.phase, (body.spin + spin*dt) % 360)
+
+    def _controlled_step(self, body, vx, vy, style):
+        vm = style["velocity_weight"]
+        vx, vy = (vx*(1-vm) + style["velocity_x"]*vm, vy*(1-vm) + style["velocity_y"]*vm)
+        result = self._advance(body, vx, vy, spin=style["spin"])
+        weight = style["position_weight"]
+        if weight:
+            x = result.x*(1-weight) + self.extent[0]*style["position_x"]*weight
+            y = result.y*(1-weight) + self.extent[1]*style["position_y"]*weight
+            result = replace(result, x=x, y=y, vx=(x-body.x)/DT, vy=(y-body.y)/DT)
+        return result
 
     def _step(self, state, tick):
-        style, _ = self._style(tick)
+        group, _, predator, context = self._at(tick)
         bodies = state.bodies
-        radius, personal = self.radius, self.personal
+        styles = [self._individual(i, group, self.individuals, context)[0] for i in range(len(bodies))]
+        active_bodies = [b for b, st in zip(bodies, styles) if st["enabled"]]
+        predators = [(p, self._individual(p.slot, predator, self.pred_parts, context)[0])
+                     for p in state.predators] if predator is not None else []
+        cell = max((st["perception_radius"] for st in styles), default=group["perception_radius"])
         grid = defaultdict(list)
-        for b in bodies:
-            grid[int(b.x / radius), int(b.y / radius)].append(b)
+        for b in active_bodies:
+            grid[int(b.x / cell), int(b.y / cell)].append(b)
 
         updated = []
-        for b in bodies:
-            cell_x, cell_y = int(b.x / radius), int(b.y / radius)
-            ax = ay = sx = sy = cx = cy = avx = avy = 0.
+        w, h = self.extent
+        for b, style in zip(bodies, styles):
+            if not style["enabled"]:
+                updated.append(b)
+                continue
+            radius = style["perception_radius"]
+            personal = min(style["separation_radius"], radius)
+            cell_x, cell_y = int(b.x / cell), int(b.y / cell)
+            sx = sy = cx = cy = avx = avy = 0.
             neighbours = 0
             for i in range(cell_x - 1, cell_x + 2):
                 for j in range(cell_y - 1, cell_y + 2):
@@ -286,48 +421,80 @@ class SpriteGroupLayer:
                             factor = (1 - d/personal) / d
                             sx -= dx * factor
                             sy -= dy * factor
-            if neighbours:
-                ax = (style["cohesion"] * cx / (neighbours * radius)
-                      + style["alignment"] * (avx / neighbours - b.vx)
-                      + style["separation"] * max(-2., min(2., sx)))
-                ay = (style["cohesion"] * cy / (neighbours * radius)
-                      + style["alignment"] * (avy / neighbours - b.vy)
-                      + style["separation"] * max(-2., min(2., sy)))
-            if self.predator:
-                avoidance = self.predator["radius"]
-                for pred in state.predators:
-                    dx, dy = b.x - pred.body.x, b.y - pred.body.y
+            ax = ay = threat = 0.
+            if style["response"] != "ignore":
+                direction = 1 if style["response"] == "flee" else -1
+                for pred, prop in predators:
+                    reach = prop["avoid_radius"] * style["reaction_radius"]
+                    look = style["reaction_lookahead"]
+                    dx = b.x - pred.body.x - pred.body.vx*look
+                    dy = b.y - pred.body.y - pred.body.vy*look
                     distance = math.hypot(dx, dy)
-                    if 0 < distance < avoidance:
-                        force = style["avoidance"] * (1 - distance / avoidance)**2 / distance
+                    if 0 < distance < reach:
+                        intensity = prop["threat"] * (1 - distance/reach)**style["reaction_power"]
+                        threat = max(threat, intensity)
+                        force = direction * style["avoidance"] * intensity / distance
                         ax += dx * force
                         ay += dy * force
-            wander = b.phase + tick * DT * (1.7 + b.phase * .25)
+            if neighbours:
+                cohesion = style["cohesion"] * max(0, 1 + style["reaction_cohesion"] * min(1, threat))
+                ax += (cohesion * cx / (neighbours * radius)
+                       + style["alignment"] * (avx / neighbours - b.vx)
+                       + style["separation"] * max(-2., min(2., sx)))
+                ay += (cohesion * cy / (neighbours * radius)
+                       + style["alignment"] * (avy / neighbours - b.vy)
+                       + style["separation"] * max(-2., min(2., sy)))
+            wander = b.phase + tick*DT*(style["wander_rate"] + b.phase*style["wander_variation"])
             ax += style["flow_x"] + style["wander"] * math.cos(wander)
             ay += style["flow_y"] + style["wander"] * math.sin(wander)
-            # Soft inward steering prevents the group from hugging frame edges.
-            w, h = self.extent
-            ax += 2 * (max(0, .12-b.x) - max(0, b.x-w+.12))
-            ay += 2 * (max(0, .12-b.y) - max(0, b.y-h+.12))
+            margin, edge = style["edge_margin"], style["edge_force"]
+            ax += edge*(max(0, margin-b.x)-max(0, b.x-w+margin))
+            ay += edge*(max(0, margin-b.y)-max(0, b.y-h+margin))
             vx, vy = b.vx + DT*ax, b.vy + DT*ay
             nx, ny = _unit(vx, vy)
-            cruise = style["speed"]
-            v = min(cruise*1.7, max(cruise*.35, math.hypot(vx, vy)*.94 + cruise*.06))
-            updated.append(self._advance(b, nx*v, ny*v))
-        beat = self._beat(tick + 1)
-        moving = []
-        if self.predator:
-            phase = state.beat % 1
-            velocity = style["predator_speed"] * (1 + self.predator["pulse"] * (1-phase)**3)
-            for pred in state.predators:
-                b = pred.body
-                dx, dy = _unit(b.vx, b.vy)
-                if self.predator["movement"] == "chase":
-                    target = min(bodies, key=lambda a: (a.x-b.x)**2+(a.y-b.y)**2)
-                    tx, ty = _unit(target.x-b.x, target.y-b.y)
-                    dx, dy = _unit(dx + DT*4*tx, dy + DT*4*ty)
-                moving.append(Predator(pred.event, pred.birth, self._advance(b, dx*velocity, dy*velocity)))
-        return State(tuple(updated), self._spawn(moving, state.beat, beat), beat)
+            cruise = style["speed"] * (1 + style["reaction_speed"] * min(1, threat))
+            response = style["speed_response"]
+            v = min(cruise*style["max_speed_ratio"], max(cruise*style["min_speed_ratio"],
+                    math.hypot(vx, vy)*(1-response) + cruise*response))
+            updated.append(self._controlled_step(b, nx*v, ny*v, style))
+        centroid = None
+        if active_bodies and any(prop["chase_target"] == "centroid" for _, prop in predators):
+            count = len(active_bodies)
+            centroid = Body(*(sum(getattr(b, key) for b in active_bodies)/count
+                              for key in ("x", "y", "vx", "vy")))
+        moved = [self._move_predator(pred, prop, active_bodies, centroid, state.beat)
+                 for pred, prop in predators]
+        group, _, next_predator, next_context = self._at(tick+1)
+        updated = updated[:group["count"]]
+        for i in range(len(updated), group["count"]):
+            style, _ = self._individual(i, group, self.individuals, next_context)
+            updated.append(self._birth(i, style))
+        return self._spawn(replace(state, bodies=tuple(updated)), moved, next_context.beat,
+                           next_predator, next_context)
+
+    def _move_predator(self, pred, cfg, bodies, centroid, beat):
+        b = pred.body
+        dx, dy = _unit(b.vx, b.vy)
+        movement = cfg["movement"]
+        tx = ty = 0.
+        if movement == "chase" and bodies:
+            target = centroid if cfg["chase_target"] == "centroid" else min(
+                bodies, key=lambda a: (a.x-b.x)**2+(a.y-b.y)**2)
+            look = cfg["lookahead"]
+            tx, ty = _unit(target.x + target.vx*look-b.x, target.y + target.vy*look-b.y)
+        elif movement == "orbit":
+            w, h = self.extent
+            x, y = b.x-w*cfg["orbit_x"], b.y-h*cfg["orbit_y"]
+            nx, ny = _unit(x, y) if x or y else (1., 0.)
+            correction = (math.hypot(x, y)-cfg["orbit_radius"]) / cfg["orbit_radius"]
+            spin = 1 if cfg["orbit_direction"] == "clockwise" else -1
+            tx, ty = _unit(-ny*spin-nx*correction, nx*spin-ny*correction)
+        turn = cfg["turn_strength"]
+        dx, dy = _unit(dx + DT*(turn*tx+cfg["flow_x"]), dy + DT*(turn*ty+cfg["flow_y"]))
+        elapsed = beat - (pred.birth if cfg["pulse_clock"] == "birth" else 0)
+        phase = ((elapsed-cfg["pulse_phase"])/cfg["pulse_every_beats"]) % 1
+        velocity = cfg["speed"] * (1 + cfg["pulse"] * (1-phase)**cfg["pulse_decay"])
+        return replace(pred, body=self._controlled_step(b, dx*velocity, dy*velocity, cfg))
 
     def _state(self, tick):
         if tick == self._latest[0]:
@@ -359,41 +526,86 @@ class SpriteGroupLayer:
         tick, remainder = divmod(ctx.frame * STEP_HZ, self.project.fps)
         substep = remainder / (self.project.fps * STEP_HZ)
         state = self._state(tick)
+        group, report, predator, context = self._at(tick)
         union = None
-        for sprite, width, offset, bodies in (
-            (self.sprite, self.width, self.offset, state.bodies),
-            (self.pred_sprite, self.pred_width, self.predator["offset"] if self.predator else 0,
-             tuple(p.body for p in state.predators)),
-        ):
-            if sprite is None or not self.opacity:
-                continue
-            raster = alpha_scaled(sprite, self.opacity) if self.opacity < 1 else sprite
-            for body in bodies:
-                body = self._advance(body, body.vx, body.vy, dt=substep) if substep else body
-                position = (self.bounds[0] + self.unit_size * body.x, self.bounds[1] + self.unit_size * body.y)
-                tile = place_rgba(image, raster, position, scale=width / sprite.width,
-                                  rotation=_facing(body, offset, self.orient),
-                                  anchor=(sprite.width / 2, sprite.height / 2), clip=self.bounds)
-                if tile is not None:
-                    union = tile if union is None else (min(union[0], tile[0]), min(union[1], tile[1]),
-                                                        max(union[2], tile[2]), max(union[3], tile[3]))
-        style, modulations = self._style(tick)
-        self.frame_report = dict(type="sprite-group", mode=self.mode, tick=tick, count=self.count,
-                                 beat=state.beat, bounds=union, controls=style, modulations=modulations,
+
+        def paint(body, style, sprites):
+            nonlocal union
+            if not sprites or not style["visible"] or not style["opacity"]:
+                return
+            sprite = sprites[style["asset_index"]]
+            body = self._advance(body, body.vx, body.vy, dt=substep, spin=style["spin"]) if substep else body
+            position = (self.bounds[0]+self.unit_size*body.x, self.bounds[1]+self.unit_size*body.y)
+            factor = style["width"] / sprite.width
+            sx, sy = factor*style["scale_x"], factor*style["scale_y"]
+            budget = min(1, 1024 / math.hypot(sx*sprite.width, sy*sprite.height))
+            rotation = (_facing(body, style["heading_offset"], style["orient_to_motion"])
+                        + style["rotation"] + body.spin)
+            raster = self._raster(sprite, style)
+            tile = place_rgba(image, raster, position, scale=(sx*budget, sy*budget), rotation=rotation,
+                              anchor=(sprite.width*style["anchor_x"], sprite.height*style["anchor_y"]),
+                              clip=self.bounds)
+            if tile is not None:
+                union = tile if union is None else (min(union[0], tile[0]), min(union[1], tile[1]),
+                                                    max(union[2], tile[2]), max(union[3], tile[3]))
+
+        individually = {}
+        for i, body in enumerate(state.bodies):
+            style, notes = self._individual(i, group, self.individuals, context)
+            if style["enabled"]:
+                paint(body, style, self.sprites)
+            if i in self.individuals:
+                individually[f"style.{i}"] = dict(controls=style, modulations=notes)
+        for actor in state.predators:
+            style, notes = self._individual(actor.slot, predator, self.pred_parts, context)
+            paint(actor.body, style, self.pred_sprites)
+            if actor.slot in self.pred_parts:
+                individually[f"predator.{actor.slot}"] = dict(controls=style, modulations=notes)
+        self.frame_report = dict(type="sprite-group", mode=group["mode"], tick=tick, count=len(state.bodies),
+                                 beat=state.beat, bounds=union, controls=group, modulations=report,
+                                 predator_controls=predator, individuals=individually,
                                  predators=[{"event": p.event, "birth_beat": p.birth} for p in state.predators])
         return union
 
+    def _raster(self, sprite, style):
+        gains = tuple(style[x] for x in ("red", "green", "blue", "opacity"))
+        if gains == (1, 1, 1, 1):
+            return sprite
+        key = (id(sprite), gains)
+        if key in self._rasters:
+            self._rasters.move_to_end(key)
+            return self._rasters[key]
+        if gains[:3] == (1, 1, 1):
+            raster = alpha_scaled(sprite, gains[3])
+        else:
+            table = [min(255, round(i*gain)) for gain in gains for i in range(256)]
+            raster = sprite.point(table)
+        self._rasters[key] = raster
+        if len(self._rasters) > 8:
+            _, dropped = self._rasters.popitem(last=False)
+            dropped.close()
+        return raster
+
     def close(self):
-        self.sprite.close()
-        if self.pred_sprite is not None:
-            self.pred_sprite.close()
+        for raster in self._rasters.values():
+            raster.close()
+        self._rasters.clear()
+        for sprite in self.sprites + self.pred_sprites:
+            sprite.close()
         self._checkpoints.clear()
         self._checkpoint_ticks.clear()
 
     @property
     def evidence(self):
-        return dict(type="sprite-group", mode=self.mode, seed=self.seed, asset=self.asset, width=self.width,
-                    bounds=self.bounds, count=self.count, orient_to_motion=self.orient, heading_offset=self.offset,
-                    controls=self.controls, modulations=self.modulations.evidence, predator=self.predator,
-                    predator_asset=self.pred_asset, step_hz=STEP_HZ, clock="continuous source-aligned beat",
+        return dict(type="sprite-group", mode=self.mode, seed=self.seed, asset=self.asset,
+                    variants=self.variants,
+                    bounds=self.bounds, count=self.controls["count"], controls=self.controls,
+                    modulations=self.modulations.evidence, predator=self.predator,
+                    predator_assets=self.pred_assets,
+                    predator_modulations=self.pred_controls.evidence if self.pred_controls else [],
+                    individuals={f"style.{i}": {"controls": st, "modulations": drv.evidence}
+                                 for i, (st, drv) in self.individuals.items()} | {
+                                 f"predator.{i}": {"controls": st, "modulations": drv.evidence}
+                                 for i, (st, drv) in self.pred_parts.items()},
+                    step_hz=STEP_HZ, clock="continuous source-aligned beat",
                     history="fixed-step replay, in-memory checkpoints", transform_sampling="subpixel")

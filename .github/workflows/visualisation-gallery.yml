@@ -62,6 +62,11 @@ jobs:
         run: python scripts/generate_quality_gallery.py --output _site
       - name: Generate sprite and vector comparison gallery
         run: python scripts/generate_sprite_gallery.py --output _site
+      - name: Render and verify the sprite-group demonstration
+        run: |
+          ruff check src/framerudiments/sprite_groups.py src/framerudiments/sprite_group_controls.py scripts/demo_sprite_groups.py
+          python scripts/demo_sprite_groups.py "$RUNNER_TEMP/sprite-groups" --ffmpeg "$(command -v ffmpeg)" --pages _site/sprite-groups
+          test -s _site/sprite-groups/index.html && test -s _site/sprite-groups/poster.png && test -s _site/sprite-groups/video.mp4
       - name: Generate particles and smoke gallery
         run: python scripts/generate_particle_gallery.py --output _site
       - name: Generate variable-tempo and word-timing gallery

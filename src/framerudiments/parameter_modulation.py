@@ -27,16 +27,18 @@ class ParameterModulations:
     round once, after combination. Numeric ranges are checked by the consumer's
     final joint validator; the optional clamp preserves legacy strength rules.
     """
-    def __init__(self, project, rows, context_at, descriptors, *, label):
-        if not isinstance(rows, list) or len(rows) > MAX_PARAMETERS:
-            raise ValueError(f'{label} modulations must contain at most 32 bindings')
+    def __init__(self, project, rows, context_at, descriptors, *, label, limit=MAX_PARAMETERS,
+                 sample_allowed=None, match_sequence=False):
+        if not isinstance(rows, list) or len(rows) > limit:
+            raise ValueError(f'{label} modulations must contain at most {limit} bindings')
         self.descriptors = deepcopy(descriptors)
+        self.sample_allowed = sample_allowed
         prepared, seen = [], set()
         for row in rows:
             target = row.get('target') if isinstance(row, dict) else None
             if not isinstance(target, str) or target not in descriptors:
                 raise ValueError(f'{label} modulation target must name a configured parameter')
-            if target in seen and row.get('combine', 'set') == 'set':
+            if not match_sequence and target in seen and row.get('combine', 'set') == 'set':
                 raise ValueError(f'{label} duplicate replacement parameter target')
             seen.add(target)
             desc = descriptors[target]
@@ -75,11 +77,31 @@ class ParameterModulations:
             self.files.extend(driver.motion.files)
             self.evidence.append({**driver.evidence, 'target': target, 'config': deepcopy(row),
                                   'parameter': deepcopy(descriptors[target])})
+        if match_sequence:
+            seen = set()
+            for target, driver, _, _ in self.bindings:
+                if target in seen and driver.combine == "set":
+                    replacements = [d.motion for k, d, _, _ in self.bindings
+                                    if k == target and d.combine == "set"]
+                    if (len(replacements) < 2 or any(m.kind != "match" or
+                            m.config.get("allow_outside_match", False) for m in replacements)):
+                        raise ValueError(f'{label} duplicate replacements require windowed saved matches')
+                    windows = sorted(m.window for m in replacements)
+                    if any(a[1] > b[0] for a, b in zip(windows, windows[1:])):
+                        raise ValueError(f'{label} replacement match windows overlap for {target}')
+                seen.add(target)
+
 
     def apply(self, context, base):
         values, report = dict(base), {}
         for target, driver, choices, interval in self.bindings:
-            sampled = driver.output(context)
+            if self.sample_allowed is None:
+                sampled = driver.output(context)
+            else:
+                if not self.sample_allowed(driver.motion, context, context):
+                    continue
+                sampled = driver.output(context, sample_allowed=lambda motion, sample:
+                                        self.sample_allowed(motion, sample, context))
             if sampled is None:
                 continue
             value, native = sampled
