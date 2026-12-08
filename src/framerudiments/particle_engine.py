@@ -321,6 +321,7 @@ class ParticleEmitter:
                 "particle_sprite",
                 "particle_atlas",
                 "sprite_animation",
+                "program",
                 "start_seconds",
                 "end_seconds",
                 "raster_scale",
@@ -515,6 +516,12 @@ class ParticleEmitter:
                     self.sprite_image = asset.convert("RGBA")
             if self.sprite_image is not None and self.sprite_image.getchannel("A").getbbox() is None:
                 raise ValueError("Particle sprite has no visible pixels")
+        self.program = None
+        if "program" in cfg:
+            if "emission" in cfg:
+                raise ValueError("Particle program schedule replaces the legacy emission block")
+            from .particle_program import ParticleProgram
+            self.program = ParticleProgram(self, cfg["program"])
         self.frame_report = None
         self.evidence = dict(
             kind=self.kind,
@@ -532,6 +539,8 @@ class ParticleEmitter:
             raster_scale=self.raster_scale,
             deterministic="counter-seeded frame births; no integrated state",
         )
+        if self.program is not None:
+            self.evidence["program"] = self.program.evidence
 
     def _scheduled_bursts(self):
         if self.mode == "continuous":
@@ -561,6 +570,8 @@ class ParticleEmitter:
         return result
 
     def close(self):
+        if self.program is not None:
+            self.program.close()
         if self.sprite_atlas is not None:
             self.sprite_atlas.close()
         if self.sprite_sheet is not None:
@@ -692,7 +703,7 @@ class ParticleEmitter:
         output.putalpha(ImageChops.lighter(old.getchannel("A"), weight))
         canvas.paste(output, (x0, y0))
 
-    def _stamp(self, image, info, style, *, viewport_size=None, raster_scale=None, cell=None):
+    def _stamp(self, image, info, style, *, viewport_size=None, raster_scale=None, cell=None, sprite_override=None):
         viewport_size = self.size if viewport_size is None else viewport_size
         raster = self.raster_scale if raster_scale is None else raster_scale
         x, y, size, angle, alpha, rgb, *extra = info
@@ -711,13 +722,14 @@ class ParticleEmitter:
         mask = _shape_mask(shape, diameter, softness)
         if height != diameter:
             mask = mask.resize((width, height), Image.Resampling.LANCZOS)
-        sprite = (
-            self.sprite_atlas.frame_at(extra[0], repeat=False)
-            if self.sprite_atlas is not None and cell is None
-            else self.sprite_image
-        )
-        if cell is not None:
-            sprite = self.sprite_sheet.cell(cell) if self.sprite_sheet else self.sprite_atlas.cell(cell)
+        sprite = sprite_override
+        if sprite is None:
+            if cell is not None:
+                sprite = self.sprite_sheet.cell(cell) if self.sprite_sheet else self.sprite_atlas.cell(cell)
+            elif self.sprite_atlas is not None:
+                sprite = self.sprite_atlas.frame_at(extra[0], repeat=False)
+            else:
+                sprite = self.sprite_image
         if sprite is not None:
             tile = sprite.resize((width, height), Image.Resampling.LANCZOS)
             if angle and self.kind not in {"smoke", "dust"}:
@@ -798,6 +810,8 @@ class ParticleEmitter:
         self.frame_report = None
         if not 0 <= ctx.frame < self.project.frame_count:
             raise ValueError("Particle frame outside encoded programme")
+        if self.program is not None:
+            return self.program.draw(canvas, ctx)
         beat = None
         if self.sprite_loop:
             beat = (animation_beat if animation_beat is not None

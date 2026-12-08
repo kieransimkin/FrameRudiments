@@ -13,6 +13,9 @@ full-frame Butterchurn/projectM chain. Emitter frame reports enter the normal
 transparent PNG particles and cue files, must be SHA-256 pinned. No external
 images are downloaded at render time.
 
+For event-driven sprays, path trails and secondary bursts, see
+[chained particle programmes and the eight-example gallery](particle-programs.md).
+
 ## Continuous smoke
 
 ```json
