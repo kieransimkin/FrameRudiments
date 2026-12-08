@@ -90,7 +90,12 @@ def test_limits_and_rgba_contract():
 def test_layer_bounds_source_time_gate_progress_and_evidence(tmp_path):
     refs = []
     p = SimpleNamespace(
-        width=200, height=150, base=tmp_path, inputs=refs, ref=lambda r: refs.append(file_ref(r, tmp_path))
+        width=200,
+        height=150,
+        base=tmp_path,
+        clock=None,
+        inputs=refs,
+        ref=lambda r: refs.append(file_ref(r, tmp_path)),
     )
     cfg = {
         "id": "flame",

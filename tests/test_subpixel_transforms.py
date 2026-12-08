@@ -140,10 +140,11 @@ def test_native_footage_fire_height_control_retains_fractional_scale():
 
     renderer = object.__new__(FireRenderer)
     renderer.size, renderer.seed, renderer.repeat, renderer.atlas = (120, 80), 9, True, Atlas()
+    renderer.sprite_loop = None
     frames = []
     for n in range(12):
         renderer.flame_height = .45+n*.0005
-        frames.append(renderer._footage(1).tobytes())
+        frames.append(renderer._footage(1, beat=None).tobytes())
     assert len(set(frames)) == len(frames)
 
 
