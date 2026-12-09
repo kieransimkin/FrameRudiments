@@ -30,6 +30,7 @@ from .isf_metadata import (
 )
 from .isf_palette import PALETTE_PREFIX
 from .isf_sort_network import lower_grid_gathers
+from .isf_truchet import lower_truchet
 from .isf_glyphs import COST_BODY, GLYPH_CALL, GLYPH_PREFIX, glyph_glsl, lower_glyph_decoder
 from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
 from .isf_image_input import ISFImageInput
@@ -185,6 +186,13 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
     if re.search(rf"\b{GLYPH_PREFIX}[A-Za-z_0-9]*", clean):
         raise ValueError("ISF shader uses the reserved packed glyph prefix")
     clean, glyphs, glyph_clock = lower_glyph_decoder(clean)
+    unit_sizes = {
+        c["name"] for c in controls
+        if c["type"] == "float" and c.get("minimum") == 0.0 and c.get("maximum") == 1.0
+    } - set(targets)
+    clean, truchet = lower_truchet(clean, unit_sizes)
+    if truchet:
+        compatibility["truchet_tiles"] = True
     # Do not rename actual builtin calls. No admitted swizzle can be
     # named length, but excluding dotted identifiers keeps the split clear.
     for name, alias in uniform_aliases.items():
@@ -307,7 +315,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-packed-glyph-clock-v48",
+        policy="trusted-isf-truchet-tiles-v49",
         record_types={name: list(fields) for name, fields in records.items()},
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,

@@ -77,7 +77,7 @@ REQUIRED_SOURCE = (
     "integration/qualify_isf_filters.py", "tests/test_isf_image_filters.py", "docs/isf-filters.md",
     "examples/isf-filters/footage-afterimage.fs", "examples/isf-filters/image-pass.fs",
     "examples/isf-filters/utc-beacon.fs", "integration/qualify_isf_bank.py", "tests/test_isf_feedback_bank.py", "tests/test_isf_bounded_controls.py",
-    "examples/isf-bank/glyph-telemetry.fs", "examples/isf-bank/harmonic-beads.fs", "examples/isf-feedback/constellation-memory.fs",
+    "examples/isf-bank/tile-current.fs", "examples/isf-bank/glyph-telemetry.fs", "examples/isf-bank/harmonic-beads.fs", "examples/isf-feedback/constellation-memory.fs",
     "examples/isf-bank/ceramic-chladni.fs", "examples/isf-feedback/afterglow-orbit.fs",
     "integration/qualify_isf_audio.py", "tests/test_sonic_isf.py", "docs/isf-audio.md",
     "integration/qualify_song_echo.py", "tests/test_sonic_echo_map.py", "docs/song-echo-map.md",

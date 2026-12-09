@@ -1,7 +1,7 @@
 # Trusted ISF audio generators and feedback
 
 Render a **reviewed local** [ISF 2 audio generator](https://docs.isf.video/primer_chapter_8.html)
-as a compositable layer. [ISF image and footage filters](isf-filters.md) add an explicit pinned `inputImage` texture. [Timed ISF transitions](isf-transitions.md) add two pinned images and host-driven progress. The [19-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
+as a compositable layer. [ISF image and footage filters](isf-filters.md) add an explicit pinned `inputImage` texture. [Timed ISF transitions](isf-transitions.md) add two pinned images and host-driven progress. The [20-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
 renders the bundled shader with audio response on and off using the same
 *Star Lights Glow (Mystery Liquid Kick)* excerpt. Install
 `framerudiments[gpu,scope]` and use a working OpenGL 3.3 context.
@@ -616,3 +616,12 @@ blank leading column in 24-hour mode. The day and time come from the pinned
 `date_start_utc` on the source clock. Only the verified local modulo reads
 and digit formulas are specialized; arbitrary unsigned arithmetic remains
 unsupported.
+
+### Four-way Truchet tiles
+
+The checked Truchet profile preserves the four diagonal orientations and
+uses an explicit descending cubic edge in place of reversed `smoothstep`
+arguments. Normal tile sizes are unchanged. At sizes so close to zero that
+ordinary binary32 coordinate arithmetic risks overflow, it uses the original
+zero-size branch. A non-finite noise value cannot leave a distance unassigned.
+Tile Current demonstrates the same edge treatment with spectrum-driven ink.
