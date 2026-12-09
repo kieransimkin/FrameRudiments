@@ -230,6 +230,12 @@ jobs:
             mkdir -p "_site/midi-instruments/$view"
             cp "_instrument_proof/$view/video.mp4" "_site/midi-instruments/$view/video.mp4"
           done
+      - name: Publish the kinetic MIDI sculpture
+        run: |
+          python integration/qualify_kinetic_instrument.py --output _kinetic_midi_proof
+          mkdir -p _site/midi-kinetic/sculpture
+          cp _kinetic_midi_proof/{index.html,evidence.json,poster.png} _site/midi-kinetic/
+          cp _kinetic_midi_proof/sculpture/video.mp4 _site/midi-kinetic/sculpture/
       - name: Validate generated site and image count
         run: |
           python - <<'PY'

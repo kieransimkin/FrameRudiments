@@ -9,6 +9,7 @@ from .note_impacts import NoteImpactsView
 from .note_generated import MidiStaveView
 from .note_spatial import SpatialScoreView
 from .note_instrument import InstrumentView
+from .note_kinetic import KineticInstrumentView
 from .note_practice import KeyboardPracticeView, RhythmReceptorsView, VocalGuideView
 
 SETTINGS = {
@@ -28,6 +29,7 @@ SETTINGS = {
     "spatial-score": "spatial",
     "keyboard-3d": "instrument",
     "guitar-3d": "instrument",
+    "kinetic-instrument": "kinetic",
 }
 LABELLED = frozenset(set(SETTINGS) - {"score", "note-impacts"})
 
@@ -51,6 +53,8 @@ def make_view(layer):
         return RhythmReceptorsView(layer, layer.cfg.get("rhythm", {}))
     if layer.view in ("keyboard-3d", "guitar-3d"):
         return InstrumentView(layer, layer.cfg.get("instrument", {}))
+    if layer.view == "kinetic-instrument":
+        return KineticInstrumentView(layer, layer.cfg.get("kinetic", {}))
     if layer.view == "spatial-score":
         return SpatialScoreView(layer, layer.cfg.get("spatial", {}))
     if layer.view == "midi-stave":

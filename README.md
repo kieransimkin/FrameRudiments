@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Kinetic MIDI sculpture](docs/note-kinetic-instrument.md): marbles strike 3D instrument targets at MIDI note onsets.
+[Watch the sculpture](https://kieransimkin.github.io/FrameRudiments/midi-kinetic/).
+
 [3D MIDI instruments](docs/note-instruments-3d.md): a perspective piano keyboard and guitar fretboard that follow the same timed MIDI.
 [Watch both instrument demos](https://kieransimkin.github.io/FrameRudiments/midi-instruments/).
 

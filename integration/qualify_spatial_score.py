@@ -31,13 +31,21 @@ def pin(path):
     return dict(path=path.name, sha256=sha256(path.read_bytes()).hexdigest())
 
 
-def projects(directory):
+def projects(directory, *, include_percussion=False):
     data, take, _ = fixture(directory)
     # Original, non-model synthetic audio tied to the exact same MIDI intervals.
     rate, count = 48000, 192000
     samples = [0.0] * count
     for n in take.notes:
         if n.track == 4:
+            if include_percussion:
+                start = round(n.start_seconds * rate)
+                knock = {36: 75, 38: 180, 42: 7100}.get(n.key, 210)
+                gain = 0.15 * n.velocity / 127
+                for i in range(min(count - start, round(0.11 * rate))):
+                    t = i / rate
+                    click = math.sin(math.tau * knock * t) * math.exp(-t * (67 if n.key == 42 else 32))
+                    samples[start + i] += gain * click * min(1, i / 20)
             continue
         a, b = round(n.start_seconds * rate), min(count, round(n.end_seconds * rate))
         pitch = 440 * 2 ** ((n.key - 69) / 12)

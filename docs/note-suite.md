@@ -26,6 +26,8 @@ for real-depth track planes, a fixed reading camera and a slow orbit.
 
 [3D MIDI instruments](note-instruments-3d.md) show the exact keyboard keys and authored or suggested guitar string/fret positions.
 
+The [kinetic MIDI sculpture](note-kinetic-instrument.md) turns timed attacks into synchronized 3D marble strikes.
+
 ## Shared input and composition
 
 All views are ordinary `type: "notes"` layers with a pinned finite
