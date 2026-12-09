@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Release Visuals Show Pack](docs/release-visuals.md) compares four music-reactive looks against one soundtrack.
+[Watch the four-way comparison](https://kieransimkin.github.io/FrameRudiments/release-visuals/).
+
 [Club Lens](docs/club-lens.md) adds cue-driven colour and local light sweeps over protected footage.
 [Watch Club Lens in both aspect ratios](https://kieransimkin.github.io/FrameRudiments/club-lens/).
 
