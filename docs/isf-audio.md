@@ -447,7 +447,7 @@ integers from a declared `long` `VALUES` set) brought it to 277. Checked choice-
 280. Checked per-draw budgeting for braced top-level `PASSINDEX`
 chains brings it to 281. Inlining exact normalised-coordinate forwarding helpers brings it to
 282. Checked small float-radius loops bring it to 283. Checked non-running initializers bring it to 284. Literal RGB palettes and checked lookup lowering bring it to
-285. Counted integer choice proofs bring it to 287. Explicit bindings for unusable float defaults bring it to 289. Checked repeated products bring it to 290. Checked scalar and sampling overloads bring it to 291. Checked float records bring it to 292. Accounting for uniforms separately from texture slots brings it to 294. Checked floating-point final passes bring it to 295. Checked discarded image samples bring it to 296. Reviewed Neon compatibility brings it to **297 of 327**, including 44 persistent shaders. Color Scales stores its
+285. Counted integer choice proofs bring it to 287. Explicit bindings for unusable float defaults bring it to 289. Checked repeated products bring it to 290. Checked scalar and sampling overloads bring it to 291. Checked float records bring it to 292. Accounting for uniforms separately from texture slots brings it to 294. Checked floating-point final passes bring it to 295. Checked discarded image samples bring it to 296. Reviewed Neon compatibility brings it to 297. Checked compare/exchange networks and 3×3 gathers bring it to **298 of 327**, including 44 persistent shaders. Color Scales stores its
 13 groups of 12 swatches in a generated immutable table. The conversion
 requires an exact rectangular sequence of integer equality branches, one
 literal RGB swatch per cell and a zero fallback; indices are checked and
@@ -557,7 +557,16 @@ top-level description when there is exactly one populated description.
 Other duplicate fields, nested duplicates and conflicting descriptions
 remain errors. Afterdark Rays uses a checked 24-step sample loop.
 
-At 1920 × 1080, 297 match the checked subset. The catalogue reports planned sizes and estimated
+The Median filter's legacy macros are finite compare/exchange sequences.
+FrameRudiments accepts that one assignment template and compositions of
+earlier checked templates. Calls must be complete statements with distinct
+local variables or literal array cells. The exact row-major 3×3 gather
+expands to nine checked image reads in order, proving all nine cells were
+written before the network uses them. General statement macros and
+arbitrary dynamic array writes remain unsupported. Silver Median uses the
+same machinery for a median-of-medians comparison in the footage gallery.
+
+At 1920 × 1080, 298 match the checked subset. The catalogue reports planned sizes and estimated
 working texture bytes, not a memory cutoff. Drivers can still fail to
 allocate large pass layouts. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.

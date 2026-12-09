@@ -11,10 +11,10 @@ import numpy as np
 from PIL import Image
 
 from .gl_shader_guard import FORBIDDEN_STATEMENTS, PURE_CALLS
-from .isf_compat import LEGACY_FUNCTION_PREFIX, desktop_fragment, legacy_helper_names
+from .isf_compat import MAX_SOURCE_CHARS, LEGACY_FUNCTION_PREFIX, desktop_fragment, legacy_helper_names
 from .isf_vertex import extract_varyings, varying_declarations, varying_types, vertex_profile, vertex_source
 from .isf_body_guard import (
-    FRAGMENT_RESULT, ISF_PRIVATE, ISFBodyChecker, MAX_LOOP_BOUND, OUTPUT, WRAPPER, split_functions,
+    FRAGMENT_RESULT, ISF_PRIVATE, ISFBodyChecker, MAX_ISF_SOURCE_TOKENS, MAX_LOOP_BOUND, OUTPUT, WRAPPER, split_functions,
 )
 from .io import fields, integer
 from .isf_metadata import (
@@ -29,6 +29,7 @@ from .isf_metadata import (
     shader_inputs,
 )
 from .isf_palette import PALETTE_PREFIX
+from .isf_sort_network import lower_grid_gathers
 from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
 from .isf_image_input import ISFImageInput
 
@@ -176,6 +177,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         }
     )
     clean, compatibility = desktop_fragment(text[text.index("*/") + 2 :], reserved=reserved)
+    if compatibility.get("sorting_macros"):
+        clean, compatibility["grid_gathers"] = lower_grid_gathers(clean,MAX_SOURCE_CHARS,MAX_ISF_SOURCE_TOKENS)
     if re.search(rf"\b{UNIFORM_ALIAS_PREFIX}[A-Za-z_0-9]*", clean):
         raise ValueError("ISF shader uses a reserved uniform alias")
     # Do not rename actual builtin calls. No admitted swizzle can be
@@ -286,7 +289,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-discarded-samples-v44",
+        policy="trusted-isf-sort-networks-v45",
         record_types={name: list(fields) for name, fields in records.items()},
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,

@@ -139,8 +139,9 @@ def inspect_bank(root, *, size=(512, 512)):
             )
             if metadata.get("legacy_blank_description"):
                 row["legacy_blank_description"] = True
-            if "product_macros" in control_flow:
-                row["control_flow"]["product_macros"] = control_flow["product_macros"]
+            for form in ("product_macros", "sorting_macros", "grid_gathers"):
+                if form in control_flow:
+                    row["control_flow"][form] = control_flow[form]
             invalid_defaults = {
                 c["name"]: dict(authored=c["invalid_default"], minimum=c["minimum"], maximum=c["maximum"])
                 for c in inputs if "invalid_default" in c

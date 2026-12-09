@@ -4,6 +4,7 @@ import math
 import re
 
 from .gl_shader_guard import TOKEN, _strip_comments
+from .isf_sort_network import expand_networks, network_definition
 
 MAX_DIRECTIVES = 48
 MAX_DEFINES = 16
@@ -84,7 +85,7 @@ def desktop_fragment(source, *, reserved):
         return clean, dict(numeric_aliases=0, desktop_guards=0)
 
     branches = []
-    aliases, products = {}, {}
+    aliases, products, networks = {}, {}, {}
     segment = []
     seen = guards = 0
     output = []
@@ -109,6 +110,11 @@ def desktop_fragment(source, *, reserved):
             expanded = TOKEN.sub(substitute, "\n".join(segment))
             if products:
                 expanded = _expand_products(expanded, products, MAX_SOURCE_CHARS - length)
+            if networks:
+                scratch_names = {scratch for rule in networks.values() for scratch, _, _ in rule.exchanges}
+                if scratch_names & (aliases.keys() | products.keys() | networks.keys()):
+                    raise ValueError("ISF sorting scratch storage cannot share a macro name")
+                expanded = expand_networks(expanded, networks, MAX_SOURCE_CHARS - length)
             write(expanded)
             segment.clear()
 
@@ -151,7 +157,7 @@ def desktop_fragment(source, *, reserved):
                 ):
                     raise ValueError("ISF numeric alias uses a reserved name or out-of-range value")
                 if enabled:
-                    if len(aliases) + len(products) >= MAX_DEFINES or name in aliases or name in products:
+                    if len(aliases) + len(products) + len(networks) >= MAX_DEFINES or name in aliases or name in products or name in networks:
                         raise ValueError("ISF numeric alias limit exceeded or duplicate alias")
                     aliases[name] = value
             elif (match := REPEATED_PRODUCT.fullmatch(body)) is not None:
@@ -159,9 +165,20 @@ def desktop_fragment(source, *, reserved):
                 if name in reserved or name.startswith(("gl_", "isf_", "GL_")) or "__" in name:
                     raise ValueError("ISF repeated product uses a reserved name")
                 if enabled:
-                    if len(aliases) + len(products) >= MAX_DEFINES or name in aliases or name in products:
+                    if len(aliases) + len(products) + len(networks) >= MAX_DEFINES or name in aliases or name in products or name in networks:
                         raise ValueError("ISF repeated product limit exceeded or duplicate alias")
                     products[name] = 3 if cube is not None else 2
+            elif (network := network_definition(body, networks)) is not None:
+                name, template = network
+                if (
+                    name in reserved or name.startswith(("gl_", "isf_", "GL_")) or "__" in name
+                    or any(scratch in reserved for scratch, _, _ in template.exchanges)
+                ):
+                    raise ValueError("ISF sorting network uses a reserved name")
+                if enabled:
+                    if len(aliases) + len(products) + len(networks) >= MAX_DEFINES or name in aliases or name in products or name in networks:
+                        raise ValueError("ISF sorting network limit exceeded or duplicate alias")
+                    networks[name] = template
             else:
                 # Reject unsupported directives even in an unused branch.
                 raise ValueError(
@@ -176,6 +193,8 @@ def desktop_fragment(source, *, reserved):
     evidence = dict(numeric_aliases=len(aliases), desktop_guards=guards)
     if products:
         evidence["product_macros"] = len(products)
+    if networks:
+        evidence["sorting_macros"] = len(networks)
     return "\n".join(output), evidence
 
 
