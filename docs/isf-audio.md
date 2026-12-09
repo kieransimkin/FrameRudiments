@@ -234,7 +234,13 @@ desktop branches of exactly `#ifdef GL_ES`, `#ifndef GL_ES` and
 `#if __VERSION__ <= 120`, with balanced `#else`/`#endif`. It resolves them
 before its existing source checks. It still rejects includes, general macros,
 user-supplied version declarations and other directives, including unsupported
-directives in inactive branches. The separate GL Transitions grammar is unchanged.
+directives in inactive branches. Inside a checked block, surplus semicolons
+are counted against the work budget and removed without changing control flow.
+Local numeric declarations may carry one `highp`, `mediump` or `lowp`
+hint, which is removed before compilation; the renderer uses desktop
+precision, not mobile quantisation. Global precision statements and extra
+executable statements after a guaranteed exit are still rejected.
+The separate GL Transitions grammar is unchanged.
 
 The [ISF vertex companion convention](https://docs.isf.video/ref_converting.html)
 pairs a fragment with a same-name `.vs` file. A supported project pins the
@@ -331,8 +337,9 @@ brought it to 218. The Light Leak companion and checked helper parameter
 shadowing brought it to 225. Checked early exits from fixed loops
 brought it to 230. Read-only legacy pixel rectangles for declared image
 bindings brought it to 232. Checked control-sized targets and the legacy
-persistence flag bring it to **234 of 327**, including 33 persistent shaders.
-At 1920 × 1080, 224 also match. Run
+persistence flag brought it to 234. Legacy desktop statements bring it to
+**239 of 327**, including 33 persistent shaders.
+At 1920 × 1080, 229 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

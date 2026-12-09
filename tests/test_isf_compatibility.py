@@ -312,3 +312,36 @@ def test_native_legacy_value_and_matrix_varying_and_parameter_copy(fixture, monk
             [{"name": "length", "type": "float"}, {"name": "angle", "type": "float"}],
             vertex="light-leak-matrix-v1",
         )
+
+
+def test_only_local_numeric_precision_hints_are_removed():
+    from test_isf_helpers import compile_code
+
+    fragment, report = compile_code("""
+        float shade(float a) {
+            const highp float baseline = 0.2;
+            mediump vec3 tint = vec3(baseline + a);
+            return tint.r;
+        }
+        void main() {
+            lowp float c = shade(0.3);;
+            gl_FragColor = vec4(c);
+        }
+    """)
+    assert report["local_precision_qualifiers"] == 3 and report["empty_statements"] == 1
+    assert not any(keyword in fragment for keyword in ("highp", "mediump", "lowp", ";;"))
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("precision highp float; void main(){gl_FragColor=vec4(1.);}", "global declarations"),
+        ("void main(){highp lowp float x=1.;gl_FragColor=vec4(x);}", "numeric declaration"),
+        ("void main(){highp bool x=true;gl_FragColor=vec4(1.);}", "numeric declaration"),
+        ("void main(){highp sampler2D t;gl_FragColor=vec4(1.);}", "numeric declaration"),
+        ("void main(){highp gl_FragColor=vec4(1.);}", "numeric declaration"),
+    ],
+)
+def test_precision_qualifiers_do_not_open_other_declaration_paths(code, message):
+    with pytest.raises(ValueError, match=message):
+        compile_fragment((HEADER + code).encode(), [])

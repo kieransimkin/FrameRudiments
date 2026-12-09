@@ -92,3 +92,27 @@ def test_dangling_else_and_nested_returns_follow_glsl_rules(tmp_path):
     with closing(Compositor(p, layer_cache=False)) as c:
         for index, expected in [(0, (51, 0, 0)), (18, (102, 0, 0)), (42, (204, 26, 0)), (60, (51, 0, 0))]:
             assert c.frame(index)[0].getpixel((58, 58)) == pytest.approx(expected, abs=1)
+
+
+def test_extra_semicolons_do_not_reopen_helper_control_paths():
+    body = "if (x < 0.1) {return 0.2;} else {return 0.3;};"
+    source, evidence = compile_helper(body)
+    _, clean = compile_helper(body.removesuffix(";"))
+    assert evidence["return_sites"] == 2
+    assert evidence["empty_statements"] == 1
+    assert evidence["expanded_steps"] == clean["expanded_steps"] + 1
+    assert "};" not in source
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ("float x; ; gl_FragColor = vec4(x);", "uninitialized"),
+        ("if(TIME>0.1); else gl_FragColor = vec4(1.);", "mutable local"),
+        ("for (int i=0;i<2;++i) {break;; gl_FragColor=vec4(1.);} gl_FragColor=vec4(0.);", "unreachable"),
+        ("for (int i=0;i<16;++i) {;;;;;;;;;;;;;;;;;} gl_FragColor=vec4(1.);", "budget"),
+    ],
+)
+def test_empty_statements_do_not_hide_writes_or_reduce_work_budget(source, message):
+    with pytest.raises(ValueError, match=message):
+        compile_code(f"void main() {{ {source} }}")

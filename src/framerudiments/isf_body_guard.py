@@ -32,6 +32,8 @@ MAX_DECLARATORS = 12
 MAX_ARRAY_LENGTH = 16
 MAX_ARRAY_ELEMENTS = 64
 MATRIX_TYPES = frozenset({"mat2", "mat3", "mat4"})
+LOCAL_PRECISION = frozenset({"highp", "mediump", "lowp"})
+PRECISION_TYPES = (COMMON_VALUE_TYPES | MATRIX_TYPES) - {"bool", "bvec2", "bvec3", "bvec4"}
 VALUE_TYPES = COMMON_VALUE_TYPES | MATRIX_TYPES
 ISF_PURE_CALLS = (PURE_CALLS - {"getFromColor", "getToColor"}) | MATRIX_TYPES | {
     "transpose", "determinant", "matrixCompMult",
@@ -98,7 +100,7 @@ def _index_mask(kind, index):
 class ISFBodyChecker(_Checker):
     def __init__(self, source, uniforms, helpers, *, functions=None, reserved=(), loop_constants=None):
         self.functions = {} if functions is None else functions
-        self.reserved = {OUTPUT, WRAPPER, "isf_arg", *reserved}
+        self.reserved = {OUTPUT, WRAPPER, "isf_arg", *LOCAL_PRECISION, *reserved}
         self.helper_depth = 0
         self.loop_constants = {} if loop_constants is None else loop_constants
         super().__init__(
@@ -125,6 +127,9 @@ class ISFBodyChecker(_Checker):
         self.continue_sites = 0
         self.array_elements = 0
         self.clamped_indices = []
+        self.compatibility_edits = []
+        self.empty_statements = 0
+        self.local_precision_qualifiers = 0
         self.source = source
 
     def _variable(self, token, current):
@@ -160,7 +165,7 @@ class ISFBodyChecker(_Checker):
 
     def rendered_source(self):
         parts, end = [], 0
-        for lo, hi, value in self.clamped_indices:
+        for lo, hi, value in sorted(self.clamped_indices + self.compatibility_edits):
             parts.extend((self.source[end:lo], value))
             end = hi
         return "".join(parts) + self.source[end:]
@@ -434,6 +439,12 @@ class ISFBodyChecker(_Checker):
         constant = action == "const"
         if constant:
             self.take("const")
+        if self.peek() in LOCAL_PRECISION:
+            qualifier = self.take()
+            if self.peek() not in PRECISION_TYPES:
+                raise ValueError("ISF local precision qualifier needs a numeric declaration")
+            self.local_precision_qualifiers += 1
+            self.compatibility_edits.append((qualifier.start, qualifier.end, " "))
         if self.peek() in VALUE_TYPES:
             if not allow_declaration:
                 raise ValueError("ISF declarations in an if arm require braces")
@@ -526,6 +537,14 @@ class ISFBodyChecker(_Checker):
         if nested:
             self.take("{")
         while self.peek() not in (None, "}"):
+            if self.peek() == ";":
+                # A spare semicolon after a block or statement has no control
+                # flow, even when the preceding branch returned on every path.
+                token = self.take(";")
+                self.empty_statements += 1
+                self._charge(scale)
+                self.compatibility_edits.append((token.start, token.end, " "))
+                continue
             if flow is None:
                 raise ValueError("ISF helper contains unreachable statements after a guaranteed return or loop exit")
             flow = self._statement(local, immutable, flow, scale, depth, loop_depth, helper=helper)
@@ -570,6 +589,8 @@ class ISFBodyChecker(_Checker):
             return_sites=self.return_sites,
             break_sites=self.break_sites,
             continue_sites=self.continue_sites,
+            empty_statements=self.empty_statements,
+            local_precision_qualifiers=self.local_precision_qualifiers,
         )
 
 

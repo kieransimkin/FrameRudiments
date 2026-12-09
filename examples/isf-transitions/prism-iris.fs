@@ -32,7 +32,7 @@ float hexRadius(vec2 uv) {
 
 vec3 addRim(vec3 colour, float amount) {
     if (amount <= 0.0 || amount >= 1.0) return colour;
-    float rim = 4.0 * amount * (1.0 - amount) * sin(progress * 3.14159);
+    highp float rim = 4.0 * amount * (1.0 - amount) * sin(progress * 3.14159);
     return mix(colour, vec3(0.32, 0.95, 1.0), rim * 0.65);
 }
 
@@ -51,5 +51,5 @@ void main() {
         float alpha = mix(a.a, b.a, amount);
         vec3 colour = mix(a.rgb * a.a, b.rgb * b.a, amount) / max(alpha, 0.00001);
         gl_FragColor = vec4(addRim(colour, amount), alpha);
-    }
+    };
 }

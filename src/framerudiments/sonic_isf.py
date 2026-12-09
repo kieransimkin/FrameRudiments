@@ -178,6 +178,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     for key in (
         "deferred_locals", "short_arms", "return_sites", "component_initializers", "literal_indices",
         "counted_indices", "array_elements", "clamped_indices", "break_sites", "continue_sites",
+        "empty_statements", "local_precision_qualifiers",
     ):
         report[key] += sum(row[key] for row in functions.values())
     source = (
@@ -209,7 +210,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-image-rects-v19",
+        policy="trusted-isf-desktop-statements-v20",
         image_rects=image_rects,
         uniform_aliases=uniform_aliases,
         varyings=varyings,

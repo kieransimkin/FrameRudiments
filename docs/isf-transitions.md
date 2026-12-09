@@ -5,7 +5,9 @@ Transition between independently pinned artwork or prepared footage using
 [Watch four native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
 dissolve, diagonal shutter, prism iris and persistent echo ribbons.
 Prism Iris uses typed helpers for the hexagonal aperture and returns early
-when the chromatic rim would not be visible.
+when the chromatic rim would not be visible. It also demonstrates a legacy
+local precision hint and spare semicolon, both stripped by the
+[desktop adapter](isf-audio.md#desktop-directives-and-fixed-vertex-profiles).
 
 Use a `sonic-visualiser` layer in `isf-audio` mode:
 
