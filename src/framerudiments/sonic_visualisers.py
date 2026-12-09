@@ -36,6 +36,7 @@ SONIC_MODES = (
         "circuit-atlas",
         "club-lens",
         "phosphor-scope",
+        "living-ink",
     )
 )
 FLUID_CONTROLS = {
@@ -118,6 +119,7 @@ class SonicVisualiserLayer:
                 "circuit",
                 "club_lens",
                 "scope",
+                "living_ink",
                 "stage_track",
                 *MIX_FIELDS,
             },
@@ -355,6 +357,27 @@ class SonicVisualiserLayer:
             self.evidence["signal_clock"] = self.scope.evidence["clock"]
         elif "scope" in config:
             raise ValueError("Scope settings apply only to phosphor-scope")
+        self.ink = None
+        if self.mode == "living-ink":
+            try:
+                from .sonic_living_ink import LivingInk
+            except ImportError as exc:
+                raise ValueError("Install framerudiments[materials] to render Living Ink") from exc
+
+            left, top, right, bottom = self.bounds
+            self.ink = LivingInk(
+                config.get("living_ink", {}),
+                start=self.start,
+                end=self.end,
+                size=(right - left, bottom - top),
+                names=self.names,
+                events=self.events,
+                seed=self.seed,
+                bands_at=self._bands_at if self.spectrum else None,
+            )
+            self.evidence["living_ink"] = self.ink.evidence
+        elif "living_ink" in config:
+            raise ValueError("Living Ink settings apply only to living-ink")
         self.club_lens = None
         if self.mode == "club-lens":
             from .sonic_club_lens import ClubLens
@@ -518,7 +541,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.scope is not None:
+        if self.ink is not None:
+            self.frame_report["living_ink"] = self.ink.draw(canvas, now, self.palette)
+        elif self.scope is not None:
             self.frame_report["scope"] = self.scope.draw(canvas, ctx, self.palette)
         elif self.club_lens is not None:
             self.frame_report["club_lens"] = self.club_lens.draw(canvas, ctx, bands, self.palette)

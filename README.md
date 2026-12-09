@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Living Ink](docs/living-ink.md) grows coral and marble patterns from source-timed peaks.
+[Watch the two growth rules on Star Lights Glow](https://kieransimkin.github.io/FrameRudiments/living-ink/).
+
 [Phosphor Scope](docs/phosphor-scope.md) draws a glowing XY trace from the original stereo samples.
 [Compare stereo, mono fold-down and known phase relationships](https://kieransimkin.github.io/FrameRudiments/phosphor-scope/).
 

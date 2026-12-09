@@ -66,6 +66,7 @@ REQUIRED_SOURCE = (
     "integration/qualify_photo_fretboard.py", "tests/test_note_photo_fretboard.py", "docs/note-photo-fretboard.md",
     "integration/qualify_voice_ribbons.py", "tests/test_note_voice_ribbons.py", "docs/note-voice-ribbons.md",
     "integration/qualify_groove_microscope.py", "tests/test_note_groove.py", "docs/note-groove-microscope.md",
+    "integration/qualify_living_ink.py", "tests/test_sonic_living_ink.py", "docs/living-ink.md",
     "integration/qualify_phosphor_scope.py", "tests/test_sonic_scope.py", "docs/phosphor-scope.md",
     "integration/qualify_release_visuals.py", "tests/test_release_visuals_gallery.py", "docs/release-visuals.md",
     "integration/qualify_club_lens.py", "tests/test_sonic_club_lens.py", "docs/club-lens.md",
