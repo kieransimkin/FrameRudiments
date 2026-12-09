@@ -152,7 +152,7 @@ def _index_mask(kind, index):
 class ISFBodyChecker(_Checker):
     def __init__(
         self, source, uniforms, helpers, *, functions=None, reserved=(), loop_constants=None, pass_targets=(),
-        local_controls=(), local_callables=(), control_bounds=None, control_choices=None,
+        local_controls=(), local_callables=(), control_bounds=None, control_choices=None, float_bounds=None,
     ):
         self.functions = {} if functions is None else functions
         self.reserved = {OUTPUT, WRAPPER, "isf_arg", *LOCAL_PRECISION, *reserved}
@@ -162,6 +162,11 @@ class ISFBodyChecker(_Checker):
         self.local_callables = LOCAL_BUILTIN_SHADOWS | frozenset(local_callables)
         self.scoped_value_bindings = 0
         self.control_bounds = control_bounds or {}
+        self.float_bounds = float_bounds or {}
+        self.float_loop_aliases = {}
+        self.zero_witness = None
+        self.zero_witnesses = 0
+        self.bounded_float_loops = 0
         self.control_choices = control_choices or {}
         self.exhaustive_choice_chains = 0
         self.pass_budget_chains = 0
@@ -520,14 +525,15 @@ class ISFBodyChecker(_Checker):
         )
         arm_costs = []
 
-        def arm():
+        def arm(arm_pending=pending):
             before = self._work() if pass_chain else ()
-            flow = self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper)
+            flow = self._arm(visible, readonly, arm_pending, scale, depth + 1, loop_depth, helper)
             if pass_chain:
                 arm_costs.append(tuple(a - b for a, b in zip(self._work(), before, strict=True)))
                 self._set_work(before)
             return flow
 
+        first_seed = None
         while True:
             if len(outcomes) >= MAX_IF_ARMS:
                 raise ValueError("ISF flat branch chain exceeds its static arm limit")
@@ -543,8 +549,17 @@ class ISFBodyChecker(_Checker):
                 else:
                     selector, value = case
                     seen.add(value)
+            witness = self._zero_test(start, depth) if not outcomes else None
             self.branches += 1
-            outcomes.append(arm())
+            hit = arm()
+            outcomes.append(hit)
+            if witness is not None and hit is not None:
+                _, _, starts_at_zero, outside, assigned = witness
+                fresh = {name: missing & ~hit.get(name, 0) for name, missing in pending.items() if name in outside}
+                for name, mask in fresh.items():
+                    assigned[name] = assigned.get(name, 0) | mask
+                if starts_at_zero:
+                    first_seed = self._apply_witness(pending, fresh)
             if self.peek() != "else":
                 # Only remove the implicit fallthrough. Every explicit arm is
                 # still checked, joined and charged, even for impossible values.
@@ -563,7 +578,7 @@ class ISFBodyChecker(_Checker):
                 break
             self.take("else")
             if self.peek() != "if":
-                outcomes.append(arm())
+                outcomes.append(arm(first_seed if len(outcomes) == 1 and first_seed is not None else pending))
                 break
         if pass_chain:
             # All tests cost work; only one body can run in a draw, even
@@ -576,6 +591,60 @@ class ISFBodyChecker(_Checker):
             )
             self.pass_budget_chains += 1
         return self._join_flow(outcomes, visible)
+
+    @staticmethod
+    def _apply_witness(pending, assigned):
+        return {name: remaining for name, mask in pending.items() if (remaining := mask & ~assigned.get(name, 0))}
+
+    def _unwritten_to_scope_exit(self, name):
+        # Scan this declaration's remaining lexical block, not sibling
+        # branches that can independently use the same spelling.
+        writes = {"=", "+=", "-=", "*=", "/=", "++", "--"}
+        depth = 0
+        for i in range(self.index, len(self.tokens)):
+            word = self.tokens[i].value
+            if word == "}" and not depth:
+                break
+            depth += (word == "{") - (word == "}")
+            if word == name and (
+                (i + 1 < len(self.tokens) and self.tokens[i + 1].value in writes)
+                or (i and self.tokens[i - 1].value in {"++", "--"})
+            ):
+                return False
+        return True
+
+    def _cast_radius(self, words, readonly):
+        if len(words) != 7 or words[:4] != ["float", "(", "int", "("] or words[5:] != [")", ")"]:
+            return None
+        name = words[4]
+        return self.float_bounds.get(name) if name in readonly else None
+
+    def _loop_reaches_every_step(self):
+        """Only a structured body without exits can witness a guaranteed visit."""
+        nesting = 0
+        if self.peek() != "{":
+            return False
+        for token in self.tokens[self.index:]:
+            word = token.value
+            if word in {"break", "continue", "return", "for"}:
+                return False
+            nesting += (word == "{") - (word == "}")
+            if not nesting:
+                return True
+        return False
+
+    def _zero_test(self, start, depth):
+        witness = self.zero_witness
+        if witness is None or witness[1] != depth:
+            return None
+        words = [token.value for token in self.tokens[start:self.index - 1]]
+        if len(words) != 3 or words[1] != "==":
+            return None
+        name = witness[0]
+        number = words[2] if words[0] == name else words[0] if words[2] == name else ""
+        if WHOLE_FLOAT.fullmatch(number) and float(number) == 0.0:
+            return witness
+        return None
 
     def _loop(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         if loop_depth >= MAX_LOOP_DEPTH:
@@ -596,7 +665,18 @@ class ISFBodyChecker(_Checker):
             initialized = {key: value for key, value in pending.items() if key != name}
         self.take("=")
         whole_float = counter_type == "float"
-        first = self._literal(whole_float=whole_float)
+        radius = None
+        prefix = [token.value for token in self.tokens[self.index:self.index + 5]]
+        if (
+            whole_float and len(prefix) == 5 and prefix[0] == "-" and prefix[2] == "*"
+            and WHOLE_FLOAT.fullmatch(prefix[1]) and float(prefix[1]) == 1.0
+            and prefix[3] in self.float_loop_aliases and prefix[4] == ";"
+        ):
+            radius = prefix[3]
+            self.index += 4
+            first = 0  # The checked symmetric span below supplies the actual extrema.
+        else:
+            first = self._literal(whole_float=whole_float)
         self.take(";")
         self.take(name)
         comparison = self.take().value
@@ -606,14 +686,28 @@ class ISFBodyChecker(_Checker):
         step = "++" if up else "--"
         bound = self.peek()
         interval = None
-        if not whole_float:
+        cast_words = [token.value for token in self.tokens[self.index:self.index + 7]]
+        if whole_float and comparison == "<=":
+            interval = self._cast_radius(cast_words, readonly)
+            if interval is not None:
+                self.index += 7
+            else:
+                interval = self.float_loop_aliases.get(bound)
+                if interval is None and bound in readonly:
+                    interval = self.float_bounds.get(bound)
+                if interval is not None:
+                    self.take(bound)
+        elif not whole_float:
             interval = self.loop_aliases.get(bound)
             if interval is None and bound in readonly:
                 interval = self.control_bounds.get(bound)
+            if interval is not None:
+                self.take(bound)
+        if radius is not None and (bound != radius or interval is None or comparison != "<="):
+            raise ValueError("ISF symmetric float loop needs the same checked radius on both ends")
         if interval is None:
             lo = hi = self._literal(whole_float=whole_float)
         else:
-            self.take(bound)
             lo, hi = interval
         self.take(";")
         if self.peek() in {"++", "--"}:
@@ -626,7 +720,13 @@ class ISFBodyChecker(_Checker):
         inclusive = comparison in {"<=", ">="}
         minimum_trips = (lo - first if up else first - hi) + inclusive
         trips = (hi - first if up else first - lo) + inclusive
-        if interval is None:
+        if radius is not None:
+            minimum_trips, trips = 2 * lo + 1, 2 * hi + 1
+        if whole_float and interval is not None:
+            if not 1 <= minimum_trips <= trips <= MAX_TRIPS:
+                raise ValueError("ISF bounded float loop needs 1..16 iterations across the declared range")
+            self.bounded_float_loops += 1
+        elif interval is None:
             if not 1 <= trips <= MAX_TRIPS:
                 raise ValueError("ISF for loop needs 1..16 fixed iterations")
         else:
@@ -642,6 +742,13 @@ class ISFBodyChecker(_Checker):
         # write can only establish a definitely known component if the range
         # has one value; ordinary writes still flow out of the first step.
         exits = []
+        assigned = {}
+        outer_witness = self.zero_witness
+        starts_at_zero = radius is None and first == 0
+        if whole_float and (starts_at_zero or radius is not None) and self._loop_reaches_every_step():
+            self.zero_witness = (name, depth + 1, starts_at_zero, frozenset(visible), assigned)
+        else:
+            self.zero_witness = None
         self.loop_exits.append(exits)
         try:
             locals_ = visible | {name: counter_type}
@@ -660,12 +767,16 @@ class ISFBodyChecker(_Checker):
                     pending=initialized, nested=True, helper=helper,
                 )
         finally:
+            self.zero_witness = outer_witness
             self.loop_exits.pop()
             if not whole_float:
                 del self.counter_ranges[name]
         # Conservatively keep the least-initialized state of a completed
         # iteration, a break or a continue. Early helper returns never join
         # normal loop exits. The header still proves at least one iteration.
+        if natural is not None and any(assigned.values()):
+            self.zero_witnesses += 1
+            natural = self._apply_witness(natural, assigned)
         return self._join_flow([natural, *exits], visible)
 
     def _pass_snapshot(self, name, local, pending, scale, immutable):
@@ -791,6 +902,10 @@ class ISFBodyChecker(_Checker):
                             source = self.tokens[begin].value
                             if source in immutable and source in self.control_bounds:
                                 self.loop_aliases[name] = self.control_bounds[source]
+                        if kind == "float" and self.float_bounds:
+                            words = [t.value for t in self.tokens[begin:self.index - 1]]
+                            if (bounds := self._cast_radius(words, immutable)) is not None and self._unwritten_to_scope_exit(name):
+                                self.float_loop_aliases[name] = bounds
                 local[name] = local_kind
                 if constant:
                     immutable.add(name)
@@ -850,6 +965,7 @@ class ISFBodyChecker(_Checker):
         if nested:
             self.take("{")
         outer_aliases = self.loop_aliases.copy()
+        outer_float_aliases = self.float_loop_aliases.copy()
         try:
             while self.peek() not in (None, "}"):
                 if self.peek() == ";":
@@ -865,6 +981,7 @@ class ISFBodyChecker(_Checker):
                 flow = self._statement(local, immutable, flow, scale, depth, loop_depth, helper=helper)
         finally:
             self.loop_aliases = outer_aliases
+            self.float_loop_aliases = outer_float_aliases
         if nested:
             self.take("}")
         return None if flow is None else {name: mask for name, mask in flow.items() if name in visible}
@@ -899,6 +1016,8 @@ class ISFBodyChecker(_Checker):
             branches=self.branches,
             loops=self.loops,
             control_loops=self.control_loops,
+            bounded_float_loops=self.bounded_float_loops,
+            zero_witnesses=self.zero_witnesses,
             exhaustive_choice_chains=self.exhaustive_choice_chains,
             inlined_image_reads=self.inlined_image_reads,
             expanded_steps=self.expanded_steps,
@@ -956,7 +1075,7 @@ def _alias_shadowing_parameters(args, visible_aliases):
 
 def split_functions(
     source, uniforms, host_helpers, *, shadowable=(), local_controls=(), control_bounds=None, control_choices=None,
-    forward_images=(),
+    forward_images=(), float_bounds=None,
 ):
     """Check complete helpers and matching prototypes without forwarding raw declarations."""
     parser = _Checker(
@@ -1221,6 +1340,10 @@ def split_functions(
             local_callables=names - aliases.keys(),
             control_choices={
                 key: values for key, values in (control_choices or {}).items()
+                if key not in {token.value for _, token, _ in args}
+            },
+            float_bounds={
+                key: bounds for key, bounds in (float_bounds or {}).items()
                 if key not in {token.value for _, token, _ in args}
             },
             control_bounds={

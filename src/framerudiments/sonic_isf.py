@@ -200,6 +200,15 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         item["name"] for item in controls if item["type"] not in {"event", "image", *AUDIO_TYPES}
     } - uniform_aliases.keys() - HOST.keys() - {"progress"}
     control_bounds = _integer_control_bounds(controls)
+    # Integer endpoints are exactly representable as GLSL floats. The
+    # metadata validator limits the value before conversion on the GPU.
+    float_bounds = {}
+    for item in controls:
+        if item["type"] != "float" or item["name"] not in local_controls:
+            continue
+        lo, hi = item.get("minimum"), item.get("maximum")
+        if lo is not None and hi is not None and 0 <= lo <= hi <= 15 and lo == int(lo) and hi == int(hi):
+            float_bounds[item["name"]] = (int(lo), int(hi))
     # A project cannot set a manual long to anything outside its declared
     # choices. Only that exact finite host domain establishes exhaustiveness.
     control_choices = {
@@ -210,7 +219,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     body, helpers, functions, constants, loop_constants, source_tokens, aliases, constant_array_elements = (
         split_functions(
             clean, scopes, HELPERS, local_controls=local_controls, control_bounds=control_bounds,
-            control_choices=control_choices,
+            control_choices=control_choices, float_bounds=float_bounds,
             forward_images={
                 item["name"] for item in controls
                 if item["type"] == "image" and item["name"] in {"startImage", "endImage"}
@@ -233,6 +242,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         translated, dict(scopes, **constants), HELPERS, functions=functions,
         loop_constants=loop_constants, pass_targets=targets,
         local_controls=local_controls, control_bounds=control_bounds, control_choices=control_choices,
+        float_bounds=float_bounds,
         local_callables={name for name, report in functions.items() if "global_alias_type" not in report},
     )
     report = checker.inspect(complete_output=partial_output)
@@ -240,7 +250,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         "deferred_locals", "short_arms", "return_sites", "component_initializers", "literal_indices",
         "counted_indices", "array_elements", "clamped_indices", "break_sites", "continue_sites",
         "empty_statements", "local_precision_qualifiers", "scoped_value_bindings", "control_loops",
-        "exhaustive_choice_chains", "inlined_image_reads",
+        "exhaustive_choice_chains", "inlined_image_reads", "bounded_float_loops", "zero_witnesses",
     ):
         report[key] += sum(row[key] for row in functions.values())
     source = (
@@ -274,7 +284,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-image-forward-v35",
+        policy="trusted-isf-bounded-float-loops-v36",
         pass_budget_chains=checker.pass_budget_chains,
         whole_source_steps=total_steps,
         whole_source_calls=total_calls,

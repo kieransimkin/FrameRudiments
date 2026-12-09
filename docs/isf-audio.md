@@ -430,7 +430,16 @@ overloads brought it to 274. Bounded float distance sentinels bring it to
 integers from a declared `long` `VALUES` set) brought it to 277. Checked choice-dispatch helpers bring it to
 280. Checked per-draw budgeting for braced top-level `PASSINDEX`
 chains brings it to 281. Inlining exact normalised-coordinate forwarding helpers brings it to
-**282 of 327**, including 43 persistent shaders. Only a single checked
+282. Checked small float-radius loops bring it to **283 of 327**,
+including 44 persistent shaders. A bounded manual float with integral
+metadata endpoints can limit a unit-step float loop. A lexically stable
+`float(int(radius))` copy also supports a symmetric walk through zero.
+An exact top-level equality with zero may establish assignment to outer
+values only when the loop demonstrably visits zero with no early exits;
+a nonzero arm can inherit that assignment only when zero is the first
+sample. The 16-trip limit and per-draw work caps are unchanged. This admits
+the original Motion Mask at 512 × 512; its full-size pass buffers exceed
+the 1080p memory budget. Only a single checked
 `vec4 helper(vec2 uv)` returning `IMG_NORM_PIXEL(startImage, uv)` or the
 corresponding `endImage` read is inlined. The argument is still evaluated
 once, each sample still counts, and altered coordinates, additional work,
@@ -457,7 +466,7 @@ ISF expressions accept decimal-point or exponent float literals up to
 `1e10` in magnitude; the integer, loop, index, alias and GL Transition
 limits are unchanged. Spectral Stained Glass uses the same bounded
 cell technique in the bundled audio bank, with stereo FFT lighting.
-At 1920 × 1080, 269 match; several full-size history buffers can
+At 1920 × 1080, 269 still match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
