@@ -429,7 +429,13 @@ overloads brought it to 274. Bounded float distance sentinels bring it to
 275. Exhaustive choice chains in `main` (direct equality to decimal
 integers from a declared `long` `VALUES` set) brought it to 277. Checked choice-dispatch helpers bring it to
 280. Checked per-draw budgeting for braced top-level `PASSINDEX`
-chains brings it to **281 of 327**, including 43 persistent shaders.
+chains brings it to 281. Inlining exact normalised-coordinate forwarding helpers brings it to
+**282 of 327**, including 43 persistent shaders. Only a single checked
+`vec4 helper(vec2 uv)` returning `IMG_NORM_PIXEL(startImage, uv)` or the
+corresponding `endImage` read is inlined. The argument is still evaluated
+once, each sample still counts, and altered coordinates, additional work,
+prototypes and overloads keep their normal costs. Linear Blur fits the
+unchanged per-draw work limits through this lowering.
 The driver evaluates the same draw-uniform selector for all fragments, so
 conditions are summed and only the heaviest arm is charged per draw.
 Each arm is still checked, the former 256-step/384-call/8192-token limits
@@ -451,7 +457,7 @@ ISF expressions accept decimal-point or exponent float literals up to
 `1e10` in magnitude; the integer, loop, index, alias and GL Transition
 limits are unchanged. Spectral Stained Glass uses the same bounded
 cell technique in the bundled audio bank, with stereo FFT lighting.
-At 1920 × 1080, 268 match; several full-size history buffers can
+At 1920 × 1080, 269 match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at

@@ -87,6 +87,7 @@ def inspect_bank(root, *, size=(512, 512)):
                         "control_loops",
                         "exhaustive_choice_chains",
                         "choice_dispatch_helpers",
+                        "inlined_image_reads",
                         "pass_budget_chains",
                         "whole_source_steps",
                         "whole_source_calls",

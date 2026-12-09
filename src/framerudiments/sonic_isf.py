@@ -211,6 +211,10 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         split_functions(
             clean, scopes, HELPERS, local_controls=local_controls, control_bounds=control_bounds,
             control_choices=control_choices,
+            forward_images={
+                item["name"] for item in controls
+                if item["type"] == "image" and item["name"] in {"startImage", "endImage"}
+            } - set(targets),
             shadowable=(
                 {name for name, kind in input_types.items() if kind != "sampler2D"}
                 - uniform_aliases.keys() - HOST.keys()
@@ -236,7 +240,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         "deferred_locals", "short_arms", "return_sites", "component_initializers", "literal_indices",
         "counted_indices", "array_elements", "clamped_indices", "break_sites", "continue_sites",
         "empty_statements", "local_precision_qualifiers", "scoped_value_bindings", "control_loops",
-        "exhaustive_choice_chains",
+        "exhaustive_choice_chains", "inlined_image_reads",
     ):
         report[key] += sum(row[key] for row in functions.values())
     source = (
@@ -270,7 +274,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-pass-work-v34",
+        policy="trusted-isf-image-forward-v35",
         pass_budget_chains=checker.pass_budget_chains,
         whole_source_steps=total_steps,
         whole_source_calls=total_calls,

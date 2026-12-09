@@ -168,6 +168,7 @@ class ISFBodyChecker(_Checker):
         self.pass_budget_extra = (0, 0, 0)
         self.choice_parameters = {}
         self.choice_contract = None
+        self.inlined_image_reads = 0
         self.loop_aliases = {}
         self.control_loops = 0
         self.helper_depth = 0
@@ -356,6 +357,21 @@ class ISFBodyChecker(_Checker):
         for i, (token, next_token) in enumerate(zip(tokens, tokens[1:])):
             if next_token.value == "(" and token.value in self.functions:
                 helper = self.functions[token.value]
+                if (
+                    (sampler := helper.get("image_forward")) and names.get(sampler) == "sampler2D"
+                    and (not i or tokens[i - 1].value != ".")
+                ):
+                    try:
+                        _choice_argument(tokens, i + 1, 0, 1)
+                    except ValueError:
+                        # Preserve the original GLSL and charge if we cannot
+                        # isolate one argument unambiguously.
+                        pass
+                    else:
+                        self.compatibility_edits.append((token.start, next_token.end, f"IMG_NORM_PIXEL({sampler}, "))
+                        self.inlined_image_reads += 1
+                        work += 2  # Added sampler name and comma; one sample is still charged.
+                        continue
                 if contract := helper.get("choice_contract"):
                     position, arity, accepted = contract
                     arg = _choice_argument(tokens, i + 1, position, arity)
@@ -884,6 +900,7 @@ class ISFBodyChecker(_Checker):
             loops=self.loops,
             control_loops=self.control_loops,
             exhaustive_choice_chains=self.exhaustive_choice_chains,
+            inlined_image_reads=self.inlined_image_reads,
             expanded_steps=self.expanded_steps,
             expanded_calls=self.expanded_calls,
             expanded_expression_tokens=self.expanded_expression_tokens,
@@ -939,6 +956,7 @@ def _alias_shadowing_parameters(args, visible_aliases):
 
 def split_functions(
     source, uniforms, host_helpers, *, shadowable=(), local_controls=(), control_bounds=None, control_choices=None,
+    forward_images=(),
 ):
     """Check complete helpers and matching prototypes without forwarding raw declarations."""
     parser = _Checker(
@@ -1167,6 +1185,23 @@ def split_functions(
         raise ValueError("ISF helper prototype has no definition")
 
     functions, rendered, visiting = {}, {}, set()
+    forward_names = {
+        entry[1] for entry in declarations if not isinstance(entry, str) and entry[0] == "vec4"
+    }
+
+    def image_forward(name, definition):
+        args, body, _, _, _ = definition
+        if not forward_images or name in prototypes or len(args) != 1 or args[0][0] != "vec2":
+            return None
+        # Definitions remain checked and emitted. Only this exact single,
+        # unmodified coordinate sample can replace a call to the helper.
+        words = [token.value for token in _tokens(body, max_tokens=MAX_ISF_BODY_TOKENS)]
+        if (
+            len(words) == 8 and words[:3] == ["return", "IMG_NORM_PIXEL", "("]
+            and words[3] in forward_images and words[4:] == [",", args[0][1].value, ")", ";"]
+        ):
+            return words[3]
+        return None
 
     def check_variant(name, definition):
         args, body, earlier_constants, earlier_loop_constants, available = definition
@@ -1224,6 +1259,11 @@ def split_functions(
             if len(variants) != 1:
                 raise ValueError("ISF choice-dispatch helpers cannot be overloaded")
             report["choice_contract"] = contracts[0]
+        if (
+            len(variants) == 1 and name not in aliases
+            and name in forward_names and (image := image_forward(name, definitions[name][0]))
+        ):
+            report["image_forward"] = image
         if name in aliases:
             report["global_alias_type"] = aliases[name]
         report["implementations"] = len(variants)
