@@ -65,6 +65,7 @@ REQUIRED_SOURCE = (
     "integration/qualify_harmonic_lattice.py", "tests/test_note_harmony.py", "docs/note-harmonic-lattice.md",
     "integration/qualify_photo_fretboard.py", "tests/test_note_photo_fretboard.py", "docs/note-photo-fretboard.md",
     "integration/qualify_voice_ribbons.py", "tests/test_note_voice_ribbons.py", "docs/note-voice-ribbons.md",
+    "integration/qualify_groove_microscope.py", "tests/test_note_groove.py", "docs/note-groove-microscope.md",
     "docs/media/arrangement-overview-native.png", "docs/media/score-native.png",
     "integration/qualify_note_visualisers.py", "tests/test_note_visualisers.py", "tests/test_note_preview.py",
     "tests/test_preview_adaptive_stream.py",

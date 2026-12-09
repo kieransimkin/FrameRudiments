@@ -34,6 +34,8 @@ The [photo fretboard](note-photo-fretboard.md) projects the same string/fret map
 
 [Voice-leading ribbons](note-voice-ribbons.md) trace explicitly separated lines without folding octaves or inferring chord voices.
 
+The [groove microscope](note-groove-microscope.md) shows signed onset offsets against the existing beat grid.
+
 ## Shared input and composition
 
 All views are ordinary `type: "notes"` layers with a pinned finite

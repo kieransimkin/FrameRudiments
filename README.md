@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Groove microscope](docs/note-groove-microscope.md): compare MIDI attacks against straight or swung source-grid references without retiming the take.
+[Watch both groove comparisons](https://kieransimkin.github.io/FrameRudiments/groove-microscope/).
+
 [Voice-leading ribbons](docs/note-voice-ribbons.md) show sustained and moving voices at their actual MIDI pitches and octaves.
 [Watch the voice-leading demo](https://kieransimkin.github.io/FrameRudiments/voice-ribbons/).
 

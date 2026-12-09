@@ -256,6 +256,14 @@ jobs:
           mkdir -p _site/voice-ribbons/example
           cp _voice_ribbon_proof/{index.html,evidence.json,poster.png} _site/voice-ribbons/
           cp _voice_ribbon_proof/example/video.mp4 _site/voice-ribbons/example/
+      - name: Publish the groove microscope comparison
+        run: |
+          python integration/qualify_groove_microscope.py --output _groove_proof
+          mkdir -p _site/groove-microscope/{straight,swing}
+          cp _groove_proof/{index.html,evidence.json,straight.png,swing.png} _site/groove-microscope/
+          for view in straight swing; do
+            cp "_groove_proof/$view/video.mp4" "_site/groove-microscope/$view/video.mp4"
+          done
       - name: Validate generated site and image count
         run: |
           python - <<'PY'
