@@ -113,7 +113,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         name.startswith((UNIFORM_ALIAS_PREFIX, LEGACY_FUNCTION_PREFIX))
         or LEGACY_IMAGE_RECT.fullmatch(name)
         or (name in PURE_CALLS and (name not in uniform_aliases or name in targets))
-        or name in {"transition", "isf_arg", FRAGMENT_RESULT, OUTPUT, WRAPPER}
+        or name in {"vv_FragNormCoord", "transition", "isf_arg", FRAGMENT_RESULT, OUTPUT, WRAPPER}
         for name in names
     ):
         raise ValueError("ISF audio input shadows a host function or reserved name")
@@ -152,6 +152,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     image_rects = {name: image_rects[name] for name in sorted(requested_rects)}
     scopes.update(dict.fromkeys(image_rects, "vec4"))
     reserved.update(image_rects)
+    clean, legacy_coord_reads = re.subn(r"(?<![.\w])vv_FragNormCoord\b", "isf_FragNormCoord", clean)
     clean, legacy_helpers = legacy_helper_names(clean)
     clean, varyings = extract_varyings(clean, vertex, reserved, scopes)
     scopes.update(varying_types(vertex, varyings))
@@ -212,7 +213,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-legacy-helper-names-v22",
+        policy="trusted-isf-legacy-metadata-v23",
+        legacy_coord_reads=legacy_coord_reads,
         legacy_helpers=legacy_helpers,
         image_rects=image_rects,
         uniform_aliases=uniform_aliases,
@@ -270,8 +272,9 @@ def plans(meta, size, *, image_bytes=0, controls=None):
                     persistent=row["persistent"],
                 )
             )
-        if "description" in row:
-            result[-1]["description"] = row["description"]
+        for key in ("description", "label"):
+            if key in row:
+                result[-1][key] = row[key]
     named = [p for p in result if p["target"]]
     samplers = sum(c["type"] in {"image", *AUDIO_TYPES} for c in meta.get("inputs", ())) + len(
         meta.get("imports", ())
@@ -456,6 +459,8 @@ class TrustedISFAudio:
             controls=self.controls,
             textures=self.samplers,
             isf_kind=meta["kind"],
+            isf_version=meta["isf_version"],
+            isf_version_declared=meta["isf_version_declared"],
             input_image=self.images["inputImage"].evidence if "inputImage" in self.images else None,
             image_bindings={name: image.evidence for name, image in self.images.items()},
             imported_textures=[dict(row, **self.images[row["name"]].evidence) for row in imports],

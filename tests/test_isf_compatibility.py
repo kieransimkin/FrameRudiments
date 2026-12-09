@@ -394,3 +394,13 @@ def test_legacy_helper_uses_the_shaders_maths_instead_of_glsl_builtin(fixture):
     p = scene(fixture, None, changes=lambda opts: opts.update(shader=pin(root, raw)))
     with closing(Compositor(p, layer_cache=False)) as c:
         assert c.frame(0)[0].getpixel((16, 16)) == (191, 0, 0)
+
+
+def test_v1_coordinate_is_a_host_read_and_not_a_local_alias():
+    source, report = compile_fragment(
+        (HEADER + "void main(){gl_FragColor=vec4(vv_FragNormCoord,0.,1.);}").encode(), []
+    )
+    assert report["legacy_coord_reads"] == 1 and "vv_FragNormCoord" not in source
+    with pytest.raises(ValueError, match="reserved"):
+        compile_fragment((HEADER + "void main(){vec2 vv_FragNormCoord=vec2(1.);"
+                         "gl_FragColor=vec4(vv_FragNormCoord,0.,1.);}").encode(), [])

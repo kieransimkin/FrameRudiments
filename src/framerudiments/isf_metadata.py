@@ -1,4 +1,4 @@
-"""Inspect the declared inputs of an ISF 2 fragment without loading a shader."""
+"""Inspect a bounded ISF header without loading a shader."""
 
 from hashlib import sha256
 from pathlib import Path
@@ -26,6 +26,7 @@ HOST_NAMES = {
     "PASSINDEX",
     "RENDERSIZE",
     "isf_FragNormCoord",
+    "vv_FragNormCoord",
     "IMG_PIXEL",
     "IMG_NORM_PIXEL",
     "IMG_THIS_PIXEL",
@@ -103,10 +104,13 @@ def _input(entry, index):
         allowed.add("MAX")
     if kind not in {"image", "event", *AUDIO_TYPES}:
         allowed |= {"DEFAULT", "IDENTITY"}
-    if kind not in {"image", "bool", "event", *AUDIO_TYPES}:
+    if kind not in {"image", "event", *AUDIO_TYPES}:
         allowed |= {"MIN", "MAX"}
     if kind == "long":
         allowed |= {"VALUES", "LABELS"}
+    if kind == "image" and "DEFAULT" in entry and entry["DEFAULT"] is None:
+        # Null is an inert legacy placeholder, never a source binding.
+        entry = {key: value for key, value in entry.items() if key != "DEFAULT"}
     fields(entry, allowed, label)
     name = entry.get("NAME")
     if (
@@ -138,6 +142,8 @@ def _input(entry, index):
     ):
         if key in entry:
             control[field] = _typed_value(kind, entry[key], f"{label} {key}")
+    if kind == "bool" and (control.get("minimum", False) or not control.get("maximum", True)):
+        raise ValueError(f"{label} legacy bool bounds must be false to true")
     if "minimum" in control and "maximum" in control and _exceeds(control["minimum"], control["maximum"]):
         raise ValueError(f"{label} MIN exceeds MAX")
     for key in ("default", "identity"):
@@ -227,12 +233,25 @@ def _passes(rows, inputs):
     occupied = HOST_NAMES | IMAGE_NAMES | {item["name"] for item in inputs}
     plan = []
     for index, item in enumerate(rows):
-        fields(item, {"TARGET", "PERSISTENT", "persistent", "FLOAT", "WIDTH", "HEIGHT", "DESCRIPTION"}, "ISF named pass")
+        fields(
+            item, {"TARGET", "PERSISTENT", "persistent", "FLOAT", "WIDTH", "HEIGHT", "DESCRIPTION", "NAME", "MAIN"},
+            "ISF named pass",
+        )
+        label = item.get("NAME")
+        if "NAME" in item and (not isinstance(label, str) or not 1 <= len(label) <= 128):
+            raise ValueError("ISF pass NAME must be text of 1–128 characters")
+        if item.get("MAIN", "main") != "main":
+            raise ValueError("ISF MAIN can only name the checked main entry point")
         description = item.get("DESCRIPTION")
         if "DESCRIPTION" in item and (not isinstance(description, str) or len(description) > 1024):
             raise ValueError("ISF pass DESCRIPTION must be text up to 1024 characters")
-        if item.keys() <= {"DESCRIPTION"} and index == len(rows) - 1:
-            plan.append({"description": description} if description is not None else {})
+        display = {}
+        if description is not None:
+            display["description"] = description
+        if label is not None:
+            display["label"] = label
+        if item.keys() <= {"DESCRIPTION", "NAME", "MAIN"} and index == len(rows) - 1:
+            plan.append(display)
             continue
         target = item.get("TARGET")
         if (
@@ -244,9 +263,7 @@ def _passes(rows, inputs):
         ):
             raise ValueError("ISF named pass needs a unique non-reserved target")
         occupied.add(target)
-        passed = {"target": target}
-        if description is not None:
-            passed["description"] = description
+        passed = {"target": target, **display}
         if "persistent" in item:
             if "PERSISTENT" in item:
                 raise ValueError("ISF pass must not declare both persistent and PERSISTENT")
@@ -276,11 +293,19 @@ def _metadata(source):
         raise ValueError("ISF metadata is nested too deeply") from exc
     fields(
         data,
-        {"ISFVSN", "VSN", "DESCRIPTION", "CREDIT", "CATEGORIES", "INPUTS", "IMPORTED", "PASSES"},
+        {"ISFVSN", "VSN", "DESCRIPTION", "CREDIT", "CATEGORIES", "KEYWORDS", "INPUTS", "IMPORTED", "PASSES"},
         "ISF metadata",
     )
-    if data.get("ISFVSN") not in ("2", "2.0"):
-        raise ValueError("ISFVSN must explicitly declare '2' or '2.0'")
+    version = data.get("ISFVSN")
+    declared = "ISFVSN" in data
+    if not declared and "INPUTS" in data and not ({"IMPORTED", "PASSES"} & data.keys()):
+        # The original ISF spec omitted the version key. Restrict its
+        # compatibility route to declared inputs and a single screen pass.
+        version = "1.0"
+    elif type(version) in (int, float) and version == 2:
+        version = "2"
+    elif version not in ("2", "2.0"):
+        raise ValueError("ISFVSN must be 2 or 2.0; legacy omission requires INPUTS and a single screen pass")
     entries = data.get("INPUTS", [])
     if not isinstance(entries, list) or len(entries) > MAX_INPUTS:
         raise ValueError(f"ISF INPUTS must be an array of up to {MAX_INPUTS} entries")
@@ -288,7 +313,8 @@ def _metadata(source):
     imports = _imports(data.get("IMPORTED", {}), inputs)
     passes = _passes(data.get("PASSES", [{}]), [*inputs, *imports])
     result = {
-        "isf_version": data["ISFVSN"],
+        "isf_version": version,
+        "isf_version_declared": declared,
         "kind": _kind(inputs),
         "passes": len(passes),
         "pass_plan": passes,
@@ -305,11 +331,19 @@ def _metadata(source):
         if not isinstance(categories, list) or any(not isinstance(category, str) for category in categories):
             raise ValueError("ISF CATEGORIES must be an array of strings")
         result["categories"] = categories
+    if "KEYWORDS" in data:
+        keywords = data["KEYWORDS"]
+        if (
+            not isinstance(keywords, list) or len(keywords) > 64
+            or any(not isinstance(word, str) or not 1 <= len(word) <= 128 for word in keywords)
+        ):
+            raise ValueError("ISF KEYWORDS must be at most 64 strings of 1–128 characters")
+        result["keywords"] = keywords
     return result
 
 
 def inspect_isf(path, *, expected_sha256=None):
-    """Return typed metadata and provenance for one local ISF 2 file."""
+    """Return typed metadata and provenance for one local ISF file."""
     if expected_sha256 is not None and (
         not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256)
     ):

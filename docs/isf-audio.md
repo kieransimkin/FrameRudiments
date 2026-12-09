@@ -355,7 +355,8 @@ brought it to 230. Read-only legacy pixel rectangles for declared image
 bindings brought it to 232. Checked control-sized targets and the legacy
 persistence flag brought it to 234. Legacy desktop statements bring it to
 239. Named-pass snapshots brought it to 243. Checked legacy helper names bring it
-to **256 of 327**, including 38 persistent shaders. At 1920 × 1080, 243 match; several full-size history buffers can
+to 256. Bounded legacy headers bring it to **263 of 327**, including 39
+persistent shaders. At 1920 × 1080, 250 match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
