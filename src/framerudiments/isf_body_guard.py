@@ -11,6 +11,7 @@ from .gl_shader_guard import (
     _tokens,
 )
 
+from .isf_compat import LEGACY_FUNCTION_PREFIX
 from .isf_palette import PALETTE_PREFIX, palette_constant, palette_lookup
 
 MAX_ISF_SOURCE_TOKENS = 4096
@@ -1130,6 +1131,7 @@ class ISFBodyChecker(_Checker):
             inlined_image_reads=self.inlined_image_reads,
             unevaluated_initializers=self.unevaluated_initializers,
             palette_cells=0,
+            overload_forwards=0,
             expanded_steps=self.expanded_steps,
             expanded_calls=self.expanded_calls,
             expanded_expression_tokens=self.expanded_expression_tokens,
@@ -1183,6 +1185,37 @@ def _alias_shadowing_parameters(args, visible_aliases):
     }
 
 
+def _overload_shape(kind, args):
+    types = tuple(ty for ty, _, _ in args)
+    if len(types) == 1:
+        if kind in OVERLOAD_VECTOR_TYPES and types == (kind,):
+            return "vector", types
+        if kind == "float" and types[0] in OVERLOAD_VECTOR_TYPES | {"float"}:
+            return "scalar", types
+    if kind in {"float", "vec3", "vec4"} and types == ("vec2", kind):
+        return "sample", types
+    return None, types
+
+
+def _sample_forward(words, name, args, visible):
+    """The only same-family edge is the exact earlier scalar sampling variant."""
+    if len(args) != 2 or args[0][0] != "vec2" or args[1][0] not in {"vec3", "vec4"}:
+        return False
+    first, value = (token.value for _, token, _ in args)
+    ty = args[1][0]
+    prefix = ["return", value, "*"] if ty == "vec3" else ["return", "vec4", "(", value, ".", "rgb", "*"]
+    pos = len(prefix)
+    if words[:pos] != prefix or words[pos:pos + 4] != [name, "(", first, ","]:
+        return False
+    call = words[pos + 4:pos + 9]
+    if len(call) != 5 or call[1:] != ["(", value, ")", ")"]:
+        return False
+    if ("float", (ty,)) not in visible.get(call[0], ()):
+        return False
+    tail = words[pos + 9:]
+    return tail == [";"] if ty == "vec3" else tail == [",", "1.0", ")", ";"]
+
+
 def split_functions(
     source, uniforms, host_helpers, *, shadowable=(), local_controls=(), control_bounds=None, control_choices=None,
     forward_images=(), float_bounds=None,
@@ -1205,7 +1238,7 @@ def split_functions(
     palette_constants = set()
     constant_array_elements = 0
     prototypes, definitions = {}, {}
-    vector_signatures = {}
+    overload_families, visible_signatures, variant_visibility = {}, {}, {}
     helper_count = 0
     aliases = {}
     scratch_arrays = {}
@@ -1348,13 +1381,15 @@ def split_functions(
         parser.take(")")
         if name != "main":
             signature = (kind, tuple((ty, const) for ty, _, const in args))
-            unary_vector = kind in OVERLOAD_VECTOR_TYPES and len(args) == 1 and args[0][0] == kind
+            family, types = _overload_shape(kind, args)
             if name in definitions:
+                prior, signatures = overload_families.get(name, (None, ()))
                 if (
-                    not unary_vector or name not in vector_signatures or kind in vector_signatures[name]
-                    or name in prototypes or parser.peek() == ";" or main is not None
+                    family is None or family != prior or types in signatures
+                    or name.startswith(LEGACY_FUNCTION_PREFIX) or name in prototypes or parser.peek() == ";" or main is not None
+                    or (family == "sample" and ("vec2", "float") not in signatures)
                 ):
-                    raise ValueError("ISF helper names must be unique except for distinct unary vec2/vec3/vec4 definitions with matching input and result types")
+                    raise ValueError("ISF helper names must be unique except for checked distinct unary or sampling definitions")
             if name not in prototypes:
                 helper_count += 1
                 if helper_count > MAX_HELPERS:
@@ -1379,8 +1414,9 @@ def split_functions(
                 raise ValueError("ISF helper definition must match its prototype")
             if any(token is None for _, token, _ in args):
                 raise ValueError("ISF helper definitions require named parameters")
-            if unary_vector and name not in prototypes and main is None:
-                vector_signatures.setdefault(name, set()).add(kind)
+            if family and name not in prototypes and main is None:
+                if family != "sample" or kind == "float" or name in overload_families:
+                    overload_families.setdefault(name, (family, set()))[1].add(types)
         opening = parser.take("{")
         depth = 1
         while depth:
@@ -1413,7 +1449,11 @@ def split_functions(
             # a prototype already in scope at this definition.
             variants = definitions.setdefault(name, [])
             declarations.append((kind, name, args, len(variants)))
+            variant_visibility[name, len(variants)] = {
+                symbol: frozenset(typed) for symbol, typed in visible_signatures.items()
+            }
             variants.append((args, body, dict(constants), dict(loop_constants), frozenset(names)))
+            visible_signatures.setdefault(name, set()).add((kind, types))
             names.add(name)
     if main is None:
         raise ValueError("ISF accepts exactly one void main() entry point")
@@ -1445,7 +1485,7 @@ def split_functions(
             return words[3]
         return None
 
-    def check_variant(name, definition):
+    def check_variant(name, definition, index, earlier_reports):
         args, body, earlier_constants, earlier_loop_constants, available = definition
         shadows = _alias_shadowing_parameters(args, available & aliases.keys())
         tokens = _tokens(body, max_tokens=MAX_ISF_BODY_TOKENS)
@@ -1454,7 +1494,15 @@ def split_functions(
             token.value for token, after in zip(tokens, tokens[1:])
             if after.value == "(" and token.value in available and token.value not in shadows
         }
-        dependencies = {callee: check(callee) for callee in sorted(calls)}
+        forwarding = name in calls and (
+            overload_families.get(name, (None,))[0] == "sample" and bool(earlier_reports)
+            and _sample_forward([token.value for token in tokens], name, args, variant_visibility[name, index])
+        )
+        dependencies = {callee: check(callee) for callee in sorted(calls - ({name} if forwarding else set()))}
+        if forwarding:
+            # That lexical definition has the exact (vec2, float) signature.
+            # The parent family budget still takes the maximum over variants.
+            dependencies[name] = earlier_reports[0][0]
         visible = dict(uniforms, **earlier_constants)
         guard = ISFBodyChecker(
             body, visible, host_helpers, functions=dependencies, reserved=names - shadows,
@@ -1499,6 +1547,7 @@ def split_functions(
                 palette_data[name] = data
                 return report, native, None
         report = guard.inspect_helper(parameters, readonly)
+        report["overload_forwards"] = int(bool(forwarding))
         return report, guard.rendered_source(), guard.choice_contract
 
     def check(name):
@@ -1507,7 +1556,9 @@ def split_functions(
         if name in functions:
             return functions[name]
         visiting.add(name)
-        variants = [check_variant(name, definition) for definition in definitions[name]]
+        variants = []
+        for index, definition in enumerate(definitions[name]):
+            variants.append(check_variant(name, definition, index, variants))
         reports, texts, contracts = zip(*variants)
         report = {
             key: (max if key in HELPER_WORST_COST else sum)(row[key] for row in reports)

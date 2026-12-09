@@ -100,7 +100,7 @@ def inspect_bank(root, *, size=(512, 512)):
                         "whole_source_calls",
                         "whole_source_expression_tokens",
                         "helpers",
-                        "overloaded_helpers",
+                        "overloaded_helpers", "overload_forwards",
                         "global_aliases",
                         "helper_depth",
                         "deferred_locals",
