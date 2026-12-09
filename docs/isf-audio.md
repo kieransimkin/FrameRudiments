@@ -1,7 +1,7 @@
-# Trusted ISF audio generators
+# Trusted ISF audio generators and feedback
 
 Render a **reviewed local** [ISF 2 audio generator](https://docs.isf.video/primer_chapter_8.html)
-as a compositable layer. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
+as a compositable layer. The [13-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
 renders the bundled shader with audio response on and off using the same
 *Star Lights Glow (Mystery Liquid Kick)* excerpt. Install
 `framerudiments[gpu,scope]` and use a working OpenGL 3.3 context.
@@ -31,25 +31,66 @@ are taken before encoded output fades. No beat estimation or stem separation
 is needed by the shader.
 
 The host exposes `TIME` (source seconds relative to the excerpt),
-`FRAMEINDEX` (source elapsed time at project FPS), `RENDERSIZE` and
+`FRAMEINDEX` (source elapsed time at project FPS), `TIMEDELTA`, `PASSINDEX`, `RENDERSIZE` and
 `isf_FragNormCoord`. Excerpt repeats reset the source clock and PCM history.
 It supports up to four `audio`/`audioFFT` inputs and up to 16 total declared
 inputs, including fixed typed controls. Supply values for controls without
 defaults. ISF `IMG_NORM_PIXEL`, `IMG_PIXEL`, `IMG_SIZE` and their two
 current-coordinate helpers use only the declared audio textures.
 
+## Named passes and persistent feedback
+
+The [ISF multipass model](https://docs.isf.video/ref_multipass.html) is supported
+with up to five passes. The subset accepts a named target, optional
+`PERSISTENT` boolean and optional `FLOAT` boolean for 32-bit RGBA. Each
+dimension may be a fixed positive integer, the corresponding `$WIDTH` or
+`$HEIGHT`, or that dimension divided by 2, 4 or 8. A final unnamed pass
+renders to screen. If the last pass is named, the host displays its texture
+without re-running that shader.
+
+```json
+"PASSES": [
+  {"TARGET": "inkTrail", "PERSISTENT": true, "FLOAT": true,
+   "WIDTH": "$WIDTH/2", "HEIGHT": "$HEIGHT/2"},
+  {}
+]
+```
+
+A named pass reads the previously finished texture while it writes a
+different texture. Later passes see the new result. A transient target is
+transparent until written each frame; a persistent target starts transparent
+at the source excerpt start. Feedback evolves once per **source frame** at
+project FPS; multiple temporal samples within that frame reuse it. Backward
+seeks and excerpt repeats reconstruct prior states, using bounded in-memory
+checkpoints when available. The pass pool is limited to 64 MiB, checkpoints
+to 32 MiB, and feedback to 72,000 source frames.
+
+## Find compatible shaders without executing them
+
+```sh
+python -m framerudiments.isf_catalogue examples/isf-bank
+python -m framerudiments.isf_catalogue examples/isf-feedback
+python -m framerudiments.isf_catalogue path/to/local-shader-collection
+```
+
+The catalogue inspects up to 512 local `.fs`, `.isf`, or `.frag` files
+at a time. It returns compatible-subset candidates, exact file hashes,
+persistent use, missing defaults and rejection reasons. Static admission does
+not prove that GLSL compiles on your driver. It neither opens GL nor approves
+any asset for execution.
+
 **Trust boundary:** review every shader and pin the exact byte hash before
 enabling it. The straight-line source validator is **not** a driver sandbox.
-No downloaded or untrusted asset should be marked trusted. This first subset
-accepts only a single pass, one `void main()`, a final `gl_FragColor` assignment,
-initialized local values, and bounded expressions. No loops, imports,
-persistent buffers, image inputs, additional functions or wall-clock variables
-are supported. Shader files are limited to 64 KiB and targets to 2048 pixels on
-either side and 2,097,152 pixels in total. Use separate renders for other GL
-effects; this feature does not qualify cross-driver pixel parity. Native
-layer-cache reuse is disabled for ISF pixels.
+No downloaded or untrusted asset should be marked trusted. The shader body
+still needs one `void main()`, a final `gl_FragColor` assignment, initialized
+local values, and bounded expressions. Use a conditional expression with
+`PASSINDEX` to choose a pass output. Loops, imports, image inputs, extra user
+functions and wall-clock variables are outside this subset. Shader files are
+limited to 64 KiB; the screen target is capped at a 2048-pixel side and 2,097,152
+pixels. Output colour and alpha read back from GL to the ordinary compositor.
+Use separate renders for other GL effects; this feature does not qualify
+cross-driver pixel parity. Native layer-cache reuse is disabled for ISF pixels.
 
-`framerudiments inspect-isf` still only reads the metadata.
-The gallery runs a real desktop GL render on Mesa, checks the causal waveform
-and FFT with known signals, verifies the output changes when only response is
-enabled, and preserves the same decoded soundtrack across both aspect ratios.
+The ISF demo renders on Mesa. Tests check causal waveform and FFT packing,
+exact pass order and RGBA float feedback, round trips across actual feedback
+checkpoints and excerpt repeats, and unchanged audio in the gallery.

@@ -1,5 +1,6 @@
-"""Explicitly trusted, pinned, single-pass ISF stereo audio generators."""
+"""Explicitly trusted, pinned ISF stereo audio generators and feedback."""
 
+from collections import OrderedDict
 from hashlib import sha256
 import math
 from pathlib import Path
@@ -22,10 +23,19 @@ GLSL_TYPES = {
     "audio": "sampler2D",
     "audioFFT": "sampler2D",
 }
-HOST = {"TIME": "float", "RENDERSIZE": "vec2", "FRAMEINDEX": "int", "isf_FragNormCoord": "vec2"}
+HOST = {
+    "TIME": "float",
+    "TIMEDELTA": "float",
+    "RENDERSIZE": "vec2",
+    "FRAMEINDEX": "int",
+    "PASSINDEX": "int",
+    "isf_FragNormCoord": "vec2",
+}
 HELPERS = {"IMG_NORM_PIXEL", "IMG_PIXEL", "IMG_THIS_PIXEL", "IMG_THIS_NORM_PIXEL", "IMG_SIZE"}
 MAX_BYTES = 64 * 1024
 FFT_SIZE = 2048
+MAX_TARGET_BYTES = 64 * 1024 * 1024
+MAX_CHECKPOINT_BYTES = 32 * 1024 * 1024
 VERTEX = """#version 330
 out vec2 isf_FragNormCoord;
 void main() {
@@ -35,7 +45,7 @@ void main() {
 }
 """
 LIBRARY = """
-vec4 IMG_NORM_PIXEL(sampler2D tex, vec2 uv) { float v = texture(tex, uv).r; return vec4(v, v, v, 1); }
+vec4 IMG_NORM_PIXEL(sampler2D tex, vec2 uv) { return texture(tex, uv); }
 vec2 IMG_SIZE(sampler2D tex) { return vec2(textureSize(tex, 0)); }
 vec4 IMG_PIXEL(sampler2D tex, vec2 pixel) { return IMG_NORM_PIXEL(tex, pixel / IMG_SIZE(tex)); }
 vec4 IMG_THIS_PIXEL(sampler2D tex) { return IMG_PIXEL(tex, gl_FragCoord.xy); }
@@ -43,7 +53,7 @@ vec4 IMG_THIS_NORM_PIXEL(sampler2D tex) { return IMG_NORM_PIXEL(tex, isf_FragNor
 """
 
 
-def compile_fragment(raw, controls):
+def compile_fragment(raw, controls, targets=()):
     """Translate the one ISF output assignment into the existing guarded grammar."""
     text = raw.decode("utf-8-sig").lstrip()
     clean = _strip_comments(text[text.index("*/") + 2 :])
@@ -54,8 +64,10 @@ def compile_fragment(raw, controls):
     if len(re.findall(r"\bgl_FragColor\b", body)) != 1 or re.search(r"\breturn\b", body):
         raise ValueError("ISF audio requires one final gl_FragColor assignment")
     translated = re.sub(r"\bgl_FragColor\s*=(?!=)", "return ", body)
+    names = [c["name"] for c in controls] + list(targets)
     scopes = dict(HOST, **{c["name"]: GLSL_TYPES[c["type"]] for c in controls})
-    if any(c["name"] in PURE_CALLS or c["name"] in {"transition", "isf_arg"} for c in controls):
+    scopes.update({name: "sampler2D" for name in targets})
+    if any(name in PURE_CALLS or name in {"transition", "isf_arg", "out_color"} for name in names):
         raise ValueError("ISF audio input shadows a host function or reserved name")
     source = f"vec4 transition(vec2 isf_arg) {{{translated}}}"
     checker = _Checker(
@@ -74,7 +86,7 @@ def compile_fragment(raw, controls):
         + "\nvoid main() { out_color = transition(isf_FragNormCoord); }"
     )
     return fragment, dict(
-        tokens=len(checker.tokens), uniforms=sorted(scopes), policy="trusted-isf-straight-line-v1"
+        tokens=len(checker.tokens), uniforms=sorted(scopes), policy="trusted-isf-straight-line-v2"
     )
 
 
@@ -97,6 +109,45 @@ def audio_texture(pcm, end, kind, count):
     edges = np.linspace(0, len(magnitude), count + 1).astype(int)
     pooled = [magnitude[a:b].max(axis=0) for a, b in zip(edges, edges[1:])]
     return np.ascontiguousarray(np.clip(np.asarray(pooled).T, 0, 1), dtype="<f4")
+
+
+def target_dimension(value, base):
+    if type(value) is int:
+        return value
+    return max(1, base // int(float(value.split("/")[1]))) if "/" in value else base
+
+
+def plans(meta, size):
+    result = []
+    for row in meta["pass_plan"]:
+        if not row:
+            result.append(dict(target=None, size=size, dtype="f1", persistent=False))
+        else:
+            w = target_dimension(row["width"], size[0])
+            h = target_dimension(row["height"], size[1])
+            result.append(
+                dict(
+                    target=row["target"],
+                    size=(w, h),
+                    dtype="f4" if row["float"] else "f1",
+                    persistent=row["persistent"],
+                )
+            )
+    working_bytes = size[0] * size[1] * 4
+    working_bytes += sum(
+        p["size"][0] * p["size"][1] * (32 if p["dtype"] == "f4" else 8) for p in result if p["target"]
+    )
+    if working_bytes > MAX_TARGET_BYTES:
+        raise ValueError("ISF pass textures exceed the 64 MiB budget")
+    return result
+
+
+DISPLAY = """#version 330
+in vec2 isf_FragNormCoord;
+out vec4 out_color;
+uniform sampler2D final_surface;
+void main() { out_color = texture(final_surface, isf_FragNormCoord); }
+"""
 
 
 class TrustedISFAudio:
@@ -135,18 +186,33 @@ class TrustedISFAudio:
             if "choices" in control and value not in [c["value"] for c in control["choices"]]:
                 raise ValueError(f"ISF audio {name} not in declared choices")
             self.controls[name] = tuple(value) if isinstance(value, list) else value
-        self.source, report = compile_fragment(raw, inputs)
+        self.passes = plans(meta, size)
+        self.persistent = [p["target"] for p in self.passes if p["persistent"]]
+        if self.persistent and project.slice_duration * project.fps > 72_000:
+            raise ValueError("ISF feedback accepts at most 72000 samples on its source-frame clock")
+        self.source, report = compile_fragment(raw, inputs, [p["target"] for p in self.passes if p["target"]])
         self.pcm, pcm_hash = source_pcm(project)
         self.size, self.rate, self.start = size, project.sample_rate, project.start_sample
         self.fps = project.fps
         self.ctx = None
         self.resources = []
+        self.feedback_index = -1
+        self.cached_frame = None
+        self.saved = OrderedDict()
+        self.checkpoint_size = sum(
+            p["size"][0] * p["size"][1] * (16 if p["dtype"] == "f4" else 4)
+            for p in self.passes
+            if p["persistent"]
+        )
+        self.checkpoint_count = min(12, MAX_CHECKPOINT_BYTES // max(self.checkpoint_size, 1))
         self.evidence = dict(
             shader=ref,
             explicit_trust=True,
             guard=report,
             controls=self.controls,
             textures=self.samplers,
+            passes=self.passes,
+            history="source-frame replay with bounded in-memory checkpoints" if self.persistent else "none",
             source_pcm_sha256=pcm_hash,
             clock="source slice; TIME relative to slice; FRAMEINDEX at project FPS",
             fft="Hann amplitude, linear bins, DC through below Nyquist, peak pooling",
@@ -173,11 +239,118 @@ class TrustedISFAudio:
                 tex = self._keep(self.ctx.texture((item["texture_width"], 2), 1, dtype="f4"))
                 tex.filter = (moderngl.LINEAR, moderngl.NEAREST)
                 tex.repeat_x = tex.repeat_y = False
+                tex.swizzle = "RRR1"
                 self.textures[name] = tex
+            self.targets = {}
+            for item in self.passes:
+                name = item["target"]
+                if name is None:
+                    continue
+                surfaces = []
+                for _ in range(2):
+                    tex = self._keep(self.ctx.texture(item["size"], 4, dtype=item["dtype"]))
+                    tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+                    tex.repeat_x = tex.repeat_y = False
+                    fbo = self._keep(self.ctx.framebuffer(color_attachments=[tex]))
+                    fbo.clear(0, 0, 0, 0)
+                    surfaces.append((tex, fbo))
+                self.targets[name] = surfaces
+            self.read_slots = dict.fromkeys(self.targets, 0)
+            if self.passes[-1]["target"] is not None:
+                display = self._keep(self.ctx.program(vertex_shader=VERTEX, fragment_shader=DISPLAY))
+                self.display = self._keep(self.ctx.vertex_array(display, []))
+                display["final_surface"].value = 0
 
     def _keep(self, thing):
         self.resources.append(thing)
         return thing
+
+    def _step(self, elapsed, end, index, *, capture):
+        for unit, item in enumerate(self.samplers):
+            name = item["name"]
+            if name in self.textures:
+                self.textures[name].write(
+                    audio_texture(self.pcm, end, item["type"], item["texture_width"]).tobytes()
+                )
+                self.textures[name].use(unit)
+                self.program[name].value = unit
+        # Transient buffers have a transparent read slot until their pass runs.
+        for item in self.passes:
+            name = item["target"]
+            if name is not None and not item["persistent"]:
+                self.targets[name][self.read_slots[name]][1].clear(0, 0, 0, 0)
+        for pass_index, item in enumerate(self.passes):
+            name, size = item["target"], item["size"]
+            if name is None:
+                destination = self.target
+            else:
+                write_slot = 1 - self.read_slots[name]
+                destination = self.targets[name][write_slot][1]
+            destination.use()
+            self.ctx.viewport = (0, 0, *size)
+            self.ctx.enable_only(0)
+            destination.clear(0, 0, 0, 0)
+            for unit, (key, surfaces) in enumerate(self.targets.items(), len(self.samplers)):
+                if key in self.program:
+                    surfaces[self.read_slots[key]][0].use(unit)
+                    self.program[key].value = unit
+            settings = dict(
+                self.controls,
+                TIME=elapsed,
+                TIMEDELTA=0 if index == 0 else 1 / self.fps,
+                RENDERSIZE=size,
+                FRAMEINDEX=index,
+                PASSINDEX=pass_index,
+            )
+            for key, value in settings.items():
+                if key in self.program:
+                    self.program[key].value = value
+            self.vao.render(vertices=3)
+            if name is not None:
+                self.read_slots[name] = write_slot
+        if capture:
+            final = self.passes[-1]["target"]
+            if final is not None:
+                self.target.use()
+                self.ctx.viewport = (0, 0, *self.size)
+                self.targets[final][self.read_slots[final]][0].use(0)
+                self.display.render(vertices=3)
+            return self.target.read(components=4, alignment=1)
+        return None
+
+    def _restore(self, target):
+        # Restore strictly before the target, then draw it exactly once.
+        below = max((i for i in self.saved if i < target), default=-1)
+        for name in self.persistent:
+            tex, fbo = self.targets[name][0]
+            if below < 0:
+                fbo.clear(0, 0, 0, 0)
+            else:
+                tex.write(self.saved[below][name])
+            self.read_slots[name] = 0
+        self.feedback_index = below
+        self.cached_frame = None
+
+    def _feedback(self, index):
+        if index == self.feedback_index and self.cached_frame is not None:
+            return self.cached_frame
+        if index <= self.feedback_index:
+            self._restore(index)
+        for step in range(self.feedback_index + 1, index + 1):
+            self.cached_frame = self._step(
+                step / self.fps,
+                min(len(self.pcm), step * self.rate // self.fps),
+                step,
+                capture=(step == index),
+            )
+            self.feedback_index = step
+            if self.checkpoint_count and step > 0 and step % (2 * self.fps) == 0 and step not in self.saved:
+                self.saved[step] = {
+                    name: self.targets[name][self.read_slots[name]][0].read() for name in self.persistent
+                }
+                if len(self.saved) > self.checkpoint_count:
+                    self.saved.popitem(last=False)
+        return self.cached_frame
 
     def draw(self, image, ctx):
         if self.ctx is None:
@@ -188,32 +361,22 @@ class TrustedISFAudio:
                 raise
         elapsed = max(0, ctx.source_seconds - self.start / self.rate)
         end = min(len(self.pcm), max(0, math.floor(ctx.source_seconds * self.rate + 1e-7) - self.start))
+        index = math.floor(elapsed * self.fps + 1e-7)
+        if self.persistent:
+            elapsed = index / self.fps
+            end = min(len(self.pcm), index * self.rate // self.fps)
         with self.ctx:
-            self.target.use()
-            self.ctx.viewport = (0, 0, *self.size)
-            self.ctx.enable_only(0)
-            self.target.clear(0, 0, 0, 0)
-            for key, value in dict(
-                self.controls,
-                TIME=elapsed,
-                RENDERSIZE=self.size,
-                FRAMEINDEX=math.floor(elapsed * self.fps + 1e-7),
-            ).items():
-                if key in self.program:
-                    self.program[key].value = value
-            for unit, item in enumerate(self.samplers):
-                key = item["name"]
-                if key in self.textures:
-                    tex = self.textures[key]
-                    tex.write(audio_texture(self.pcm, end, item["type"], item["texture_width"]).tobytes())
-                    tex.use(unit)
-                    self.program[key].value = unit
-            self.vao.render(vertices=3)
-            raw = self.target.read(components=4, alignment=1)
+            raw = self._feedback(index) if self.persistent else self._step(elapsed, end, index, capture=True)
         image.alpha_composite(
             Image.frombytes("RGBA", self.size, raw).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         )
-        return dict(source_sample=self.start + end, consumed_samples=end, elapsed_seconds=elapsed)
+        return dict(
+            source_sample=self.start + end,
+            consumed_samples=end,
+            elapsed_seconds=elapsed,
+            feedback_index=index if self.persistent else None,
+            passes=len(self.passes),
+        )
 
     def close(self):
         if self.ctx is not None:
@@ -222,4 +385,7 @@ class TrustedISFAudio:
                     resource.release()
             self.ctx.release()
             self.resources.clear()
+            self.saved.clear()
+            self.cached_frame = None
+            self.feedback_index = -1
             self.ctx = None

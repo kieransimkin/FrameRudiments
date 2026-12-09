@@ -29,7 +29,7 @@ identifies the RGBA control and toggle. This feature produces a static receipt.
 | --- | --- |
 | Source | UTF-8, optional BOM and leading whitespace. Up to 256 KiB. One leading JSON block comment followed by a nonempty fragment body. |
 | Version and labels | Explicit `ISFVSN` string `"2"` or `"2.0"`. Optional string `DESCRIPTION`, `CREDIT` and `VSN`, and a string array for `CATEGORIES`. |
-| Pass | Implicit single pass or `"PASSES": [{}]`. Imported resources, pass targets, persistence, floating targets and size expressions are outside this subset. An empty `IMPORTED` object is accepted. |
+| Pass | Implicit single pass or an ordered plan of up to five passes. Named targets can retain history and use float textures; dimensions use bounded fixed values or a supported division. Inspection never allocates textures. Imported resources remain excluded. |
 | Image conventions | No image means generator. One `inputImage` means filter. The `startImage` and `endImage` pair with a float `progress` from 0 to 1 means transition. Omitted transition bounds have the 0-to-1 meaning. |
 | Controls | At most 64 in declared order. `float`, `long` (signed 32-bit integer), `bool` (JSON boolean or numeric 0/1), `point2D` (two finite numbers) and `color` (four RGBA components from 0 to 1). Optional labels are display text. |
 | Values and ranges | Explicit `MIN` and `MAX` for numbers, points and colours. Optional `DEFAULT` and `IDENTITY` for controls. The receipt keeps missing fields absent. Checks compare vector bounds component by component. `long` can pair `VALUES` and `LABELS` in order. |
@@ -46,7 +46,7 @@ The separate [M9.2 GL Transitions adapter](gl-transitions.md) does not
 execute ISF shader bodies.
 [Roadmap](unified-effects-transitions-rendering-roadmap.md#m9--external-shader-adapters).
 
-For trusted single-pass audio generators, see the separate
+For trusted audio generators and feedback, see the separate
 [ISF audio renderer](isf-audio.md). Inspection alone never runs GLSL.
 
 ## Potential problems

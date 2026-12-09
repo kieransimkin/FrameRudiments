@@ -252,6 +252,20 @@ jobs:
           for name in widescreen portrait; do
             cp "$RUNNER_TEMP/isf-audio/$name/video.mp4" "_site/isf-audio/$name/video.mp4"
           done
+      - name: Verify and publish ISF shader bank and feedback
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '2'
+          FRAMERUDIMENTS_REQUIRE_ISF_GL: '1'
+          NUMBA_CACHE_DIR: ${{ runner.temp }}/stemlab-numba
+        run: |
+          ruff check src/framerudiments/sonic_isf.py src/framerudiments/isf_catalogue.py integration/qualify_isf_bank.py tests/test_isf_feedback_bank.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_isf_feedback_bank.py
+          python integration/qualify_isf_bank.py --output "$RUNNER_TEMP/isf-bank"
+          mkdir -p _site/isf-bank/show
+          cp "$RUNNER_TEMP/isf-bank/"{index.html,poster.png,catalogue.json,evidence.json} _site/isf-bank/
+          cp "$RUNNER_TEMP/isf-bank/show/video.mp4" _site/isf-bank/show/
+          cp -r "$RUNNER_TEMP/isf-bank/shaders" _site/isf-bank/
       - name: Verify and publish offline Stage Map
         run: |
           ruff check src/framerudiments/stage_surfaces.py integration/qualify_stage_surfaces.py tests/test_stage_surfaces.py

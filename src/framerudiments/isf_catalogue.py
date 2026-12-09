@@ -1,0 +1,76 @@
+"""Inventory local ISF files and preflight supported generators without GL."""
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+
+from .isf_metadata import AUDIO_TYPES, _metadata
+
+LIMIT = 512
+
+
+def inspect_bank(root):
+    from .sonic_isf import MAX_BYTES, compile_fragment, plans
+
+    root = Path(root).resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("ISF catalogue needs a local directory")
+    files = []
+    for path in root.rglob("*"):
+        if path.suffix.lower() in {".fs", ".isf", ".frag"}:
+            files.append(path)
+            if len(files) > LIMIT:
+                raise ValueError("Scan one shader collection at a time (maximum 512 files)")
+    files.sort()
+    rows = []
+    for path in files:
+        row = {"file": path.relative_to(root).as_posix()}
+        try:
+            if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+                raise ValueError("Not a regular file within the collection")
+            with path.open("rb") as source:
+                raw = source.read(MAX_BYTES + 1)
+            if len(raw) > MAX_BYTES:
+                raise ValueError("File exceeds the execution subset's 64 KiB cap")
+            row["sha256"] = sha256(raw).hexdigest()
+            metadata = _metadata(raw)
+            inputs = metadata["inputs"]
+            audio = [c for c in inputs if c["type"] in AUDIO_TYPES]
+            if metadata["kind"] != "generator" or not 1 <= len(audio) <= 4 or len(inputs) > 16:
+                raise ValueError(
+                    "Only generators with 1..4 audio inputs and at most 16 total inputs are supported"
+                )
+            if any(c["type"] == "audioFFT" and c.get("maximum_samples", 512) > 1024 for c in audio):
+                raise ValueError("audioFFT textures cannot exceed 1024 bins")
+            compile_fragment(raw, inputs, [p["target"] for p in metadata["pass_plan"] if p])
+            plans(metadata, (512, 512))
+            row.update(
+                status="static-subset-match",
+                description=metadata.get("description", ""),
+                credit=metadata.get("credit", ""),
+                passes=metadata["passes"],
+                persistent=any(p.get("persistent") for p in metadata["pass_plan"]),
+                requires_controls=[c["name"] for c in inputs if c not in audio and "default" not in c],
+            )
+        except (ValueError, OSError) as exc:
+            row.update(status="not-supported", reason=str(exc))
+        rows.append(row)
+    return {
+        "schema": "framerudiments.isf-catalogue.v1",
+        "scope": "static-review-only; never executes",
+        "total": len(rows),
+        "matches": sum(row["status"] == "static-subset-match" for row in rows),
+        "files": rows,
+    }
+
+
+def cli():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(inspect_bank(args.directory), ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    cli()

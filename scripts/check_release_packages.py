@@ -67,6 +67,8 @@ REQUIRED_SOURCE = (
     "integration/qualify_voice_ribbons.py", "tests/test_note_voice_ribbons.py", "docs/note-voice-ribbons.md",
     "integration/qualify_groove_microscope.py", "tests/test_note_groove.py", "docs/note-groove-microscope.md",
     "integration/qualify_stage_surfaces.py", "tests/test_stage_surfaces.py", "docs/stage-surfaces.md",
+    "integration/qualify_isf_bank.py", "tests/test_isf_feedback_bank.py",
+    "examples/isf-bank/ceramic-chladni.fs", "examples/isf-feedback/afterglow-orbit.fs",
     "integration/qualify_isf_audio.py", "tests/test_sonic_isf.py", "docs/isf-audio.md",
     "integration/qualify_song_echo.py", "tests/test_sonic_echo_map.py", "docs/song-echo-map.md",
     "integration/qualify_motion_paint.py", "tests/test_sonic_motion_paint.py", "docs/motion-paint.md",

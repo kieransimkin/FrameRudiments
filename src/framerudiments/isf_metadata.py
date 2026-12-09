@@ -165,6 +165,44 @@ def _kind(inputs):
     return "transition"
 
 
+def _passes(rows, inputs):
+    """Parse a bounded ordered ISF pass plan without opening a GL context."""
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 5:
+        raise ValueError("ISF needs one to five passes")
+    occupied = HOST_NAMES | IMAGE_NAMES | {item["name"] for item in inputs}
+    plan = []
+    for index, item in enumerate(rows):
+        if item == {} and index == len(rows) - 1:
+            plan.append({})
+            continue
+        fields(item, {"TARGET", "PERSISTENT", "FLOAT", "WIDTH", "HEIGHT"}, "ISF named pass")
+        target = item.get("TARGET")
+        if (
+            not isinstance(target, str)
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", target)
+            or target in occupied
+            or target.startswith(("gl_", "isf_"))
+            or "__" in target
+        ):
+            raise ValueError("ISF named pass needs a unique non-reserved target")
+        occupied.add(target)
+        passed = {"target": target}
+        for field in ("PERSISTENT", "FLOAT"):
+            v = item.get(field, False)
+            if type(v) is not bool:
+                raise ValueError(f"ISF {field} pass option must be boolean")
+            passed[field.lower()] = v
+        for field in ("WIDTH", "HEIGHT"):
+            v = item.get(field, f"${field}")
+            if type(v) is int:
+                v = integer(v, f"ISF {field}", minimum=1, maximum=2048)
+            elif not isinstance(v, str) or not re.fullmatch(rf"\${field}(?:\s*/\s*(?:[248])(?:\.0+)?)?", v):
+                raise ValueError(f"ISF {field} supports a fixed integer or ${field} divided by 2, 4 or 8")
+            passed[field.lower()] = v
+        plan.append(passed)
+    return plan
+
+
 def _metadata(source):
     text = source.decode("utf-8-sig").lstrip()
     end = text.find("*/", 2)
@@ -183,16 +221,16 @@ def _metadata(source):
         raise ValueError("ISFVSN must explicitly declare '2' or '2.0'")
     if data.get("IMPORTED", {}) != {}:
         raise ValueError("ISF inspection subset does not accept imported resources")
-    if data.get("PASSES", [{}]) != [{}]:
-        raise ValueError("ISF inspection subset accepts a single pass with no target or pass options")
     entries = data.get("INPUTS", [])
     if not isinstance(entries, list) or len(entries) > MAX_INPUTS:
         raise ValueError(f"ISF INPUTS must be an array of up to {MAX_INPUTS} entries")
     inputs = [_input(entry, index) for index, entry in enumerate(entries)]
+    passes = _passes(data.get("PASSES", [{}]), inputs)
     result = {
         "isf_version": data["ISFVSN"],
         "kind": _kind(inputs),
-        "passes": 1,
+        "passes": len(passes),
+        "pass_plan": passes,
         "inputs": inputs,
     }
     for key, field in (("DESCRIPTION", "description"), ("CREDIT", "credit"), ("VSN", "shader_version")):
@@ -209,7 +247,7 @@ def _metadata(source):
 
 
 def inspect_isf(path, *, expected_sha256=None):
-    """Return typed metadata and provenance for one local, single-pass ISF 2 file."""
+    """Return typed metadata and provenance for one local ISF 2 file."""
     if expected_sha256 is not None and (
         not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256)
     ):

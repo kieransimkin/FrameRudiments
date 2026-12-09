@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[ISF Audio Bank](docs/isf-audio.md) adds 13 ready-to-render shaders and deterministic persistent feedback.
+[Watch them together with a feedback-off comparison](https://kieransimkin.github.io/FrameRudiments/isf-bank/).
+
 [Stage Map](docs/stage-surfaces.md) slices a visual master into frame-aligned display feeds.
 [Preview a centre screen and angled wings](https://kieransimkin.github.io/FrameRudiments/stage-map/).
 
