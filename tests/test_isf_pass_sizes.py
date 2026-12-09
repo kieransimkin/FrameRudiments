@@ -116,3 +116,83 @@ def test_ten_pass_feedback_retains_prior_footage_and_replays_exactly(fixture):
     with closing(Compositor(comparison, layer_cache=False)) as clean:
         assert clean.frame(0)[0].tobytes() == early
         assert clean.frame(16)[0].tobytes() != later
+
+
+SCALE = {"name": "quality", "type": "float", "minimum": 0, "maximum": 1}
+COUNT = {"name": "entries", "type": "long", "minimum": 1, "maximum": 256}
+
+
+@pytest.mark.parametrize("expr", [
+    "max(8.0,floor($WIDTH*$quality))", "max(floor($WIDTH*$quality),8.0)",
+])
+def test_exact_scale_is_fixed_by_configuration(expr):
+    declarations = [SCALE]
+    assert pass_dimension(expr, "WIDTH", 127, declarations=declarations) == 127
+    assert pass_dimension(expr, "WIDTH", 127, declarations=declarations, values={"quality": .25}) == 31
+    assert pass_dimension(expr, "WIDTH", 127, declarations=declarations, values={"quality": 0}) == 8
+    assert pass_dimension("$WIDTH*$quality", "WIDTH", 100, declarations=declarations,
+                          values={"quality": .29}) == 29
+
+
+def test_control_sized_strip_checks_range_and_type():
+    bounds = {"declarations": [COUNT]}
+    assert pass_dimension("$entries", "WIDTH", 32, **bounds) == 256
+    assert pass_dimension("$entries", "WIDTH", 32, values={"entries": 128}, **bounds) == 128
+    for value in (None, True, 0, 257, 12.5, float("nan")):
+        with pytest.raises(ValueError, match="configured value"):
+            pass_dimension("$entries", "WIDTH", 32, values={"entries": value}, **bounds)
+
+
+@pytest.mark.parametrize("control", [
+    {"name": "quality", "type": "float", "maximum": 1},
+    dict(SCALE, minimum=-.1),
+    dict(SCALE, maximum=1.1),
+    dict(SCALE, type="audioFFT"),
+    dict(SCALE, name="progress"),
+])
+def test_unbounded_or_timed_controls_cannot_set_pass_dimensions(control):
+    with pytest.raises(ValueError, match="non-timed float/long"):
+        pass_dimension(f"$WIDTH*${control['name']}", "WIDTH", 64, declarations=[control])
+
+
+def test_catalogue_budget_uses_maximum_and_runtime_budget_uses_selected_value():
+    state = dict(TARGET="store", PERSISTENT=True, FLOAT=True, WIDTH="$WIDTH*$quality", HEIGHT="$HEIGHT*$quality")
+    meta = {"inputs": [SCALE], "pass_plan": _passes([state, {}], [SCALE])}
+    size = (1920, 1080)
+    with pytest.raises(ValueError, match="64 MiB"):
+        plans(meta, size)
+    assert [p["size"] for p in plans(meta, size, controls={"quality": .25})] == [(480, 270), size]
+    with pytest.raises(ValueError, match="64 MiB"):
+        plans(meta, size, controls={"quality": 1})
+
+
+def test_legacy_persistence_alias_remains_strict():
+    assert _passes([{"TARGET": "state", "persistent": True}], [])[0]["persistent"] is True
+    with pytest.raises(ValueError, match="both persistent and PERSISTENT"):
+        _passes([{"TARGET": "state", "persistent": True, "PERSISTENT": True}], [])
+    with pytest.raises(ValueError, match="must be boolean"):
+        _passes([{"TARGET": "state", "persistent": 1}], [])
+
+
+@pytest.mark.isf_gl
+def test_configured_history_resolution_reaches_gpu_and_survives_replay(fixture):
+    need_context()
+    root = fixture[3]
+    sequence = {"footage": {"manifest": footage(root)}}
+
+    def build(scale):
+        def change(opts):
+            opts.update(images={"maskImage": sequence}, controls={"historyScale": scale})
+        return scene(fixture, sequence, key="mask-afterglow", changes=change)
+
+    p = build(.25)
+    with closing(Compositor(p, layer_cache=False)) as c:
+        first = c.frame(0)[0].tobytes()
+        sample = c.frame(17)[0].tobytes()
+        assert c.layers[0].isf.passes[0]["size"] == (16, 12)
+        assert sample != first and c.frame(47)[0].tobytes() == sample
+    with closing(Compositor(p, layer_cache=False)) as c:
+        assert c.frame(17)[0].tobytes() == sample
+    with closing(Compositor(build(.5), layer_cache=False)) as c:
+        assert c.layers[0].isf.passes[0]["size"] == (32, 24)
+        assert c.frame(17)[0].tobytes() != sample

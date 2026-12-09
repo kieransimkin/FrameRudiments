@@ -227,7 +227,7 @@ def _passes(rows, inputs):
     occupied = HOST_NAMES | IMAGE_NAMES | {item["name"] for item in inputs}
     plan = []
     for index, item in enumerate(rows):
-        fields(item, {"TARGET", "PERSISTENT", "FLOAT", "WIDTH", "HEIGHT", "DESCRIPTION"}, "ISF named pass")
+        fields(item, {"TARGET", "PERSISTENT", "persistent", "FLOAT", "WIDTH", "HEIGHT", "DESCRIPTION"}, "ISF named pass")
         description = item.get("DESCRIPTION")
         if "DESCRIPTION" in item and (not isinstance(description, str) or len(description) > 1024):
             raise ValueError("ISF pass DESCRIPTION must be text up to 1024 characters")
@@ -247,6 +247,11 @@ def _passes(rows, inputs):
         passed = {"target": target}
         if description is not None:
             passed["description"] = description
+        if "persistent" in item:
+            if "PERSISTENT" in item:
+                raise ValueError("ISF pass must not declare both persistent and PERSISTENT")
+            item = dict(item)
+            item["PERSISTENT"] = item.pop("persistent")
         for field in ("PERSISTENT", "FLOAT"):
             v = item.get(field, False)
             if type(v) is not bool:
@@ -254,7 +259,7 @@ def _passes(rows, inputs):
             passed[field.lower()] = v
         for field in ("WIDTH", "HEIGHT"):
             v = item.get(field, f"${field}")
-            pass_dimension(v, field, MAX_PASS_SIDE)
+            pass_dimension(v, field, MAX_PASS_SIDE, declarations=inputs)
             passed[field.lower()] = v
         plan.append(passed)
     return plan

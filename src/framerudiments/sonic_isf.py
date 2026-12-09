@@ -243,7 +243,7 @@ MAX_SAMPLER_SLOTS = 16
 MAX_LAYER_PIXELS = 2_097_152
 
 
-def plans(meta, size, *, image_bytes=0):
+def plans(meta, size, *, image_bytes=0, controls=None):
     if (
         len(size) != 2
         or any(type(d) is not int or not 1 <= d <= MAX_PASS_SIDE for d in size)
@@ -251,12 +251,13 @@ def plans(meta, size, *, image_bytes=0):
     ):
         raise ValueError("ISF target exceeds the 2048-side / 2 Mi-pixel budget")
     result = []
+    sizing = dict(declarations=meta.get("inputs", ()), values=controls)
     for row in meta["pass_plan"]:
         if "target" not in row:
             result.append(dict(target=None, size=size, dtype="f1", persistent=False))
         else:
-            w = pass_dimension(row["width"], "WIDTH", size[0])
-            h = pass_dimension(row["height"], "HEIGHT", size[1])
+            w = pass_dimension(row["width"], "WIDTH", size[0], **sizing)
+            h = pass_dimension(row["height"], "HEIGHT", size[1], **sizing)
             result.append(
                 dict(
                     target=row["target"],
@@ -404,7 +405,7 @@ class TrustedISFAudio:
                 raise ValueError(f"ISF audio {name} not in declared choices")
             self.controls[name] = tuple(value) if isinstance(value, list) else value
         image_bytes = sum(x.size[0] * x.size[1] * 4 for x in self.images.values())
-        self.passes = plans(meta, size, image_bytes=image_bytes)
+        self.passes = plans(meta, size, image_bytes=image_bytes, controls=self.controls)
         self.persistent = [p["target"] for p in self.passes if p["persistent"]]
         if self.persistent and project.slice_duration * project.fps > 72_000:
             raise ValueError("ISF feedback accepts at most 72000 samples on its source-frame clock")

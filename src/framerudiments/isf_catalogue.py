@@ -115,7 +115,7 @@ def inspect_bank(root, *, size=(512, 512)):
         rows.append(row)
     return {
         "schema": "framerudiments.isf-catalogue.v1",
-        "scope": "static-review-only; never executes; bound frame textures are not included",
+        "scope": "static-review-only; never executes; uses maximum pass-size controls; bound frame textures excluded",
         "probe_size": size,
         "total": len(rows),
         "matches": sum(row["status"] == "static-subset-match" for row in rows),

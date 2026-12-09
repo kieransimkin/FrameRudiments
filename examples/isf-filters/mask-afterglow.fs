@@ -1,7 +1,8 @@
 /*{"ISFVSN":"2.0","DESCRIPTION":"A separately timed mask reveals warm colour and leaves a persistent trail.",
 "CREDIT":"FrameRudiments contributors",
-"INPUTS":[{"NAME":"inputImage","TYPE":"image"},{"NAME":"maskImage","TYPE":"image"}],
-"PASSES":[{"TARGET":"maskHistory","PERSISTENT":true,"FLOAT":true,"WIDTH":"$WIDTH/2","HEIGHT":"$HEIGHT/2"},{}]}*/
+"INPUTS":[{"NAME":"inputImage","TYPE":"image"},{"NAME":"maskImage","TYPE":"image"},
+          {"NAME":"historyScale","TYPE":"float","MIN":0.125,"MAX":0.5,"DEFAULT":0.5}],
+"PASSES":[{"TARGET":"maskHistory","PERSISTENT":true,"FLOAT":true,"WIDTH":"$WIDTH*$historyScale","HEIGHT":"$HEIGHT*$historyScale"},{}]}*/
 void main() {
     vec2 uv = isf_FragNormCoord;
     vec4 maskRect = _maskImage_imgRect;

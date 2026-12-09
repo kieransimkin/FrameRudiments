@@ -99,7 +99,9 @@ of the current pass resolution. It adds no texture slot or project control.
 This alias is not exposed for audio textures or pass buffers. Prefer
 [`IMG_SIZE(name)`](https://docs.isf.video/primer_chapter_4.html) in new
 shaders that only need the dimensions. Mask Afterglow demonstrates the
-legacy form in the filter gallery.
+legacy form in the filter gallery. Its `historyScale` control chooses the
+resolution of the persistent mask buffer at project load time, defaulting
+to half the output width and height.
 
 ## Pin standard ISF imports
 

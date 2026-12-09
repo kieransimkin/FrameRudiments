@@ -291,10 +291,16 @@ for the format. FrameRudiments accepts positive fixed pixel counts (integers
 or integral decimal strings), and bounded expressions such as
 `$WIDTH / 3.0`, `floor($HEIGHT * 0.25)` and
 `max(floor($HEIGHT * 0.02), 1.0)`. It evaluates static dimensions exactly,
-rounds down and clamps to at least one pixel. Axes cannot reference each other
-or runtime shader inputs. A pass `DESCRIPTION` is kept as metadata, including
-on the final unnamed output pass. The 64 MiB allocation limit and the
-deterministic feedback replay limits are unchanged.
+rounds down and clamps to at least one pixel. `max` accepts its fixed
+minimum on either side. Dimensions can also use a non-timed numeric control:
+`$trailCount` for a fixed pixel count with declared bounds within 1–2048,
+or `max(8, floor($WIDTH * $historyScale))` for an axis scale bounded by 0–1.
+The catalogue probes the declared maximum; a render allocates once using
+the actual configured value. Axes cannot reference each other or timed
+inputs. The legacy lowercase `persistent` flag is recognised, but combining
+both spellings in one pass is an error. A pass `DESCRIPTION` is kept as
+metadata, including on the final unnamed output pass. The 64 MiB allocation
+limit and deterministic feedback replay limits are unchanged.
 
 The [footage gallery](https://kieransimkin.github.io/FrameRudiments/isf-filters/)
 includes a ten-pass prism: one floating-point state pixel, eight history
@@ -324,8 +330,9 @@ companions brought it to 214. The feedback-neighbour and geometry profiles
 brought it to 218. The Light Leak companion and checked helper parameter
 shadowing brought it to 225. Checked early exits from fixed loops
 brought it to 230. Read-only legacy pixel rectangles for declared image
-bindings bring it to **232 of 327**, including 31 persistent shaders.
-At 1920 × 1080, 222 also match. Run
+bindings brought it to 232. Checked control-sized targets and the legacy
+persistence flag bring it to **234 of 327**, including 33 persistent shaders.
+At 1920 × 1080, 224 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound
