@@ -13,7 +13,9 @@ from PIL import Image
 from .gl_shader_guard import FORBIDDEN_STATEMENTS, PURE_CALLS
 from .isf_compat import LEGACY_FUNCTION_PREFIX, desktop_fragment, legacy_helper_names
 from .isf_vertex import extract_varyings, varying_declarations, varying_types, vertex_profile, vertex_source
-from .isf_body_guard import FRAGMENT_RESULT, ISF_PRIVATE, ISFBodyChecker, OUTPUT, WRAPPER, split_functions
+from .isf_body_guard import (
+    FRAGMENT_RESULT, ISF_PRIVATE, ISFBodyChecker, MAX_LOOP_BOUND, OUTPUT, WRAPPER, split_functions,
+)
 from .io import fields, integer
 from .isf_metadata import (
     AUDIO_TYPES,
@@ -120,6 +122,21 @@ def _date_at(start, elapsed):
     return float(now.year), float(now.month), float(now.day), min(second, LAST_SECOND_OF_DAY_F32)
 
 
+def _integer_control_bounds(controls):
+    bounds = {}
+    for item in controls:
+        if item["type"] != "long":
+            continue
+        if choices := item.get("choices"):
+            values = [choice["value"] for choice in choices]
+            lo, hi = min(values), max(values)
+        else:
+            lo, hi = item.get("minimum"), item.get("maximum")
+        if type(lo) is int and type(hi) is int and -MAX_LOOP_BOUND <= lo <= hi <= MAX_LOOP_BOUND:
+            bounds[item["name"]] = (lo, hi)
+    return bounds
+
+
 def compile_fragment(raw, controls, targets=(), *, vertex=None):
     """Translate the one ISF output assignment into the existing guarded grammar."""
     text = raw.decode("utf-8-sig").lstrip()
@@ -182,9 +199,10 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     local_controls = {
         item["name"] for item in controls if item["type"] not in {"event", "image", *AUDIO_TYPES}
     } - uniform_aliases.keys() - HOST.keys() - {"progress"}
+    control_bounds = _integer_control_bounds(controls)
     body, helpers, functions, constants, loop_constants, source_tokens, aliases, constant_array_elements = (
         split_functions(
-            clean, scopes, HELPERS, local_controls=local_controls,
+            clean, scopes, HELPERS, local_controls=local_controls, control_bounds=control_bounds,
             shadowable=(
                 {name for name, kind in input_types.items() if kind != "sampler2D"}
                 - uniform_aliases.keys() - HOST.keys()
@@ -202,14 +220,14 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     checker = ISFBodyChecker(
         translated, dict(scopes, **constants), HELPERS, functions=functions,
         loop_constants=loop_constants, pass_targets=targets,
-        local_controls=local_controls,
+        local_controls=local_controls, control_bounds=control_bounds,
         local_callables={name for name, report in functions.items() if "global_alias_type" not in report},
     )
     report = checker.inspect(complete_output=partial_output)
     for key in (
         "deferred_locals", "short_arms", "return_sites", "component_initializers", "literal_indices",
         "counted_indices", "array_elements", "clamped_indices", "break_sites", "continue_sites",
-        "empty_statements", "local_precision_qualifiers", "scoped_value_bindings",
+        "empty_statements", "local_precision_qualifiers", "scoped_value_bindings", "control_loops",
     ):
         report[key] += sum(row[key] for row in functions.values())
     source = (
@@ -241,7 +259,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-pinned-date-v25",
+        policy="trusted-isf-control-loops-v26",
         requires_date_start_utc=re.search(r"\bDATE\b", clean) is not None,
         legacy_coord_reads=legacy_coord_reads,
         legacy_helpers=legacy_helpers,

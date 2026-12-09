@@ -118,7 +118,14 @@ A counted `for` uses a local integer counter. An increasing loop uses
 with `i--` or `--i`. Its bounds can be signed decimal literals or previously declared
 global `const int` values initialized by a single signed decimal literal.
 Bounds must be between −32,767 and 32,767, and the loop must run exactly
-1–16 times. Nested loops still pay their combined worst-case work. Loop counters
+1–16 times. A stop bound can also be a checked integer control with
+finite choices or a declared minimum and maximum, or an integer local set
+once directly from that control. The full declared range must guarantee
+1–32 iterations, and the work and index checks use the largest possible
+count. God Rays qualifies with all three sample counts (5, 10 and 25).
+The Constellation Memory demo uses the same check to offer four, six or
+eight audio-lit motes, with six as its default.
+Nested loops still pay their combined worst-case work. Loop counters
 and inputs cannot be assigned. A mutable local may be declared without an
 initializer. A vector may be filled one component at a time. Reading a
 component, or applying a compound operation to it, requires assignment on every
@@ -380,7 +387,8 @@ persistence flag brought it to 234. Legacy desktop statements bring it to
 239. Named-pass snapshots brought it to 243. Checked legacy helper names bring it
 to 256. Bounded legacy headers brought it to 263. Checked scoped
 value bindings brought it to 267. A pinned `DATE` clock brings it to
-**268 of 327**, including 40 persistent shaders. At 1920 × 1080, 255 match; several full-size history buffers can
+268. Checked integer control bounds bring it to **269 of 327**, including
+40 persistent shaders. At 1920 × 1080, 256 match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at

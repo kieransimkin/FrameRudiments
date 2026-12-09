@@ -1,6 +1,6 @@
 # FrameRudiments
 
-[Checked legacy headers and helpers, scoped values, feedback snapshots and pinned clocks](docs/isf-audio.md#upstream-compatibility) expand the checked upstream ISF subset.
+[Checked legacy headers and helpers, scoped values, bounded controls and pinned clocks](docs/isf-audio.md#upstream-compatibility) expand the checked upstream ISF subset.
 
 [Timed ISF transitions](docs/isf-transitions.md) cut between two pinned stills or clips.
 [Watch four cuts from dissolve to persistent echo ribbons](https://kieransimkin.github.io/FrameRudiments/isf-transitions/).

@@ -1,5 +1,6 @@
 """Check bounded ISF control flow without changing the GL transition grammar."""
 
+from collections import Counter
 import re
 
 from .gl_shader_guard import (
@@ -20,6 +21,7 @@ MAX_BLOCK_DEPTH = 6
 MAX_IF_ARMS = 20
 MAX_LOOP_DEPTH = 2
 MAX_TRIPS = 16
+MAX_CONTROL_TRIPS = 32
 MAX_HELPERS = 16
 MAX_CONSTANTS = 8
 MAX_ALIASES = 8
@@ -103,7 +105,7 @@ def _index_mask(kind, index):
 class ISFBodyChecker(_Checker):
     def __init__(
         self, source, uniforms, helpers, *, functions=None, reserved=(), loop_constants=None, pass_targets=(),
-        local_controls=(), local_callables=(),
+        local_controls=(), local_callables=(), control_bounds=None,
     ):
         self.functions = {} if functions is None else functions
         self.reserved = {OUTPUT, WRAPPER, "isf_arg", *LOCAL_PRECISION, *reserved}
@@ -112,6 +114,9 @@ class ISFBodyChecker(_Checker):
         self.local_controls = frozenset(local_controls)
         self.local_callables = LOCAL_BUILTIN_SHADOWS | frozenset(local_callables)
         self.scoped_value_bindings = 0
+        self.control_bounds = control_bounds or {}
+        self.loop_aliases = {}
+        self.control_loops = 0
         self.helper_depth = 0
         self.loop_constants = {} if loop_constants is None else loop_constants
         super().__init__(
@@ -121,6 +126,16 @@ class ISFBodyChecker(_Checker):
             max_calls=MAX_DIRECT_CALLS,
             pure_calls=ISF_PURE_CALLS | helpers | self.functions.keys(),
         )
+        # A direct int copy of a declared control is usable only if its
+        # declaration is its sole write anywhere in this function.
+        writes = {"=", "+=", "-=", "*=", "/=", "++", "--"}
+        self.bound_writes = Counter(
+            token.value for i, token in enumerate(self.tokens)
+            if token.category == "id" and (
+                (i + 1 < len(self.tokens) and self.tokens[i + 1].value in writes)
+                or (i and self.tokens[i - 1].value in {"++", "--"})
+            )
+        ) if self.control_bounds else {}
         self.expanded_steps = 0
         self.expanded_calls = 0
         self.expanded_expression_tokens = 0
@@ -383,7 +398,15 @@ class ISFBodyChecker(_Checker):
             raise ValueError("ISF for loop requires a fixed step and matching comparison")
         up = comparison in {"<", "<="}
         step = "++" if up else "--"
-        stop = self._literal()
+        bound = self.peek()
+        interval = self.loop_aliases.get(bound)
+        if interval is None and bound in readonly:
+            interval = self.control_bounds.get(bound)
+        if interval is None:
+            lo = hi = self._literal()
+        else:
+            self.take(bound)
+            lo, hi = interval
         self.take(";")
         if self.peek() in {"++", "--"}:
             self.take(step)
@@ -393,9 +416,15 @@ class ISFBodyChecker(_Checker):
             self.take(step)
         self.take(")")
         inclusive = comparison in {"<=", ">="}
-        trips = (stop - first if up else first - stop) + inclusive
-        if not 1 <= trips <= MAX_TRIPS:
-            raise ValueError("ISF for loop needs 1..16 fixed iterations")
+        minimum_trips = (lo - first if up else first - hi) + inclusive
+        trips = (hi - first if up else first - lo) + inclusive
+        if interval is None:
+            if not 1 <= trips <= MAX_TRIPS:
+                raise ValueError("ISF for loop needs 1..16 fixed iterations")
+        else:
+            if not 1 <= minimum_trips <= trips <= MAX_CONTROL_TRIPS:
+                raise ValueError("ISF control-bounded loop needs 1..32 iterations across the declared range")
+            self.control_loops += 1
         self._charge(scale * (trips + 1))
         self.loops += 1
         final = first + (trips - 1) * (1 if up else -1)
@@ -541,7 +570,12 @@ class ISFBodyChecker(_Checker):
                         if ending not in {",", ";"}:
                             raise ValueError("ISF array declaration needs a comma or semicolon")
                     else:
+                        begin = self.index
                         ending = self._expr(local, scale, frozenset({",", ";"}), pending=pending)
+                        if kind == "int" and self.index - begin == 2 and self.bound_writes.get(name) == 1:
+                            source = self.tokens[begin].value
+                            if source in immutable and source in self.control_bounds:
+                                self.loop_aliases[name] = self.control_bounds[source]
                 local[name] = local_kind
                 if constant:
                     immutable.add(name)
@@ -600,18 +634,22 @@ class ISFBodyChecker(_Checker):
         local, immutable, flow = dict(visible), set(readonly), dict(pending)
         if nested:
             self.take("{")
-        while self.peek() not in (None, "}"):
-            if self.peek() == ";":
-                # A spare semicolon after a block or statement has no control
-                # flow, even when the preceding branch returned on every path.
-                token = self.take(";")
-                self.empty_statements += 1
-                self._charge(scale)
-                self.compatibility_edits.append((token.start, token.end, " "))
-                continue
-            if flow is None:
-                raise ValueError("ISF helper contains unreachable statements after a guaranteed return or loop exit")
-            flow = self._statement(local, immutable, flow, scale, depth, loop_depth, helper=helper)
+        outer_aliases = self.loop_aliases.copy()
+        try:
+            while self.peek() not in (None, "}"):
+                if self.peek() == ";":
+                    # A spare semicolon after a block or statement has no control
+                    # flow, even when the preceding branch returned on every path.
+                    token = self.take(";")
+                    self.empty_statements += 1
+                    self._charge(scale)
+                    self.compatibility_edits.append((token.start, token.end, " "))
+                    continue
+                if flow is None:
+                    raise ValueError("ISF helper contains unreachable statements after a guaranteed return or loop exit")
+                flow = self._statement(local, immutable, flow, scale, depth, loop_depth, helper=helper)
+        finally:
+            self.loop_aliases = outer_aliases
         if nested:
             self.take("}")
         return None if flow is None else {name: mask for name, mask in flow.items() if name in visible}
@@ -639,6 +677,7 @@ class ISFBodyChecker(_Checker):
             tokens=len(self.tokens),
             branches=self.branches,
             loops=self.loops,
+            control_loops=self.control_loops,
             expanded_steps=self.expanded_steps,
             expanded_calls=self.expanded_calls,
             expanded_expression_tokens=self.expanded_expression_tokens,
@@ -683,7 +722,7 @@ def _alias_reads(source, aliases):
     return "".join(parts) + source[previous_end:]
 
 
-def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_controls=()):
+def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_controls=(), control_bounds=None):
     """Check complete helpers and matching prototypes without forwarding raw declarations."""
     parser = _Checker(
         _tokens(source, max_tokens=MAX_ISF_SOURCE_TOKENS),
@@ -872,6 +911,10 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
             loop_constants=earlier_loop_constants,
             local_controls=set(local_controls) - {token.value for _, token, _ in args},
             local_callables=names - aliases.keys(),
+            control_bounds={
+                key: bounds for key, bounds in (control_bounds or {}).items()
+                if key not in {token.value for _, token, _ in args}
+            },
         )
         parameters, readonly = {}, set()
         for ty, token, const in args:

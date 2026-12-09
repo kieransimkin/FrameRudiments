@@ -84,6 +84,7 @@ def inspect_bank(root, *, size=(512, 512)):
                     for key in (
                         "branches",
                         "loops",
+                        "control_loops",
                         "helpers",
                         "global_aliases",
                         "helper_depth",
