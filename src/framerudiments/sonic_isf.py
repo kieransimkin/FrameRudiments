@@ -252,7 +252,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         "counted_indices", "array_elements", "clamped_indices", "break_sites", "continue_sites",
         "empty_statements", "local_precision_qualifiers", "scoped_value_bindings", "control_loops",
         "exhaustive_choice_chains", "inlined_image_reads", "bounded_float_loops", "zero_witnesses", "counted_witnesses",
-        "unevaluated_initializers", "palette_cells", "overload_forwards",
+        "unevaluated_initializers", "palette_cells", "overload_forwards", "discarded_image_reads",
     ):
         report[key] += sum(row[key] for row in functions.values())
     source = (
@@ -286,7 +286,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-float-records-v43",
+        policy="trusted-isf-discarded-samples-v44",
         record_types={name: list(fields) for name, fields in records.items()},
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,

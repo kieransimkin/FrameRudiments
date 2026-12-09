@@ -93,7 +93,7 @@ def inspect_bank(root, *, size=(512, 512)):
                         "zero_witnesses", "counted_witnesses",
                         "exhaustive_choice_chains",
                         "choice_dispatch_helpers",
-                        "inlined_image_reads",
+                        "inlined_image_reads", "discarded_image_reads",
                         "unevaluated_initializers",
                         "palette_cells",
                         "pass_budget_chains",

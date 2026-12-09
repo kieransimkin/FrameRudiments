@@ -447,7 +447,7 @@ integers from a declared `long` `VALUES` set) brought it to 277. Checked choice-
 280. Checked per-draw budgeting for braced top-level `PASSINDEX`
 chains brings it to 281. Inlining exact normalised-coordinate forwarding helpers brings it to
 282. Checked small float-radius loops bring it to 283. Checked non-running initializers bring it to 284. Literal RGB palettes and checked lookup lowering bring it to
-285. Counted integer choice proofs bring it to 287. Explicit bindings for unusable float defaults bring it to 289. Checked repeated products bring it to 290. Checked scalar and sampling overloads bring it to 291. Checked float records bring it to 292. Accounting for uniforms separately from texture slots brings it to 294. Checked floating-point final passes bring it to **295 of 327**, including 44 persistent shaders. Color Scales stores its
+285. Counted integer choice proofs bring it to 287. Explicit bindings for unusable float defaults bring it to 289. Checked repeated products bring it to 290. Checked scalar and sampling overloads bring it to 291. Checked float records bring it to 292. Accounting for uniforms separately from texture slots brings it to 294. Checked floating-point final passes bring it to 295. Checked discarded image samples bring it to **296 of 327**, including 44 persistent shaders. Color Scales stores its
 13 groups of 12 swatches in a generated immutable table. The conversion
 requires an exact rectangular sequence of integer equality branches, one
 literal RGB swatch per cell and a zero fallback; indices are checked and
@@ -541,7 +541,14 @@ Generator uses this form; Sunburst Print demonstrates it in the footage
 gallery. It does not add an HDR delivery format, a named feedback texture,
 or a sampler slot to the authored shader.
 
-At 1920 × 1080, 295 match the checked subset. The catalogue reports planned sizes and estimated
+A legacy standalone sample such as `IMG_NORM_PIXEL(inputImage, uv).r;`
+may discard its result. The host verifies the sampler binding, arguments and
+optional vector component selection, and still charges the normal work and
+tracks its texture reads. It does not convert the expression to an assignment
+or discard required image bindings. VHS Glitch uses this pattern, and Tape
+Bloom demonstrates it in the footage gallery.
+
+At 1920 × 1080, 296 match the checked subset. The catalogue reports planned sizes and estimated
 working texture bytes, not a memory cutoff. Drivers can still fail to
 allocate large pass layouts. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.

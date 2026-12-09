@@ -188,6 +188,7 @@ class ISFBodyChecker(_Checker):
         self.choice_parameters = {}
         self.choice_contract = None
         self.inlined_image_reads = 0
+        self.discarded_image_reads = 0
         self.loop_aliases = {}
         self.control_loops = 0
         self.helper_depth = 0
@@ -938,6 +939,30 @@ class ISFBodyChecker(_Checker):
         )):
             raise ValueError("ISF shader exceeds the whole-source work budget")
 
+    def _discarded_image_statement(self, local, immutable, pending, scale):
+        """Check and charge one bare sample; do not change authored effects."""
+        name = self.peek()
+        opening = self.index + 1
+        arity = 2 if name in PASS_SNAPSHOT_CALLS else 1
+        if self.tokens[opening:opening + 1] and self.tokens[opening].value == "(":
+            argument = _choice_argument(self.tokens, opening, 0, arity)
+            if len(argument) == 1 and local.get(argument[0]) == "sampler2D" and argument[0] in immutable:
+                depth = 0
+                for i in range(opening, len(self.tokens)):
+                    word = self.tokens[i].value
+                    depth += (word == "(") - (word == ")")
+                    if depth:
+                        continue
+                    tail = self.tokens[i + 1:i + 4]
+                    if len(tail) == 3 and tail[0].value == "." and tail[2].value == ";":
+                        _component_mask("vec4", tail[1].value)
+                    elif not tail or tail[0].value != ";":
+                        break
+                    self._expr(local, scale, pending=pending, readonly=immutable)
+                    self.discarded_image_reads += 1
+                    return pending
+        raise ValueError("ISF discarded sample needs one standalone lookup of a declared image or pass")
+
     def _statement(
         self, local, immutable, pending, scale, depth, loop_depth, *, helper, allow_declaration=True
     ):
@@ -1060,6 +1085,8 @@ class ISFBodyChecker(_Checker):
                     return pending
             raise ValueError("ISF accepts at most twelve locals per declaration")
 
+        if not constant and action in IMAGE_CALLS - {"IMG_SIZE"}:
+            return self._discarded_image_statement(local, immutable, pending, scale)
         if (
             not constant and action in ISF_PURE_CALLS and action not in VALUE_TYPES
             and self.index + 1 < len(self.tokens) and self.tokens[self.index + 1].value == "("
@@ -1168,6 +1195,7 @@ class ISFBodyChecker(_Checker):
             counted_witnesses=self.counted_witnesses,
             exhaustive_choice_chains=self.exhaustive_choice_chains,
             inlined_image_reads=self.inlined_image_reads,
+            discarded_image_reads=self.discarded_image_reads,
             unevaluated_initializers=self.unevaluated_initializers,
             palette_cells=0,
             overload_forwards=0,
