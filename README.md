@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Stage Map](docs/stage-surfaces.md) slices a visual master into frame-aligned display feeds.
+[Preview a centre screen and angled wings](https://kieransimkin.github.io/FrameRudiments/stage-map/).
+
 [Trusted ISF audio generators](docs/isf-audio.md) read stereo waveform and FFT textures on the source clock.
 [Watch Signal Prism with and without audio response](https://kieransimkin.github.io/FrameRudiments/isf-audio/).
 

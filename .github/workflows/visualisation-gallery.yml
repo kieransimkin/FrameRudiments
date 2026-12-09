@@ -252,6 +252,14 @@ jobs:
           for name in widescreen portrait; do
             cp "$RUNNER_TEMP/isf-audio/$name/video.mp4" "_site/isf-audio/$name/video.mp4"
           done
+      - name: Verify and publish offline Stage Map
+        run: |
+          ruff check src/framerudiments/stage_surfaces.py integration/qualify_stage_surfaces.py tests/test_stage_surfaces.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_stage_surfaces.py
+          python integration/qualify_stage_surfaces.py --source _site/pressure-emblem/widescreen/video.mp4 --output "$RUNNER_TEMP/stage-map"
+          mkdir -p _site/stage-map
+          cp "$RUNNER_TEMP/stage-map/"{index.html,layout.json} _site/stage-map/
+          cp -r "$RUNNER_TEMP/stage-map/screens" _site/stage-map/
       - name: Test, render and verify beat-synced sprite sheets
         run: |
           ruff check src/framerudiments/sprite_animation.py scripts/demo_sprite_animation.py tests/test_sprite_animation.py
