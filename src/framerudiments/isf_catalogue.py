@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from .isf_metadata import AUDIO_TYPES, _metadata, check_input_count, extra_image_names
+from .isf_metadata import AUDIO_TYPES, _metadata, check_input_count, extra_image_names, shader_inputs
 from .isf_vertex import vertex_profile
 
 LIMIT = 512
@@ -41,7 +41,7 @@ def inspect_bank(root, *, size=(512, 512)):
             metadata = _metadata(raw)
             inputs = metadata["inputs"]
             audio = [c for c in inputs if c["type"] in AUDIO_TYPES]
-            check_input_count(inputs)
+            check_input_count(inputs, metadata["imports"])
             if any(c["type"] == "audioFFT" and c.get("maximum_samples", 512) > 1024 for c in audio):
                 raise ValueError("audioFFT textures cannot exceed 1024 bins")
             targets = [p["target"] for p in metadata["pass_plan"] if "target" in p]
@@ -57,7 +57,7 @@ def inspect_bank(root, *, size=(512, 512)):
                     raise ValueError("ISF vertex companion is not a regular file in the collection")
                 companion = dict(file=sibling.relative_to(root).as_posix(), **vertex_profile(sibling))
             _, control_flow = compile_fragment(
-                raw, inputs, targets, vertex=companion["profile"] if companion else None
+                raw, shader_inputs(metadata), targets, vertex=companion["profile"] if companion else None
             )
             layout = plans(metadata, size)
             row.update(
@@ -70,6 +70,7 @@ def inspect_bank(root, *, size=(512, 512)):
                 vertex_companion=companion,
                 needs_input_image=metadata["kind"] == "filter",
                 named_image_inputs=extra_image_names(inputs),
+                imported_texture_hints=metadata["imports"],
                 needs_transition=metadata["kind"] == "transition",
                 persistent=any(p.get("persistent") for p in metadata["pass_plan"]),
                 control_flow={

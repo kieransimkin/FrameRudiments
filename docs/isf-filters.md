@@ -1,9 +1,9 @@
 # ISF image and footage filters
 
 Trusted ISF generators can still draw from audio, and a reviewed ISF filter can
-now sample a pinned `inputImage` texture. [Compare five footage treatments](https://kieransimkin.github.io/FrameRudiments/isf-filters/):
+now sample a pinned `inputImage` texture. [Compare six footage treatments](https://kieransimkin.github.io/FrameRudiments/isf-filters/):
 untreated footage, a stereo FFT-driven colour split, halftone, a ten-pass
-feedback prism, and an independently timed mask with persistent afterglow. The original two-pass afterimage is still available. The halftone example builds its ink colour component by component. The five panels use the same prepared original animation and
+feedback prism, an independently timed mask with persistent afterglow, and ink from an imported still texture. The original two-pass afterimage is still available. The halftone example builds its ink colour component by component. The six panels use the same prepared original animation and
 an unchanged excerpt of *Star Lights Glow (Mystery Liquid Kick)*.
 
 ## Configure a still or a clip
@@ -88,9 +88,29 @@ rejected. Each image has its own clock, dimensions and pin; all share the
 four-image and 64 MiB texture limits. The catalogue reports
 `named_image_inputs` separately from scalar controls.
 
+## Pin standard ISF imports
+
+For a shader with
+[`IMPORTED`](https://docs.isf.video/ref_json.html#imported-images)
+metadata, pin each declared sampler under `isf_audio.imports`:
+
+```json
+"imports": {
+  "inkTexture": {"path": "reviewed-ink.png", "sha256": "<PNG SHA-256>"}
+}
+```
+
+Only the path in the project pin is opened. The shader's `PATH` is an inert
+relative hint, not an instruction, and can differ from the approved filename.
+Inspecting or cataloguing a shader does not open the hinted image. Imports
+are still RGB/RGBA PNGs, with up to four separate imports allowed. Each also
+counts toward the shared texture-memory and sampler-slot limits. The shader
+and every imported image remain independently pinned; an import never grants
+shader trust.
+
 Install `framerudiments[gpu]` for a shader with no audio texture, or
 `framerudiments[gpu,scope]` for waveform or FFT inputs. No live camera,
-compositor-image auto-injection or imported textures are admitted.
+compositor-image auto-injection or automatic import resolution are admitted.
 Use [timed ISF transitions](isf-transitions.md) for an explicit pair of pinned images or clips. The local compatibility scanner reports whether a shader
 needs a pinned input image:
 

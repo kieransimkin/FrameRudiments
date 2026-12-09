@@ -81,7 +81,7 @@ any asset for execution.
 **Trust boundary:** review every shader and pin the exact byte hash before
 enabling it. The bounded source validator is **not** a driver sandbox.
 No downloaded or untrusted asset should be marked trusted. The shader body
-needs one `void main()` (or `void main(void)`) and full `gl_FragColor` assignments. A branch may write
+needs one `void main()` (or `void main(void)`) and explicit `gl_FragColor` assignments. When a shader writes output channel by channel, it must assign all four channels on every path. A branch may write
 the output directly, including an `if (PASSINDEX == 0)` feedback pass with
 an `else` present pass. An `if` or `else` arm can be a braced block or one
 statement. Unbraced declarations are excluded; `else` binds to the nearest
@@ -102,7 +102,7 @@ locals support bounded compound operations, including single-component writes.
 `gl_FragCoord` is read-only and has OpenGL’s bottom-left pixel origin and
 half-pixel centres in the current pass. Use `gl_FragCoord.xy / RENDERSIZE`
 for pass-normalised coordinates. Dynamic loops,
-`break`, `continue`, returns from `main`, imported image assets, general
+`break`, `continue`, returns from `main`, general
 macros and wall-clock variables remain outside this subset.
 
 Reviewed shaders can define up to 16 typed helper functions. Helpers take up
@@ -173,7 +173,8 @@ two unsupported companions the original scan ignored. The extended pass
 layouts brought that to 99. Single-statement branches and checked helper
 returns brought that to 116. Component-by-component assignment and literal
 vector indexing brought that to 131. Additional named image inputs now
-match **138 of 327**, including 14 persistent shaders. Run
+brought the count to 138. Pinned imports and checked output channels now
+match **151 of 327**, including 14 persistent shaders. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

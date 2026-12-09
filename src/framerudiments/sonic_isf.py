@@ -9,10 +9,10 @@ import re
 import numpy as np
 from PIL import Image
 
-from .gl_shader_guard import FORBIDDEN_STATEMENTS, HOST_PRIVATE, PURE_CALLS
+from .gl_shader_guard import FORBIDDEN_STATEMENTS, PURE_CALLS
 from .isf_compat import desktop_fragment
 from .isf_vertex import extract_varyings, vertex_profile, vertex_source
-from .isf_body_guard import ISFBodyChecker, OUTPUT, WRAPPER, split_functions
+from .isf_body_guard import FRAGMENT_RESULT, ISF_PRIVATE, ISFBodyChecker, OUTPUT, WRAPPER, split_functions
 from .io import fields
 from .isf_metadata import (
     AUDIO_TYPES,
@@ -21,6 +21,7 @@ from .isf_metadata import (
     _typed_value,
     check_input_count,
     extra_image_names,
+    shader_inputs,
 )
 from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
 from .isf_image_input import ISFImageInput
@@ -73,7 +74,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     scopes = dict(HOST, **{c["name"]: GLSL_TYPES[c["type"]] for c in controls})
     scopes.update({name: "sampler2D" for name in targets})
     if any(
-        name in PURE_CALLS or name in {"transition", "isf_arg", "out_color", OUTPUT, WRAPPER}
+        name in PURE_CALLS or name in {"transition", "isf_arg", FRAGMENT_RESULT, OUTPUT, WRAPPER}
         for name in names
     ):
         raise ValueError("ISF audio input shadows a host function or reserved name")
@@ -81,7 +82,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         set(scopes)
         | HELPERS
         | PURE_CALLS
-        | HOST_PRIVATE
+        | ISF_PRIVATE
         | FORBIDDEN_STATEMENTS
         | {
             "transition",
@@ -101,11 +102,13 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     if re.search(rf"\b(?:return|{OUTPUT})\b", body):
         raise ValueError("ISF audio has a reserved result name or an early return")
     # Each ISF output write is an ordinary assignment to our private accumulator.
-    translated, assignments = re.subn(r"\bgl_FragColor(?=\s*=(?!=))", OUTPUT, body)
+    writes = r"\bgl_FragColor(?=\s*(?:\.\s*[A-Za-z]{1,4}\s*)?=(?!=))"
+    translated, assignments = re.subn(writes, OUTPUT, body)
     if not assignments or re.search(r"\bgl_FragColor\b", translated):
-        raise ValueError("ISF audio requires complete gl_FragColor assignments")
+        raise ValueError("ISF requires explicit gl_FragColor assignments")
+    partial_output = re.search(rf"\b{OUTPUT}\s*\.", translated) is not None
     checker = ISFBodyChecker(translated, dict(scopes, **constants), HELPERS, functions=functions)
-    report = checker.inspect()
+    report = checker.inspect(complete_output=partial_output)
     for key in ("deferred_locals", "short_arms", "return_sites", "component_initializers", "literal_indices"):
         report[key] += sum(row[key] for row in functions.values())
     source = f"vec4 {WRAPPER}(vec2 isf_arg) {{vec4 {OUTPUT} = vec4(0); {translated} return {OUTPUT};}}"
@@ -115,7 +118,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         if key not in {"isf_FragNormCoord", "gl_FragCoord", *varyings}
     )
     fragment = (
-        "#version 330\nin vec2 isf_FragNormCoord;\nout vec4 out_color;\n"
+        f"#version 330\nin vec2 isf_FragNormCoord;\nout vec4 {FRAGMENT_RESULT};\n"
         + "\n".join(f"in vec2 {name};" for name in varyings)
         + "\n"
         + uniforms
@@ -124,7 +127,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         + helpers
         + "\n"
         + source
-        + f"\nvoid main() {{ out_color = {WRAPPER}(isf_FragNormCoord); }}"
+        + f"\nvoid main() {{ {FRAGMENT_RESULT} = {WRAPPER}(isf_FragNormCoord); }}"
     )
     return fragment, dict(
         report,
@@ -188,7 +191,9 @@ def plans(meta, size, *, image_bytes=0):
         if "description" in row:
             result[-1]["description"] = row["description"]
     named = [p for p in result if p["target"]]
-    samplers = sum(c["type"] in {"image", *AUDIO_TYPES} for c in meta.get("inputs", ()))
+    samplers = sum(c["type"] in {"image", *AUDIO_TYPES} for c in meta.get("inputs", ())) + len(
+        meta.get("imports", ())
+    )
     if len(named) + samplers > MAX_SAMPLER_SLOTS:
         raise ValueError("ISF pass plan exceeds the portable 16 sampler slots")
     working_bytes = size[0] * size[1] * 4 + image_bytes
@@ -210,7 +215,16 @@ class TrustedISFAudio:
     def __init__(self, project, config, size):
         fields(
             config,
-            {"shader", "trusted_shader", "controls", "input_image", "transition", "vertex", "images"},
+            {
+                "shader",
+                "trusted_shader",
+                "controls",
+                "input_image",
+                "transition",
+                "vertex",
+                "images",
+                "imports",
+            },
             "ISF",
         )
         if config.get("trusted_shader") is not True or "shader" not in config:
@@ -224,7 +238,14 @@ class TrustedISFAudio:
             raise ValueError("ISF audio shader exceeds 64 KiB or changed after pinning")
         meta = _metadata(raw)
         inputs = meta["inputs"]
-        check_input_count(inputs)
+        imports = meta["imports"]
+        check_input_count(inputs, imports)
+        imported_names = [row["name"] for row in imports]
+        pinned_imports = config.get("imports", {})
+        fields(pinned_imports, set(imported_names), "ISF imports")
+        missing_imports = [name for name in imported_names if name not in pinned_imports]
+        if missing_imports:
+            raise ValueError(f"ISF missing explicit imported texture pins: {missing_imports}")
         self.samplers = [c for c in inputs if c["type"] in AUDIO_TYPES]
         extra = extra_image_names(inputs)
         supplied = config.get("images", {})
@@ -272,6 +293,10 @@ class TrustedISFAudio:
                 "endImage": ISFImageInput(project, timing["end_image"]),
             }
         self.images.update({name: ISFImageInput(project, supplied[name]) for name in extra})
+        # Metadata PATH is a hint, never a lookup. Only this explicit project binding is read.
+        self.images.update(
+            {name: ISFImageInput(project, {"file": pinned_imports[name]}) for name in imported_names}
+        )
         driven = {"image", *AUDIO_TYPES}
         manual = {c["name"] for c in inputs if c["type"] not in driven}
         if is_transition:
@@ -310,7 +335,7 @@ class TrustedISFAudio:
             companion = vertex_profile(vref["path"], vref["sha256"])
         self.source, report = compile_fragment(
             raw,
-            inputs,
+            shader_inputs(meta),
             [p["target"] for p in self.passes if p["target"]],
             vertex=companion["profile"] if companion else None,
         )
@@ -347,6 +372,7 @@ class TrustedISFAudio:
             isf_kind=meta["kind"],
             input_image=self.images["inputImage"].evidence if "inputImage" in self.images else None,
             image_bindings={name: image.evidence for name, image in self.images.items()},
+            imported_textures=[dict(row, **self.images[row["name"]].evidence) for row in imports],
             passes=self.passes,
             history="source-frame replay with bounded in-memory checkpoints" if self.persistent else "none",
             source_pcm_sha256=pcm_hash,

@@ -16,6 +16,7 @@ FILTER_IMAGE = "inputImage"
 TRANSITION_IMAGES = {"startImage", "endImage"}
 IMAGE_NAMES = {FILTER_IMAGE, *TRANSITION_IMAGES}
 MAX_BOUND_IMAGES = 4
+MAX_IMPORTED_IMAGES = 4
 HOST_NAMES = {
     "main",
     "TIME",
@@ -171,13 +172,45 @@ def extra_image_names(inputs):
     return [c["name"] for c in inputs if c["type"] == "image" and c["name"] not in IMAGE_NAMES]
 
 
-def check_input_count(inputs):
+def check_input_count(inputs, imports=()):
     if (
-        len(inputs) > 16
+        len(inputs) + len(imports) > 16
         or sum(c["type"] in AUDIO_TYPES for c in inputs) > 4
         or sum(c["type"] == "image" for c in inputs) > MAX_BOUND_IMAGES
     ):
-        raise ValueError("ISF accepts up to four image, four audio and 16 total inputs")
+        raise ValueError("ISF accepts up to four image, four audio and 16 total inputs/resources")
+
+
+def _imports(entries, inputs):
+    """Validate inert import hints without resolving or reading their paths."""
+    if not isinstance(entries, dict) or len(entries) > MAX_IMPORTED_IMAGES:
+        raise ValueError("ISF IMPORTED must name up to four still textures")
+    occupied = HOST_NAMES | IMAGE_NAMES | {row["name"] for row in inputs}
+    imports = []
+    for name, entry in entries.items():
+        if (
+            not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name)
+            or name in occupied
+            or name.startswith(("gl_", "isf_"))
+            or "__" in name
+            or name == "progress"
+        ):
+            raise ValueError("ISF imported resources must have unique non-reserved names")
+        fields(entry, {"PATH"}, "ISF imported texture")
+        path = entry.get("PATH")
+        if (
+            not isinstance(path, str)
+            or not 1 <= len(path) <= 256
+            or any(ord(c) < 32 or c in "\\:?#" for c in path)
+            or any(part in {"", ".", ".."} for part in path.split("/"))
+        ):
+            raise ValueError("ISF imported resources need a portable relative PATH hint")
+        imports.append(dict(name=name, path_hint=path))
+    return imports
+
+
+def shader_inputs(meta):
+    return meta["inputs"] + [{"name": row["name"], "type": "image"} for row in meta.get("imports", [])]
 
 
 MAX_PASSES = 12
@@ -239,19 +272,19 @@ def _metadata(source):
     )
     if data.get("ISFVSN") not in ("2", "2.0"):
         raise ValueError("ISFVSN must explicitly declare '2' or '2.0'")
-    if data.get("IMPORTED", {}) != {}:
-        raise ValueError("ISF inspection subset does not accept imported resources")
     entries = data.get("INPUTS", [])
     if not isinstance(entries, list) or len(entries) > MAX_INPUTS:
         raise ValueError(f"ISF INPUTS must be an array of up to {MAX_INPUTS} entries")
     inputs = [_input(entry, index) for index, entry in enumerate(entries)]
-    passes = _passes(data.get("PASSES", [{}]), inputs)
+    imports = _imports(data.get("IMPORTED", {}), inputs)
+    passes = _passes(data.get("PASSES", [{}]), [*inputs, *imports])
     result = {
         "isf_version": data["ISFVSN"],
         "kind": _kind(inputs),
         "passes": len(passes),
         "pass_plan": passes,
         "inputs": inputs,
+        "imports": imports,
     }
     for key, field in (("DESCRIPTION", "description"), ("CREDIT", "credit"), ("VSN", "shader_version")):
         if key in data:

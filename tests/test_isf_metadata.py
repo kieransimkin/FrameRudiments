@@ -92,7 +92,7 @@ def test_rejects_invalid_control_metadata(tmp_path, entry, message):
 @pytest.mark.parametrize(("data", "message"), [
     ({}, "ISFVSN"),
     ({"ISFVSN": "2.1"}, "ISFVSN"),
-    ({"ISFVSN": "2", "IMPORTED": {"still": {"PATH": "missing.png"}}}, "imported resources"),
+    ({"ISFVSN": "2", "IMPORTED": {"still": {"PATH": "../missing.png"}}}, "imported resources"),
     ({"ISFVSN": "2", "PASSES": [{"TARGET": "PASSINDEX"}, {}]}, "non-reserved"),
     ({"ISFVSN": "2", "PASSES": [{"PERSISTENT": True}]}, "target"),
     ({"ISFVSN": "2", "PASSES": [{"WIDTH": "$WIDTH / 2"}]}, "target"),

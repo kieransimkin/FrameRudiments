@@ -21,6 +21,8 @@ WRAPPER = "isf_run_fragment"
 MAX_PARAMETERS = 8
 MAX_HELPER_DEPTH = 6
 OUTPUT = "isf_host_colour"
+FRAGMENT_RESULT = "isf_fragment_output"
+ISF_PRIVATE = (HOST_PRIVATE - {"out_color"}) | {FRAGMENT_RESULT}
 SWIZZLE_FAMILIES = ("xyzw", "rgba", "stpq")
 
 
@@ -56,6 +58,7 @@ class ISFBodyChecker(_Checker):
         super().__init__(
             _tokens(source),
             host_uniforms=uniforms,
+            host_private=ISF_PRIVATE,
             pure_calls=(PURE_CALLS - {"getFromColor", "getToColor"}) | helpers | self.functions.keys(),
         )
         self.expanded_steps = 0
@@ -286,9 +289,13 @@ class ISFBodyChecker(_Checker):
             self.take("}")
         return None if flow is None else {name: mask for name, mask in flow.items() if name in visible}
 
-    def inspect(self):
+    def inspect(self, *, complete_output=False):
         names = self.host_uniforms
-        self._block(names | {OUTPUT: "vec4"}, names, 1, 0, 0)
+        outputs = {OUTPUT: "vec4"}
+        initial = {OUTPUT: _all_components("vec4")} if complete_output else {}
+        pending = self._block(names | outputs, names, 1, 0, 0, pending=initial)
+        if complete_output and OUTPUT in pending:
+            raise ValueError("ISF partial output writes must assign all four channels on every path")
         return self._report()
 
     def inspect_helper(self, parameters):
@@ -317,8 +324,10 @@ class ISFBodyChecker(_Checker):
 
 def split_functions(source, uniforms, host_helpers):
     """Parse only complete typed functions; never forward raw global declarations."""
-    parser = _Checker(_tokens(source), host_uniforms=uniforms, pure_calls=VALUE_TYPES)
-    private = HOST_PRIVATE | {WRAPPER, OUTPUT, "isf_arg", "gl_FragColor"}
+    parser = _Checker(
+        _tokens(source), host_uniforms=uniforms, pure_calls=VALUE_TYPES, host_private=ISF_PRIVATE
+    )
+    private = ISF_PRIVATE | {WRAPPER, OUTPUT, "isf_arg", "gl_FragColor"}
     blocked = (
         set(uniforms) | host_helpers | (PURE_CALLS - {"getFromColor", "getToColor"}) | VALUE_TYPES | private
     )

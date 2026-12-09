@@ -24,6 +24,7 @@ ROWS = (
     ("print-halftone", "BLUE PRINT / HALFTONE"),
     ("feedback-prism", "TEN-PASS FEEDBACK PRISM"),
     ("mask-afterglow", "MASK AFTERGLOW"),
+    ("texture-ink", "PINNED TEXTURE INK"),
 )
 
 
@@ -42,23 +43,33 @@ def mask_frame(index):
     return mask
 
 
-def project(inputs, name, size, audio, frame_pin, mask_pin, clock, source):
+def ink_pattern(path):
+    texture = Image.new("RGB", (192, 192), "#20122e")
+    brush = ImageDraw.Draw(texture)
+    for i in range(0, 384, 19):
+        brush.line((i, 0, i - 192, 192), fill=("#822d7c", "#e66c58", "#ffe299")[(i // 19) % 3], width=8)
+    for x in range(9, 192, 24):
+        for y in range(9, 192, 24):
+            brush.ellipse((x - 2, y - 2, x + 2, y + 2), fill="#ffeeb1")
+    texture.save(path)
+
+
+def project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, source):
     w, h = size
     bg = Image.new("RGB", size, "#0e1528")
     ink = ImageDraw.Draw(bg)
     ink.text((22, 20), "ISF FOOTAGE FILTERS", fill="#f1f7ff", font=ImageFont.load_default(size=31))
     ink.text(
         (24, 62),
-        "STAR LIGHTS GLOW  /  ORIGINAL FOOTAGE, FIVE TREATMENTS",
+        "STAR LIGHTS GLOW  /  ORIGINAL FOOTAGE, SIX TREATMENTS",
         fill="#9eb8d5",
         font=ImageFont.load_default(size=13),
     )
-    side = 150 if h > w else 256
-    step = side + (29 if h > w else 48)
+    side = 192 if h > w else 256
     positions = (
-        [(w // 2 - side // 2, 115 + step * i) for i in range(5)]
+        [(45 + (i % 2) * 222, 125 + (i // 2) * 229) for i in range(6)]
         if h > w
-        else [(96 + step * i, 117) for i in range(3)] + [(248 + step * i, 421) for i in range(2)]
+        else [(96 + (i % 3) * 304, 117 + (i // 3) * 304) for i in range(6)]
     )
     layers = []
     for (key, label), (x, y) in zip(ROWS, positions, strict=True):
@@ -84,6 +95,8 @@ def project(inputs, name, size, audio, frame_pin, mask_pin, clock, source):
             layers[-1]["isf_audio"]["images"] = {
                 "maskImage": {"footage": {"manifest": mask_pin, "offset_seconds": 0.2, "edge": "loop"}}
             }
+        if key == "texture-ink":
+            layers[-1]["isf_audio"]["imports"] = {"inkTexture": ink_pin}
     poster = inputs / f"{name}-board.png"
     bg.save(poster)
     rate = source["sample_rate"]
@@ -132,8 +145,12 @@ def qualify(output, local_master):
         mask_frame(index).save(masks / f"{index:08d}.png")
     mask_manifest = write_footage_manifest(masks, MASK_FPS)
     mask_pin = dict(path="masks/frames.json", sha256=mask_manifest["sha256"])
+    ink = inputs / "reviewed-ink.png"
+    ink_pattern(ink)
+    ink_pin = pin(ink)
     shaders = output / "shaders"
-    shaders.mkdir()
+    (shaders / "textures").mkdir(parents=True)
+    shutil.copyfile(ink, shaders / "textures" / "ink-pattern.png")
     for key, _ in ROWS:
         name = f"{key}.fs"
         shutil.copyfile(ROOT / "examples" / "isf-filters" / name, shaders / name)
@@ -143,8 +160,8 @@ def qualify(output, local_master):
     )
     shapes = {}
     ffmpeg, ffprobe = binaries()
-    for name, size in (("widescreen", (1056, 708)), ("portrait", (504, 1024))):
-        p = project(inputs, name, size, audio, frame_pin, mask_pin, clock, source)
+    for name, size in (("widescreen", (1056, 708)), ("portrait", (504, 896))):
+        p = project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, source)
         with closing(Compositor(p, layer_cache=False)) as comp:
             for index in (0, 6, 46, 125, 228, 294, 375, 419):
                 image = comp.frame(index)[0]
@@ -155,6 +172,7 @@ def qualify(output, local_master):
                     index * PLATE_FPS // FPS
                 }
                 assert comp.frame_reports()["feedback-prism"]["isf_audio"]["passes"] == 10
+                assert comp.frame_reports()["texture-ink"]["isf_audio"]["image_frames"]["inkTexture"] == 0
                 assert comp.frame_reports()["mask-afterglow"]["isf_audio"]["image_frames"] == {
                     "inputImage": index * PLATE_FPS // FPS,
                     "maskImage": (index * MASK_FPS // FPS + 6) % 210,
@@ -175,7 +193,7 @@ def qualify(output, local_master):
         shapes[name] = dict(row, pcm_sha256=audio_digest(ffmpeg, video), gl_renderer=backend)
     assert shapes["widescreen"]["pcm_sha256"] == shapes["portrait"]["pcm_sha256"]
     catalogue = inspect_bank(shaders)
-    assert catalogue["matches"] == catalogue["total"] == 7
+    assert catalogue["matches"] == catalogue["total"] == 8
     write(output / "catalogue.json", catalogue)
     write(
         output / "evidence.json",
@@ -187,6 +205,7 @@ def qualify(output, local_master):
             footage_fps=PLATE_FPS,
             filters=len(ROWS),
             feedback_prism_passes=10,
+            imported_texture=ink_pin,
             additional_image=dict(name="maskImage", fps=MASK_FPS, manifest_sha256=mask_pin["sha256"]),
             exact_cold_seek=True,
             videos=shapes,
@@ -201,14 +220,15 @@ body{{background:#0e1528;color:#edf7ff;font:1rem/1.55 system-ui;max-width:62rem;
 a{{color:#8fedde}}video{{display:block;width:100%}}.tall{{max-width:32rem}}
 </style><main><h1>ISF Footage Filters</h1>
 <p>The same prepared animation drives each filter: unmodified footage, an audio-reactive colour split,
-a halftone print, a ten-pass feedback prism, and a persistent glow driven by a separately timed mask. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
+a halftone print, a ten-pass feedback prism, and a persistent glow driven by a separately timed mask, and ink from a pinned still texture. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
 soundtrack plays unchanged. In the filter graph, the footage moves at its own 24 fps while the project
 and feedback use 60 fps.</p>
 <video controls playsinline preload="none" poster="widescreen.png" src="widescreen/video.mp4"></video>
 <section class="tall"><h2>Portrait layout</h2>
 <video controls playsinline preload="none" poster="portrait.png" src="portrait/video.mp4"></video></section>
 <h2>Reviewed local sources</h2><ul>{names}<li><a href="shaders/isf-tint.fs">Original tint fixture</a></li>
-<li><a href="shaders/footage-afterimage.fs">Original two-pass afterimage</a></li></ul>
+<li><a href="shaders/footage-afterimage.fs">Original two-pass afterimage</a></li>
+<li><a href="shaders/textures/ink-pattern.png">Original pinned ink texture</a></li></ul>
 <p><a href="catalogue.json">Static support</a> · <a href="evidence.json">Frame timing and native test evidence</a>
  · <a href="../">All visualisations</a></p></main></html>
 """,

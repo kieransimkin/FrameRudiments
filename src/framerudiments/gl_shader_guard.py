@@ -117,9 +117,10 @@ def _tokens(source):
 
 
 class _Checker:
-    def __init__(self, tokens, *, host_uniforms=None, pure_calls=None):
+    def __init__(self, tokens, *, host_uniforms=None, pure_calls=None, host_private=HOST_PRIVATE):
         self.host_uniforms = HOST_UNIFORMS if host_uniforms is None else host_uniforms
         self.pure_calls = PURE_CALLS if pure_calls is None else pure_calls
+        self.host_private = host_private
         self.tokens = tokens
         self.index = 0
         self.removals = []
@@ -142,7 +143,7 @@ class _Checker:
 
     def _variable(self, token, current):
         name = token.value
-        if token.category != "id" or name.startswith("gl_") or name in self.pure_calls or name in self.host_uniforms or name in HOST_PRIVATE or name in current or name in {"transition", "true", "false"}:
+        if token.category != "id" or name.startswith("gl_") or name in self.pure_calls or name in self.host_uniforms or name in self.host_private or name in current or name in {"transition", "true", "false"}:
             raise ValueError(f"GL shader invalid, duplicate or reserved local name: {name}")
         return name
 
