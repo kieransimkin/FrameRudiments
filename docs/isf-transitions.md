@@ -2,15 +2,16 @@
 
 Transition between independently pinned artwork or prepared footage using
 [ISF's `startImage`, `endImage` and `progress` convention](https://docs.isf.video/ref_json).
-[Watch nine native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
-dissolve, diagonal shutter, prism iris, persistent echo ribbons, Scanline Tune, Phosphor Sweep, Prismatic Smear and Magnetic Tear.
+[Watch ten native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
+dissolve, diagonal shutter, prism iris, persistent echo ribbons, Scanline Tune, Phosphor Sweep, Prismatic Smear, Magnetic Tear, Copper Mosaic and Honeycomb Glass.
 Prism Iris uses typed helpers for the hexagonal aperture and returns early
 when the chromatic rim would not be visible. It also demonstrates a legacy
 local precision hint, spare semicolon and local `distance` name, handled by the
 [desktop adapter](isf-audio.md#desktop-directives-and-fixed-vertex-profiles).
 Copper Mosaic sends a wave of bright copper seams across staggered glass
 tiles. It demonstrates the restricted repeated-product macros used by the
-unchanged upstream Mosaic transition.
+unchanged upstream Mosaic transition. Honeycomb Glass carries the hue and
+position of each glass cell through a checked local record.
 
 Scanline Tune adds a blue-tinted band of TV static that rolls through the cut.
 It uses qualified numeric helpers and a checked 3×3 neighbourhood sampled

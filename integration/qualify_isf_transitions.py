@@ -1,4 +1,4 @@
-"""Verify a single timed cut through nine ISF transitions on two prepared plates."""
+"""Verify a single timed cut through ten ISF transitions on two prepared plates."""
 
 import argparse
 from contextlib import closing
@@ -28,6 +28,7 @@ ROWS = (
     ("prismatic-smear", "PRISMATIC SMEAR"),
     ("magnetic-tear", "MAGNETIC TEAR"),
     ("copper-mosaic", "COPPER MOSAIC"),
+    ("honeycomb-glass", "HONEYCOMB GLASS"),
 )
 
 
@@ -84,15 +85,12 @@ def project(inputs, name, size, audio, refs, clock, source):
     )
     side = 192 if h > w else 260
     step = side + 34
-    if h > w:
-        positions = [(w // 2 - side // 2, 123 + 208 * i) for i in range(len(ROWS))]
-    else:
-        columns, gap = 3, 42
-        positions = []
-        for first in range(0, len(ROWS), columns):
-            count = min(columns, len(ROWS) - first)
-            left = (w - (side * count + gap * (count - 1))) // 2
-            positions.extend((left + (side + gap) * i, 119 + step * (first // columns)) for i in range(count))
+    columns, gap = (2, 38) if h > w else (4, 42)
+    positions = []
+    for first in range(0, len(ROWS), columns):
+        count = min(columns, len(ROWS) - first)
+        left = (w - (side * count + gap * (count - 1))) // 2
+        positions.extend((left + (side + gap) * i, 119 + step * (first // columns)) for i in range(count))
     layers = []
     for (key, label), (x, y) in zip(ROWS, positions, strict=True):
         ink.rounded_rectangle(
@@ -164,7 +162,7 @@ def qualify(output, local_master):
         shutil.copyfile(ROOT / "examples" / "isf-transitions" / name, shaders / name)
     shapes = {}
     ffmpeg, ffprobe = binaries()
-    for name, size in (("widescreen", (1056, 1002)), ("portrait", (504, 2010))):
+    for name, size in (("widescreen", (1280, 1002)), ("portrait", (504, 1260))):
         p = project(inputs, name, size, audio, refs, clock, source)
         with closing(Compositor(p, layer_cache=False)) as comp:
             edge_samples = {0: 0.0, 120: 0.0, 180: 0.5, 240: 1.0, 419: 1.0}
@@ -185,6 +183,10 @@ def qualify(output, local_master):
             assert comp.frame(i)[0].tobytes() == expected.tobytes()
             expected.save(output / f"{name}.png")
             backend = comp.layers[0].isf.evidence["gl_renderer"]
+            honeycomb = next(layer.isf for layer in comp.layers if layer.id == "honeycomb-glass")
+            assert honeycomb.evidence["guard"]["record_types"] == {
+                "GlassCell": ["horizontal", "vertical", "delay", "rim"],
+            }
         with closing(Compositor(p, layer_cache=False)) as replay:
             assert replay.frame(i)[0].tobytes() == expected.tobytes()
         target = output / name
@@ -221,9 +223,9 @@ def qualify(output, local_master):
 body{{background:#0e1528;color:#edf7ff;font:1rem/1.55 system-ui;max-width:62rem;margin:auto;padding:1rem}}
 a{{color:#8fedde}}video{{display:block;width:100%}}.tall{{max-width:32rem}}
 </style><main><h1>ISF Transitions</h1>
-<p>A cool blue 24 fps dancer gives way to a warm 30 fps orbit plate. All nine shaders receive the
+<p>A cool blue 24 fps dancer gives way to a warm 30 fps orbit plate. All ten shaders receive the
 same source-timed transition from seconds 2 to 4: dissolve, diagonal shutter, prism iris, persistent
-echo ribbons, a rolling band of TV static, a phosphor afterimage, a prismatic smear, a magnetic tape tear and a wave of copper glass tiles. The 60 fps exports play the same excerpt of
+echo ribbons, a rolling band of TV static, a phosphor afterimage, a prismatic smear, a magnetic tape tear a wave of copper glass tiles, and a flash across honeycomb glass. The 60 fps exports play the same excerpt of
 <i>Star Lights Glow (Mystery Liquid Kick)</i>.</p>
 <video controls playsinline preload="none" poster="widescreen.png" src="widescreen/video.mp4"></video>
 <section class="tall"><h2>Portrait layout</h2>

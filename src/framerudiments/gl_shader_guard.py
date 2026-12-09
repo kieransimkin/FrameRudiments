@@ -151,6 +151,10 @@ class _Checker:
     def _numeric_limit(self, literal):
         return 1e9
 
+    def _declared_field(self, visible, start):
+        # Standalone GL transitions have no record types.
+        return False
+
     def expression(self, visible, *, stop=";", vector_index=None):
         endings = {stop} if isinstance(stop, str) else stop
         start = self.index
@@ -177,7 +181,9 @@ class _Checker:
                 before = self.tokens[self.index - 1].value if self.index > start else None
                 after = self.tokens[self.index + 1].value if self.index + 1 < len(self.tokens) else None
                 if before == ".":
-                    if not 1 <= len(val) <= 4 or any(ch not in SWIZZLES for ch in val):
+                    if not self._declared_field(visible, start) and (
+                        not 1 <= len(val) <= 4 or any(ch not in SWIZZLES for ch in val)
+                    ):
                         raise ValueError("GL shader supports only vector swizzles")
                 elif after == "(":
                     if val not in self.pure_calls:

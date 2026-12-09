@@ -125,7 +125,7 @@ def inspect_bank(root, *, size=(512, 512)):
                         "expanded_steps",
                         "source_tokens",
                         "expanded_expression_tokens",
-                        "policy",
+                        "policy", "record_types",
                     )
                 },
                 requires_controls=[

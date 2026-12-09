@@ -216,7 +216,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         for item in controls if item["type"] == "long" and item.get("choices")
         and item["name"] in local_controls
     }
-    body, helpers, functions, constants, loop_constants, source_tokens, aliases, constant_array_elements = (
+    body, helpers, functions, constants, loop_constants, source_tokens, aliases, constant_array_elements, records = (
         split_functions(
             clean, scopes, HELPERS, local_controls=local_controls, control_bounds=control_bounds,
             control_choices=control_choices, float_bounds=float_bounds,
@@ -242,7 +242,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         translated, dict(scopes, **constants), HELPERS, functions=functions,
         loop_constants=loop_constants, pass_targets=targets,
         local_controls=local_controls, control_bounds=control_bounds, control_choices=control_choices,
-        float_bounds=float_bounds,
+        float_bounds=float_bounds, records=records,
         local_callables={name for name, report in functions.items() if "global_alias_type" not in report},
     )
     report = checker.inspect(complete_output=partial_output)
@@ -285,7 +285,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-scalar-overloads-v42",
+        policy="trusted-isf-float-records-v43",
+        record_types={name: list(fields) for name, fields in records.items()},
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,
         whole_source_steps=total_steps,

@@ -5,6 +5,7 @@ import re
 
 from .gl_shader_guard import (
     HOST_PRIVATE,
+    FORBIDDEN_STATEMENTS,
     PURE_CALLS,
     VALUE_TYPES as COMMON_VALUE_TYPES,
     _Checker,
@@ -36,6 +37,10 @@ OVERLOAD_VECTOR_TYPES = frozenset({"vec2", "vec3", "vec4"})
 # A call selects one implementation. Independently take the maximum for
 # each safety metric, even when the exact GLSL overload is statically apparent.
 HELPER_WORST_COST = frozenset({"expanded_steps", "expanded_calls", "expanded_expression_tokens", "helper_depth"})
+MAX_RECORDS = 4
+MAX_RECORD_FIELDS = 4
+RECORD_NAME = re.compile(r"[A-Z][A-Za-z0-9_]{0,31}")
+FIELD_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}")
 MAX_CONSTANTS = 8
 MAX_ALIASES = 8
 MAX_LOOP_BOUND = 32767
@@ -155,10 +160,11 @@ def _index_mask(kind, index):
 class ISFBodyChecker(_Checker):
     def __init__(
         self, source, uniforms, helpers, *, functions=None, reserved=(), loop_constants=None, pass_targets=(),
-        local_controls=(), local_callables=(), control_bounds=None, control_choices=None, float_bounds=None,
+        local_controls=(), local_callables=(), control_bounds=None, control_choices=None, float_bounds=None, records=None,
     ):
         self.functions = {} if functions is None else functions
-        self.reserved = {OUTPUT, WRAPPER, "isf_arg", *LOCAL_PRECISION, *reserved}
+        self.records = {} if records is None else records
+        self.reserved = {OUTPUT, WRAPPER, "isf_arg", *LOCAL_PRECISION, *reserved, *self.records}
         self.pass_targets = frozenset(pass_targets)
         self.feedback_snapshots = 0
         self.local_controls = frozenset(local_controls)
@@ -191,7 +197,7 @@ class ISFBodyChecker(_Checker):
             host_uniforms=uniforms,
             host_private=ISF_PRIVATE,
             max_calls=MAX_DIRECT_CALLS,
-            pure_calls=ISF_PURE_CALLS | helpers | self.functions.keys(),
+            pure_calls=ISF_PURE_CALLS | helpers | self.functions.keys() | self.records.keys(),
         )
         self.identifier_counts = Counter(t.value for t in self.tokens if t.category == "id")
         # A direct int copy of a declared control is usable only if its
@@ -240,7 +246,34 @@ class ISFBodyChecker(_Checker):
         if self.expanded_steps > MAX_STEPS or self.expanded_calls > MAX_EXPANDED_CALLS:
             raise ValueError("ISF expanded control-flow work exceeds its static budget")
 
+    def _value_components(self, kind):
+        return (1 << len(self.records[kind])) - 1 if kind in self.records else _all_components(kind)
+
+    def _value_member(self, kind, name, *, write=False):
+        if kind not in self.records:
+            return _component_mask(kind, name, write=write)
+        try:
+            return 1 << self.records[kind].index(name)
+        except ValueError:
+            raise ValueError(f"ISF record {kind} has no field {name}") from None
+
+    def _declared_field(self, visible, start):
+        if self.index - start < 2:
+            return False
+        kind = visible.get(self.tokens[self.index - 2].value)
+        if kind not in self.records:
+            return False
+        if (
+            (self.index - start >= 3 and self.tokens[self.index - 3].value == ".")
+            or (self.index + 1 < len(self.tokens) and self.tokens[self.index + 1].value == "(")
+        ):
+            raise ValueError("ISF record fields are scalar members of a declared value, not methods")
+        self._value_member(kind, self.tokens[self.index].value)
+        return True
+
     def _vector_access_mask(self, kind, index):
+        if kind in self.records:
+            raise ValueError("ISF records use field names, not subscripts")
         if index not in self.counter_ranges:
             return _index_mask(kind, index)
         lo, hi = self.counter_ranges[index]
@@ -353,13 +386,13 @@ class ISFBodyChecker(_Checker):
                 raise ValueError("ISF local arrays may only be read one element at a time")
             if not pending or name not in pending:
                 continue
-            read_mask = _all_components(kind)
+            read_mask = self._value_components(kind)
             if i + start in array_masks:
                 read_mask = array_masks[i + start]
             elif i + 2 < len(tokens):
                 accessor = tokens[i + 1].value
                 if accessor == ".":
-                    read_mask = _component_mask(kind, tokens[i + 2].value)
+                    read_mask = self._value_member(kind, tokens[i + 2].value)
                 elif accessor == "[" and kind not in MATRIX_TYPES:
                     read_mask = self._vector_access_mask(kind, tokens[i + 2].value)
             if pending[name] & read_mask:
@@ -369,6 +402,10 @@ class ISFBodyChecker(_Checker):
         steps, calls = 1, self.calls - before + new_clamps
         work = len(tokens) + 12 * new_clamps
         for i, (token, next_token) in enumerate(zip(tokens, tokens[1:])):
+            if next_token.value == "(" and token.value in self.records:
+                count = len(self.records[token.value])
+                _choice_argument(tokens, i + 1, 0, count)
+                work += count
             if next_token.value == "(" and token.value in self.functions:
                 helper = self.functions[token.value]
                 if (
@@ -944,7 +981,7 @@ class ISFBodyChecker(_Checker):
                 raise ValueError("ISF local precision qualifier needs a numeric declaration")
             self.local_precision_qualifiers += 1
             self.compatibility_edits.append((qualifier.start, qualifier.end, " "))
-        if self.peek() in VALUE_TYPES:
+        if self.peek() in VALUE_TYPES | self.records.keys():
             if not allow_declaration:
                 raise ValueError("ISF declarations in an if arm require braces")
             kind = self.take().value
@@ -976,7 +1013,7 @@ class ISFBodyChecker(_Checker):
                 local_kind = kind
                 length = 0
                 if self.peek() == "[":
-                    if kind in MATRIX_TYPES:
+                    if kind in MATRIX_TYPES or kind in self.records:
                         raise ValueError("ISF arrays need scalar or vector elements")
                     length = _array_extent(self)
                     local_kind = f"{kind}[{length}]"
@@ -985,9 +1022,9 @@ class ISFBodyChecker(_Checker):
                         raise ValueError("ISF array storage exceeds 64 elements per function")
                 if self.peek() in {",", ";"} and not constant:
                     ending = self.take().value
-                    self._charge(scale, steps=max(1, length))
+                    self._charge(scale, steps=max(1, length, len(self.records.get(local_kind, ()))))
                     self.deferred_locals += 1
-                    pending[name] = _all_components(local_kind)
+                    pending[name] = self._value_components(local_kind)
                 else:
                     self.take("=")
                     if length:
@@ -1035,7 +1072,7 @@ class ISFBodyChecker(_Checker):
         if constant or token.category != "id" or token.value not in local or token.value in immutable:
             raise ValueError("ISF may assign an initialized mutable local or gl_FragColor only")
         name = token.value
-        write_mask = _all_components(local[name])
+        write_mask = self._value_components(local[name])
         accessor = self.peek()
         length = _array_length(local[name])
         if length and accessor != "[":
@@ -1044,7 +1081,7 @@ class ISFBodyChecker(_Checker):
         definite_write = True
         if accessor == ".":
             self.take(".")
-            write_mask = _component_mask(local[name], self.take().value, write=True)
+            write_mask = self._value_member(local[name], self.take().value, write=True)
         elif accessor == "[":
             self.take("[")
             index = self.take().value
@@ -1055,6 +1092,8 @@ class ISFBodyChecker(_Checker):
         operator = self.take().value
         if operator not in {"=", "+=", "-=", "*=", "/="}:
             raise ValueError("ISF assignment must use a bounded arithmetic assignment")
+        if operator != "=" and local[name] in self.records and not partial:
+            raise ValueError("ISF records do not support whole-value arithmetic assignment")
         missing = pending.get(name, 0)
         if operator != "=" and missing & write_mask:
             raise ValueError("ISF compound writes require initialized components")
@@ -1240,12 +1279,39 @@ def split_functions(
     prototypes, definitions = {}, {}
     overload_families, visible_signatures, variant_visibility = {}, {}, {}
     helper_count = 0
+    records, variant_records = {}, {}
     aliases = {}
     scratch_arrays = {}
     localized_arrays = set()
     main = None
     while parser.peek() is not None:
         kind = parser.take().value
+        if kind == "struct":
+            name = parser.take().value
+            if (
+                main is not None or not RECORD_NAME.fullmatch(name) or "__" in name
+                or name in blocked | names | records.keys() or len(records) == MAX_RECORDS
+            ):
+                raise ValueError("ISF needs a unique checked record type before main")
+            fields = []
+            parser.take("{")
+            while parser.peek() != "}":
+                if len(fields) == MAX_RECORD_FIELDS or parser.take().value != "float":
+                    raise ValueError("ISF records allow only up to four scalar float fields")
+                member = parser.take().value
+                if (not FIELD_NAME.fullmatch(member) or "__" in member or member in fields
+                        or member in FORBIDDEN_STATEMENTS | VALUE_TYPES | {"struct", "return", "void", "const"}):
+                    raise ValueError("ISF record field needs a unique, non-reserved identifier")
+                fields.append(member)
+                parser.take(";")
+            parser.take("}")
+            parser.take(";")
+            if not fields:
+                raise ValueError("ISF records need at least one float field")
+            records[name] = tuple(fields)
+            blocked.add(name)
+            declarations.append(f"struct {name} {{ " + " ".join(f"float {field};" for field in fields) + " };")
+            continue
         precision = kind in LOCAL_PRECISION
         if precision:
             kind = parser.take().value
@@ -1311,7 +1377,7 @@ def split_functions(
             if main is not None:
                 raise ValueError("ISF accepts exactly one void main() entry point")
         elif (
-            kind not in VALUE_TYPES
+            kind not in VALUE_TYPES | records.keys()
             or symbol.category != "id"
             or name in blocked
             or name in aliases
@@ -1324,7 +1390,7 @@ def split_functions(
         if precision and parser.peek() != "(":
             raise ValueError("ISF file-scope precision hints are only supported on numeric helpers")
         if name != "main" and parser.peek() == "[":
-            if kind in MATRIX_TYPES or name in names or main is not None:
+            if kind in MATRIX_TYPES or kind in records or name in names or main is not None:
                 raise ValueError("ISF scratch arrays need a unique scalar/vector declaration before main")
             parser._variable(symbol, set())
             length = _array_extent(parser)
@@ -1335,7 +1401,7 @@ def split_functions(
             blocked.add(name)
             continue
         if name != "main" and parser.peek() == "=":
-            if name in names or main is not None or len(aliases) == MAX_ALIASES:
+            if kind in records or name in names or main is not None or len(aliases) == MAX_ALIASES:
                 raise ValueError("ISF supports up to eight unique read-only global aliases before main")
             start = parser.take("=").end
             # Global runtime initializers are only portable after lowering.
@@ -1371,7 +1437,7 @@ def split_functions(
                     argument_type = parser.take().value
                     if argument_type not in PRECISION_TYPES:
                         raise ValueError("ISF helper parameter precision hint needs a numeric type")
-                if argument_type not in VALUE_TYPES | {"sampler2D"} or len(args) == MAX_PARAMETERS:
+                if argument_type not in VALUE_TYPES | records.keys() | {"sampler2D"} or len(args) == MAX_PARAMETERS:
                     raise ValueError("ISF helper parameters must be typed values or sampler2D (up to twelve)")
                 token = None if parser.peek() in {",", ")"} else parser.take()
                 args.append((argument_type, token, const))
@@ -1452,6 +1518,7 @@ def split_functions(
             variant_visibility[name, len(variants)] = {
                 symbol: frozenset(typed) for symbol, typed in visible_signatures.items()
             }
+            variant_records[name, len(variants)] = dict(records)
             variants.append((args, body, dict(constants), dict(loop_constants), frozenset(names)))
             visible_signatures.setdefault(name, set()).add((kind, types))
             names.add(name)
@@ -1506,6 +1573,7 @@ def split_functions(
         visible = dict(uniforms, **earlier_constants)
         guard = ISFBodyChecker(
             body, visible, host_helpers, functions=dependencies, reserved=names - shadows,
+            records=variant_records.get((name, index), {}),
             loop_constants=earlier_loop_constants,
             local_controls=set(local_controls) - {token.value for _, token, _ in args},
             local_callables=names - aliases.keys(),
@@ -1591,5 +1659,5 @@ def split_functions(
 
     return (
         main, "\n".join(map(emit, declarations)), functions, constants, loop_constants,
-        len(parser.tokens), len(aliases), constant_array_elements,
+        len(parser.tokens), len(aliases), constant_array_elements, records,
     )

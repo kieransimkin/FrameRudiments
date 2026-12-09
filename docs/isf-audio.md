@@ -442,7 +442,7 @@ integers from a declared `long` `VALUES` set) brought it to 277. Checked choice-
 280. Checked per-draw budgeting for braced top-level `PASSINDEX`
 chains brings it to 281. Inlining exact normalised-coordinate forwarding helpers brings it to
 282. Checked small float-radius loops bring it to 283. Checked non-running initializers bring it to 284. Literal RGB palettes and checked lookup lowering bring it to
-285. Counted integer choice proofs bring it to 287. Explicit bindings for unusable float defaults bring it to 289. Checked repeated products bring it to 290. Checked scalar and sampling overloads bring it to **291 of 327**, including 44 persistent shaders. Color Scales stores its
+285. Counted integer choice proofs bring it to 287. Explicit bindings for unusable float defaults bring it to 289. Checked repeated products bring it to 290. Checked scalar and sampling overloads bring it to 291. Checked float records bring it to **292 of 327**, including 44 persistent shaders. Color Scales stores its
 13 groups of 12 swatches in a generated immutable table. The conversion
 requires an exact rectangular sequence of integer equality branches, one
 literal RGB swatch per cell and a zero fallback; indices are checked and
@@ -514,7 +514,16 @@ remain unsupported. All variants are checked and ordinary calls
 still pay the heaviest implementation. The original Dither-Bayer uses this
 form; Neon Newsprint demonstrates it in the footage gallery.
 
-At 1920 × 1080, 291 match the checked subset. The catalogue reports planned sizes and estimated
+Checked desktop shaders can use named file-scope records of up to four
+scalar float fields. Local records, by-value helpers and complete
+constructors keep their native GLSL types. The checker tracks each field
+through every branch: one written field can be read, but passing, returning
+or copying the full record requires all fields to be set. Arrays of records,
+shared record storage, nested types and field subscripts remain unsupported.
+Hexagonalize uses this feature for its hexagon coordinates; Honeycomb Glass
+shows it in the transition gallery.
+
+At 1920 × 1080, 292 match the checked subset. The catalogue reports planned sizes and estimated
 working texture bytes, not a memory cutoff. Drivers can still fail to
 allocate large pass layouts. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
