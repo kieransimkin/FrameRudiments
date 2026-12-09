@@ -1,6 +1,7 @@
 """Inspect a bounded ISF header without loading a shader."""
 
 from hashlib import sha256
+import json
 from pathlib import Path
 import re
 
@@ -312,13 +313,53 @@ def _passes(rows, inputs):
     return plan
 
 
+class _HeaderPairs(list):
+    """Preserve the distinction between JSON objects and arrays on recovery."""
+
+
+def _isf_header(text):
+    try:
+        return parse_json(text), False
+    except ValueError as exc:
+        if str(exc) != "Duplicate JSON key: DESCRIPTION":
+            raise
+
+    raw = json.loads(text, object_pairs_hook=_HeaderPairs)
+    if not isinstance(raw, _HeaderPairs):
+        raise ValueError("Duplicate JSON key: DESCRIPTION")
+    descriptions = [value for key, value in raw if key == "DESCRIPTION"]
+    if (
+        len(descriptions) != 2 or not all(isinstance(value, str) for value in descriptions)
+        or sum(value == "" for value in descriptions) != 1
+        or not any(value.strip() for value in descriptions)
+    ):
+        raise ValueError("Duplicate JSON key: DESCRIPTION")
+
+    def unique(value):
+        if isinstance(value, _HeaderPairs):
+            output = {}
+            for key, inner in value:
+                if key in output:
+                    raise ValueError(f"Duplicate JSON key: {key}")
+                output[key] = unique(inner)
+            return output
+        if isinstance(value, list):
+            return [unique(item) for item in value]
+        return value
+
+    # Only the one blank, root-level descriptive string can be dropped.
+    # Every nested object remains strict, and nonfinite values cannot enter.
+    cleaned = unique(_HeaderPairs((key, value) for key, value in raw if key != "DESCRIPTION" or value != ""))
+    return parse_json(json.dumps(cleaned, allow_nan=False)), True
+
+
 def _metadata(source, *, report_invalid_defaults=False):
     text = source.decode("utf-8-sig").lstrip()
     end = text.find("*/", 2)
     if not text.startswith("/*") or end < 0 or not text[end + 2 :].strip():
         raise ValueError("ISF needs a leading JSON block comment followed by a fragment body")
     try:
-        data = parse_json(text[2:end])
+        data, legacy_description = _isf_header(text[2:end])
     except RecursionError as exc:
         raise ValueError("ISF metadata is nested too deeply") from exc
     fields(
@@ -354,6 +395,8 @@ def _metadata(source, *, report_invalid_defaults=False):
         "inputs": inputs,
         "imports": imports,
     }
+    if legacy_description:
+        result["legacy_blank_description"] = True
     for key, field in (("DESCRIPTION", "description"), ("CREDIT", "credit"), ("VSN", "shader_version")):
         if key in data:
             if not isinstance(data[key], str):

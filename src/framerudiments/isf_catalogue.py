@@ -137,6 +137,8 @@ def inspect_bank(root, *, size=(512, 512)):
                     and not (metadata["kind"] == "transition" and c["name"] == "progress")
                 ],
             )
+            if metadata.get("legacy_blank_description"):
+                row["legacy_blank_description"] = True
             if "product_macros" in control_flow:
                 row["control_flow"]["product_macros"] = control_flow["product_macros"]
             invalid_defaults = {

@@ -35,7 +35,7 @@ identifies the RGBA control and toggle. This feature produces a static receipt.
 | Values and ranges | Explicit `MIN` and `MAX` for numbers, points and colours. Optional `DEFAULT` and `IDENTITY` for controls. The receipt keeps missing fields absent. Checks compare vector bounds component by component. `long` can pair `VALUES` and `LABELS` in order. |
 | Audio metadata | `audio` and `audioFFT` record an optional integer `MAX` sample/bin count. Inspection still does not create textures or execute the fragment. |
 | Momentary events | `event` names and optional labels are recorded without a default or range. To trigger them, use the [source-frame schedule](isf-audio.md#schedule-momentary-events) in the project. |
-| Exclusions | Extra fields, duplicate keys and input names, non-finite numbers and reserved host names. |
+| Exclusions | Extra fields, duplicate keys and input names, non-finite numbers and reserved host names. An old header may repeat the root DESCRIPTION only if exactly one entry is an empty string and the other is populated. |
 
 The versioned `framerudiments.isf-metadata.v1` receipt contains the full-file
 digest and byte count, classification, pass count the typed input list, and imported texture hints.

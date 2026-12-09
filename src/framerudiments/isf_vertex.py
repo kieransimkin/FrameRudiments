@@ -25,6 +25,7 @@ PINS = {
     "fe5f5b2b1867ed79d68a187c98468a8f6aa006b1f4875ea81162c009fa4b816b": "fixed-glow-taps-v1",
     "dadb6eec86b313cb740cb4513782d37252e8b514d4564dd8a40e1480aa4c4f12": "clamped-neighbours-v1",
     "d898af7c675289cf410ad2f8af897110a5cfcf46f130801613c6e0db28f708c1": "clamped-neighbours-v1",
+    "c73d5510bed177c46aca0fa39fad787e5c3cc588a0b2890282b7e0a0ddd1930f": "clamped-neighbours-v1",  # Neon
     # Reviewed geometry and feedback neighbours from the same upstream tree.
     "9d9c147aa916dab161997e8ccfe6a29467a229909b6c787ee42a416d4d89d535": "pixel-neighbours-v1",
     "1117174b74b897ae100f8325b4542e215564ff92e2aa814d0fa790faf3ce2ef0": "flow-neighbours-v1",

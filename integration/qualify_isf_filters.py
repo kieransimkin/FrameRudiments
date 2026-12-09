@@ -36,6 +36,7 @@ ROWS = (
     ("prism-foundry", "PRISM FOUNDRY"),
     ("sunburst-print", "SUNBURST PRINT"),
     ("tape-bloom", "TAPE BLOOM"),
+    ("afterdark-rays", "AFTERDARK RAYS"),
 )
 
 
@@ -205,6 +206,8 @@ def qualify(output, local_master):
             backend = comp.layers[0].isf.evidence["gl_renderer"]
             register = next(layer.isf for layer in comp.layers if layer.id == "three-ink-register").evidence["guard"]
             assert register["exhaustive_choice_chains"] == 2 and register["counted_witnesses"] == 1
+            rays = next(layer.isf for layer in comp.layers if layer.id == "afterdark-rays")
+            assert rays.evidence["guard"]["control_loops"] == 1
             tape = next(layer.isf for layer in comp.layers if layer.id == "tape-bloom")
             assert tape.evidence["guard"]["discarded_image_reads"] == 1
             sunburst = next(layer.isf for layer in comp.layers if layer.id == "sunburst-print")
@@ -260,7 +263,7 @@ body{{background:#0e1528;color:#edf7ff;font:1rem/1.55 system-ui;max-width:62rem;
 a{{color:#8fedde}}video{{display:block;width:100%}}.tall{{max-width:32rem}}
 </style><main><h1>ISF Footage Filters</h1>
 <p>The same prepared animation drives each filter: unmodified footage, an audio-reactive colour split,
-a halftone print, a ten-pass feedback prism with two scheduled pulse resets, a persistent glow driven by a separately timed mask, ink from a pinned still texture, a copper–cyan split-dye print, a morphing kaleidoscope aperture, three-direction chromatic bloom, a growing silhouette halo, Harbour Chromatone’s dusk-to-night posterization, Three-Ink Register’s shifting print plates, Tidal Lens with an explicitly bound bend, Neon Newsprint’s shifting dot screen, the five independent foil ribbons of Prism Foundry, Sunburst Print’s floating-point copper highlights, and Tape Bloom’s rolling tape-head band. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
+a halftone print, a ten-pass feedback prism with two scheduled pulse resets, a persistent glow driven by a separately timed mask, ink from a pinned still texture, a copper–cyan split-dye print, a morphing kaleidoscope aperture, three-direction chromatic bloom, a growing silhouette halo, Harbour Chromatone’s dusk-to-night posterization, Three-Ink Register’s shifting print plates, Tidal Lens with an explicitly bound bend, Neon Newsprint’s shifting dot screen, the five independent foil ribbons of Prism Foundry, Sunburst Print’s floating-point copper highlights, Tape Bloom’s rolling tape-head band, and Afterdark Rays’ moving light trails. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
 soundtrack plays unchanged. In the filter graph, the footage moves at its own 24 fps while the project
 and feedback use 60 fps.</p>
 <video controls playsinline preload="none" poster="widescreen.png" src="widescreen/video.mp4"></video>

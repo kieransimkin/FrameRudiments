@@ -210,7 +210,7 @@ class ISFBodyChecker(_Checker):
                 (i + 1 < len(self.tokens) and self.tokens[i + 1].value in writes)
                 or (i and self.tokens[i - 1].value in {"++", "--"})
             )
-        ) if self.control_bounds else {}
+        )
         self.expanded_steps = 0
         self.expanded_calls = 0
         self.expanded_expression_tokens = 0
@@ -1070,10 +1070,12 @@ class ISFBodyChecker(_Checker):
                         ending = self._expr(local, scale, frozenset({",", ";"}), pending=pending, readonly=immutable)
                         if unused and ending == ";":
                             self._disable_initializer(start, before)
-                        if kind == "int" and self.index - begin == 2 and self.bound_writes.get(name) == 1:
-                            source = self.tokens[begin].value
-                            if source in immutable and source in self.control_bounds:
-                                self.loop_aliases[name] = self.control_bounds[source]
+                        if kind == "int" and self.bound_writes.get(name) == 1:
+                            words = [t.value for t in self.tokens[begin:self.index - 1]]
+                            if (fixed := _decimal_case(words)) is not None and abs(fixed) <= MAX_LOOP_BOUND:
+                                self.loop_aliases[name] = (fixed, fixed)
+                            elif len(words) == 1 and words[0] in immutable and words[0] in self.control_bounds:
+                                self.loop_aliases[name] = self.control_bounds[words[0]]
                         if kind == "float" and self.float_bounds:
                             words = [t.value for t in self.tokens[begin:self.index - 1]]
                             if (bounds := self._cast_radius(words, immutable)) is not None and self._unwritten_to_scope_exit(name):
