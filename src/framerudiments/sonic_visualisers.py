@@ -32,6 +32,7 @@ SONIC_MODES = (
         "peak-phase-compass",
         "spectral-fingerprint",
         "pressure-emblem",
+        "infinity-shutters",
     )
 )
 FLUID_CONTROLS = {
@@ -110,6 +111,7 @@ class SonicVisualiserLayer:
                 "phase_compass",
                 "fingerprint",
                 "emblem",
+                "shutters",
                 "stage_track",
                 *MIX_FIELDS,
             },
@@ -172,6 +174,7 @@ class SonicVisualiserLayer:
             "spectral-tides",
             "section-energy-map",
             "pressure-emblem",
+            "infinity-shutters",
         ):
             raise ValueError("This sonic visualiser requires a spectrum recording")
         rows = config.get("peaks", [])
@@ -305,8 +308,20 @@ class SonicVisualiserLayer:
                 project, config["emblem"], config.get("stage_track", {}), self.names, self.seed
             )
             self.evidence["emblem"] = self.emblem.evidence
-        elif {"emblem", "stage_track"}.intersection(config):
-            raise ValueError("Emblem and stage_track settings require pressure-emblem")
+        elif "emblem" in config:
+            raise ValueError("Emblem settings apply only to pressure-emblem")
+        self.shutters = None
+        if self.mode == "infinity-shutters":
+            from .sonic_shutters import InfinityShutters
+
+            self.shutters = InfinityShutters(
+                project, config.get("shutters", {}), config.get("stage_track", {}), self.names, self.seed
+            )
+            self.evidence["shutters"] = self.shutters.evidence
+        elif "shutters" in config:
+            raise ValueError("Shutter settings apply only to infinity-shutters")
+        if "stage_track" in config and self.mode not in ("pressure-emblem", "infinity-shutters"):
+            raise ValueError("stage_track needs a supported scene visualiser")
         self.frame_report = None
 
     def _spectrum(self, project, cfg):
@@ -448,7 +463,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.emblem is not None:
+        if self.shutters is not None:
+            self.frame_report["shutters"] = self.shutters.draw(canvas, ctx, bands, active, self.palette)
+        elif self.emblem is not None:
             self.frame_report["emblem"] = self.emblem.draw(canvas, ctx, bands, active, self.palette)
         elif self.fingerprint is not None:
             self.frame_report["fingerprint"] = self.fingerprint.draw(canvas, now, self.palette)

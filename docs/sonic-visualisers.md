@@ -1,5 +1,7 @@
 # Peak- and spectrum-driven visualisers
 
+For a responsive depth tunnel with a true motion hold, see [Infinity Shutters](infinity-shutters.md).
+
 For a release artwork preset with authored scene changes, see [Pressure Emblem](pressure-emblem.md).
 
 To compare calibrated frequency profiles across sections, see [Spectral Fingerprints](spectral-fingerprints.md).

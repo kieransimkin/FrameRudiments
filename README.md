@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Infinity Shutters](docs/infinity-shutters.md) projects a bass-responsive tunnel with exact source-cued holds.
+[Watch the widescreen and portrait comparison](https://kieransimkin.github.io/FrameRudiments/infinity-shutters/).
+
 [Pressure Emblem](docs/pressure-emblem.md) pairs a stable release mark with audio-reactive edges and source-cued scene changes.
 [Watch the widescreen, portrait and reactivity-off comparison](https://kieransimkin.github.io/FrameRudiments/pressure-emblem/).
 

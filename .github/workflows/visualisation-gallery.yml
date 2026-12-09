@@ -158,6 +158,16 @@ jobs:
           for name in widescreen portrait unreactive; do
             cp "$RUNNER_TEMP/pressure-emblem/$name/video.mp4" "_site/pressure-emblem/$name/video.mp4"
           done
+      - name: Verify and publish Infinity Shutters
+        run: |
+          ruff check src/framerudiments/sonic_shutter*.py src/framerudiments/sonic_stage_track.py integration/qualify_infinity_shutters.py tests/test_sonic_shutters.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_shutters.py tests/test_sonic_pressure.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_infinity_shutters.py --output "$RUNNER_TEMP/infinity-shutters"
+          mkdir -p _site/infinity-shutters/{widescreen,portrait}
+          cp "$RUNNER_TEMP/infinity-shutters/"{index.html,poster.png,evidence.json} _site/infinity-shutters/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/infinity-shutters/$name/video.mp4" "_site/infinity-shutters/$name/video.mp4"
+          done
       - name: Test, render and verify beat-synced sprite sheets
         run: |
           ruff check src/framerudiments/sprite_animation.py scripts/demo_sprite_animation.py tests/test_sprite_animation.py

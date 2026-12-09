@@ -28,6 +28,18 @@ class SceneKey:
         eased = f * f * (3 - 2 * f)
         return tuple(a + (b - a) * eased for a, b in zip(self.from_state, self.to_state))
 
+    def integral(self, index, when):
+        """Area since this key, including its exact smoothstep transition."""
+        elapsed = when - self.source_seconds
+        a, b = self.from_state[index], self.to_state[index]
+        if not self.transition:
+            return elapsed * b
+        f = self.phase(when)
+        eased_area = self.transition * (f**3 - 0.5 * f**4)
+        return (
+            a * min(elapsed, self.transition) + (b - a) * eased_area + b * max(0, elapsed - self.transition)
+        )
+
 
 class StageTrack:
     """Discrete source-time scene labels with interruptible numeric transitions."""
@@ -83,6 +95,12 @@ class StageTrack:
             keys.append(SceneKey(when, name, prior, target, transition))
         self.keys = tuple(keys)
         self.times = tuple(key.source_seconds for key in keys)
+        areas = [tuple(0.0 for _ in self.names)] if self.keys else []
+        for prev, key in zip(self.keys, self.keys[1:]):
+            areas.append(
+                tuple(value + prev.integral(i, key.source_seconds) for i, value in enumerate(areas[-1]))
+            )
+        self.areas = tuple(areas)
         self.evidence = dict(
             cue_file=ref,
             default=dict(zip(self.names, self.default)),
@@ -97,6 +115,19 @@ class StageTrack:
             ],
             policy="exact source cues; smooth numeric interpolation from the value at each change; same phase on repeats",
         )
+
+    def integral(self, name, start, end):
+        """Integrate a scene parameter without accumulating per-frame state."""
+        index = self.names.index(name)
+
+        def primitive(when):
+            i = bisect_right(self.times, when) - 1
+            if i < 0:
+                origin = self.times[0] if self.times else 0.0
+                return (when - origin) * self.default[index]
+            return self.areas[i][index] + self.keys[i].integral(index, when)
+
+        return primitive(end) - primitive(start)
 
     def at(self, now):
         i = bisect_right(self.times, now + EPSILON) - 1
