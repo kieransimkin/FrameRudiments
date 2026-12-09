@@ -1,12 +1,13 @@
 """Qualify typed nonrecursive ISF helpers and their transitive cost."""
 
 from contextlib import closing
+from hashlib import sha256
 
 import pytest
 
-from framerudiments import Compositor
+from framerudiments import Compositor, Project
 from framerudiments.sonic_isf import compile_fragment
-from test_isf_feedback_bank import need_context
+from test_isf_feedback_bank import need_context, pixel, project
 from test_sonic_isf import fixture
 
 
@@ -241,3 +242,76 @@ def test_value_and_sampler_helpers_render_known_pixels(tmp_path):
         assert comp.frame(0)[0].getpixel((58, 58)) == pytest.approx((51, 128, 0), abs=1)
         assert comp.frame(15)[0].getpixel((58, 58))[0] == pytest.approx(115, abs=1)
         assert comp.frame(60)[0].tobytes() == comp.frame(0)[0].tobytes()
+
+
+
+def test_runtime_global_aliases_are_charged_with_helpers_and_ignore_swizzle_names():
+    fragment, report = compile_code("""
+        float x = TIME + 0.1;
+        vec2 offset = vec2(x, 0.25);
+        vec4 signal() { return vec4(offset.x, x, 0.0, 1.0); }
+        void main() { gl_FragColor = signal(); }
+    """)
+    assert "float x() { return" in fragment
+    assert "offset().x, x()" in fragment
+    assert report["helpers"] == 1 and report["global_aliases"] == 2
+    assert report["expanded_calls"] == 6 and report["helper_depth"] == 3
+
+
+@pytest.mark.parametrize(
+    ("source", "match"),
+    [
+        ("float x = later; float later = 0.2;", "inaccessible identifier"),
+        ("float x = TIME; float y = x();", "unsupported function"),
+        ("float a = 0.2; float f(){return a();}", "values, not callable"),
+        ("float x = 0.1; float f(){x = 0.2; return x;}", "mutable local"),
+        ("float x = 0.1; float f(){float x = 0.2; return x;}", "reserved local"),
+        ("float f(){return TIME;} float x = f();", "unsupported function"),
+        ("float x = IMG_NORM_PIXEL(vec2(0),vec2(0)).r;", "unsupported function"),
+        ("float x = TIME; const float y = x;", "inaccessible identifier"),
+        ("float x = 1.0; float x = 2.0;", "unique typed helper"),
+        ("float x = 1.0; void main(){x=2.0;gl_FragColor=vec4(x);}", "mutable local"),
+    ],
+)
+def test_global_aliases_do_not_add_mutable_state_or_hidden_resources(source, match):
+    with pytest.raises(ValueError, match=match):
+        compile_code(source + (" void main(){gl_FragColor=vec4(0);}" if "main()" not in source else ""))
+
+
+def test_dynamic_alias_chains_have_existing_work_limits():
+    text = "float a0 = TIME; "
+    for index in range(1, 8):
+        text += f"float a{index} = a{index-1} + a{index-1}; "
+    with pytest.raises(ValueError, match="depth|budget"):
+        compile_code(text + "void main(){gl_FragColor=vec4(a7);}")
+
+
+@pytest.mark.isf_gl
+def test_readonly_alias_follows_source_time_and_native_pass_size(tmp_path):
+    need_context()
+    passes = [{"TARGET": "down", "WIDTH": "$WIDTH / 2", "HEIGHT": "$HEIGHT"}, {}]
+    p, path = project(tmp_path, passes, "gl_FragColor = vec4(0.0);")
+    source = path.read_text(encoding="utf-8")
+    path.write_text(
+        source.replace(
+            "void main() {gl_FragColor = vec4(0.0);}",
+            """
+            float horizontal = RENDERSIZE.x / 128.0;
+            float shift = TIME * 0.25;
+            vec2 state = vec2(horizontal, shift);
+            void main() {
+                vec4 sampleDown = IMG_THIS_NORM_PIXEL(down);
+                gl_FragColor = PASSINDEX == 0
+                    ? vec4(state.x, state.y, 0.0, 1.0)
+                    : vec4(sampleDown.r, sampleDown.g, horizontal, 1.0);
+            }
+            """,
+        ),
+        encoding="utf-8",
+    )
+    data = p.data
+    data["layers"][0]["isf_audio"]["shader"]["sha256"] = sha256(path.read_bytes()).hexdigest()
+    with closing(Compositor(Project(data, tmp_path), layer_cache=False)) as c:
+        assert pixel(c, 0) == pytest.approx((128, 0, 255), abs=1)
+        assert pixel(c, 30) == pytest.approx((128, 32, 255), abs=1)
+        assert pixel(c, 60) == pixel(c, 0)

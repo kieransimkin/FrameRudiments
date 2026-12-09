@@ -131,8 +131,19 @@ apply; the separate GL Transitions validator retains its original limits.
 Up to eight typed global constants may be declared before `main`,
 including between helpers. A helper can see only the constants preceding
 its definition. Constant initializers can use literals, value constructors
-and earlier constants, not uniforms, texture lookups or helpers. No mutable
-global state is admitted.
+and earlier constants, not uniforms, texture lookups or helpers.
+
+Some existing ISF fragments instead declare values derived from host
+uniforms, such as `float ratio = RENDERSIZE.x / RENDERSIZE.y;`.
+FrameRudiments supports up to eight such **read-only global aliases**
+before `main`. Initializers can read earlier constants and aliases,
+non-texture host inputs such as `TIME`, `RENDERSIZE` and transition
+`progress`, and use the bounded numeric built-ins. They cannot sample a
+texture or call a user-defined helper. Reads are lowered to checked
+helper calls, so they use the current pass's uniforms and count towards
+the same transitive work and nesting limits. Reassigning, shadowing or
+calling an alias as a function is not supported. No mutable global state
+is admitted.
 
 ### Schedule momentary events
 
@@ -221,8 +232,9 @@ brought the count to 138. Pinned imports and checked output channels now
 brought the count to 151. Larger checked shader bodies and flat dispatch
 took it to 158. Interleaved constants, local copies of helper parameters,
 and fixed integer loop bounds brought it to 174. Checked forward
-declarations brought it to 178. Event inputs bring it to **184 of 327**,
-including 23 persistent shaders. At 1920 × 1080, 177 also match. Run
+declarations brought it to 178 and event inputs to 184. Read-only global
+aliases bring it to **193 of 327**, including 26 persistent shaders.
+At 1920 × 1080, 184 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

@@ -22,6 +22,7 @@ MAX_LOOP_DEPTH = 2
 MAX_TRIPS = 16
 MAX_HELPERS = 16
 MAX_CONSTANTS = 8
+MAX_ALIASES = 8
 MAX_LOOP_BOUND = 32767
 # A leading zero can make a GLSL integer octal; trip counting uses decimal only.
 DECIMAL_INTEGER = re.compile(r"(?:0|[1-9][0-9]{0,4})")
@@ -366,6 +367,22 @@ def _parameter_signature(args):
     )
 
 
+def _alias_reads(source, aliases):
+    """Lower variable reads to checked calls, without introducing GLSL globals."""
+    if not aliases:
+        return source
+    tokens = _tokens(source, max_tokens=MAX_ISF_BODY_TOKENS)
+    parts, previous_end = [], 0
+    for index, token in enumerate(tokens):
+        if token.value not in aliases or (index and tokens[index - 1].value == "."):
+            continue
+        if index + 1 < len(tokens) and tokens[index + 1].value == "(":
+            raise ValueError("ISF read-only global aliases are values, not callable names")
+        parts.extend((source[previous_end:token.end], "()"))
+        previous_end = token.end
+    return "".join(parts) + source[previous_end:]
+
+
 def split_functions(source, uniforms, host_helpers):
     """Check complete helpers and matching prototypes without forwarding raw declarations."""
     parser = _Checker(
@@ -381,6 +398,7 @@ def split_functions(source, uniforms, host_helpers):
     names, declarations = set(), []
     constants, loop_constants = {}, {}
     prototypes, definitions = {}, {}
+    aliases = set()
     main = None
     while parser.peek() is not None:
         kind = parser.take().value
@@ -427,6 +445,27 @@ def split_functions(source, uniforms, host_helpers):
             raise ValueError(
                 "ISF expects a unique typed helper or void main(); global declarations are unsupported"
             )
+        if name != "main" and parser.peek() == "=":
+            if name in names or main is not None or len(aliases) == MAX_ALIASES:
+                raise ValueError("ISF supports up to eight unique read-only global aliases before main")
+            start = parser.take("=").end
+            # Global runtime initializers are only portable after lowering.
+            # They can read uniforms, constants and earlier aliases, but not
+            # use textures or invoke shader-defined helpers.
+            scalar_uniforms = {key for key, ty in uniforms.items() if ty != "sampler2D"}
+            allowed_calls = parser.pure_calls
+            parser.pure_calls = PURE_CALLS - {"getFromColor", "getToColor"}
+            try:
+                parser.expression(scalar_uniforms | constants.keys() | aliases)
+            finally:
+                parser.pure_calls = allowed_calls
+            end = parser.take(";").start
+            body = "return " + _alias_reads(source[start:end], aliases) + ";"
+            definitions[name] = ([], body, dict(constants), {}, frozenset(aliases))
+            aliases.add(name)
+            names.add(name)
+            declarations.append(f"{kind} {name}() {{ {body} }}")
+            continue
         parser.take("(")
         args = []
         if parser.peek() == "void":
@@ -448,7 +487,7 @@ def split_functions(source, uniforms, host_helpers):
                 parser.take(",")
         parser.take(")")
         if name != "main":
-            if name not in names and len(names) == MAX_HELPERS:
+            if name not in names and len(names - aliases) == MAX_HELPERS:
                 raise ValueError("ISF supports at most sixteen helper functions")
             signature = (kind, tuple((ty, const) for ty, _, const in args))
             if parser.peek() == ";":
@@ -476,7 +515,7 @@ def split_functions(source, uniforms, host_helpers):
         while depth:
             closing = parser.take()
             depth += (closing.value == "{") - (closing.value == "}")
-        body = source[opening.end : closing.start]
+        body = _alias_reads(source[opening.end : closing.start], aliases)
         if name == "main":
             main = body
         else:
@@ -523,4 +562,4 @@ def split_functions(source, uniforms, host_helpers):
 
     for name in definitions:
         check(name)
-    return main, "\n".join(declarations), functions, constants, loop_constants, len(parser.tokens)
+    return main, "\n".join(declarations), functions, constants, loop_constants, len(parser.tokens), len(aliases)

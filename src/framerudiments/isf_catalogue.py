@@ -80,6 +80,7 @@ def inspect_bank(root, *, size=(512, 512)):
                         "branches",
                         "loops",
                         "helpers",
+                        "global_aliases",
                         "helper_depth",
                         "deferred_locals",
                         "component_initializers",
