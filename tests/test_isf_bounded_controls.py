@@ -48,7 +48,7 @@ def test_branches_fixed_loops_and_compound_assignments_are_bounded():
         ("for(int i=0; i<2; i++){ continue; } gl_FragColor=vec4(1);", "mutable local"),
         ("while(TIME>0.0){} gl_FragColor=vec4(1);", "mutable local"),
         ("for(int i=0; i<16; i++){for(int j=0; j<16; j++){float p=1.0;}} gl_FragColor=vec4(1);", "budget"),
-        ("if(TIME>0.0) gl_FragColor=vec4(1);", "expected"),
+        ("if(TIME>0.0) float tmp=1.0; gl_FragColor=vec4(1);", "require braces"),
         ("if(TIME>0.0) { float x=1.0; } gl_FragColor=vec4(x);", "identifier"),
         ("const float x=1.0; x=0.0; gl_FragColor=vec4(x);", "mutable local"),
         ("TIME += 1.0; gl_FragColor=vec4(0);", "mutable local"),

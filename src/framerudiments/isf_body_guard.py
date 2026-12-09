@@ -39,6 +39,8 @@ class ISFBodyChecker(_Checker):
         self.loops = 0
         self.branches = 0
         self.deferred_locals = 0
+        self.short_arms = 0
+        self.return_sites = 0
 
     def _variable(self, token, current):
         return super()._variable(token, current | self.reserved)
@@ -72,26 +74,44 @@ class ISFBodyChecker(_Checker):
             raise ValueError("ISF for loop requires fixed decimal integer bounds")
         return int(token.value)
 
-    def _branch(self, visible, readonly, pending, scale, depth, loop_depth):
+    def _arm(self, visible, readonly, pending, scale, depth, loop_depth, helper):
+        if depth > MAX_BLOCK_DEPTH:
+            raise ValueError("ISF branch nesting exceeds its static limit")
+        if self.peek() == "{":
+            return self._block(
+                visible, readonly, scale, depth, loop_depth, pending=pending, nested=True, helper=helper
+            )
+        if self.peek() != "if":
+            self.short_arms += 1
+        return self._statement(
+            set(visible),
+            set(readonly),
+            set(pending),
+            scale,
+            depth,
+            loop_depth,
+            helper=helper,
+            allow_declaration=False,
+        )
+
+    def _branch(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         self.take("if")
         self.take("(")
         self._expr(visible - pending, scale, ")")
         self.branches += 1
-        yes = self._block(visible, readonly, scale, depth + 1, loop_depth, pending=pending, nested=True)
-        no = pending
+        yes = self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper)
+        no = pending.copy()
         if self.peek() == "else":
             self.take("else")
-            if self.peek() == "if":
-                if depth + 1 > MAX_BLOCK_DEPTH:
-                    raise ValueError("ISF branch nesting exceeds its static limit")
-                no = self._branch(visible, readonly, pending, scale, depth + 1, loop_depth)
-            else:
-                no = self._block(
-                    visible, readonly, scale, depth + 1, loop_depth, pending=pending, nested=True
-                )
+            no = self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper)
+        # A returning arm does not contribute an uninitialized value to the merge.
+        if yes is None:
+            return no
+        if no is None:
+            return yes
         return yes | no
 
-    def _loop(self, visible, readonly, pending, scale, depth, loop_depth):
+    def _loop(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         if loop_depth >= MAX_LOOP_DEPTH:
             raise ValueError("ISF loop nesting exceeds its static limit")
         self.take("for")
@@ -119,7 +139,7 @@ class ISFBodyChecker(_Checker):
             raise ValueError("ISF for loop needs 1..16 fixed iterations")
         self._charge(scale * (trips + 1))
         self.loops += 1
-        # This counted loop executes at least once and has no early exits.
+        # Analyse the first iteration conservatively and charge every possible iteration.
         return self._block(
             visible | {name},
             readonly | {name},
@@ -128,74 +148,76 @@ class ISFBodyChecker(_Checker):
             loop_depth + 1,
             pending=pending,
             nested=True,
+            helper=helper,
         )
 
-    def _block(
-        self, visible, readonly, scale, depth, loop_depth, *, pending=(), nested=False, terminal_return=False
+    def _statement(
+        self, local, immutable, pending, scale, depth, loop_depth, *, helper, allow_declaration=True
     ):
+        action = self.peek()
+        if action == "return":
+            if not helper:
+                raise ValueError("ISF main does not accept an early return")
+            self.take("return")
+            self._expr(local - pending, scale)
+            self.return_sites += 1
+            return None
+        if action == "if":
+            return self._branch(local, immutable, pending, scale, depth, loop_depth, helper)
+        if action == "for":
+            return self._loop(local, immutable, pending, scale, depth, loop_depth, helper)
+        constant = action == "const"
+        if constant:
+            self.take("const")
+        if self.peek() in VALUE_TYPES:
+            if not allow_declaration:
+                raise ValueError("ISF declarations in an if arm require braces")
+            self.take()
+            name = self._variable(self.take(), local)
+            if self.peek() == ";" and not constant:
+                self.take(";")
+                self._charge(scale)
+                self.deferred_locals += 1
+                pending.add(name)
+            else:
+                self.take("=")
+                self._expr(local - pending, scale)
+            local.add(name)
+            if constant:
+                immutable.add(name)
+            return pending
+
+        token = self.take()
+        if constant or token.category != "id" or token.value not in local or token.value in immutable:
+            raise ValueError("ISF may assign an initialized mutable local or gl_FragColor only")
+        partial = self.peek() == "."
+        if partial:
+            self.take(".")
+            swizzle = self.take().value
+            if not 1 <= len(swizzle) <= 4 or set(swizzle) - SWIZZLES or len(set(swizzle)) != len(swizzle):
+                raise ValueError("ISF local write needs a non-repeating swizzle")
+        operator = self.take().value
+        if operator not in {"=", "+=", "-=", "*=", "/="}:
+            raise ValueError("ISF assignment must use a bounded arithmetic assignment")
+        if token.value in pending and (partial or operator != "="):
+            raise ValueError("ISF deferred local requires a whole-value assignment before partial writes")
+        self._expr(local - pending, scale)
+        pending.discard(token.value)
+        return pending
+
+    def _block(self, visible, readonly, scale, depth, loop_depth, *, pending=(), nested=False, helper=False):
         if depth > MAX_BLOCK_DEPTH:
             raise ValueError("ISF block nesting exceeds its static limit")
-        local, immutable, pending = set(visible), set(readonly), set(pending)
+        local, immutable, flow = set(visible), set(readonly), set(pending)
         if nested:
             self.take("{")
         while self.peek() not in (None, "}"):
-            action = self.peek()
-            if action == "return" and terminal_return:
-                self.take("return")
-                self._expr(local - pending, scale)
-                if self.peek() is not None:
-                    raise ValueError("ISF helper return must be its final top-level statement")
-                return
-            if action == "if":
-                pending = self._branch(local, immutable, pending, scale, depth, loop_depth)
-            elif action == "for":
-                pending = self._loop(local, immutable, pending, scale, depth, loop_depth)
-            else:
-                constant = action == "const"
-                if constant:
-                    self.take("const")
-                if self.peek() in VALUE_TYPES:
-                    self.take()
-                    name = self._variable(self.take(), local)
-                    if self.peek() == ";" and not constant:
-                        self.take(";")
-                        self._charge(scale)
-                        self.deferred_locals += 1
-                        pending.add(name)
-                    else:
-                        self.take("=")
-                        self._expr(local - pending, scale)
-                    local.add(name)
-                    if constant:
-                        immutable.add(name)
-                    continue
-                token = self.take()
-                if constant or token.category != "id" or token.value not in local or token.value in immutable:
-                    raise ValueError("ISF may assign an initialized mutable local or gl_FragColor only")
-                partial = self.peek() == "."
-                if partial:
-                    self.take(".")
-                    swizzle = self.take().value
-                    if (
-                        not 1 <= len(swizzle) <= 4
-                        or set(swizzle) - SWIZZLES
-                        or len(set(swizzle)) != len(swizzle)
-                    ):
-                        raise ValueError("ISF local write needs a non-repeating swizzle")
-                operator = self.take().value
-                if operator not in {"=", "+=", "-=", "*=", "/="}:
-                    raise ValueError("ISF assignment must use a bounded arithmetic assignment")
-                if token.value in pending and (partial or operator != "="):
-                    raise ValueError(
-                        "ISF deferred local requires a whole-value assignment before partial writes"
-                    )
-                self._expr(local - pending, scale)
-                pending.discard(token.value)
+            if flow is None:
+                raise ValueError("ISF helper contains unreachable statements after a guaranteed return")
+            flow = self._statement(local, immutable, flow, scale, depth, loop_depth, helper=helper)
         if nested:
             self.take("}")
-        if terminal_return:
-            raise ValueError("ISF helper requires a final top-level return value")
-        return pending & visible
+        return None if flow is None else flow & visible
 
     def inspect(self):
         names = set(self.host_uniforms)
@@ -204,7 +226,8 @@ class ISFBodyChecker(_Checker):
 
     def inspect_helper(self, parameters):
         names = set(self.host_uniforms) | set(parameters)
-        self._block(names, names, 1, 0, 0, terminal_return=True)
+        if self._block(names, names, 1, 0, 0, helper=True) is not None:
+            raise ValueError("ISF helper must return a value on every path")
         return self._report()
 
     def _report(self):
@@ -218,6 +241,8 @@ class ISFBodyChecker(_Checker):
             expanded_calls=self.expanded_calls,
             helper_depth=self.helper_depth,
             deferred_locals=self.deferred_locals,
+            short_arms=self.short_arms,
+            return_sites=self.return_sites,
         )
 
 

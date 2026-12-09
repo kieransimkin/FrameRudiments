@@ -82,6 +82,8 @@ def inspect_bank(root, *, size=(512, 512)):
                         "deferred_locals",
                         "numeric_aliases",
                         "desktop_guards",
+                        "short_arms",
+                        "return_sites",
                         "expanded_steps",
                         "policy",
                     )

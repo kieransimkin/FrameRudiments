@@ -83,8 +83,9 @@ enabling it. The bounded source validator is **not** a driver sandbox.
 No downloaded or untrusted asset should be marked trusted. The shader body
 needs one `void main()` (or `void main(void)`) and full `gl_FragColor` assignments. A branch may write
 the output directly, including an `if (PASSINDEX == 0)` feedback pass with
-an `else` present pass. Braces are required for `if`, `else if`, `else` and
-`for` bodies.
+an `else` present pass. An `if` or `else` arm can be a braced block or one
+statement. Unbraced declarations are excluded; `else` binds to the nearest
+unmatched `if` as in GLSL. Counted loop bodies still require braces.
 
 A counted `for` uses a local integer counter, literal lower and upper
 bounds, `<` or `<=`, and `i++` or `++i`. It can run 1–16 times; nested loops
@@ -98,13 +99,15 @@ locals support bounded compound operations, including single-component writes.
 `gl_FragCoord` is read-only and has OpenGL’s bottom-left pixel origin and
 half-pixel centres in the current pass. Use `gl_FragCoord.xy / RENDERSIZE`
 for pass-normalised coordinates. Dynamic loops,
-`break`, `continue`, early returns, imported image assets, general macros
-and wall-clock variables remain outside this subset.
+`break`, `continue`, returns from `main`, imported image assets, general
+macros and wall-clock variables remain outside this subset.
 
 Reviewed shaders can define up to 16 typed helper functions. Helpers take up
-to eight read-only value or `sampler2D` parameters and end with one top-level
-return expression. Helpers may reference host inputs and call only earlier
-helpers; recursion, overloads and prototypes remain excluded. Each call pays
+to eight read-only value or `sampler2D` parameters. A helper can return from
+a branch, but every reachable path must return a value. Only paths that
+continue contribute to the definite-assignment check. Helpers may reference
+host inputs and call only earlier helpers; recursion, overloads and prototypes
+remain excluded. Each call pays
 the full transitive work of the helper, even inside loops and branches.
 Up to eight typed constants may precede all functions. Their initializers
 can use literals, value constructors and earlier constants, not uniforms,
@@ -164,7 +167,8 @@ from 29 to 68 of 327 matches with typed helpers. Checked deferred assignments
 and native pixel coordinates then raised it to 81. Desktop compatibility
 and fixed vertex profiles raised the count to 93 of 327, after correcting
 two unsupported companions the original scan ignored. The extended pass
-layouts now match **99 of 327**, including eleven persistent shaders. Run
+layouts brought that to 99. Single-statement branches and checked helper
+returns now match **116 of 327**, including 13 persistent shaders. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

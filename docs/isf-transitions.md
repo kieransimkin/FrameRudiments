@@ -4,7 +4,8 @@ Transition between independently pinned artwork or prepared footage using
 [ISF's `startImage`, `endImage` and `progress` convention](https://docs.isf.video/ref_json).
 [Watch four native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
 dissolve, diagonal shutter, prism iris and persistent echo ribbons.
-Prism Iris uses a typed helper to compute the hexagonal aperture.
+Prism Iris uses typed helpers for the hexagonal aperture and returns early
+when the chromatic rim would not be visible.
 
 Use a `sonic-visualiser` layer in `isf-audio` mode:
 

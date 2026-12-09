@@ -30,6 +30,12 @@ float hexRadius(vec2 uv) {
     return max(abs(uv.y), abs(uv.x) * HEX_SLOPE + abs(uv.y) * 0.5);
 }
 
+vec3 addRim(vec3 colour, float amount) {
+    if (amount <= 0.0 || amount >= 1.0) return colour;
+    float rim = 4.0 * amount * (1.0 - amount) * sin(progress * 3.14159);
+    return mix(colour, vec3(0.32, 0.95, 1.0), rim * 0.65);
+}
+
 void main() {
     vec4 a = IMG_THIS_NORM_PIXEL(startImage);
     vec4 b = IMG_THIS_NORM_PIXEL(endImage);
@@ -44,8 +50,6 @@ void main() {
     } else {
         float alpha = mix(a.a, b.a, amount);
         vec3 colour = mix(a.rgb * a.a, b.rgb * b.a, amount) / max(alpha, 0.00001);
-        float rim = 4.0 * amount * (1.0 - amount) * sin(progress * 3.14159);
-        colour = mix(colour, vec3(0.32, 0.95, 1.0), rim * 0.65);
-        gl_FragColor = vec4(colour, alpha);
+        gl_FragColor = vec4(addRim(colour, amount), alpha);
     }
 }

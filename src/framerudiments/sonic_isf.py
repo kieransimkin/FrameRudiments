@@ -99,7 +99,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         raise ValueError("ISF audio requires complete gl_FragColor assignments")
     checker = ISFBodyChecker(translated, dict(scopes, **constants), HELPERS, functions=functions)
     report = checker.inspect()
-    report["deferred_locals"] += sum(row["deferred_locals"] for row in functions.values())
+    for key in ("deferred_locals", "short_arms", "return_sites"):
+        report[key] += sum(row[key] for row in functions.values())
     source = f"vec4 {WRAPPER}(vec2 isf_arg) {{vec4 {OUTPUT} = vec4(0); {translated} return {OUTPUT};}}"
     uniforms = "\n".join(
         f"uniform {ty} {key};"
@@ -123,7 +124,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         helpers=len(functions),
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-desktop-compatibility-v6",
+        policy="trusted-isf-branch-flow-v7",
         varyings=varyings,
         vertex_profile=vertex,
         **compatibility,
