@@ -1,0 +1,295 @@
+"""Composited, seekable artwork driven by pinned StemLab analysis recordings."""
+
+from bisect import bisect_right
+from copy import deepcopy
+import json
+import math
+import re
+
+from PIL import Image, ImageColor
+
+from .effects import alpha_scaled
+from .io import fields, integer, number, rectangle
+from .music_motion import AnalysisMotion, _recording
+from .note_view_support import text
+
+SPECTRAL_MODES = ("spectral-caustics", "frequency-weather", "band-braid")
+TRANSIENT_MODES = ("stem-relay", "transient-shadow-theatre", "resonant-glass")
+SONIC_MODES = SPECTRAL_MODES + TRANSIENT_MODES
+DEFAULT_PALETTE = ("#55e4cd", "#b49aff", "#ffab75", "#70bbff")
+MAX_SCAN_PIPS = 262_144
+MAX_EVENTS_PER_FRAME = 96
+
+
+def peak_samples(levels, threshold, spacing):
+    """First pip of a local maximum plateau, earliest wins during the refractory gap."""
+    start, last = 1, -spacing
+    while start + 1 < len(levels):
+        end = start
+        value = levels[start]
+        if value >= threshold and value > levels[start - 1]:
+            while end + 1 < len(levels) and levels[end + 1] == value:
+                end += 1
+            if end + 1 < len(levels) and value > levels[end + 1] and start - last >= spacing:
+                yield start, value
+                last = start
+        start = end + 1
+
+
+def _ref(project, pin):
+    ref = project.ref(pin)
+    if ref["bytes"] > 64 * 1024 * 1024:
+        raise ValueError("Sonic analysis recordings may not exceed 64 MiB")
+    return ref
+
+
+def _axes(meta):
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Sonic visualisers need StemLab recording provenance") from exc
+    rows = meta.get("axes") if isinstance(meta, dict) and meta.get("producer") == "StemLab" else None
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict) or not isinstance(row.get("name"), str) for row in rows
+    ):
+        raise ValueError("Sonic visualisers need StemLab recording provenance")
+    result = {row["name"]: row for row in rows}
+    if len(result) != len(rows):
+        raise ValueError("Sonic recording axis provenance names must be unique")
+    return result
+
+
+class SonicVisualiserLayer:
+    motion = None
+
+    def __init__(self, project, config):
+        fields(
+            config,
+            {
+                "id",
+                "type",
+                "mode",
+                "bounds",
+                "spectrum",
+                "peaks",
+                "palette",
+                "seed",
+                "lifetime_seconds",
+                "travel_seconds",
+                "rendezvous_seconds",
+                "opacity",
+            },
+            "sonic visualiser",
+        )
+        self.cfg = deepcopy(config)
+        self.id = config.get("id")
+        self.mode = config.get("mode")
+        if not isinstance(self.id, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", self.id):
+            raise ValueError("Sonic visualiser needs a bounded layer id")
+        if self.mode not in SONIC_MODES:
+            raise ValueError("Unknown sonic visualiser mode")
+        bounds = rectangle(config.get("bounds"), "Sonic bounds", project.width, project.height)
+        if any(int(v) != v for v in bounds):
+            raise ValueError("Sonic bounds need integer pixels")
+        self.bounds = tuple(map(int, bounds))
+        self.opacity = number(config.get("opacity", 1), "Sonic opacity", minimum=0, maximum=1)
+        self.seed = integer(config.get("seed", 0), "Sonic seed")
+        palette = config.get("palette", list(DEFAULT_PALETTE))
+        if (
+            not isinstance(palette, list)
+            or not 4 <= len(palette) <= 8
+            or any(not isinstance(value, str) for value in palette)
+        ):
+            raise ValueError("Sonic palette needs 4..8 CSS colours")
+        self.palette = tuple(ImageColor.getcolor(value, "RGBA") for value in palette)
+        self.lifetime = number(
+            config.get("lifetime_seconds", 0.65), "Sonic hit lifetime", minimum=0.1, maximum=3
+        )
+        self.travel = number(
+            config.get("travel_seconds", 0.18), "Sonic relay travel", minimum=0.05, maximum=0.8
+        )
+        self.rendezvous = number(
+            config.get("rendezvous_seconds", 0.045), "Sonic relay rendezvous", minimum=0, maximum=0.12
+        )
+        if self.mode == "stem-relay" and not self.travel < self.lifetime:
+            raise ValueError("Sonic relay travel must be shorter than the hit lifetime")
+        self.master = project.audio_ref["sha256"]
+        self.start = project.start_sample / project.sample_rate
+        self.end = project.end_sample / project.sample_rate
+        self.spectrum, self.gain = [], 1.0
+        if "spectrum" in config:
+            self._spectrum(project, config["spectrum"])
+        elif self.mode in (*SPECTRAL_MODES, "resonant-glass"):
+            raise ValueError("This sonic visualiser requires a spectrum recording")
+        rows = config.get("peaks", [])
+        if not isinstance(rows, list) or len(rows) > 8:
+            raise ValueError("Sonic peaks needs a list of up to eight recorded axes")
+        if self.mode in TRANSIENT_MODES and not rows:
+            raise ValueError("This sonic visualiser requires at least one peak axis")
+        self.names, tracks, events = [], [], []
+        for index, row in enumerate(rows):
+            track, hits = self._peaks(project, row, index)
+            self.names.append(track["name"])
+            tracks.append(track)
+            events.extend(hits)
+        self.events = sorted(events)
+        self.times = [event[0] for event in self.events]
+        self.evidence = dict(
+            mode=self.mode,
+            source_sha256=self.master,
+            signal_clock="native recording pips to project source seconds; resets at each excerpt repeat",
+            spectrum=[motion.evidence for motion in self.spectrum],
+            peaks=tracks,
+            peak_policy="first sample of each local maximum plateau, no video-frame or beat quantization",
+            frame_peak_limit=MAX_EVENTS_PER_FRAME,
+        )
+        self.frame_report = None
+
+    def _spectrum(self, project, cfg):
+        fields(cfg, {"file", "bands", "gain"}, "sonic spectrum")
+        ref = _ref(project, cfg["file"])
+        bands = cfg.get("bands", [[35, 180], [180, 1500], [1500, 9000]])
+        if not isinstance(bands, list) or len(bands) != 3:
+            raise ValueError("Sonic spectrum requires exactly three low/mid/high frequency ranges")
+        self.gain = number(cfg.get("gain", 1), "Sonic spectrum gain", minimum=0.01, maximum=8)
+        _, _, _, meta = _recording(ref["path"], ref["sha256"])
+        _axes(meta)
+        previous = 0
+        for bounds in bands:
+            motion = AnalysisMotion(
+                dict(
+                    kind="analysis",
+                    file=cfg["file"],
+                    frequency_hz=bounds,
+                    reducer="rms",
+                    source_sha256=self.master,
+                ),
+                project.base,
+            )
+            if bounds[0] < previous:
+                raise ValueError("Sonic spectrum requires ordered, non-overlapping frequency ranges")
+            previous = bounds[1]
+            if any(
+                row.get("mode") != "fourier" or row.get("output_scale") != "bipolar"
+                for row in motion.evidence["provenance"]
+            ):
+                raise ValueError("Sonic spectrum needs bipolar Fourier recording axes")
+            if motion.native.beat_zero_seconds + motion.end / motion.rate < self.end - 1e-9:
+                raise ValueError("Sonic spectrum recording ends before the project excerpt")
+            if motion.native.beat_zero_seconds + motion.first / motion.rate > self.start + 1e-9:
+                raise ValueError("Sonic spectrum recording starts after the project excerpt")
+            self.spectrum.append(motion)
+
+    def _peaks(self, project, cfg, index):
+        fields(
+            cfg,
+            {
+                "name",
+                "file",
+                "axis",
+                "threshold",
+                "minimum_gap_seconds",
+                "source_sha256",
+                "source_offset_seconds",
+            },
+            "sonic peak axis",
+        )
+        name = text(cfg.get("name"), "Sonic peak name", 32)
+        if name in self.names:
+            raise ValueError("Sonic peak names must be unique")
+        ref = _ref(project, cfg["file"])
+        native, dims, _, meta = _recording(ref["path"], ref["sha256"])
+        provenance = _axes(meta)
+        axis = text(cfg.get("axis"), "Sonic peak recording axis", 128)
+        row = provenance.get(axis, {})
+        digest = cfg.get("source_sha256", self.master)
+        if (
+            not isinstance(digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or axis not in dims
+            or row.get("source_sha256") != digest
+            or row.get("output_scale") != "bipolar"
+            or row.get("mode") not in ("peak", "average", "moving-average", "fourier")
+        ):
+            raise ValueError(
+                "Sonic peak axis must be bipolar and match the pinned master or explicit stem SHA-256"
+            )
+        offset = number(
+            cfg.get("source_offset_seconds", 0), "Sonic peak time offset", minimum=-30, maximum=30
+        )
+        threshold = number(cfg.get("threshold", 0.22), "Sonic peak threshold", minimum=0.001, maximum=1)
+        gap = number(cfg.get("minimum_gap_seconds", 0.025), "Sonic peak gap", minimum=0, maximum=2)
+        rate = native.bpm / 60 * 64
+        zero = native.beat_zero_seconds + offset
+        source_first = native.start_pip
+        source_end = source_first + native.sample_count
+        if zero + source_first / rate > self.start + 1e-9 or zero + source_end / rate < self.end - 1e-9:
+            raise ValueError("Sonic peak axis does not cover the project excerpt after its source offset")
+        lo = max(source_first, math.floor((self.start - zero) * rate) - 1)
+        hi = min(source_end, math.ceil((self.end - zero) * rate) + 1)
+        if hi - lo > MAX_SCAN_PIPS:
+            raise ValueError("Sonic peak scan exceeds 262144 native samples; use a shorter excerpt")
+        dim = dims.index(axis)
+        events = []
+        if row.get("silent_axis") is not True:
+            levels = [max(0.0, min(1.0, (native.sample(pip)[dim] + 1) / 2)) for pip in range(lo, hi)]
+            for i, strength in peak_samples(levels, threshold, math.ceil(gap * rate)):
+                seconds = zero + (lo + i) / rate
+                if self.start - 1e-9 <= seconds < self.end:
+                    events.append((seconds, index, strength))
+        return dict(
+            name=name,
+            file=ref,
+            axis=axis,
+            source_sha256=digest,
+            source_offset_seconds=offset,
+            native_pips_per_second=rate,
+            peak_count=len(events),
+        ), events
+
+    def draw(self, image, ctx):
+        now = ctx.source_seconds
+        start = bisect_right(self.times, now - self.lifetime)
+        stop = bisect_right(self.times, now + 1e-9)
+        hits = self.events[max(start, stop - MAX_EVENTS_PER_FRAME) : stop]
+        bands = tuple(
+            0.0 if all(motion.silent) else min(1.0, max(0.0, (motion.values(now)[1] + 1) / 2 * self.gain))
+            for motion in self.spectrum
+        )
+        bands = bands or (0.0, 0.0, 0.0)
+        active = tuple((index, max(0.0, now - time), strength) for time, index, strength in hits)
+        self.frame_report = dict(
+            mode=self.mode,
+            source_seconds=now,
+            bands=bands,
+            bounds=self.bounds,
+            active_peaks=[
+                dict(name=self.names[index], source_seconds=time, strength=strength, age_seconds=age)
+                for (time, index, strength), (_, age, _) in zip(hits, active)
+            ],
+            omitted_peak_count=max(0, stop - start - MAX_EVENTS_PER_FRAME),
+        )
+        left, top, right, bottom = self.bounds
+        canvas = Image.new("RGBA", (right - left, bottom - top))
+        if self.mode in SPECTRAL_MODES:
+            from .sonic_spectral_art import draw_spectral
+
+            draw_spectral(self.mode, canvas, bands, active, now, self.palette, self.seed, self.lifetime)
+        else:
+            from .sonic_transient_art import draw_transient
+
+            draw_transient(
+                self.mode,
+                canvas,
+                bands,
+                active,
+                now,
+                self.palette,
+                self.seed,
+                self.lifetime,
+                self.travel,
+                self.rendezvous,
+            )
+        image.alpha_composite(alpha_scaled(canvas, self.opacity), (left, top))
+        return self.bounds

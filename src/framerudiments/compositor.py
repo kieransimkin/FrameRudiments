@@ -30,6 +30,7 @@ from .layer_displacement import LayerDisplacement
 from .note_renderers import NoteLayer
 from .shooting_star import ShootingStarLayer
 from .sprite_groups import SpriteGroupLayer
+from .sonic_visualisers import SonicVisualiserLayer
 from .sprite_animation import SpriteSheet
 from .transforms import sample_rgba_tile, place_rgba
 
@@ -378,6 +379,8 @@ class Compositor:
             if cfg.get("type") == "shooting-star"
             else SpriteGroupLayer(project, cfg, self.context)
             if cfg.get("type") == "sprite-group"
+            else SonicVisualiserLayer(project, cfg)
+            if cfg.get("type") == "sonic-visualiser"
             else Sprite(project, cfg)
             for cfg in project.data.get("layers", [])
         ]
@@ -929,7 +932,7 @@ class Compositor:
             layer.id: layer.frame_report
             for layer in self.layers
             if isinstance(layer, (RudimentLayer, ParticleEmitter, NaturalMaterialLayer, NoteLayer,
-                                  ShootingStarLayer, SpriteGroupLayer))
+                                  ShootingStarLayer, SpriteGroupLayer, SonicVisualiserLayer))
             and layer.frame_report is not None
         }
         if self.word_indicator and self.word_indicator.frame_report is not None:
@@ -1023,6 +1026,8 @@ class Compositor:
                if any(isinstance(x, ShootingStarLayer) for x in self.layers) else {}),
             **({'sprite_groups': {x.id: x.evidence for x in self.layers if isinstance(x, SpriteGroupLayer)}}
                if any(isinstance(x, SpriteGroupLayer) for x in self.layers) else {}),
+            **({'sonic_visualisers': {x.id: x.evidence for x in self.layers if isinstance(x, SonicVisualiserLayer)}}
+               if any(isinstance(x, SonicVisualiserLayer) for x in self.layers) else {}),
             **({'note_layers': {x.id: x.evidence for x in self.layers if isinstance(x, NoteLayer)}}
                if any(isinstance(x, NoteLayer) for x in self.layers) else {}),
             **(

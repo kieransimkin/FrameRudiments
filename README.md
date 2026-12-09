@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Six peak and spectrum visualisers](docs/sonic-visualisers.md) turn the same saved StemLab analysis into refracting light, band-driven weather and timed impacts.
+[Watch all six on Arcadians](https://kieransimkin.github.io/FrameRudiments/sonic-visualisers/).
+
 [MIDI motif map](docs/note-motif-map.md): see phrases return at the same pitch or transposed.
 [Watch the motif map demo](https://kieransimkin.github.io/FrameRudiments/motif-map/).
 
