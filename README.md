@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Pressure Emblem](docs/pressure-emblem.md) pairs a stable release mark with audio-reactive edges and source-cued scene changes.
+[Watch the widescreen, portrait and reactivity-off comparison](https://kieransimkin.github.io/FrameRudiments/pressure-emblem/).
+
 [Spectral Fingerprints](docs/spectral-fingerprints.md) compare calibrated frequency-band profiles between cue-defined sections.
 [Watch the Arcadians comparison](https://kieransimkin.github.io/FrameRudiments/spectral-fingerprints/).
 

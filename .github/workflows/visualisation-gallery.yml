@@ -148,6 +148,16 @@ jobs:
           mkdir -p _site/spectral-fingerprints/example
           cp "$RUNNER_TEMP/spectral-fingerprints/"{index.html,poster.png,evidence.json} _site/spectral-fingerprints/
           cp "$RUNNER_TEMP/spectral-fingerprints/example/video.mp4" _site/spectral-fingerprints/example/
+      - name: Verify and publish Pressure Emblem
+        run: |
+          ruff check src/framerudiments/sonic_pressure*.py src/framerudiments/sonic_stage_track.py integration/qualify_pressure_emblem.py tests/test_sonic_pressure.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_pressure.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_pressure_emblem.py --output "$RUNNER_TEMP/pressure-emblem"
+          mkdir -p _site/pressure-emblem/{widescreen,portrait,unreactive}
+          cp "$RUNNER_TEMP/pressure-emblem/"{index.html,poster.png,evidence.json,comparison.mp4} _site/pressure-emblem/
+          for name in widescreen portrait unreactive; do
+            cp "$RUNNER_TEMP/pressure-emblem/$name/video.mp4" "_site/pressure-emblem/$name/video.mp4"
+          done
       - name: Test, render and verify beat-synced sprite sheets
         run: |
           ruff check src/framerudiments/sprite_animation.py scripts/demo_sprite_animation.py tests/test_sprite_animation.py

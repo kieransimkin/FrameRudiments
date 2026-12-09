@@ -26,7 +26,13 @@ SONIC_MODES = (
     + TRANSIENT_MODES
     + FLUID_MODES
     + MIX_MODES
-    + ("stem-conversation", "section-energy-map", "peak-phase-compass", "spectral-fingerprint")
+    + (
+        "stem-conversation",
+        "section-energy-map",
+        "peak-phase-compass",
+        "spectral-fingerprint",
+        "pressure-emblem",
+    )
 )
 FLUID_CONTROLS = {
     "speed": (1.0, 0.25, 3.0),
@@ -103,6 +109,8 @@ class SonicVisualiserLayer:
                 "energy_map",
                 "phase_compass",
                 "fingerprint",
+                "emblem",
+                "stage_track",
                 *MIX_FIELDS,
             },
             "sonic visualiser",
@@ -163,6 +171,7 @@ class SonicVisualiserLayer:
             "laminar-currents",
             "spectral-tides",
             "section-energy-map",
+            "pressure-emblem",
         ):
             raise ValueError("This sonic visualiser requires a spectrum recording")
         rows = config.get("peaks", [])
@@ -286,6 +295,18 @@ class SonicVisualiserLayer:
             self.evidence["fingerprint"] = self.fingerprint.evidence
         elif "fingerprint" in config:
             raise ValueError("Fingerprint settings apply only to spectral-fingerprint")
+        self.emblem = None
+        if self.mode == "pressure-emblem":
+            if "emblem" not in config:
+                raise ValueError("Pressure Emblem needs an asset and its emblem settings")
+            from .sonic_pressure import PressureEmblem
+
+            self.emblem = PressureEmblem(
+                project, config["emblem"], config.get("stage_track", {}), self.names, self.seed
+            )
+            self.evidence["emblem"] = self.emblem.evidence
+        elif {"emblem", "stage_track"}.intersection(config):
+            raise ValueError("Emblem and stage_track settings require pressure-emblem")
         self.frame_report = None
 
     def _spectrum(self, project, cfg):
@@ -427,7 +448,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.fingerprint is not None:
+        if self.emblem is not None:
+            self.frame_report["emblem"] = self.emblem.draw(canvas, ctx, bands, active, self.palette)
+        elif self.fingerprint is not None:
             self.frame_report["fingerprint"] = self.fingerprint.draw(canvas, now, self.palette)
         elif self.phase_compass is not None:
             self.frame_report["phase_compass"] = self.phase_compass.draw(canvas, now, self.palette)

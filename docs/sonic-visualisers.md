@@ -1,5 +1,7 @@
 # Peak- and spectrum-driven visualisers
 
+For a release artwork preset with authored scene changes, see [Pressure Emblem](pressure-emblem.md).
+
 To compare calibrated frequency profiles across sections, see [Spectral Fingerprints](spectral-fingerprints.md).
 
 To compare actual audio onset timing with the beat grid, see [Peak Phase Compass](peak-phase-compass.md).
