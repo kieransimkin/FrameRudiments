@@ -93,3 +93,50 @@ def desktop_fragment(source, *, reserved):
     if branches:
         raise ValueError("ISF desktop guard is missing #endif")
     return "\n".join(output), dict(numeric_aliases=len(aliases), desktop_guards=guards)
+
+
+LEGACY_FUNCTION_PREFIX = "isf_legacy_fn_"
+LEGACY_FUNCTION_SIGNATURES = {
+    "distance": ("vec2", "vec2"),
+    "sign": ("vec2", "vec2", "vec2"),
+    "round": ("float",),
+}
+LEGACY_DECLARATIONS = {
+    name: re.compile(
+        rf"\bfloat\s+{name}\s*\(\s*"
+        + r"\s*,\s*".join(rf"{kind}\s+[A-Za-z_]\w*" for kind in signature)
+        + r"\s*\)\s*[{;]"
+    )
+    for name, signature in LEGACY_FUNCTION_SIGNATURES.items()
+}
+
+
+def legacy_helper_names(source):
+    """Separate a few legacy helper signatures from desktop GLSL builtins."""
+    if re.search(rf"\b{LEGACY_FUNCTION_PREFIX}\w*", source):
+        raise ValueError("ISF shader uses a reserved legacy helper alias")
+    selected = {name for name, pattern in LEGACY_DECLARATIONS.items() if pattern.search(source)}
+    if not selected:
+        return source, []
+
+    # A single token pass counts arguments at each parenthesis depth.
+    # Distinct arities (for example unary sign) retain the native builtin.
+    tokens = [token for token in TOKEN.finditer(source) if token.lastgroup != "space"]
+    stack, edits = [], []
+    for index, token in enumerate(tokens):
+        value = token.group()
+        if value == "(":
+            head = tokens[index - 1] if index else None
+            stack.append((head if head and head.group() in selected else None, 0))
+        elif value == "," and stack:
+            head, commas = stack[-1]
+            stack[-1] = head, commas + 1
+        elif value == ")" and stack:
+            head, commas = stack.pop()
+            if head and commas + 1 == len(LEGACY_FUNCTION_SIGNATURES[head.group()]):
+                edits.append(head.start())
+    parts, previous = [], 0
+    for offset in sorted(edits):
+        parts.extend((source[previous:offset], LEGACY_FUNCTION_PREFIX))
+        previous = offset
+    return "".join(parts) + source[previous:], sorted(selected)

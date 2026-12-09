@@ -250,6 +250,14 @@ precision, not mobile quantisation. Global precision statements and extra
 executable statements after a guaranteed exit are still rejected.
 The separate GL Transitions grammar is unchanged.
 
+A few older effects declare `float distance(vec2, vec2)`,
+`float sign(vec2, vec2, vec2)`, or `float round(float)` as shader helpers.
+The adapter gives those signatures private names so their original maths
+does not collide with a desktop builtin. Different arities are left alone:
+a shader can use its three-argument triangle `sign` and GLSL's unary
+`sign` together. Helper visibility, non-recursion, and work checks still
+apply. General overload resolution for shader-defined helpers is not supported.
+
 The [ISF vertex companion convention](https://docs.isf.video/ref_converting.html)
 pairs a fragment with a same-name `.vs` file. A supported project pins the
 companion explicitly under the same `isf_audio` settings, beside `shader`:
@@ -346,8 +354,8 @@ shadowing brought it to 225. Checked early exits from fixed loops
 brought it to 230. Read-only legacy pixel rectangles for declared image
 bindings brought it to 232. Checked control-sized targets and the legacy
 persistence flag brought it to 234. Legacy desktop statements bring it to
-239. Named-pass snapshots bring it to **243 of 327**, including 37 persistent
-shaders. At 1920 × 1080, 230 match; several full-size history buffers can
+239. Named-pass snapshots brought it to 243. Checked legacy helper names bring it
+to **256 of 327**, including 38 persistent shaders. At 1920 × 1080, 243 match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at

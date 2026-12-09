@@ -99,6 +99,7 @@ def inspect_bank(root, *, size=(512, 512)):
                         "empty_statements",
                         "local_precision_qualifiers",
                         "feedback_snapshots",
+                        "legacy_helpers",
                         "expanded_steps",
                         "source_tokens",
                         "expanded_expression_tokens",

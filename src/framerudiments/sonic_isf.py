@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 
 from .gl_shader_guard import FORBIDDEN_STATEMENTS, PURE_CALLS
-from .isf_compat import desktop_fragment
+from .isf_compat import LEGACY_FUNCTION_PREFIX, desktop_fragment, legacy_helper_names
 from .isf_vertex import extract_varyings, varying_declarations, varying_types, vertex_profile, vertex_source
 from .isf_body_guard import FRAGMENT_RESULT, ISF_PRIVATE, ISFBodyChecker, OUTPUT, WRAPPER, split_functions
 from .io import fields, integer
@@ -110,7 +110,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     scopes = dict(HOST, **{uniform_aliases.get(name, name): kind for name, kind in input_types.items()})
     scopes.update({name: "sampler2D" for name in targets})
     if any(
-        name.startswith(UNIFORM_ALIAS_PREFIX)
+        name.startswith((UNIFORM_ALIAS_PREFIX, LEGACY_FUNCTION_PREFIX))
         or LEGACY_IMAGE_RECT.fullmatch(name)
         or (name in PURE_CALLS and (name not in uniform_aliases or name in targets))
         or name in {"transition", "isf_arg", FRAGMENT_RESULT, OUTPUT, WRAPPER}
@@ -152,6 +152,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     image_rects = {name: image_rects[name] for name in sorted(requested_rects)}
     scopes.update(dict.fromkeys(image_rects, "vec4"))
     reserved.update(image_rects)
+    clean, legacy_helpers = legacy_helper_names(clean)
     clean, varyings = extract_varyings(clean, vertex, reserved, scopes)
     scopes.update(varying_types(vertex, varyings))
     body, helpers, functions, constants, loop_constants, source_tokens, aliases, constant_array_elements = (
@@ -211,7 +212,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-feedback-snapshots-v21",
+        policy="trusted-isf-legacy-helper-names-v22",
+        legacy_helpers=legacy_helpers,
         image_rects=image_rects,
         uniform_aliases=uniform_aliases,
         varyings=varyings,

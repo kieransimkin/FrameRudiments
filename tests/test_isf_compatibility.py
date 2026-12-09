@@ -345,3 +345,52 @@ def test_only_local_numeric_precision_hints_are_removed():
 def test_precision_qualifiers_do_not_open_other_declaration_paths(code, message):
     with pytest.raises(ValueError, match=message):
         compile_fragment((HEADER + code).encode(), [])
+
+
+LEGACY_HELPERS = """
+float sign(vec2 a, vec2 b, vec2 c);
+float round(float x) { return floor(x); }
+
+float sign(vec2 a, vec2 b, vec2 c) {
+    return a.x + b.y + c.x;
+}
+void main() {
+    float r = sign(vec2(0.25, 0.0), vec2(0.0, 0.5), vec2(0.0));
+    gl_FragColor = vec4(r, sign(-0.5) + 1.0, round(0.75), 1.0);
+}
+"""
+
+
+def test_legacy_names_preserve_unary_builtin_and_prototype_binding():
+    source, report = compile_fragment((HEADER + LEGACY_HELPERS).encode(), [])
+    assert report["legacy_helpers"] == ["round", "sign"]
+    assert report["helpers"] == 2
+    assert "float isf_legacy_fn_sign(vec2, vec2, vec2);" in source
+    assert "sign(-0.5)" in source and "isf_legacy_fn_round(0.75)" in source
+    assert "isf_legacy_fn_sign(-0.5)" not in source
+
+
+@pytest.mark.parametrize(
+    ("shader", "message"),
+    [
+        ("float round(float x) { return round(x); } void main(){gl_FragColor=vec4(round(0.));}", "unsupported"),
+        ("float sign(vec2 a) { return a.x; } void main(){gl_FragColor=vec4(0.);}", "global declarations"),
+        ("float round(float x) {return x;} float round(vec2 x){return x.x;}"
+         "void main(){gl_FragColor=vec4(0.);}", "unique"),
+        ("float isf_legacy_fn_round(float x){return x;} void main(){gl_FragColor=vec4(0.);}", "reserved"),
+    ],
+)
+def test_legacy_helper_alias_does_not_bypass_the_ordinary_helper_guard(shader, message):
+    with pytest.raises(ValueError, match=message):
+        compile_fragment((HEADER + shader).encode(), [])
+
+
+@pytest.mark.isf_gl
+def test_legacy_helper_uses_the_shaders_maths_instead_of_glsl_builtin(fixture):
+    need_context()
+    root = fixture[3]
+    raw = root / "legacy-helper.fs"
+    raw.write_text(HEADER + LEGACY_HELPERS, encoding="utf-8")
+    p = scene(fixture, None, changes=lambda opts: opts.update(shader=pin(root, raw)))
+    with closing(Compositor(p, layer_cache=False)) as c:
+        assert c.frame(0)[0].getpixel((16, 16)) == (191, 0, 0)
