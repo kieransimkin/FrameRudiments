@@ -11,6 +11,8 @@ from .gl_shader_guard import (
     _tokens,
 )
 
+from .isf_palette import PALETTE_PREFIX, palette_constant, palette_lookup
+
 MAX_ISF_SOURCE_TOKENS = 4096
 MAX_ISF_BODY_TOKENS = 3072
 MAX_EXPRESSION_WORK = 8192
@@ -1083,6 +1085,7 @@ class ISFBodyChecker(_Checker):
             exhaustive_choice_chains=self.exhaustive_choice_chains,
             inlined_image_reads=self.inlined_image_reads,
             unevaluated_initializers=self.unevaluated_initializers,
+            palette_cells=0,
             expanded_steps=self.expanded_steps,
             expanded_calls=self.expanded_calls,
             expanded_expression_tokens=self.expanded_expression_tokens,
@@ -1147,12 +1150,15 @@ def split_functions(
         pure_calls=VALUE_TYPES,
         host_private=ISF_PRIVATE,
     )
+    if any(token.category == "id" and token.value.startswith(PALETTE_PREFIX) for token in parser.tokens):
+        raise ValueError("ISF shader uses a reserved palette data name")
     private = ISF_PRIVATE | {WRAPPER, OUTPUT, "isf_arg", "gl_FragColor"}
     blocked = (
         set(uniforms) | host_helpers | ISF_PURE_CALLS | VALUE_TYPES | private
     )
     names, declarations = set(), []
     constants, loop_constants = {}, {}
+    palette_constants = set()
     constant_array_elements = 0
     prototypes, definitions = {}, {}
     vector_signatures = {}
@@ -1169,7 +1175,7 @@ def split_functions(
             if kind not in PRECISION_TYPES:
                 raise ValueError("ISF helper precision hint needs a numeric return type")
         if kind == "const":
-            if main is not None or len(constants) == MAX_CONSTANTS:
+            if main is not None:
                 raise ValueError("ISF permits at most eight typed constants before main")
             type_name = parser.take().value
             symbol = parser.take()
@@ -1178,6 +1184,8 @@ def split_functions(
                 raise ValueError("ISF needs a typed, non-reserved global constant")
             parser._variable(symbol, set(constants))
             if parser.peek() == "[":
+                if len(constants) - len(palette_constants) >= MAX_CONSTANTS:
+                    raise ValueError("ISF permits at most eight typed constants before main")
                 if type_name in MATRIX_TYPES:
                     raise ValueError("ISF arrays need scalar or vector elements")
                 length = _array_extent(parser)
@@ -1203,6 +1211,10 @@ def split_functions(
             first = parser.index
             parser.expression({name for name, typ in constants.items() if not _array_length(typ)})
             literal = [token.value for token in parser.tokens[first : parser.index]]
+            if type_name == "vec3" and palette_constant(literal, palette_constants):
+                palette_constants.add(name)
+            elif len(constants) - len(palette_constants) >= MAX_CONSTANTS:
+                raise ValueError("ISF permits at most eight typed constants before main")
             value = None
             if type_name == "int" and literal:
                 if len(literal) == 1 and DECIMAL_INTEGER.fullmatch(literal[0]):
@@ -1367,6 +1379,10 @@ def split_functions(
         raise ValueError("ISF helper prototype has no definition")
 
     functions, rendered, visiting = {}, {}, set()
+    palette_data = {}
+    rgb_helpers = {
+        entry[1] for entry in declarations if not isinstance(entry, str) and entry[0] == "vec3"
+    }
     forward_names = {
         entry[1] for entry in declarations if not isinstance(entry, str) and entry[0] == "vec4"
     }
@@ -1426,6 +1442,18 @@ def split_functions(
             parameters[parameter] = ty
             if const or ty == "sampler2D":
                 readonly.add(parameter)
+        if name in rgb_helpers and name not in prototypes and tuple(parameters.values()) == ("int", "int"):
+            palette = (palette_constants & earlier_constants.keys()) - parameters.keys()
+            if lookup := palette_lookup([token.value for token in tokens], tuple(parameters), palette):
+                guard._variable(tokens[1], visible | parameters)
+                data, native, cost_body = lookup.emit(f"{PALETTE_PREFIX}{name}")
+                # Charge a verified, conservatively more costly expression.
+                # The generated lookup is clamped even on a non-selected lane.
+                cost_guard = ISFBodyChecker(cost_body, visible, host_helpers)
+                report = cost_guard.inspect_helper(parameters, readonly)
+                report["palette_cells"] = lookup.cells
+                palette_data[name] = data
+                return report, native, None
         report = guard.inspect_helper(parameters, readonly)
         return report, guard.rendered_source(), guard.choice_contract
 
@@ -1464,7 +1492,7 @@ def split_functions(
         if isinstance(declaration, str):
             return declaration
         kind, name, args, variant = declaration
-        return f"{kind} {name}({_parameter_signature(args)}) {{ {rendered[name][variant]} }}"
+        return palette_data.get(name, "") + f"{kind} {name}({_parameter_signature(args)}) {{ {rendered[name][variant]} }}"
 
     return (
         main, "\n".join(map(emit, declarations)), functions, constants, loop_constants,

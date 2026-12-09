@@ -27,6 +27,7 @@ from .isf_metadata import (
     extra_image_names,
     shader_inputs,
 )
+from .isf_palette import PALETTE_PREFIX
 from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
 from .isf_image_input import ISFImageInput
 
@@ -149,7 +150,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
     scopes = dict(HOST, **{uniform_aliases.get(name, name): kind for name, kind in input_types.items()})
     scopes.update({name: "sampler2D" for name in targets})
     if any(
-        name.startswith((UNIFORM_ALIAS_PREFIX, LEGACY_FUNCTION_PREFIX))
+        name.startswith((UNIFORM_ALIAS_PREFIX, LEGACY_FUNCTION_PREFIX, PALETTE_PREFIX))
         or LEGACY_IMAGE_RECT.fullmatch(name)
         or (name in PURE_CALLS and (name not in uniform_aliases or name in targets))
         or name in {"vv_FragNormCoord", "transition", "isf_arg", FRAGMENT_RESULT, OUTPUT, WRAPPER}
@@ -250,7 +251,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         "counted_indices", "array_elements", "clamped_indices", "break_sites", "continue_sites",
         "empty_statements", "local_precision_qualifiers", "scoped_value_bindings", "control_loops",
         "exhaustive_choice_chains", "inlined_image_reads", "bounded_float_loops", "zero_witnesses",
-        "unevaluated_initializers",
+        "unevaluated_initializers", "palette_cells",
     ):
         report[key] += sum(row[key] for row in functions.values())
     source = (
@@ -284,7 +285,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-unused-initializers-v38",
+        policy="trusted-isf-literal-palette-v39",
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,
         whole_source_steps=total_steps,

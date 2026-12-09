@@ -29,6 +29,7 @@ ROWS = (
     ("kaleido-aperture", "KALEIDO APERTURE"),
     ("chromatic-bloom-plate", "CHROMATIC BLOOM PLATE"),
     ("silhouette-bloom", "SILHOUETTE BLOOM"),
+    ("harbour-chromatone", "HARBOUR CHROMATONE"),
 )
 
 
@@ -65,7 +66,7 @@ def project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, sour
     ink.text((22, 20), "ISF FOOTAGE FILTERS", fill="#f1f7ff", font=ImageFont.load_default(size=31))
     ink.text(
         (24, 62),
-        "STAR LIGHTS GLOW  /  ORIGINAL FOOTAGE, TEN TREATMENTS",
+        "STAR LIGHTS GLOW  /  ORIGINAL FOOTAGE, ELEVEN TREATMENTS",
         fill="#9eb8d5",
         font=ImageFont.load_default(size=13),
     )
@@ -169,7 +170,7 @@ def qualify(output, local_master):
     )
     shapes = {}
     ffmpeg, ffprobe = binaries()
-    for name, size in (("widescreen", (1360, 1012)), ("portrait", (504, 1356))):
+    for name, size in (("widescreen", (1360, 1012)), ("portrait", (504, 1586))):
         p = project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, source)
         with closing(Compositor(p, layer_cache=False)) as comp:
             for index in (0, 6, 46, 125, 126, 228, 294, 295, 375, 419):
@@ -207,7 +208,7 @@ def qualify(output, local_master):
         shapes[name] = dict(row, pcm_sha256=audio_digest(ffmpeg, video), gl_renderer=backend)
     assert shapes["widescreen"]["pcm_sha256"] == shapes["portrait"]["pcm_sha256"]
     catalogue = inspect_bank(shaders)
-    assert catalogue["matches"] == catalogue["total"] == 12
+    assert catalogue["matches"] == catalogue["total"] == 13
     write(output / "catalogue.json", catalogue)
     write(
         output / "evidence.json",
@@ -236,7 +237,7 @@ body{{background:#0e1528;color:#edf7ff;font:1rem/1.55 system-ui;max-width:62rem;
 a{{color:#8fedde}}video{{display:block;width:100%}}.tall{{max-width:32rem}}
 </style><main><h1>ISF Footage Filters</h1>
 <p>The same prepared animation drives each filter: unmodified footage, an audio-reactive colour split,
-a halftone print, a ten-pass feedback prism with two scheduled pulse resets, a persistent glow driven by a separately timed mask, ink from a pinned still texture, a copper–cyan split-dye print, a morphing kaleidoscope aperture, three-direction chromatic bloom, and a growing silhouette halo. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
+a halftone print, a ten-pass feedback prism with two scheduled pulse resets, a persistent glow driven by a separately timed mask, ink from a pinned still texture, a copper–cyan split-dye print, a morphing kaleidoscope aperture, three-direction chromatic bloom, a growing silhouette halo, and Harbour Chromatone’s dusk-to-night posterization. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
 soundtrack plays unchanged. In the filter graph, the footage moves at its own 24 fps while the project
 and feedback use 60 fps.</p>
 <video controls playsinline preload="none" poster="widescreen.png" src="widescreen/video.mp4"></video>

@@ -441,8 +441,13 @@ overloads brought it to 274. Bounded float distance sentinels bring it to
 integers from a declared `long` `VALUES` set) brought it to 277. Checked choice-dispatch helpers bring it to
 280. Checked per-draw budgeting for braced top-level `PASSINDEX`
 chains brings it to 281. Inlining exact normalised-coordinate forwarding helpers brings it to
-282. Checked small float-radius loops bring it to 283. Checked non-running initializers bring it to **284 of 327**,
-including 44 persistent shaders. Glitch Displace has three scalar results
+282. Checked small float-radius loops bring it to 283. Checked non-running initializers bring it to 284. Literal RGB palettes and checked lookup lowering bring it to
+**285 of 327**, including 44 persistent shaders. Color Scales stores its
+13 groups of 12 swatches in a generated immutable table. The conversion
+requires an exact rectangular sequence of integer equality branches, one
+literal RGB swatch per cell and a zero fallback; indices are checked and
+clamped. Literal RGB constants still pay the source-token budget. Ordinary
+typed constants and other branch patterns retain their existing rules. Glitch Displace has three scalar results
 from pure helpers that are never read. Such single declarations in a
 helper body move into an `if (false)` block: their expressions and types
 are still checked, but they do not spend the per-draw work budget. A bounded manual float with integral
@@ -480,7 +485,7 @@ ISF expressions accept decimal-point or exponent float literals up to
 `1e10` in magnitude; the integer, loop, index, alias and GL Transition
 limits are unchanged. Spectral Stained Glass uses the same bounded
 cell technique in the bundled audio bank, with stereo FFT lighting.
-At 1920 × 1080, 284 match the checked subset. The catalogue reports planned sizes and estimated
+At 1920 × 1080, 285 match the checked subset. The catalogue reports planned sizes and estimated
 working texture bytes, not a memory cutoff. Drivers can still fail to
 allocate large pass layouts. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
