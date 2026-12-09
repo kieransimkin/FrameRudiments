@@ -170,6 +170,7 @@ class ISFBodyChecker(_Checker):
         self.control_choices = control_choices or {}
         self.exhaustive_choice_chains = 0
         self.pass_budget_chains = 0
+        self.pass_read_scopes = []
         self.pass_budget_extra = (0, 0, 0)
         self.choice_parameters = {}
         self.choice_contract = None
@@ -496,6 +497,25 @@ class ISFBodyChecker(_Checker):
             if tokens[index].value == "{":
                 return True
 
+    def _named_reads(self, tokens):
+        # Treat every mention as a read, including size queries, local pass
+        # snapshots and mentions in unreachable pixel branches.
+        return {token.value for token in tokens if token.value in self.pass_targets}
+
+    def checked_pass_reads(self, count, helpers):
+        if count is None or len(self.pass_read_scopes) != 1:
+            return None
+        lo, hi, reads = self.pass_read_scopes[0]
+        if self._named_reads(self.tokens[:lo] + self.tokens[hi:]):
+            return None
+        if any(re.search(rf"\b{re.escape(name)}\b", helpers) for name in self.pass_targets):
+            return None
+        indices = set(range(count))
+        covered = reads.keys() - {None}
+        if not covered <= indices or (covered != indices and None not in reads):
+            return None
+        return [sorted(reads.get(index, reads.get(None, ()))) for index in range(count)]
+
     def _work(self):
         return tuple(getattr(self, key) for key in WORK_FIELDS)
 
@@ -524,12 +544,16 @@ class ISFBodyChecker(_Checker):
             and visible.get("PASSINDEX") == "int" and self._is_pass_chain()
         )
         arm_costs = []
+        pass_reads = {}
+        chain_start = self.index
 
-        def arm(arm_pending=pending):
+        def arm(arm_pending=pending, *, pass_index=None):
+            start_index = self.index
             before = self._work() if pass_chain else ()
             flow = self._arm(visible, readonly, arm_pending, scale, depth + 1, loop_depth, helper)
             if pass_chain:
                 arm_costs.append(tuple(a - b for a, b in zip(self._work(), before, strict=True)))
+                pass_reads[pass_index] = self._named_reads(self.tokens[start_index:self.index])
                 self._set_work(before)
             return flow
 
@@ -551,7 +575,7 @@ class ISFBodyChecker(_Checker):
                     seen.add(value)
             witness = self._zero_test(start, depth) if not outcomes else None
             self.branches += 1
-            hit = arm()
+            hit = arm(pass_index=int(self.tokens[start + 2].value) if pass_chain else None)
             outcomes.append(hit)
             if witness is not None and hit is not None:
                 _, _, starts_at_zero, outside, assigned = witness
@@ -590,6 +614,7 @@ class ISFBodyChecker(_Checker):
                 prior + total - worst for prior, total, worst in zip(self.pass_budget_extra, gross, maximum, strict=True)
             )
             self.pass_budget_chains += 1
+            self.pass_read_scopes.append((chain_start, self.index, pass_reads))
         return self._join_flow(outcomes, visible)
 
     @staticmethod

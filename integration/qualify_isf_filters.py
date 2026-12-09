@@ -194,6 +194,9 @@ def qualify(output, local_master):
             assert comp.frame(i)[0].tobytes() == expected.tobytes()
             expected.save(output / f"{name}.png")
             backend = comp.layers[0].isf.evidence["gl_renderer"]
+            bloom = next(layer.isf for layer in comp.layers if layer.id == "chromatic-bloom-plate")
+            assert [row.get("pool_slot") for row in bloom.passes] == [0, 1, 0, None]
+            assert bloom.targets["bloomX"][0][0] is bloom.targets["bloomDiag"][0][0]
         with closing(Compositor(p, layer_cache=False)) as replay:
             assert replay.frame(i)[0].tobytes() == expected.tobytes()
         target = output / name
@@ -220,6 +223,7 @@ def qualify(output, local_master):
             imported_texture=ink_pin,
             additional_image=dict(name="maskImage", fps=MASK_FPS, manifest_sha256=mask_pin["sha256"]),
             exact_cold_seek=True,
+            chromatic_bloom_verified_pool_slots=[0, 1, 0],
             videos=shapes,
         ),
     )

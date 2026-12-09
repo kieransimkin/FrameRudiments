@@ -9,7 +9,7 @@ import pytest
 from framerudiments import Compositor
 from framerudiments.isf_catalogue import inspect_bank
 from framerudiments.isf_metadata import _metadata, check_input_count
-from framerudiments.sonic_isf import compile_fragment, plans
+from framerudiments.sonic_isf import _working_texture_bytes, compile_fragment, plans
 from test_isf_feedback_bank import need_context
 from test_isf_image_filters import fixture as shared, footage, pin, scene, still
 from test_isf_transitions import project as transition_scene
@@ -33,16 +33,17 @@ def test_kind_uses_standard_names_and_permits_explicit_extra_inputs():
         check_input_count(_metadata(shader([(f"im{i}", "image") for i in range(5)]))["inputs"])
 
 
-def test_catalogue_reports_additional_pins_and_plans_reserve_all_texture_bytes(tmp_path):
+def test_catalogue_reports_additional_pins_and_estimates_all_texture_bytes(tmp_path):
     (tmp_path / "test.fs").write_bytes(shader([("lookupImage", "image")]))
     row = inspect_bank(tmp_path)["files"][0]
     assert row["named_image_inputs"] == ["lookupImage"] and not row["needs_input_image"]
     meta = {
         "pass_plan": [{"target": "store", "width": 1160, "height": 1160, "float": True, "persistent": True}]
     }
-    assert plans(meta, (1920, 1080), image_bytes=2_097_152 * 4)
-    with pytest.raises(ValueError, match="64 MiB"):
-        plans(meta, (1920, 1080), image_bytes=3 * 2_097_152 * 4)
+    layout = plans(meta, (1920, 1080))
+    one = _working_texture_bytes(layout, (1920, 1080), 2_097_152 * 4)
+    several = _working_texture_bytes(layout, (1920, 1080), 3 * 2_097_152 * 4)
+    assert one < 64 * 1024**2 < several
 
 
 @pytest.mark.parametrize(

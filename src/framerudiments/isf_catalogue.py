@@ -12,7 +12,7 @@ LIMIT = 512
 
 
 def inspect_bank(root, *, size=(512, 512)):
-    from .sonic_isf import MAX_BYTES, compile_fragment, plans
+    from .sonic_isf import MAX_BYTES, _working_texture_bytes, compile_fragment, plans
 
     # Reject an invalid probe even for an empty bank.
     plans({"pass_plan": [{}]}, size)
@@ -57,9 +57,10 @@ def inspect_bank(root, *, size=(512, 512)):
                     raise ValueError("ISF vertex companion is not a regular file in the collection")
                 companion = dict(file=sibling.relative_to(root).as_posix(), **vertex_profile(sibling))
             _, control_flow = compile_fragment(
-                raw, shader_inputs(metadata), targets, vertex=companion["profile"] if companion else None
+                raw, shader_inputs(metadata), targets, vertex=companion["profile"] if companion else None,
+                pass_count=len(metadata["pass_plan"]),
             )
-            layout = plans(metadata, size)
+            layout = plans(metadata, size, pass_reads=control_flow["pass_reads"])
             row.update(
                 status="static-subset-match",
                 description=metadata.get("description", ""),
@@ -69,6 +70,8 @@ def inspect_bank(root, *, size=(512, 512)):
                 keywords=metadata.get("keywords", []),
                 passes=metadata["passes"],
                 pass_layout=layout,
+                working_texture_bytes=_working_texture_bytes(layout, size, 0),
+                proved_pass_reads=control_flow["pass_reads"],
                 kind=metadata["kind"],
                 vertex_companion=companion,
                 needs_input_image=metadata["kind"] == "filter",

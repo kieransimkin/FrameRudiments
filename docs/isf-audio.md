@@ -61,8 +61,19 @@ transparent until written each frame; a persistent target starts transparent
 at the source excerpt start. Feedback evolves once per **source frame** at
 project FPS; multiple temporal samples within that frame reuse it. Backward
 seeks and excerpt repeats reconstruct prior states, using bounded in-memory
-checkpoints when available. The pass pool is limited to 64 MiB, checkpoints
-to 32 MiB, and feedback to 72,000 source frames.
+checkpoints when available. Checkpoints are limited to 32 MiB and feedback
+to 72,000 source frames. There is no fixed total texture-memory ceiling.
+The catalogue reports `working_texture_bytes` before image/audio bindings;
+the renderer includes the configured input textures in its estimate. Driver
+allocation overhead and CPU checkpoints are separate.
+
+For a fully checked `PASSINDEX` chain, transient targets that are sampled
+only after their write can share same-size, same-format storage once all
+reads are finished. The proof is conservative: target reads in helpers or
+outside the checked chain fall back to separate textures, and a target
+read during or before its own write keeps ping-pong storage. Persistent
+targets always keep both feedback textures. Pooling changes allocation,
+not pass resolution or colour precision.
 
 Some older effects read a pass into a same-named local, for example
 `vec4 inkTrail = IMG_NORM_PIXEL(inkTrail, uv);`. The initializer samples
@@ -385,8 +396,8 @@ The catalogue probes the declared maximum; a render allocates once using
 the actual configured value. Axes cannot reference each other or timed
 inputs. The legacy lowercase `persistent` flag is recognised, but combining
 both spellings in one pass is an error. A pass `DESCRIPTION` is kept as
-metadata, including on the final unnamed output pass. The 64 MiB allocation
-limit and deterministic feedback replay limits are unchanged.
+metadata, including on the final unnamed output pass. Dimensions, sampler
+counts and deterministic feedback replay remain bounded.
 
 The [footage gallery](https://kieransimkin.github.io/FrameRudiments/isf-filters/)
 includes a ten-pass prism: one floating-point state pixel, eight history
@@ -438,8 +449,8 @@ An exact top-level equality with zero may establish assignment to outer
 values only when the loop demonstrably visits zero with no early exits;
 a nonzero arm can inherit that assignment only when zero is the first
 sample. The 16-trip limit and per-draw work caps are unchanged. This admits
-the original Motion Mask at 512 × 512; its full-size pass buffers exceed
-the 1080p memory budget. Only a single checked
+the original Motion Mask; transient texture reuse also allows the original
+full-size pass layout at 1080p without changing its frames. Only a single checked
 `vec4 helper(vec2 uv)` returning `IMG_NORM_PIXEL(startImage, uv)` or the
 corresponding `endImage` read is inlined. The argument is still evaluated
 once, each sample still counts, and altered coordinates, additional work,
@@ -466,8 +477,9 @@ ISF expressions accept decimal-point or exponent float literals up to
 `1e10` in magnitude; the integer, loop, index, alias and GL Transition
 limits are unchanged. Spectral Stained Glass uses the same bounded
 cell technique in the bundled audio bank, with stereo FFT lighting.
-At 1920 × 1080, 269 still match; several full-size history buffers can
-still exceed the memory budget. Run
+At 1920 × 1080, 283 match the checked subset. The catalogue reports planned sizes and estimated
+working texture bytes, not a memory cutoff. Drivers can still fail to
+allocate large pass layouts. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

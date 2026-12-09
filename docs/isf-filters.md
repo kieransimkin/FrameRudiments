@@ -67,7 +67,7 @@ export frame rate. `edge` supports `error` (coverage required), `hold`
 (default), and `loop`. Persistent passes sample the correct prepared frame
 at each historical step, including a cold seek. Excerpt repeats restart
 both footage time and feedback. The input texture is limited to 2048 pixels
-per side and 2,097,152 pixels total; it counts against the pass texture budget.
+per side and 2,097,152 pixels total; it is included in the texture-memory estimate.
 
 ## Bind additional declared images
 
@@ -92,8 +92,8 @@ The primary `inputImage` still uses `input_image`; a transition still binds
 named image controls and no primary plate, for example a lookup texture.
 Every additional declared image must be supplied even if the GL compiler
 optimises away its sampler. Unknown keys and duplicate primary bindings are
-rejected. Each image has its own clock, dimensions and pin; all share the
-four-image and 64 MiB texture limits. The catalogue reports
+rejected. Each image has its own clock, dimensions and pin. At most four image
+inputs are admitted, and their memory is included in the render estimate. The catalogue reports
 `named_image_inputs` separately from scalar controls.
 
 ### Legacy image rectangles

@@ -9,7 +9,7 @@ from framerudiments import Compositor, Project
 from framerudiments.isf_catalogue import inspect_bank
 from framerudiments.isf_metadata import _passes
 from framerudiments.isf_pass_size import pass_dimension
-from framerudiments.sonic_isf import compile_fragment, plans
+from framerudiments.sonic_isf import _working_texture_bytes, compile_fragment, plans
 from test_isf_feedback_bank import need_context
 from test_isf_image_filters import fixture as sprite_fixture, footage, pin, scene
 
@@ -78,7 +78,7 @@ def test_named_and_output_pass_descriptions_and_sampler_cap():
         _passes([{"DESCRIPTION": 4}], [])
 
 
-def test_catalogue_probes_exact_size_and_enforces_texture_budget(tmp_path):
+def test_catalogue_probes_exact_size_and_reports_large_allocations(tmp_path):
     shader = tmp_path / "candidate.fs"
     meta = {
         "ISFVSN": "2",
@@ -89,7 +89,8 @@ def test_catalogue_probes_exact_size_and_enforces_texture_budget(tmp_path):
     assert small["matches"] == 1 and small["probe_size"] == (512, 512)
     assert small["files"][0]["pass_layout"][0]["size"] == (512, 512)
     large = inspect_bank(tmp_path, size=(1920, 1080))
-    assert large["matches"] == 0 and "64 MiB" in large["files"][0]["reason"]
+    assert large["matches"] == 1
+    assert large["files"][0]["working_texture_bytes"] > 64 * 1024**2
 
 
 @pytest.mark.isf_gl
@@ -155,15 +156,15 @@ def test_unbounded_or_timed_controls_cannot_set_pass_dimensions(control):
         pass_dimension(f"$WIDTH*${control['name']}", "WIDTH", 64, declarations=[control])
 
 
-def test_catalogue_budget_uses_maximum_and_runtime_budget_uses_selected_value():
+def test_catalogue_estimate_uses_maximum_and_runtime_uses_selected_value():
     state = dict(TARGET="store", PERSISTENT=True, FLOAT=True, WIDTH="$WIDTH*$quality", HEIGHT="$HEIGHT*$quality")
     meta = {"inputs": [SCALE], "pass_plan": _passes([state, {}], [SCALE])}
     size = (1920, 1080)
-    with pytest.raises(ValueError, match="64 MiB"):
-        plans(meta, size)
-    assert [p["size"] for p in plans(meta, size, controls={"quality": .25})] == [(480, 270), size]
-    with pytest.raises(ValueError, match="64 MiB"):
-        plans(meta, size, controls={"quality": 1})
+    maximum = plans(meta, size)
+    selected = plans(meta, size, controls={"quality": .25})
+    assert [p["size"] for p in selected] == [(480, 270), size]
+    assert maximum == plans(meta, size, controls={"quality": 1})
+    assert _working_texture_bytes(selected, size, 0) < 64 * 1024**2 < _working_texture_bytes(maximum, size, 0)
 
 
 def test_legacy_persistence_alias_remains_strict():

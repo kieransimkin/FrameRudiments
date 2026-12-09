@@ -7,7 +7,7 @@ import pytest
 
 from framerudiments import Compositor, Project
 from framerudiments.isf_catalogue import inspect_bank
-from framerudiments.sonic_isf import plans
+from framerudiments.sonic_isf import _working_texture_bytes, plans
 from test_isf_feedback_bank import need_context
 from test_isf_image_filters import ROOT, footage, pin, still
 import test_sprite_groups as shared
@@ -140,7 +140,7 @@ def test_disallowed_transition_bindings(fixture, case, match):
         Compositor(project(fixture, change=change))
 
 
-def test_static_catalogue_and_combined_texture_budget():
+def test_static_catalogue_and_combined_texture_estimate():
     report = inspect_bank(BANK)
     assert report["matches"] == report["total"] == 7
     assert sum(row["persistent"] for row in report["files"]) == 2
@@ -149,7 +149,8 @@ def test_static_catalogue_and_combined_texture_budget():
     meta = {
         "pass_plan": [{"target": "store", "width": 1160, "height": 1160, "float": True, "persistent": True}]
     }
-    # Output and one large input fit; both large input textures exceed 64 MiB.
-    assert plans(meta, (1920, 1080), image_bytes=2_097_152 * 4)
-    with pytest.raises(ValueError, match="64 MiB"):
-        plans(meta, (1920, 1080), image_bytes=2 * 2_097_152 * 4)
+    # The estimate includes both input textures, without refusing the layout.
+    layout = plans(meta, (1920, 1080))
+    one = _working_texture_bytes(layout, (1920, 1080), 2_097_152 * 4)
+    several = _working_texture_bytes(layout, (1920, 1080), 2 * 2_097_152 * 4)
+    assert one < 64 * 1024**2 < several

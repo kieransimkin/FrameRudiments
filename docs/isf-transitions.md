@@ -71,8 +71,8 @@ as filters, including cold seeks and excerpt repeats. Samplers keep native
 dimensions; use normalized texture coordinates for differently sized plates.
 
 See [image sources and preparation](isf-filters.md) and
-[trusted execution limits](isf-audio.md). Both image samplers count against the
-shared 64 MiB texture limit. A shader without audio uses
+[trusted execution limits](isf-audio.md). Both image samplers are included in the
+render’s texture-memory estimate. A shader without audio uses
 `framerudiments[gpu]`; one declaring waveform or FFT additionally needs
 `scope`. Run `python -m framerudiments.isf_catalogue examples/isf-transitions`
 for static compatibility checks before reviewing and pinning sources. This

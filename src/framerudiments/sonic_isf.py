@@ -54,7 +54,6 @@ HOST = {
 HELPERS = {"IMG_NORM_PIXEL", "IMG_PIXEL", "IMG_THIS_PIXEL", "IMG_THIS_NORM_PIXEL", "IMG_SIZE"}
 MAX_BYTES = 64 * 1024
 FFT_SIZE = 2048
-MAX_TARGET_BYTES = 64 * 1024 * 1024
 MAX_CHECKPOINT_BYTES = 32 * 1024 * 1024
 MAX_EVENT_PULSES = 4096
 UTC_START = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z")
@@ -137,7 +136,7 @@ def _integer_control_bounds(controls):
     return bounds
 
 
-def compile_fragment(raw, controls, targets=(), *, vertex=None):
+def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None):
     """Translate the one ISF output assignment into the existing guarded grammar."""
     text = raw.decode("utf-8-sig").lstrip()
     input_types = {c["name"]: GLSL_TYPES[c["type"]] for c in controls}
@@ -284,7 +283,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-bounded-float-loops-v36",
+        policy="trusted-isf-transient-pool-v37",
+        pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,
         whole_source_steps=total_steps,
         whole_source_calls=total_calls,
@@ -326,7 +326,49 @@ MAX_SAMPLER_SLOTS = 16
 MAX_LAYER_PIXELS = 2_097_152
 
 
-def plans(meta, size, *, image_bytes=0, controls=None):
+def _pool_transients(layout, reads):
+    """Assign same-format textures to disjoint, write-before-read lifetimes."""
+    if reads is None:
+        return
+    pools = []
+    for index, row in enumerate(layout):
+        name = row["target"]
+        if name is None or row["persistent"]:
+            continue
+        readers = [i for i, names in enumerate(reads) if name in names]
+        if readers and readers[0] <= index:
+            continue
+        if index == len(layout) - 1:
+            readers.append(len(layout))  # The final display draw still reads it.
+        last = max(readers, default=index)
+        key = row["size"], row["dtype"]
+        for slot, (slot_key, slot_end) in enumerate(pools):
+            if slot_key == key and slot_end < index:
+                pools[slot] = key, last
+                break
+        else:
+            slot = len(pools)
+            pools.append((key, last))
+        row["pool_slot"] = slot
+
+
+def _working_texture_bytes(layout, size, image_bytes):
+    total = size[0] * size[1] * 4 + image_bytes
+    allocated = set()
+    for row in layout:
+        if row["target"] is None:
+            continue
+        width, height = row["size"]
+        surface = width * height * (16 if row["dtype"] == "f4" else 4)
+        if "pool_slot" not in row:
+            total += 2 * surface
+        elif (slot := row["pool_slot"]) not in allocated:
+            allocated.add(slot)
+            total += surface
+    return total + (4 if allocated else 0)  # A transparent dummy for inactive target samplers.
+
+
+def plans(meta, size, *, controls=None, pass_reads=None):
     if (
         len(size) != 2
         or any(type(d) is not int or not 1 <= d <= MAX_PASS_SIDE for d in size)
@@ -358,10 +400,7 @@ def plans(meta, size, *, image_bytes=0, controls=None):
     )
     if len(named) + samplers > MAX_SAMPLER_SLOTS:
         raise ValueError("ISF pass plan exceeds the portable 16 sampler slots")
-    working_bytes = size[0] * size[1] * 4 + image_bytes
-    working_bytes += sum(p["size"][0] * p["size"][1] * (32 if p["dtype"] == "f4" else 8) for p in named)
-    if working_bytes > MAX_TARGET_BYTES:
-        raise ValueError("ISF pass textures exceed the 64 MiB budget")
+    _pool_transients(result, pass_reads)
     return result
 
 
@@ -489,11 +528,8 @@ class TrustedISFAudio:
             if "choices" in control and value not in [c["value"] for c in control["choices"]]:
                 raise ValueError(f"ISF audio {name} not in declared choices")
             self.controls[name] = tuple(value) if isinstance(value, list) else value
-        image_bytes = sum(x.size[0] * x.size[1] * 4 for x in self.images.values())
-        self.passes = plans(meta, size, image_bytes=image_bytes, controls=self.controls)
-        self.persistent = [p["target"] for p in self.passes if p["persistent"]]
-        if self.persistent and project.slice_duration * project.fps > 72_000:
-            raise ValueError("ISF feedback accepts at most 72000 samples on its source-frame clock")
+        bound_bytes = sum(x.size[0] * x.size[1] * 4 for x in self.images.values())
+        bound_bytes += sum(c["texture_width"] * 2 * 4 for c in self.samplers)
         companion = None
         if "vertex" in config:
             vref = project.ref(config["vertex"])
@@ -501,9 +537,14 @@ class TrustedISFAudio:
         self.source, report = compile_fragment(
             raw,
             shader_inputs(meta),
-            [p["target"] for p in self.passes if p["target"]],
-            vertex=companion["profile"] if companion else None,
+            [p["target"] for p in meta["pass_plan"] if "target" in p],
+            vertex=companion["profile"] if companion else None, pass_count=len(meta["pass_plan"]),
         )
+        self.pass_reads = report["pass_reads"]
+        self.passes = plans(meta, size, controls=self.controls, pass_reads=self.pass_reads)
+        self.persistent = [p["target"] for p in self.passes if p["persistent"]]
+        if self.persistent and project.slice_duration * project.fps > 72_000:
+            raise ValueError("ISF feedback accepts at most 72000 samples on its source-frame clock")
         self.date_start = None
         if report["requires_date_start_utc"]:
             self.date_start = _date_start(config.get("date_start_utc"), project.slice_duration)
@@ -548,6 +589,7 @@ class TrustedISFAudio:
             image_bindings={name: image.evidence for name, image in self.images.items()},
             imported_textures=[dict(row, **self.images[row["name"]].evidence) for row in imports],
             passes=self.passes,
+            working_texture_bytes=_working_texture_bytes(self.passes, size, bound_bytes),
             history="source-frame replay with bounded in-memory checkpoints" if self.persistent else "none",
             source_pcm_sha256=pcm_hash,
             clock="source slice; TIME relative to slice; FRAMEINDEX at project FPS",
@@ -585,7 +627,8 @@ class TrustedISFAudio:
                 self.ctx.program(vertex_shader=self.vertex, fragment_shader=self.source)
             )
             self.vao = self._keep(self.ctx.vertex_array(self.program, []))
-            self.target = self._keep(self.ctx.simple_framebuffer(self.size, components=4))
+            colour = self._keep(self.ctx.renderbuffer(self.size, components=4, dtype="f1"))
+            self.target = self._keep(self.ctx.framebuffer(color_attachments=[colour]))
             self.textures = {}
             for item in self.samplers:
                 name = item["name"]
@@ -610,20 +653,28 @@ class TrustedISFAudio:
                 texture.repeat_x = texture.repeat_y = False
                 self.image_textures[name] = (unit, texture)
                 self.program[name].value = unit
-            self.targets = {}
+            self.targets, pool = {}, {}
+
+            def surface(item):
+                tex = self._keep(self.ctx.texture(item["size"], 4, dtype=item["dtype"]))
+                tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+                tex.repeat_x = tex.repeat_y = False
+                fbo = self._keep(self.ctx.framebuffer(color_attachments=[tex]))
+                fbo.clear(0, 0, 0, 0)
+                return tex, fbo
+
             for item in self.passes:
                 name = item["target"]
                 if name is None:
                     continue
-                surfaces = []
-                for _ in range(2):
-                    tex = self._keep(self.ctx.texture(item["size"], 4, dtype=item["dtype"]))
-                    tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
-                    tex.repeat_x = tex.repeat_y = False
-                    fbo = self._keep(self.ctx.framebuffer(color_attachments=[tex]))
-                    fbo.clear(0, 0, 0, 0)
-                    surfaces.append((tex, fbo))
-                self.targets[name] = surfaces
+                if "pool_slot" in item:
+                    slot = item["pool_slot"]
+                    if slot not in pool:
+                        pool[slot] = surface(item)
+                    self.targets[name] = [pool[slot]]
+                else:
+                    self.targets[name] = [surface(item), surface(item)]
+            self.inactive_sampler = self._keep(self.ctx.texture((1, 1), 4, bytes(4), dtype="f1")) if pool else None
             self.read_slots = dict.fromkeys(self.targets, 0)
             if self.passes[-1]["target"] is not None:
                 display = self._keep(self.ctx.program(vertex_shader=VERTEX, fragment_shader=DISPLAY))
@@ -655,14 +706,14 @@ class TrustedISFAudio:
         # Transient buffers have a transparent read slot until their pass runs.
         for item in self.passes:
             name = item["target"]
-            if name is not None and not item["persistent"]:
+            if name is not None and not item["persistent"] and "pool_slot" not in item:
                 self.targets[name][self.read_slots[name]][1].clear(0, 0, 0, 0)
         for pass_index, item in enumerate(self.passes):
             name, size = item["target"], item["size"]
             if name is None:
                 destination = self.target
             else:
-                write_slot = 1 - self.read_slots[name]
+                write_slot = 0 if "pool_slot" in item else 1 - self.read_slots[name]
                 destination = self.targets[name][write_slot][1]
             destination.use()
             self.ctx.viewport = (0, 0, *size)
@@ -672,7 +723,13 @@ class TrustedISFAudio:
                 self.targets.items(), len(self.samplers) + len(self.images)
             ):
                 if key in self.program:
-                    surfaces[self.read_slots[key]][0].use(unit)
+                    # Never bind the attachment being written as an active
+                    # sampler, even through another name for its pool slot.
+                    texture = (
+                        self.inactive_sampler if self.inactive_sampler is not None and key not in self.pass_reads[pass_index]
+                        else surfaces[self.read_slots[key]][0]
+                    )
+                    texture.use(unit)
                     self.program[key].value = unit
             settings = dict(
                 self.controls,
