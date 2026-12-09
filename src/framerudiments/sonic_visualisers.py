@@ -37,6 +37,7 @@ SONIC_MODES = (
         "club-lens",
         "phosphor-scope",
         "living-ink",
+        "motion-paint",
     )
 )
 FLUID_CONTROLS = {
@@ -120,6 +121,7 @@ class SonicVisualiserLayer:
                 "club_lens",
                 "scope",
                 "living_ink",
+                "motion_paint",
                 "stage_track",
                 *MIX_FIELDS,
             },
@@ -378,6 +380,21 @@ class SonicVisualiserLayer:
             self.evidence["living_ink"] = self.ink.evidence
         elif "living_ink" in config:
             raise ValueError("Living Ink settings apply only to living-ink")
+        self.paint = None
+        if self.mode == "motion-paint":
+            if "motion_paint" not in config:
+                raise ValueError("Motion Paint requires pinned footage and a flow manifest")
+            try:
+                from .sonic_motion_paint import MotionPaint
+            except ImportError as exc:
+                raise ValueError("Install framerudiments[materials] to render Motion Paint") from exc
+
+            self.paint = MotionPaint(
+                project, config["motion_paint"], self.names, self.events, self.start, self.end
+            )
+            self.evidence["motion_paint"] = self.paint.evidence
+        elif "motion_paint" in config:
+            raise ValueError("Motion Paint settings apply only to motion-paint")
         self.club_lens = None
         if self.mode == "club-lens":
             from .sonic_club_lens import ClubLens
@@ -541,7 +558,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.ink is not None:
+        if self.paint is not None:
+            self.frame_report["motion_paint"] = self.paint.draw(canvas, now, self.palette)
+        elif self.ink is not None:
             self.frame_report["living_ink"] = self.ink.draw(canvas, now, self.palette)
         elif self.scope is not None:
             self.frame_report["scope"] = self.scope.draw(canvas, ctx, self.palette)

@@ -213,6 +213,18 @@ jobs:
           for name in widescreen portrait; do
             cp "$RUNNER_TEMP/living-ink/$name/video.mp4" "_site/living-ink/$name/video.mp4"
           done
+      - name: Verify and publish Motion Paint
+        run: |
+          python -m pip install 'opencv-python-headless==4.13.0.92'
+          ruff check src/framerudiments/sonic_motion_paint.py src/framerudiments/sonic_motion_flow.py integration/qualify_motion_paint.py tests/test_sonic_motion_paint.py
+          python -c "import cv2; assert cv2.__version__ == '4.13.0'"
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_motion_paint.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_motion_paint.py --output "$RUNNER_TEMP/motion-paint"
+          mkdir -p _site/motion-paint/{widescreen,portrait}
+          cp "$RUNNER_TEMP/motion-paint/"{index.html,evidence.json,widescreen.png,portrait.png} _site/motion-paint/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/motion-paint/$name/video.mp4" "_site/motion-paint/$name/video.mp4"
+          done
       - name: Test, render and verify beat-synced sprite sheets
         run: |
           ruff check src/framerudiments/sprite_animation.py scripts/demo_sprite_animation.py tests/test_sprite_animation.py

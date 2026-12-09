@@ -1,5 +1,7 @@
 # Peak- and spectrum-driven visualisers
 
+For an audio-driven trail that follows actual image motion, see [Motion Paint](motion-paint.md).
+
 For a reaction–diffusion layer that continues growing between peaks, see [Living Ink](living-ink.md).
 
 For a true sample-by-sample stereo trace rather than saved band or motion summaries, see [Phosphor Scope](phosphor-scope.md).

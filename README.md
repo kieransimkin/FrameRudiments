@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Motion Paint](docs/motion-paint.md) carries colour through footage using optical flow.
+[Compare motion-following paint against a stationary trail](https://kieransimkin.github.io/FrameRudiments/motion-paint/).
+
 [Living Ink](docs/living-ink.md) grows coral and marble patterns from source-timed peaks.
 [Watch the two growth rules on Star Lights Glow](https://kieransimkin.github.io/FrameRudiments/living-ink/).
 
