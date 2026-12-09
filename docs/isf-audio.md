@@ -111,7 +111,8 @@ an `else` present pass. An `if` or `else` arm can be a braced block or one
 statement. Unbraced declarations are excluded; `else` binds to the nearest
 unmatched `if` as in GLSL. Flat `else if` chains can have up to 20
 conditions, plus an optional final `else`. Genuinely nested blocks are still
-depth-limited. Counted loop bodies still require braces.
+depth-limited. Counted loop bodies normally require braces; a legacy fixed
+float loop may also use a single nested counted loop as its body.
 
 A counted `for` uses a local integer counter. It can declare the counter in
 its header or initialize an existing writable integer in that function, as in
@@ -128,6 +129,12 @@ once directly from that control. The full declared range must guarantee
 count. God Rays qualifies with all three sample counts (5, 10 and 25).
 The Constellation Memory demo uses the same check to offer four, six or
 eight audio-lit motes, with six as its default.
+Legacy float headers such as `for (float i = -1.0; i <= 1.0; ++i)`
+are allowed for a newly declared counter, whole-number float literals and
+unit increments/decrements. Each loop still needs 1–16 iterations, and its
+numbers are exactly representable at these bounds. Fractional or variable
+float bounds, non-unit increments, and using a float directly as an array
+or vector index remain out of scope.
 Nested loops still pay their combined worst-case work. A counter cannot be
 assigned within its loop body. Inputs remain read-only. A mutable local may be declared without an
 initializer. A vector may be filled one component at a time. Reading a
@@ -209,6 +216,13 @@ the helper then use its parameter, while references elsewhere still
 read the alias. The parameter is not callable and a `const` parameter
 stays read-only. Aliases themselves cannot be reassigned or called, and
 a sampler parameter cannot hide an alias. No mutable global state is admitted.
+
+For numeric helper signatures, the desktop adapter also accepts
+`highp`, `mediump` and `lowp` on the result and on input parameters.
+It removes those precision hints without changing the typed signature,
+including when a prototype precedes its definition. Output parameters,
+precision-decorated global variables and sampler precision hints remain
+unsupported.
 
 ### Palette tables
 
@@ -400,8 +414,9 @@ to 256. Bounded legacy headers brought it to 263. Checked scoped
 value bindings brought it to 267. A pinned `DATE` clock brings it to
 268. Checked integer control bounds brought it to 269. Value parameters
 that shadow read-only aliases brought it to 270. Function-local scratch
-tables and legacy counted loops bring it to **271 of 327**, including
-40 persistent shaders. At 1920 × 1080, 258 match; several full-size history buffers can
+tables and legacy counted loops brought it to 271. Checked precision hints
+on numeric helper signatures bring it to **272 of 327**, including
+40 persistent shaders. At 1920 × 1080, 259 match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
@@ -414,6 +429,8 @@ The unchanged Stereo Viewer matched a parameter-renamed reference over
 30 frames, including its source endpoints; cold seeks and repeats matched.
 The unchanged RGB Halftone Lookaround matched a scoped reference across
 30 footage frames and reproduced exact seeks and repeat frames.
+Unchanged TV Static matched the precision-free desktop reference for
+30 transition frames, with exact repeat and seek frames.
 The collection is not bundled; static
 admission does not verify every shader's driver behaviour or output size.
 Shader files are

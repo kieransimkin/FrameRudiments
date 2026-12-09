@@ -28,6 +28,7 @@ MAX_ALIASES = 8
 MAX_LOOP_BOUND = 32767
 # A leading zero can make a GLSL integer octal; trip counting uses decimal only.
 DECIMAL_INTEGER = re.compile(r"(?:0|[1-9][0-9]{0,4})")
+WHOLE_FLOAT = re.compile(r"(0|[1-9][0-9]{0,4})\.0*|\.0+")
 WRAPPER = "isf_run_fragment"
 MAX_PARAMETERS = 12
 MAX_DECLARATORS = 12
@@ -315,12 +316,16 @@ class ISFBodyChecker(_Checker):
             raise ValueError("ISF declaration needs a comma or semicolon")
         return ending
 
-    def _literal(self):
+    def _literal(self, *, whole_float=False):
         negative = self.peek() == "-"
         if negative:
             self.take("-")
         token = self.take()
-        if DECIMAL_INTEGER.fullmatch(token.value):
+        if whole_float:
+            if not WHOLE_FLOAT.fullmatch(token.value):
+                raise ValueError("ISF float loop requires literal whole-number float bounds")
+            value = int(token.value.split(".", 1)[0] or 0)
+        elif DECIMAL_INTEGER.fullmatch(token.value):
             value = int(token.value)
         elif not negative and token.value in self.loop_constants:
             value = self.loop_constants[token.value]
@@ -387,11 +392,12 @@ class ISFBodyChecker(_Checker):
             raise ValueError("ISF loop nesting exceeds its static limit")
         self.take("for")
         self.take("(")
-        if self.peek() == "int":
-            self.take("int")
+        if self.peek() in {"int", "float"}:
+            counter_type = self.take().value
             name = self._variable(self.take(), visible)
             initialized = pending
         else:
+            counter_type = "int"
             name = self.take().value
             if visible.get(name) != "int" or name in readonly:
                 raise ValueError("ISF loop counter must be a new or writable local int")
@@ -399,7 +405,8 @@ class ISFBodyChecker(_Checker):
             # throughout the body the counter is protected like a new counter.
             initialized = {key: value for key, value in pending.items() if key != name}
         self.take("=")
-        first = self._literal()
+        whole_float = counter_type == "float"
+        first = self._literal(whole_float=whole_float)
         self.take(";")
         self.take(name)
         comparison = self.take().value
@@ -408,11 +415,13 @@ class ISFBodyChecker(_Checker):
         up = comparison in {"<", "<="}
         step = "++" if up else "--"
         bound = self.peek()
-        interval = self.loop_aliases.get(bound)
-        if interval is None and bound in readonly:
-            interval = self.control_bounds.get(bound)
+        interval = None
+        if not whole_float:
+            interval = self.loop_aliases.get(bound)
+            if interval is None and bound in readonly:
+                interval = self.control_bounds.get(bound)
         if interval is None:
-            lo = hi = self._literal()
+            lo = hi = self._literal(whole_float=whole_float)
         else:
             self.take(bound)
             lo, hi = interval
@@ -437,26 +446,33 @@ class ISFBodyChecker(_Checker):
         self._charge(scale * (trips + 1))
         self.loops += 1
         final = first + (trips - 1) * (1 if up else -1)
-        self.counter_ranges[name] = min(first, final), max(first, final)
+        if not whole_float:
+            self.counter_ranges[name] = min(first, final), max(first, final)
         # Any indexed read must be valid for the entire range. An indexed
         # write can only establish a definitely known component if the range
         # has one value; ordinary writes still flow out of the first step.
         exits = []
         self.loop_exits.append(exits)
         try:
-            natural = self._block(
-                visible | {name: "int"},
-                readonly | {name},
-                scale * trips,
-                depth + 1,
-                loop_depth + 1,
-                pending=initialized,
-                nested=True,
-                helper=helper,
-            )
+            locals_ = visible | {name: counter_type}
+            immutable = readonly | {name}
+            if whole_float and self.peek() == "for":
+                # Legacy noise kernels chain two counted loops without outer
+                # braces. The inner loop is the sole body of the outer one.
+                if depth + 1 > MAX_BLOCK_DEPTH:
+                    raise ValueError("ISF block nesting exceeds its static limit")
+                natural = self._loop(
+                    locals_, immutable, initialized, scale * trips, depth + 1, loop_depth + 1, helper
+                )
+            else:
+                natural = self._block(
+                    locals_, immutable, scale * trips, depth + 1, loop_depth + 1,
+                    pending=initialized, nested=True, helper=helper,
+                )
         finally:
             self.loop_exits.pop()
-            del self.counter_ranges[name]
+            if not whole_float:
+                del self.counter_ranges[name]
         # Conservatively keep the least-initialized state of a completed
         # iteration, a break or a continue. Early helper returns never join
         # normal loop exits. The header still proves at least one iteration.
@@ -762,6 +778,11 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
     main = None
     while parser.peek() is not None:
         kind = parser.take().value
+        precision = kind in LOCAL_PRECISION
+        if precision:
+            kind = parser.take().value
+            if kind not in PRECISION_TYPES:
+                raise ValueError("ISF helper precision hint needs a numeric return type")
         if kind == "const":
             if main is not None or len(constants) == MAX_CONSTANTS:
                 raise ValueError("ISF permits at most eight typed constants before main")
@@ -826,6 +847,8 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
             raise ValueError(
                 "ISF expects a unique typed helper or void main(); global declarations are unsupported"
             )
+        if precision and parser.peek() != "(":
+            raise ValueError("ISF file-scope precision hints are only supported on numeric helpers")
         if name != "main" and parser.peek() == "[":
             if kind in MATRIX_TYPES or name in names or main is not None:
                 raise ValueError("ISF scratch arrays need a unique scalar/vector declaration before main")
@@ -870,6 +893,10 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
                 if parser.peek() == "in":
                     parser.take("in")
                 argument_type = parser.take().value
+                if argument_type in LOCAL_PRECISION:
+                    argument_type = parser.take().value
+                    if argument_type not in PRECISION_TYPES:
+                        raise ValueError("ISF helper parameter precision hint needs a numeric type")
                 if argument_type not in VALUE_TYPES | {"sampler2D"} or len(args) == MAX_PARAMETERS:
                     raise ValueError("ISF helper parameters must be typed values or sampler2D (up to twelve)")
                 token = None if parser.peek() in {",", ")"} else parser.take()

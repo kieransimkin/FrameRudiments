@@ -1,4 +1,4 @@
-"""Verify a single timed cut through four ISF transitions on two prepared plates."""
+"""Verify a single timed cut through five ISF transitions on two prepared plates."""
 
 import argparse
 from contextlib import closing
@@ -23,6 +23,7 @@ ROWS = (
     ("diagonal-shutter", "DIAGONAL SHUTTER"),
     ("prism-iris", "PRISM IRIS"),
     ("echo-ribbons", "PERSISTENT ECHO RIBBONS"),
+    ("scanline-tune", "SCANLINE TUNE"),
 )
 
 
@@ -73,17 +74,21 @@ def project(inputs, name, size, audio, refs, clock, source):
     ink.text((22, 20), "ISF TRANSITIONS", fill="#f1f7ff", font=ImageFont.load_default(size=31))
     ink.text(
         (24, 62),
-        "STAR LIGHTS GLOW  /  ONE TIMED CUT, FOUR WAYS",
+        "STAR LIGHTS GLOW  /  ONE TIMED CUT, FIVE WAYS",
         fill="#9eb8d5",
         font=ImageFont.load_default(size=13),
     )
     side = 192 if h > w else 260
     step = side + 34
-    positions = (
-        [(w // 2 - side // 2, 123 + step * i) for i in range(4)]
-        if h > w
-        else [(160 + 455 * (i % 2), 119 + step * (i // 2)) for i in range(4)]
-    )
+    if h > w:
+        positions = [(w // 2 - side // 2, 123 + step * i) for i in range(len(ROWS))]
+    else:
+        columns, gap = 3, 42
+        positions = []
+        for first in range(0, len(ROWS), columns):
+            count = min(columns, len(ROWS) - first)
+            left = (w - (side * count + gap * (count - 1))) // 2
+            positions.extend((left + (side + gap) * i, 119 + step * (first // columns)) for i in range(count))
     layers = []
     for (key, label), (x, y) in zip(ROWS, positions, strict=True):
         ink.rounded_rectangle(
@@ -155,7 +160,7 @@ def qualify(output, local_master):
         shutil.copyfile(ROOT / "examples" / "isf-transitions" / name, shaders / name)
     shapes = {}
     ffmpeg, ffprobe = binaries()
-    for name, size in (("widescreen", (1056, 708)), ("portrait", (504, 1024))):
+    for name, size in (("widescreen", (1056, 708)), ("portrait", (504, 1248))):
         p = project(inputs, name, size, audio, refs, clock, source)
         with closing(Compositor(p, layer_cache=False)) as comp:
             edge_samples = {0: 0.0, 120: 0.0, 180: 0.5, 240: 1.0, 419: 1.0}
@@ -212,9 +217,9 @@ def qualify(output, local_master):
 body{{background:#0e1528;color:#edf7ff;font:1rem/1.55 system-ui;max-width:62rem;margin:auto;padding:1rem}}
 a{{color:#8fedde}}video{{display:block;width:100%}}.tall{{max-width:32rem}}
 </style><main><h1>ISF Transitions</h1>
-<p>A cool blue 24 fps dancer gives way to a warm 30 fps orbit plate. All four shaders receive the
-same source-timed transition from seconds 2 to 4: dissolve, diagonal shutter, prism iris, and echo ribbons
-with a persistent reveal mask. The 60 fps exports play the same excerpt of
+<p>A cool blue 24 fps dancer gives way to a warm 30 fps orbit plate. All five shaders receive the
+same source-timed transition from seconds 2 to 4: dissolve, diagonal shutter, prism iris, persistent
+echo ribbons and a rolling band of TV static. The 60 fps exports play the same excerpt of
 <i>Star Lights Glow (Mystery Liquid Kick)</i>.</p>
 <video controls playsinline preload="none" poster="widescreen.png" src="widescreen/video.mp4"></video>
 <section class="tall"><h2>Portrait layout</h2>

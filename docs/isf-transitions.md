@@ -2,12 +2,17 @@
 
 Transition between independently pinned artwork or prepared footage using
 [ISF's `startImage`, `endImage` and `progress` convention](https://docs.isf.video/ref_json).
-[Watch four native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
-dissolve, diagonal shutter, prism iris and persistent echo ribbons.
+[Watch five native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
+dissolve, diagonal shutter, prism iris, persistent echo ribbons and Scanline Tune.
 Prism Iris uses typed helpers for the hexagonal aperture and returns early
 when the chromatic rim would not be visible. It also demonstrates a legacy
 local precision hint, spare semicolon and local `distance` name, handled by the
 [desktop adapter](isf-audio.md#desktop-directives-and-fixed-vertex-profiles).
+
+Scanline Tune adds a blue-tinted band of TV static that rolls through the cut.
+It uses qualified numeric helpers and a checked 3×3 neighbourhood sampled
+with legacy float counters. Set `interference` from 0 to 1 (default 0.85)
+to soften or remove the noise without changing the cut timing or its endpoints.
 
 Use a `sonic-visualiser` layer in `isf-audio` mode:
 
