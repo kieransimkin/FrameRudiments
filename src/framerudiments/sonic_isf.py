@@ -260,6 +260,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         + source
         + f"\nvoid main() {{ {FRAGMENT_RESULT} = {WRAPPER}(isf_FragNormCoord); }}"
     )
+    total_steps, total_calls, total_work = checker._pass_budget()
     return fragment, dict(
         report,
         helpers=sum(row["implementations"] for row in functions.values()) - aliases,
@@ -269,7 +270,11 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-choice-dispatch-v33",
+        policy="trusted-isf-pass-work-v34",
+        pass_budget_chains=checker.pass_budget_chains,
+        whole_source_steps=total_steps,
+        whole_source_calls=total_calls,
+        whole_source_expression_tokens=total_work,
         choice_dispatch_helpers=sum("choice_contract" in row for row in functions.values()),
         requires_date_start_utc=re.search(r"\bDATE\b", clean) is not None,
         legacy_coord_reads=legacy_coord_reads,

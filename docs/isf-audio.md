@@ -428,7 +428,15 @@ on numeric helper signatures brought it to 272. Checked vector helper
 overloads brought it to 274. Bounded float distance sentinels bring it to
 275. Exhaustive choice chains in `main` (direct equality to decimal
 integers from a declared `long` `VALUES` set) brought it to 277. Checked choice-dispatch helpers bring it to
-**280 of 327**, including 42 persistent shaders. The checker proves no implicit fallthrough when every
+280. Checked per-draw budgeting for braced top-level `PASSINDEX`
+chains brings it to **281 of 327**, including 43 persistent shaders.
+The driver evaluates the same draw-uniform selector for all fragments, so
+conditions are summed and only the heaviest arm is charged per draw.
+Each arm is still checked, the former 256-step/384-call/8192-token limits
+still apply per draw, and separate whole-source caps are 1024/1536/32768.
+All other branches (including selectors depending on pixel data) retain
+the conservative summed cost. This admits the reviewed six-pass Auto Levels
+with its pinned vertex companion. The checker proves no implicit fallthrough when every
 choice is covered; each arm still pays the full budget and must initialise
 any values it leaves live. Unchanged v002 Technicolor and v002 CRT Mask
 use the main-body path. Shape Morph Wrap, Shape Morph Feedback Mask and
@@ -443,7 +451,7 @@ ISF expressions accept decimal-point or exponent float literals up to
 `1e10` in magnitude; the integer, loop, index, alias and GL Transition
 limits are unchanged. Spectral Stained Glass uses the same bounded
 cell technique in the bundled audio bank, with stereo FFT lighting.
-At 1920 × 1080, 267 match; several full-size history buffers can
+At 1920 × 1080, 268 match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at

@@ -16,6 +16,12 @@ MAX_ISF_BODY_TOKENS = 3072
 MAX_EXPRESSION_WORK = 8192
 MAX_STEPS = 256
 MAX_EXPANDED_CALLS = 384
+# These are whole-source admission budgets, not the per-draw limits. Static
+# complexity stays bounded even when the runtime cost uses exclusive arms.
+MAX_PASS_CHAIN_STEPS = 1024
+MAX_PASS_CHAIN_CALLS = 1536
+MAX_PASS_CHAIN_EXPRESSION_WORK = 32768
+WORK_FIELDS = ("expanded_steps", "expanded_calls", "expanded_expression_tokens")
 MAX_DIRECT_CALLS = 128
 MAX_BLOCK_DEPTH = 6
 MAX_IF_ARMS = 20
@@ -158,6 +164,8 @@ class ISFBodyChecker(_Checker):
         self.control_bounds = control_bounds or {}
         self.control_choices = control_choices or {}
         self.exhaustive_choice_chains = 0
+        self.pass_budget_chains = 0
+        self.pass_budget_extra = (0, 0, 0)
         self.choice_parameters = {}
         self.choice_contract = None
         self.loop_aliases = {}
@@ -437,6 +445,50 @@ class ISFBodyChecker(_Checker):
                     return lhs[0], value
         return None
 
+    def _is_pass_chain(self):
+        """Recognize only complete braced host-pass chains before charging."""
+        tokens = self.tokens
+        index = self.index
+        seen = set()
+        while True:
+            words = [token.value for token in tokens[index:index + 7]]
+            if (
+                len(words) != 7 or words[:4] != ["if", "(", "PASSINDEX", "=="]
+                or words[5:] != [")", "{"] or not DECIMAL_INTEGER.fullmatch(words[4])
+                or words[4] in seen
+            ):
+                return False
+            seen.add(words[4])
+            index += 7
+            nesting = 1
+            while index < len(tokens) and nesting:
+                value = tokens[index].value
+                nesting += (value == "{") - (value == "}")
+                index += 1
+            if nesting:
+                return False
+            if index == len(tokens) or tokens[index].value != "else":
+                return len(seen) > 1
+            index += 1
+            if index == len(tokens):
+                return False
+            if tokens[index].value == "{":
+                return True
+
+    def _work(self):
+        return tuple(getattr(self, key) for key in WORK_FIELDS)
+
+    def _set_work(self, work):
+        for key, value in zip(WORK_FIELDS, work, strict=True):
+            setattr(self, key, value)
+        if self.expanded_steps > MAX_STEPS or self.expanded_calls > MAX_EXPANDED_CALLS:
+            raise ValueError("ISF expanded control-flow work exceeds its static budget")
+        if self.expanded_expression_tokens > MAX_EXPRESSION_WORK:
+            raise ValueError("ISF expanded expression tokens exceed the static budget")
+
+    def _pass_budget(self):
+        return tuple(a + b for a, b in zip(self._work(), self.pass_budget_extra, strict=True))
+
     def _branch(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         # A direct else-if chain is a list of alternatives, not nested bodies.
         outcomes = []
@@ -446,6 +498,20 @@ class ISFBodyChecker(_Checker):
         parameters = self.choice_parameters if helper and depth == 0 and self.index == 0 else {}
         selectors = parameters.keys() if helper else self.control_choices.keys() & readonly
         simple_choices = bool(selectors)
+        pass_chain = (
+            not helper and depth == 0 and self.pass_targets and "PASSINDEX" in readonly
+            and visible.get("PASSINDEX") == "int" and self._is_pass_chain()
+        )
+        arm_costs = []
+
+        def arm():
+            before = self._work() if pass_chain else ()
+            flow = self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper)
+            if pass_chain:
+                arm_costs.append(tuple(a - b for a, b in zip(self._work(), before, strict=True)))
+                self._set_work(before)
+            return flow
+
         while True:
             if len(outcomes) >= MAX_IF_ARMS:
                 raise ValueError("ISF flat branch chain exceeds its static arm limit")
@@ -462,7 +528,7 @@ class ISFBodyChecker(_Checker):
                     selector, value = case
                     seen.add(value)
             self.branches += 1
-            outcomes.append(self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper))
+            outcomes.append(arm())
             if self.peek() != "else":
                 # Only remove the implicit fallthrough. Every explicit arm is
                 # still checked, joined and charged, even for impossible values.
@@ -481,8 +547,18 @@ class ISFBodyChecker(_Checker):
                 break
             self.take("else")
             if self.peek() != "if":
-                outcomes.append(self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper))
+                outcomes.append(arm())
                 break
+        if pass_chain:
+            # All tests cost work; only one body can run in a draw, even
+            # across lanes. Every body still passes full flow/syntax checks.
+            maximum = tuple(max(costs) for costs in zip(*arm_costs))
+            gross = tuple(sum(costs) for costs in zip(*arm_costs))
+            self._set_work(tuple(a + b for a, b in zip(self._work(), maximum, strict=True)))
+            self.pass_budget_extra = tuple(
+                prior + total - worst for prior, total, worst in zip(self.pass_budget_extra, gross, maximum, strict=True)
+            )
+            self.pass_budget_chains += 1
         return self._join_flow(outcomes, visible)
 
     def _loop(self, visible, readonly, pending, scale, depth, loop_depth, helper):
@@ -782,6 +858,10 @@ class ISFBodyChecker(_Checker):
         outputs = {OUTPUT: "vec4"}
         initial = {OUTPUT: _all_components("vec4")} if complete_output else {}
         pending = self._block(names | outputs, names, 1, 0, 0, pending=initial)
+        if any(cost > cap for cost, cap in zip(
+            self._pass_budget(), (MAX_PASS_CHAIN_STEPS, MAX_PASS_CHAIN_CALLS, MAX_PASS_CHAIN_EXPRESSION_WORK), strict=True
+        )):
+            raise ValueError("ISF mutually exclusive passes exceed the whole-source work budget")
         if complete_output and OUTPUT in pending:
             raise ValueError("ISF partial output writes must assign all four channels on every path")
         return self._report()
