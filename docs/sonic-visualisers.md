@@ -1,5 +1,7 @@
 # Peak- and spectrum-driven visualisers
 
+For exact cross-lane onset timing, see [Stem Conversation](stem-conversation.md).
+
 See also [Standing-Wave Sand, Stereo Silk, Spectral Tides and Stem Weather Map](sonic-mix-visualisers.md).
 
 For ripple interference, drops, ink and currents, see the [fluid modes](sonic-fluid-visualisers.md).

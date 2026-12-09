@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Stem Conversation](docs/stem-conversation.md) shows who hits together, who follows and where the onsets leave space.
+[Watch the Arcadians timing view](https://kieransimkin.github.io/FrameRudiments/stem-conversation/).
+
 [Four views of a mix](docs/sonic-mix-visualisers.md): nodal sand, stereo silk, spectral tides and stem weather.
 [Compare all four on Arcadians](https://kieransimkin.github.io/FrameRudiments/mix-visualisers/).
 

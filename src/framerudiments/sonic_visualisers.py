@@ -21,7 +21,7 @@ DROPLET_ART = ("droplet-glass", "droplet-fountain", "droplet-merger")
 DROPLET_MODES = ("droplet-crowns",) + DROPLET_ART
 FLUID_FLOW = ("ink-eddies", "laminar-currents")
 FLUID_MODES = FLUID_IMPACTS + FLUID_FLOW + DROPLET_ART
-SONIC_MODES = SPECTRAL_MODES + TRANSIENT_MODES + FLUID_MODES + MIX_MODES
+SONIC_MODES = SPECTRAL_MODES + TRANSIENT_MODES + FLUID_MODES + MIX_MODES + ("stem-conversation",)
 FLUID_CONTROLS = {
     "speed": (1.0, 0.25, 3.0),
     "damping": (1.0, 0.2, 4.0),
@@ -93,6 +93,7 @@ class SonicVisualiserLayer:
                 "opacity",
                 "fluid",
                 "drop_timing",
+                "conversation",
                 *MIX_FIELDS,
             },
             "sonic visualiser",
@@ -232,6 +233,16 @@ class SonicVisualiserLayer:
             self.evidence["tides"] = dict(memory_seconds=self.tide_memory)
         if self.mix_input is not None:
             self.evidence["mix"] = self.mix_input.evidence
+        self.conversation = None
+        if self.mode == "stem-conversation":
+            from .sonic_conversation import StemConversation
+
+            self.conversation = StemConversation(
+                project, config.get("conversation", {}), self.events, self.names
+            )
+            self.evidence["conversation"] = self.conversation.evidence
+        elif "conversation" in config:
+            raise ValueError("Conversation settings apply only to stem-conversation")
         self.frame_report = None
 
     def _spectrum(self, project, cfg):
@@ -373,7 +384,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.mode in MIX_MODES:
+        if self.conversation is not None:
+            self.frame_report["conversation"] = self.conversation.draw(canvas, now, self.palette)
+        elif self.mode in MIX_MODES:
             data = self._mix_frame(ctx, active)
             self.frame_report["mix"] = data
             if self.mode in ("standing-wave-sand", "stereo-silk"):
