@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Circuit Atlas](docs/circuit-atlas.md) sends source-timed pulses through an authored patchbay that can change at cue boundaries.
+[Watch Circuit Atlas](https://kieransimkin.github.io/FrameRudiments/circuit-atlas/).
+
 [Infinity Shutters](docs/infinity-shutters.md) projects a bass-responsive tunnel with exact source-cued holds.
 [Watch the widescreen and portrait comparison](https://kieransimkin.github.io/FrameRudiments/infinity-shutters/).
 

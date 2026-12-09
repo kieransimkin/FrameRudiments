@@ -1,5 +1,7 @@
 # Peak- and spectrum-driven visualisers
 
+For authored patchbay routes and peak-driven signal pulses, see [Circuit Atlas](circuit-atlas.md).
+
 For a responsive depth tunnel with a true motion hold, see [Infinity Shutters](infinity-shutters.md).
 
 For a release artwork preset with authored scene changes, see [Pressure Emblem](pressure-emblem.md).

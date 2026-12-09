@@ -33,6 +33,7 @@ SONIC_MODES = (
         "spectral-fingerprint",
         "pressure-emblem",
         "infinity-shutters",
+        "circuit-atlas",
     )
 )
 FLUID_CONTROLS = {
@@ -112,6 +113,7 @@ class SonicVisualiserLayer:
                 "fingerprint",
                 "emblem",
                 "shutters",
+                "circuit",
                 "stage_track",
                 *MIX_FIELDS,
             },
@@ -320,7 +322,26 @@ class SonicVisualiserLayer:
             self.evidence["shutters"] = self.shutters.evidence
         elif "shutters" in config:
             raise ValueError("Shutter settings apply only to infinity-shutters")
-        if "stage_track" in config and self.mode not in ("pressure-emblem", "infinity-shutters"):
+        self.circuit = None
+        if self.mode == "circuit-atlas":
+            from .sonic_circuit import CircuitAtlas
+
+            self.circuit = CircuitAtlas(
+                project,
+                config.get("circuit", {}),
+                config.get("stage_track", {}),
+                self.names,
+                self.events,
+                self.seed,
+            )
+            self.evidence["circuit"] = self.circuit.evidence
+        elif "circuit" in config:
+            raise ValueError("Circuit settings apply only to circuit-atlas")
+        if "stage_track" in config and self.mode not in (
+            "pressure-emblem",
+            "infinity-shutters",
+            "circuit-atlas",
+        ):
             raise ValueError("stage_track needs a supported scene visualiser")
         self.frame_report = None
 
@@ -463,7 +484,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.shutters is not None:
+        if self.circuit is not None:
+            self.frame_report["circuit"] = self.circuit.draw(canvas, ctx, bands, self.palette)
+        elif self.shutters is not None:
             self.frame_report["shutters"] = self.shutters.draw(canvas, ctx, bands, active, self.palette)
         elif self.emblem is not None:
             self.frame_report["emblem"] = self.emblem.draw(canvas, ctx, bands, active, self.palette)
