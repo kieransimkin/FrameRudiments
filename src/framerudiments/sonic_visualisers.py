@@ -21,7 +21,9 @@ DROPLET_ART = ("droplet-glass", "droplet-fountain", "droplet-merger")
 DROPLET_MODES = ("droplet-crowns",) + DROPLET_ART
 FLUID_FLOW = ("ink-eddies", "laminar-currents")
 FLUID_MODES = FLUID_IMPACTS + FLUID_FLOW + DROPLET_ART
-SONIC_MODES = SPECTRAL_MODES + TRANSIENT_MODES + FLUID_MODES + MIX_MODES + ("stem-conversation",)
+SONIC_MODES = (
+    SPECTRAL_MODES + TRANSIENT_MODES + FLUID_MODES + MIX_MODES + ("stem-conversation", "section-energy-map")
+)
 FLUID_CONTROLS = {
     "speed": (1.0, 0.25, 3.0),
     "damping": (1.0, 0.2, 4.0),
@@ -94,6 +96,7 @@ class SonicVisualiserLayer:
                 "fluid",
                 "drop_timing",
                 "conversation",
+                "energy_map",
                 *MIX_FIELDS,
             },
             "sonic visualiser",
@@ -148,7 +151,13 @@ class SonicVisualiserLayer:
         self.spectrum, self.gain = [], 1.0
         if "spectrum" in config:
             self._spectrum(project, config["spectrum"])
-        elif self.mode in (*SPECTRAL_MODES, "resonant-glass", "laminar-currents", "spectral-tides"):
+        elif self.mode in (
+            *SPECTRAL_MODES,
+            "resonant-glass",
+            "laminar-currents",
+            "spectral-tides",
+            "section-energy-map",
+        ):
             raise ValueError("This sonic visualiser requires a spectrum recording")
         rows = config.get("peaks", [])
         if not isinstance(rows, list) or len(rows) > 8:
@@ -243,6 +252,14 @@ class SonicVisualiserLayer:
             self.evidence["conversation"] = self.conversation.evidence
         elif "conversation" in config:
             raise ValueError("Conversation settings apply only to stem-conversation")
+        self.energy_map = None
+        if self.mode == "section-energy-map":
+            from .sonic_energy_map import EnergyMap
+
+            self.energy_map = EnergyMap(project, config.get("energy_map", {}), self._bands_at, self.events)
+            self.evidence["energy_map"] = self.energy_map.evidence
+        elif "energy_map" in config:
+            raise ValueError("Energy map settings apply only to section-energy-map")
         self.frame_report = None
 
     def _spectrum(self, project, cfg):
@@ -384,7 +401,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.conversation is not None:
+        if self.energy_map is not None:
+            self.frame_report["energy_map"] = self.energy_map.draw(canvas, now, bands, self.palette)
+        elif self.conversation is not None:
             self.frame_report["conversation"] = self.conversation.draw(canvas, now, self.palette)
         elif self.mode in MIX_MODES:
             data = self._mix_frame(ctx, active)

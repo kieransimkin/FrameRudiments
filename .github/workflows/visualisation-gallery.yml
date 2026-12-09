@@ -124,6 +124,14 @@ jobs:
           mkdir -p _site/stem-conversation/example
           cp "$RUNNER_TEMP/stem-conversation/"{index.html,poster.png,evidence.json} _site/stem-conversation/
           cp "$RUNNER_TEMP/stem-conversation/example/video.mp4" _site/stem-conversation/example/
+      - name: Verify and publish the Section Energy Map
+        run: |
+          ruff check src/framerudiments/sonic_energy_map.py integration/qualify_energy_map.py tests/test_sonic_energy_map.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_energy_map.py
+          python integration/qualify_energy_map.py --output "$RUNNER_TEMP/section-energy-map"
+          mkdir -p _site/section-energy-map/example
+          cp "$RUNNER_TEMP/section-energy-map/"{index.html,poster.png,evidence.json} _site/section-energy-map/
+          cp "$RUNNER_TEMP/section-energy-map/example/video.mp4" _site/section-energy-map/example/
       - name: Test, render and verify beat-synced sprite sheets
         run: |
           ruff check src/framerudiments/sprite_animation.py scripts/demo_sprite_animation.py tests/test_sprite_animation.py

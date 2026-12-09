@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Section Energy Map](docs/section-energy-map.md) compares low, mid and high activity across source-timed song sections.
+[Watch the Arcadians overview](https://kieransimkin.github.io/FrameRudiments/section-energy-map/).
+
 [Stem Conversation](docs/stem-conversation.md) shows who hits together, who follows and where the onsets leave space.
 [Watch the Arcadians timing view](https://kieransimkin.github.io/FrameRudiments/stem-conversation/).
 
