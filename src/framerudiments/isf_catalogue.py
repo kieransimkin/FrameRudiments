@@ -38,7 +38,7 @@ def inspect_bank(root, *, size=(512, 512)):
             if len(raw) > MAX_BYTES:
                 raise ValueError("File exceeds the execution subset's 64 KiB cap")
             row["sha256"] = sha256(raw).hexdigest()
-            metadata = _metadata(raw)
+            metadata = _metadata(raw, report_invalid_defaults=True)
             inputs = metadata["inputs"]
             audio = [c for c in inputs if c["type"] in AUDIO_TYPES]
             check_input_count(inputs, metadata["imports"])
@@ -136,6 +136,12 @@ def inspect_bank(root, *, size=(512, 512)):
                     and not (metadata["kind"] == "transition" and c["name"] == "progress")
                 ],
             )
+            invalid_defaults = {
+                c["name"]: dict(authored=c["invalid_default"], minimum=c["minimum"], maximum=c["maximum"])
+                for c in inputs if "invalid_default" in c
+            }
+            if invalid_defaults:
+                row["invalid_defaults"] = invalid_defaults
         except (ValueError, OSError) as exc:
             row.update(status="not-supported", reason=str(exc))
         rows.append(row)

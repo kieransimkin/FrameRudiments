@@ -31,6 +31,7 @@ ROWS = (
     ("silhouette-bloom", "SILHOUETTE BLOOM"),
     ("harbour-chromatone", "HARBOUR CHROMATONE"),
     ("three-ink-register", "THREE-INK REGISTER"),
+    ("tidal-lens", "TIDAL LENS"),
 )
 
 
@@ -67,12 +68,12 @@ def project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, sour
     ink.text((22, 20), "ISF FOOTAGE FILTERS", fill="#f1f7ff", font=ImageFont.load_default(size=31))
     ink.text(
         (24, 62),
-        "STAR LIGHTS GLOW  /  ORIGINAL FOOTAGE, TWELVE TREATMENTS",
+        f"STAR LIGHTS GLOW  /  ORIGINAL FOOTAGE, {len(ROWS)} TREATMENTS",
         fill="#9eb8d5",
         font=ImageFont.load_default(size=13),
     )
     wide = name == "widescreen"
-    side, columns = (256, 4) if wide else (192, 2)
+    side, columns = (256, 5) if wide else (192, 2)
     step_x, step_y = (304, 304) if wide else (222, 229)
     positions = []
     for first in range(0, len(ROWS), columns):
@@ -100,6 +101,8 @@ def project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, sour
                 ),
             )
         )
+        if key == "tidal-lens":
+            layers[-1]["isf_audio"]["controls"] = {"bend": 0.44}
         if key == "feedback-prism":
             layers[-1]["isf_audio"]["events"] = {"resetPrism": [125, 294]}
         if key == "mask-afterglow":
@@ -171,7 +174,7 @@ def qualify(output, local_master):
     )
     shapes = {}
     ffmpeg, ffprobe = binaries()
-    for name, size in (("widescreen", (1360, 1012)), ("portrait", (504, 1586))):
+    for name, size in (("widescreen", (1600, 1012)), ("portrait", (504, 1810))):
         p = project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, source)
         with closing(Compositor(p, layer_cache=False)) as comp:
             for index in (0, 6, 46, 125, 126, 228, 294, 295, 375, 419):
@@ -198,6 +201,9 @@ def qualify(output, local_master):
             backend = comp.layers[0].isf.evidence["gl_renderer"]
             register = next(layer.isf for layer in comp.layers if layer.id == "three-ink-register").evidence["guard"]
             assert register["exhaustive_choice_chains"] == 2 and register["counted_witnesses"] == 1
+            lens = next(layer.isf for layer in comp.layers if layer.id == "tidal-lens")
+            assert lens.evidence["overridden_invalid_defaults"] == {"bend": 0.0}
+            assert lens.controls["bend"] == 0.44
             bloom = next(layer.isf for layer in comp.layers if layer.id == "chromatic-bloom-plate")
             assert [row.get("pool_slot") for row in bloom.passes] == [0, 1, 0, None]
             assert bloom.targets["bloomX"][0][0] is bloom.targets["bloomDiag"][0][0]
@@ -240,7 +246,7 @@ body{{background:#0e1528;color:#edf7ff;font:1rem/1.55 system-ui;max-width:62rem;
 a{{color:#8fedde}}video{{display:block;width:100%}}.tall{{max-width:32rem}}
 </style><main><h1>ISF Footage Filters</h1>
 <p>The same prepared animation drives each filter: unmodified footage, an audio-reactive colour split,
-a halftone print, a ten-pass feedback prism with two scheduled pulse resets, a persistent glow driven by a separately timed mask, ink from a pinned still texture, a copper–cyan split-dye print, a morphing kaleidoscope aperture, three-direction chromatic bloom, a growing silhouette halo, Harbour Chromatone’s dusk-to-night posterization, and Three-Ink Register’s shifting print plates. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
+a halftone print, a ten-pass feedback prism with two scheduled pulse resets, a persistent glow driven by a separately timed mask, ink from a pinned still texture, a copper–cyan split-dye print, a morphing kaleidoscope aperture, three-direction chromatic bloom, a growing silhouette halo, Harbour Chromatone’s dusk-to-night posterization, Three-Ink Register’s shifting print plates, and Tidal Lens with an explicitly bound bend. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
 soundtrack plays unchanged. In the filter graph, the footage moves at its own 24 fps while the project
 and feedback use 60 fps.</p>
 <video controls playsinline preload="none" poster="widescreen.png" src="widescreen/video.mp4"></video>

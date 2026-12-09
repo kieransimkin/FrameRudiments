@@ -92,7 +92,7 @@ def _choices(entry, control, label):
     return choices
 
 
-def _input(entry, index):
+def _input(entry, index, *, report_invalid_defaults=False):
     label = f"ISF INPUTS[{index}]"
     if not isinstance(entry, dict):
         raise ValueError(f"{label} must be an object")
@@ -146,6 +146,14 @@ def _input(entry, index):
         raise ValueError(f"{label} legacy bool bounds must be false to true")
     if "minimum" in control and "maximum" in control and _exceeds(control["minimum"], control["maximum"]):
         raise ValueError(f"{label} MIN exceeds MAX")
+    if (
+        report_invalid_defaults and kind == "float" and name != "progress"
+        and {"default", "minimum", "maximum"} <= control.keys()
+        and not control["minimum"] <= control["default"] <= control["maximum"]
+    ):
+        # Keep the author value for explanation, never as a fallback or a
+        # hint to widen the declared range. Runtime must bind an explicit value.
+        control["invalid_default"] = control.pop("default")
     for key in ("default", "identity"):
         if key in control:
             _check_bounds(control[key], control, f"{label} {key.upper()}")
@@ -282,7 +290,7 @@ def _passes(rows, inputs):
     return plan
 
 
-def _metadata(source):
+def _metadata(source, *, report_invalid_defaults=False):
     text = source.decode("utf-8-sig").lstrip()
     end = text.find("*/", 2)
     if not text.startswith("/*") or end < 0 or not text[end + 2 :].strip():
@@ -309,7 +317,10 @@ def _metadata(source):
     entries = data.get("INPUTS", [])
     if not isinstance(entries, list) or len(entries) > MAX_INPUTS:
         raise ValueError(f"ISF INPUTS must be an array of up to {MAX_INPUTS} entries")
-    inputs = [_input(entry, index) for index, entry in enumerate(entries)]
+    inputs = [
+        _input(entry, index, report_invalid_defaults=report_invalid_defaults)
+        for index, entry in enumerate(entries)
+    ]
     imports = _imports(data.get("IMPORTED", {}), inputs)
     passes = _passes(data.get("PASSES", [{}]), [*inputs, *imports])
     result = {

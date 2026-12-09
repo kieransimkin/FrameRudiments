@@ -441,7 +441,7 @@ class TrustedISFAudio:
             raw = stream.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES or sha256(raw).hexdigest() != ref["sha256"]:
             raise ValueError("ISF audio shader exceeds 64 KiB or changed after pinning")
-        meta = _metadata(raw)
+        meta = _metadata(raw, report_invalid_defaults=True)
         inputs = meta["inputs"]
         imports = meta["imports"]
         check_input_count(inputs, imports)
@@ -522,6 +522,8 @@ class TrustedISFAudio:
                 continue
             if name not in manual:
                 continue
+            if "invalid_default" in control and name not in overrides:
+                raise ValueError(f"ISF input {name} has an out-of-range DEFAULT; provide an explicit value in controls")
             value = overrides.get(name, control.get("default"))
             if value is None:
                 raise ValueError(f"ISF audio needs a DEFAULT or explicit value for {name}")
@@ -597,6 +599,9 @@ class TrustedISFAudio:
             clock="source slice; TIME relative to slice; FRAMEINDEX at project FPS",
             fft="Hann amplitude, linear bins, DC through below Nyquist, peak pooling",
         )
+        invalid_defaults = {c["name"]: c["invalid_default"] for c in inputs if "invalid_default" in c}
+        if invalid_defaults:
+            self.evidence["overridden_invalid_defaults"] = invalid_defaults
 
         if self.date_start is not None:
             self.evidence["date_start_utc"] = config["date_start_utc"]

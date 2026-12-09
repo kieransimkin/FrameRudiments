@@ -1,7 +1,7 @@
 # ISF image and footage filters
 
 Trusted ISF generators can still draw from audio, and a reviewed ISF filter can
-now sample a pinned `inputImage` texture. [Compare twelve footage treatments](https://kieransimkin.github.io/FrameRudiments/isf-filters/):
+now sample a pinned `inputImage` texture. [Compare thirteen footage treatments](https://kieransimkin.github.io/FrameRudiments/isf-filters/):
 untreated footage (a [legacy-header example](isf-metadata.md)), a stereo
 FFT-driven colour split, halftone, a ten-pass
 feedback prism with ten flat pass branches and two [scheduled pulse resets](isf-audio.md#schedule-momentary-events), an independently timed mask with persistent afterglow, ink from an imported still texture, and Split-Dye Print
@@ -9,11 +9,28 @@ with three closed-set print stocks (copper cyan, violet gold and silver ink),
 Kaleido Aperture, a morph between round, diamond and clover masks, and
 Chromatic Bloom Plate, a soft copper/cyan glow made in three half-resolution passes,
 Silhouette Bloom, a configurable pink-and-cyan halo around bright shapes,
-Harbour Chromatone, a six-tone grade that drifts from amber to violet, and Three-Ink Register, whose moving colour plates drift out of register over time. The original two-pass afterimage is still available. The halftone example reads its ink coefficients from a three-entry constant palette in a reverse loop whose index is proved in range. It also uses the checked legacy two-argument
-`distance` helper to draw round halftone dots. Texture Ink uses a read-only global offset driven by `TIME`, applies a 2 × 2 matrix inside a scoped block, calls a helper declared by a prototype and defined after `main`, and uses a constant declared between a helper and `main`. The twelve panels use the same prepared original animation and
+Harbour Chromatone, a six-tone grade that drifts from amber to violet, Three-Ink Register, whose moving colour plates drift out of register over time, and Tidal Lens, a shifting water-glass distortion with an explicit bend. The original two-pass afterimage is still available. The halftone example reads its ink coefficients from a three-entry constant palette in a reverse loop whose index is proved in range. It also uses the checked legacy two-argument
+`distance` helper to draw round halftone dots. Texture Ink uses a read-only global offset driven by `TIME`, applies a 2 × 2 matrix inside a scoped block, calls a helper declared by a prototype and defined after `main`, and uses a constant declared between a helper and `main`. The thirteen panels use the same prepared original animation and
 an unchanged excerpt of *Star Lights Glow (Mystery Liquid Kick)*.
 Reviewed upstream blur, glow, light-leak and geometry filters that use a companion file can bind
 it through the [fixed vertex profiles](isf-audio.md#desktop-directives-and-fixed-vertex-profiles).
+
+## Supply a value for a broken default
+
+A pinned legacy filter can render without editing its GLSL file when a manual
+float has a finite default outside its explicit, valid `MIN`–`MAX` range.
+Set that input under `isf_audio.controls`; FrameRudiments never clamps or uses
+the unusable default. For example, use `"controls": {"radius": 0.45, "amount": 2.0}`
+for the upstream Twirl, or `"controls": {"y_smear": 0.35}` for Ripples.
+Tidal Lens in the gallery deliberately demonstrates this path with
+`"controls": {"bend": 0.44}`. The catalogue lists each unusable value and its
+bounds under `invalid_defaults` and names the required input in
+`requires_controls`. The renderer records the discarded defaults alongside
+the actual bound controls.
+
+The normal pin, trust, body and range checks still apply. This does not
+repair malformed headers, invalid ranges, invalid identities or the
+host-driven transition `progress` input.
 
 ## Configure a still or a clip
 

@@ -53,6 +53,12 @@ For trusted execution, see [ISF audio and feedback](isf-audio.md) [ISF image fil
 
 ## Potential problems
 
+- **A finite float default is outside its declared range.** `inspect-isf`
+  still rejects that header. The catalogue flags it as requiring an explicit
+  control when the rest of the shader passes. A reviewed, pinned project can
+  use the [explicit binding](isf-filters.md#supply-a-value-for-a-broken-default)
+  without editing the original.
+
 - **A declared feature is outside the subset.** Read the field named in
   the diagnostic. Preserve the original shader and use a supported local
   sample when comparing the inspection output.
