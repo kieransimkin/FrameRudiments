@@ -1,4 +1,4 @@
-"""Explicitly trusted, pinned ISF generators, image filters and feedback."""
+"""Explicitly trusted, pinned ISF generators, filters, transitions and feedback."""
 
 from collections import OrderedDict
 from hashlib import sha256
@@ -151,7 +151,7 @@ void main() { out_color = texture(final_surface, isf_FragNormCoord); }
 
 class TrustedISFAudio:
     def __init__(self, project, config, size):
-        fields(config, {"shader", "trusted_shader", "controls", "input_image"}, "ISF")
+        fields(config, {"shader", "trusted_shader", "controls", "input_image", "transition"}, "ISF")
         if config.get("trusted_shader") is not True or "shader" not in config:
             raise ValueError("ISF audio requires an exact shader pin and trusted_shader: true")
         if size[0] * size[1] > 2_097_152 or max(size) > 2048:
@@ -164,19 +164,54 @@ class TrustedISFAudio:
         meta = _metadata(raw)
         inputs = meta["inputs"]
         self.samplers = [c for c in inputs if c["type"] in AUDIO_TYPES]
-        if meta["kind"] not in ("generator", "filter") or len(self.samplers) > 4 or len(inputs) > 16:
-            raise ValueError(
-                "ISF accepts a generator or inputImage filter, up to four audio textures and 16 inputs"
-            )
+        if len(self.samplers) > 4 or len(inputs) > 16:
+            raise ValueError("ISF accepts up to four audio textures and 16 inputs")
         if ("input_image" in config) != (meta["kind"] == "filter"):
-            raise ValueError("ISF inputImage filters require input_image; generators must not supply it")
-        self.image_input = ISFImageInput(project, config["input_image"]) if meta["kind"] == "filter" else None
-        self.image_index = None
+            raise ValueError(
+                "ISF inputImage filters require input_image; other shader kinds must not supply it"
+            )
+        is_transition = meta["kind"] == "transition"
+        if ("transition" in config) != is_transition:
+            raise ValueError(
+                "ISF transitions require transition settings; other shader kinds must not supply them"
+            )
+        self.images = {}
+        self.image_indices = {}
+        self.timing = None
+        if meta["kind"] == "filter":
+            self.images["inputImage"] = ISFImageInput(project, config["input_image"])
+        if is_transition:
+            timing = config["transition"]
+            required = {"start_image", "end_image", "start_seconds", "duration_seconds"}
+            fields(timing, required, "ISF transition")
+            if timing.keys() != required:
+                raise ValueError(
+                    "ISF transition requires start_image, end_image, start_seconds and duration_seconds"
+                )
+            begin = _typed_value("float", timing["start_seconds"], "ISF transition start_seconds")
+            duration = _typed_value("float", timing["duration_seconds"], "ISF transition duration_seconds")
+            # The end may coincide with the slice boundary (a half-open frame interval).
+            if (
+                begin < 0
+                or duration <= 0
+                or begin + duration <= begin
+                or (begin + duration > float(project.slice_duration) + 1e-9)
+            ):
+                raise ValueError(
+                    "ISF transition needs positive duration and a window within the source excerpt"
+                )
+            self.timing = (begin, duration)
+            self.images = {
+                "startImage": ISFImageInput(project, timing["start_image"]),
+                "endImage": ISFImageInput(project, timing["end_image"]),
+            }
+        driven = {"image", *AUDIO_TYPES}
+        manual = {c["name"] for c in inputs if c["type"] not in driven}
+        if is_transition:
+            manual.remove("progress")
         self.controls = {}
         overrides = config.get("controls", {})
-        fields(
-            overrides, {c["name"] for c in inputs if c["type"] not in {"image", *AUDIO_TYPES}}, "ISF controls"
-        )
+        fields(overrides, manual, "ISF controls")
         for control in inputs:
             name, kind = control["name"], control["type"]
             if kind == "image":
@@ -187,6 +222,8 @@ class TrustedISFAudio:
                 if control["texture_width"] > cap:
                     raise ValueError("ISF audioFFT texture cannot exceed 1024 bins")
                 continue
+            if name not in manual:
+                continue
             value = overrides.get(name, control.get("default"))
             if value is None:
                 raise ValueError(f"ISF audio needs a DEFAULT or explicit value for {name}")
@@ -195,7 +232,7 @@ class TrustedISFAudio:
             if "choices" in control and value not in [c["value"] for c in control["choices"]]:
                 raise ValueError(f"ISF audio {name} not in declared choices")
             self.controls[name] = tuple(value) if isinstance(value, list) else value
-        image_bytes = self.image_input.size[0] * self.image_input.size[1] * 4 if self.image_input else 0
+        image_bytes = sum(x.size[0] * x.size[1] * 4 for x in self.images.values())
         self.passes = plans(meta, size, image_bytes=image_bytes)
         self.persistent = [p["target"] for p in self.passes if p["persistent"]]
         if self.persistent and project.slice_duration * project.fps > 72_000:
@@ -229,13 +266,26 @@ class TrustedISFAudio:
             controls=self.controls,
             textures=self.samplers,
             isf_kind=meta["kind"],
-            input_image=self.image_input.evidence if self.image_input else None,
+            input_image=self.images["inputImage"].evidence if "inputImage" in self.images else None,
             passes=self.passes,
             history="source-frame replay with bounded in-memory checkpoints" if self.persistent else "none",
             source_pcm_sha256=pcm_hash,
             clock="source slice; TIME relative to slice; FRAMEINDEX at project FPS",
             fft="Hann amplitude, linear bins, DC through below Nyquist, peak pooling",
         )
+
+        if self.timing is not None:
+            self.evidence["transition"] = dict(
+                start_seconds=self.timing[0],
+                duration_seconds=self.timing[1],
+                images={name: source.evidence for name, source in self.images.items()},
+            )
+
+    def _progress(self, elapsed):
+        begin, duration = self.timing
+        if elapsed >= begin + duration:
+            return 1.0
+        return max(0.0, (elapsed - begin) / duration)
 
     def _init_gl(self):
         try:
@@ -260,13 +310,15 @@ class TrustedISFAudio:
                 tex.repeat_x = tex.repeat_y = False
                 tex.swizzle = "RRR1"
                 self.textures[name] = tex
-            self.image_texture = None
-            if self.image_input is not None and "inputImage" in self.program:
-                texture = self._keep(self.ctx.texture(self.image_input.size, 4, dtype="f1"))
+            self.image_textures = {}
+            for unit, (name, source) in enumerate(self.images.items(), len(self.samplers)):
+                if name not in self.program:
+                    continue
+                texture = self._keep(self.ctx.texture(source.size, 4, dtype="f1"))
                 texture.filter = (moderngl.LINEAR, moderngl.LINEAR)
                 texture.repeat_x = texture.repeat_y = False
-                self.image_texture = texture
-                self.program["inputImage"].value = len(self.samplers)
+                self.image_textures[name] = (unit, texture)
+                self.program[name].value = unit
             self.targets = {}
             for item in self.passes:
                 name = item["target"]
@@ -300,12 +352,13 @@ class TrustedISFAudio:
                 )
                 self.textures[name].use(unit)
                 self.program[name].value = unit
-        if self.image_texture is not None:
-            index_image = self.image_input.frame_number(elapsed)
-            if index_image != self.image_index:
-                self.image_texture.write(self.image_input.bytes(index_image))
-                self.image_index = index_image
-            self.image_texture.use(len(self.samplers))
+        for name, (unit, texture) in self.image_textures.items():
+            source = self.images[name]
+            frame = source.frame_number(elapsed)
+            if frame != self.image_indices.get(name):
+                texture.write(source.bytes(frame))
+                self.image_indices[name] = frame
+            texture.use(unit)
         # Transient buffers have a transparent read slot until their pass runs.
         for item in self.passes:
             name = item["target"]
@@ -323,7 +376,7 @@ class TrustedISFAudio:
             self.ctx.enable_only(0)
             destination.clear(0, 0, 0, 0)
             for unit, (key, surfaces) in enumerate(
-                self.targets.items(), len(self.samplers) + int(self.image_input is not None)
+                self.targets.items(), len(self.samplers) + len(self.images)
             ):
                 if key in self.program:
                     surfaces[self.read_slots[key]][0].use(unit)
@@ -336,6 +389,8 @@ class TrustedISFAudio:
                 FRAMEINDEX=index,
                 PASSINDEX=pass_index,
             )
+            if self.timing is not None:
+                settings["progress"] = self._progress(elapsed)
             for key, value in settings.items():
                 if key in self.program:
                     self.program[key].value = value
@@ -404,14 +459,18 @@ class TrustedISFAudio:
         image.alpha_composite(
             Image.frombytes("RGBA", self.size, raw).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         )
-        return dict(
+        frames = {name: source.frame_number(elapsed) for name, source in self.images.items()}
+        report = dict(
             source_sample=self.start + end,
             consumed_samples=end,
             elapsed_seconds=elapsed,
             feedback_index=index if self.persistent else None,
             passes=len(self.passes),
-            input_image_frame=self.image_input.frame_number(elapsed) if self.image_input else None,
+            input_image_frame=frames.get("inputImage"),
         )
+        if self.timing is not None:
+            report.update(progress=self._progress(elapsed), transition_image_frames=frames)
+        return report
 
     def close(self):
         if self.ctx is not None:
@@ -423,5 +482,5 @@ class TrustedISFAudio:
             self.saved.clear()
             self.cached_frame = None
             self.feedback_index = -1
-            self.image_index = None
+            self.image_indices.clear()
             self.ctx = None

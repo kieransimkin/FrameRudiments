@@ -46,7 +46,7 @@ The separate [M9.2 GL Transitions adapter](gl-transitions.md) does not
 execute ISF shader bodies.
 [Roadmap](unified-effects-transitions-rendering-roadmap.md#m9--external-shader-adapters).
 
-For trusted execution, see [ISF audio and feedback](isf-audio.md) and [ISF image filters](isf-filters.md). Inspection alone never runs GLSL.
+For trusted execution, see [ISF audio and feedback](isf-audio.md) [ISF image filters](isf-filters.md), and [timed ISF transitions](isf-transitions.md). Inspection alone never runs GLSL.
 
 ## Potential problems
 

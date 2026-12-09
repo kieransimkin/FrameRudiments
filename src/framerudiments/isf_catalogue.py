@@ -1,4 +1,4 @@
-"""Inventory local ISF files and preflight supported generators and filters without GL."""
+"""Inventory local ISF files and preflight supported generators, filters and transitions without GL."""
 
 import argparse
 from hashlib import sha256
@@ -37,10 +37,8 @@ def inspect_bank(root):
             metadata = _metadata(raw)
             inputs = metadata["inputs"]
             audio = [c for c in inputs if c["type"] in AUDIO_TYPES]
-            if metadata["kind"] not in ("generator", "filter") or len(audio) > 4 or len(inputs) > 16:
-                raise ValueError(
-                    "Use generators or inputImage filters with up to four audio and 16 total inputs"
-                )
+            if len(audio) > 4 or len(inputs) > 16:
+                raise ValueError("Use up to four audio textures and 16 total inputs")
             if any(c["type"] == "audioFFT" and c.get("maximum_samples", 512) > 1024 for c in audio):
                 raise ValueError("audioFFT textures cannot exceed 1024 bins")
             _, control_flow = compile_fragment(raw, inputs, [p["target"] for p in metadata["pass_plan"] if p])
@@ -52,6 +50,7 @@ def inspect_bank(root):
                 passes=metadata["passes"],
                 kind=metadata["kind"],
                 needs_input_image=metadata["kind"] == "filter",
+                needs_transition=metadata["kind"] == "transition",
                 persistent=any(p.get("persistent") for p in metadata["pass_plan"]),
                 control_flow={
                     key: control_flow[key] for key in ("branches", "loops", "expanded_steps", "policy")
@@ -59,7 +58,9 @@ def inspect_bank(root):
                 requires_controls=[
                     c["name"]
                     for c in inputs
-                    if c["type"] not in {"image", *AUDIO_TYPES} and "default" not in c
+                    if c["type"] not in {"image", *AUDIO_TYPES}
+                    and "default" not in c
+                    and not (metadata["kind"] == "transition" and c["name"] == "progress")
                 ],
             )
         except (ValueError, OSError) as exc:

@@ -1,0 +1,60 @@
+# Timed ISF transitions
+
+Transition between independently pinned artwork or prepared footage using
+[ISF's `startImage`, `endImage` and `progress` convention](https://docs.isf.video/ref_json).
+[Watch four native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
+dissolve, diagonal shutter, prism iris and persistent echo ribbons.
+
+Use a `sonic-visualiser` layer in `isf-audio` mode:
+
+```json
+{
+  "id": "two-plates",
+  "type": "sonic-visualiser",
+  "mode": "isf-audio",
+  "bounds": [0, 0, 1280, 720],
+  "isf_audio": {
+    "shader": {"path": "diagonal-shutter.fs", "sha256": "<shader SHA-256>"},
+    "trusted_shader": true,
+    "controls": {"softness": 0.025},
+    "transition": {
+      "start_image": {"file": {"path": "intro.png", "sha256": "<PNG SHA-256>"}},
+      "end_image": {
+        "footage": {
+          "manifest": {"path": "outro/frames.json", "sha256": "<manifest SHA-256>"},
+          "offset_seconds": 0,
+          "edge": "hold"
+        }
+      },
+      "start_seconds": 2,
+      "duration_seconds": 1.5
+    }
+  }
+}
+```
+
+The start and positive duration are measured from the beginning of the
+selected source excerpt, not from zero in the original song or from when the
+incoming plate first becomes visible. The window must fit within that excerpt.
+The host supplies linear `progress` from 0 to 1, clamped outside the window;
+it cannot be overridden under `controls`. All passes see the same progress
+for a given source time. Shader authors should explicitly output their intended
+endpoint images at 0 and 1; the runtime does not bypass a shader at the ends.
+
+Either binding can be a still or a clip. Each clip uses its own native clock,
+offset and edge policy. Both clocks start with the excerpt; the incoming clip
+does not start playing only at the cut. Both bindings are evaluated throughout
+the excerpt, so `edge: "error"` requires full coverage even while a plate is
+not visible. Persistent targets use the same deterministic source-frame replay
+as filters, including cold seeks and excerpt repeats. Samplers keep native
+dimensions; use normalized texture coordinates for differently sized plates.
+
+See [image sources and preparation](isf-filters.md) and
+[trusted execution limits](isf-audio.md). Both image samplers count against the
+shared 64 MiB texture limit. A shader without audio uses
+`framerudiments[gpu]`; one declaring waveform or FFT additionally needs
+`scope`. Run `python -m framerudiments.isf_catalogue examples/isf-transitions`
+for static compatibility checks before reviewing and pinning sources. This
+is a composited layer with explicit file bindings, not an automatic transition
+between existing compositor layers or a replacement for the separate
+[GL Transitions adapter](gl-transitions.md).

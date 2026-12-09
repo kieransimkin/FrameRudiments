@@ -267,7 +267,9 @@ see [full schema and examples](rich-lyric-effects.md).
 
 Use [ISF metadata inspection](isf-metadata.md) to examine a local Interactive
 Shader Format fragment and retain its typed controls and SHA-256. The project
-format currently accepts the built-in effect routes described below.
+format also supports explicit, pinned [ISF audio generators](isf-audio.md),
+[image filters](isf-filters.md), and [timed transitions](isf-transitions.md)
+as sonic visualiser layers.
 
 The top-level `effects` list is additive to v1. See [visualisers.md](visualisers.md)
 for the `id`, `engine`, `preset`, `input_mix`, `seed`, `trusted_preset` and

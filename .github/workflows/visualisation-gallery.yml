@@ -282,6 +282,22 @@ jobs:
           for name in widescreen portrait; do
             cp "$RUNNER_TEMP/isf-filters/$name/video.mp4" "_site/isf-filters/$name/video.mp4"
           done
+      - name: Verify and publish timed ISF transitions
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '2'
+          FRAMERUDIMENTS_REQUIRE_ISF_GL: '1'
+          NUMBA_CACHE_DIR: ${{ runner.temp }}/stemlab-numba
+        run: |
+          ruff check src/framerudiments/isf_image_input.py src/framerudiments/sonic_isf.py integration/qualify_isf_transitions.py tests/test_isf_transitions.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_isf_transitions.py
+          python integration/qualify_isf_transitions.py --output "$RUNNER_TEMP/isf-transitions"
+          mkdir -p _site/isf-transitions/{widescreen,portrait}
+          cp "$RUNNER_TEMP/isf-transitions/"{index.html,evidence.json,catalogue.json,widescreen.png,portrait.png} _site/isf-transitions/
+          cp -r "$RUNNER_TEMP/isf-transitions/shaders" _site/isf-transitions/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/isf-transitions/$name/video.mp4" "_site/isf-transitions/$name/video.mp4"
+          done
       - name: Verify and publish offline Stage Map
         run: |
           ruff check src/framerudiments/stage_surfaces.py integration/qualify_stage_surfaces.py tests/test_stage_surfaces.py

@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Timed ISF transitions](docs/isf-transitions.md) cut between two pinned stills or clips.
+[Watch four cuts from dissolve to persistent echo ribbons](https://kieransimkin.github.io/FrameRudiments/isf-transitions/).
+
 [ISF image filters](docs/isf-filters.md) treat pinned PNG artwork and source-timed footage.
 [See colour split, halftone and persistent afterimages on the same clip](https://kieransimkin.github.io/FrameRudiments/isf-filters/).
 

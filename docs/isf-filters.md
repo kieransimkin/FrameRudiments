@@ -62,8 +62,8 @@ per side and 2,097,152 pixels total; it counts against the pass texture budget.
 
 Install `framerudiments[gpu]` for a shader with no audio texture, or
 `framerudiments[gpu,scope]` for waveform or FFT inputs. No live camera,
-compositor-image auto-injection, imported textures, or transition image
-pairs are admitted. The local compatibility scanner reports whether a shader
+compositor-image auto-injection or imported textures are admitted.
+Use [timed ISF transitions](isf-transitions.md) for an explicit pair of pinned images or clips. The local compatibility scanner reports whether a shader
 needs a pinned input image:
 
 ```sh
