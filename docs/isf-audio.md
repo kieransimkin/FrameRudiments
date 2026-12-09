@@ -441,8 +441,11 @@ overloads brought it to 274. Bounded float distance sentinels bring it to
 integers from a declared `long` `VALUES` set) brought it to 277. Checked choice-dispatch helpers bring it to
 280. Checked per-draw budgeting for braced top-level `PASSINDEX`
 chains brings it to 281. Inlining exact normalised-coordinate forwarding helpers brings it to
-282. Checked small float-radius loops bring it to **283 of 327**,
-including 44 persistent shaders. A bounded manual float with integral
+282. Checked small float-radius loops bring it to 283. Checked non-running initializers bring it to **284 of 327**,
+including 44 persistent shaders. Glitch Displace has three scalar results
+from pure helpers that are never read. Such single declarations in a
+helper body move into an `if (false)` block: their expressions and types
+are still checked, but they do not spend the per-draw work budget. A bounded manual float with integral
 metadata endpoints can limit a unit-step float loop. A lexically stable
 `float(int(radius))` copy also supports a symmetric walk through zero.
 An exact top-level equality with zero may establish assignment to outer
@@ -477,7 +480,7 @@ ISF expressions accept decimal-point or exponent float literals up to
 `1e10` in magnitude; the integer, loop, index, alias and GL Transition
 limits are unchanged. Spectral Stained Glass uses the same bounded
 cell technique in the bundled audio bank, with stereo FFT lighting.
-At 1920 × 1080, 283 match the checked subset. The catalogue reports planned sizes and estimated
+At 1920 × 1080, 284 match the checked subset. The catalogue reports planned sizes and estimated
 working texture bytes, not a memory cutoff. Drivers can still fail to
 allocate large pass layouts. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.

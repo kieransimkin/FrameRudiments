@@ -1,4 +1,4 @@
-"""Verify a single timed cut through seven ISF transitions on two prepared plates."""
+"""Verify a single timed cut through eight ISF transitions on two prepared plates."""
 
 import argparse
 from contextlib import closing
@@ -26,6 +26,7 @@ ROWS = (
     ("scanline-tune", "SCANLINE TUNE"),
     ("phosphor-sweep", "PHOSPHOR SWEEP"),
     ("prismatic-smear", "PRISMATIC SMEAR"),
+    ("magnetic-tear", "MAGNETIC TEAR"),
 )
 
 
@@ -76,7 +77,7 @@ def project(inputs, name, size, audio, refs, clock, source):
     ink.text((22, 20), "ISF TRANSITIONS", fill="#f1f7ff", font=ImageFont.load_default(size=31))
     ink.text(
         (24, 62),
-        "STAR LIGHTS GLOW  /  ONE TIMED CUT, SEVEN WAYS",
+        "STAR LIGHTS GLOW  /  ONE TIMED CUT, EIGHT WAYS",
         fill="#9eb8d5",
         font=ImageFont.load_default(size=13),
     )
@@ -162,7 +163,7 @@ def qualify(output, local_master):
         shutil.copyfile(ROOT / "examples" / "isf-transitions" / name, shaders / name)
     shapes = {}
     ffmpeg, ffprobe = binaries()
-    for name, size in (("widescreen", (1056, 1002)), ("portrait", (504, 1698))):
+    for name, size in (("widescreen", (1056, 1002)), ("portrait", (504, 1924))):
         p = project(inputs, name, size, audio, refs, clock, source)
         with closing(Compositor(p, layer_cache=False)) as comp:
             edge_samples = {0: 0.0, 120: 0.0, 180: 0.5, 240: 1.0, 419: 1.0}
@@ -219,9 +220,9 @@ def qualify(output, local_master):
 body{{background:#0e1528;color:#edf7ff;font:1rem/1.55 system-ui;max-width:62rem;margin:auto;padding:1rem}}
 a{{color:#8fedde}}video{{display:block;width:100%}}.tall{{max-width:32rem}}
 </style><main><h1>ISF Transitions</h1>
-<p>A cool blue 24 fps dancer gives way to a warm 30 fps orbit plate. All seven shaders receive the
+<p>A cool blue 24 fps dancer gives way to a warm 30 fps orbit plate. All eight shaders receive the
 same source-timed transition from seconds 2 to 4: dissolve, diagonal shutter, prism iris, persistent
-echo ribbons, a rolling band of TV static, a phosphor afterimage and a prismatic smear. The 60 fps exports play the same excerpt of
+echo ribbons, a rolling band of TV static, a phosphor afterimage, a prismatic smear and a magnetic tape tear. The 60 fps exports play the same excerpt of
 <i>Star Lights Glow (Mystery Liquid Kick)</i>.</p>
 <video controls playsinline preload="none" poster="widescreen.png" src="widescreen/video.mp4"></video>
 <section class="tall"><h2>Portrait layout</h2>

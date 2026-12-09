@@ -172,6 +172,8 @@ class ISFBodyChecker(_Checker):
         self.pass_budget_chains = 0
         self.pass_read_scopes = []
         self.pass_budget_extra = (0, 0, 0)
+        self.unevaluated_initializers = 0
+        self.unevaluated_work = (0, 0, 0)
         self.choice_parameters = {}
         self.choice_contract = None
         self.inlined_image_reads = 0
@@ -186,6 +188,7 @@ class ISFBodyChecker(_Checker):
             max_calls=MAX_DIRECT_CALLS,
             pure_calls=ISF_PURE_CALLS | helpers | self.functions.keys(),
         )
+        self.identifier_counts = Counter(t.value for t in self.tokens if t.category == "id")
         # A direct int copy of a declared control is usable only if its
         # declaration is its sole write anywhere in this function.
         writes = {"=", "+=", "-=", "*=", "/=", "++", "--"}
@@ -826,10 +829,39 @@ class ISFBodyChecker(_Checker):
         self.feedback_snapshots += 1
         return pending
 
+    def _pure_unused_initializer(self, name):
+        # The original declaration still goes through expression, scope, and
+        # work checks. GLSL also still type-checks it in the disabled block.
+        if self.identifier_counts[name] != 1 or self.index + 1 >= len(self.tokens):
+            return False
+        callee = self.functions.get(self.tokens[self.index].value)
+        return bool(callee and self.tokens[self.index + 1].value == "(")
+
+    def _disable_initializer(self, start, before):
+        self.unevaluated_initializers += 1
+        self.unevaluated_work = tuple(
+            old + after - prior for old, after, prior in zip(self.unevaluated_work, self._work(), before, strict=True)
+        )
+        self._set_work(before)
+        # Insert at token boundaries rather than dropping invalid GLSL or
+        # rewriting any part of the actual initializer expression.
+        end = self.tokens[self.index - 1].end
+        self.compatibility_edits.extend([(start, start, "if (false) { "), (end, end, " } ")])
+
+    def _check_whole_work(self):
+        gross = tuple(a + b for a, b in zip(self._pass_budget(), self.unevaluated_work, strict=True))
+        if any(cost > cap for cost, cap in zip(
+            gross, (MAX_PASS_CHAIN_STEPS, MAX_PASS_CHAIN_CALLS, MAX_PASS_CHAIN_EXPRESSION_WORK), strict=True
+        )):
+            raise ValueError("ISF shader exceeds the whole-source work budget")
+
     def _statement(
         self, local, immutable, pending, scale, depth, loop_depth, *, helper, allow_declaration=True
     ):
         action = self.peek()
+        if action is None:
+            raise ValueError("ISF shader has an incomplete statement")
+        start = self.tokens[self.index].start
         if action == "{":
             return self._block(
                 local, immutable, scale, depth + 1, loop_depth, pending=pending, nested=True, helper=helper
@@ -922,7 +954,14 @@ class ISFBodyChecker(_Checker):
                             raise ValueError("ISF array declaration needs a comma or semicolon")
                     else:
                         begin = self.index
+                        unused = (
+                            helper and depth == 0 and position == 0 and action == "float"
+                            and self._pure_unused_initializer(name)
+                        )
+                        before = self._work() if unused else ()
                         ending = self._expr(local, scale, frozenset({",", ";"}), pending=pending, readonly=immutable)
+                        if unused and ending == ";":
+                            self._disable_initializer(start, before)
                         if kind == "int" and self.index - begin == 2 and self.bound_writes.get(name) == 1:
                             source = self.tokens[begin].value
                             if source in immutable and source in self.control_bounds:
@@ -1016,10 +1055,7 @@ class ISFBodyChecker(_Checker):
         outputs = {OUTPUT: "vec4"}
         initial = {OUTPUT: _all_components("vec4")} if complete_output else {}
         pending = self._block(names | outputs, names, 1, 0, 0, pending=initial)
-        if any(cost > cap for cost, cap in zip(
-            self._pass_budget(), (MAX_PASS_CHAIN_STEPS, MAX_PASS_CHAIN_CALLS, MAX_PASS_CHAIN_EXPRESSION_WORK), strict=True
-        )):
-            raise ValueError("ISF mutually exclusive passes exceed the whole-source work budget")
+        self._check_whole_work()
         if complete_output and OUTPUT in pending:
             raise ValueError("ISF partial output writes must assign all four channels on every path")
         return self._report()
@@ -1031,6 +1067,7 @@ class ISFBodyChecker(_Checker):
         readonly = (self.host_uniforms.keys() - parameters.keys()) | readonly_parameters
         if self._block(names, readonly, 1, 0, 0, helper=True) is not None:
             raise ValueError("ISF helper must return a value on every path")
+        self._check_whole_work()
         return self._report()
 
     def _report(self):
@@ -1045,6 +1082,7 @@ class ISFBodyChecker(_Checker):
             zero_witnesses=self.zero_witnesses,
             exhaustive_choice_chains=self.exhaustive_choice_chains,
             inlined_image_reads=self.inlined_image_reads,
+            unevaluated_initializers=self.unevaluated_initializers,
             expanded_steps=self.expanded_steps,
             expanded_calls=self.expanded_calls,
             expanded_expression_tokens=self.expanded_expression_tokens,

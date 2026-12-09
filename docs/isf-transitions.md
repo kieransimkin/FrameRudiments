@@ -2,8 +2,8 @@
 
 Transition between independently pinned artwork or prepared footage using
 [ISF's `startImage`, `endImage` and `progress` convention](https://docs.isf.video/ref_json).
-[Watch seven native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
-dissolve, diagonal shutter, prism iris, persistent echo ribbons, Scanline Tune, Phosphor Sweep and Prismatic Smear.
+[Watch eight native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
+dissolve, diagonal shutter, prism iris, persistent echo ribbons, Scanline Tune, Phosphor Sweep, Prismatic Smear and Magnetic Tear.
 Prism Iris uses typed helpers for the hexagonal aperture and returns early
 when the chromatic rim would not be visible. It also demonstrates a legacy
 local precision hint, spare semicolon and local `distance` name, handled by the
@@ -23,6 +23,10 @@ Prismatic Smear uses a fixed 6 × 6 blur grid. The outgoing and incoming
 plates shear in opposite directions, and `spread` controls the distance. The
 two exact texture-forwarding helpers are inlined without changing the
 number of samples or the cut endpoints.
+
+Magnetic Tear offsets moving strips with split colour channels. Set
+`strength` to zero for a clean dissolve or turn it up for tape-like
+horizontal jumps. The first and last frames stay on the source plates.
 
 Use a `sonic-visualiser` layer in `isf-audio` mode:
 
