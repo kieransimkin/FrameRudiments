@@ -2,8 +2,8 @@
 
 Transition between independently pinned artwork or prepared footage using
 [ISF's `startImage`, `endImage` and `progress` convention](https://docs.isf.video/ref_json).
-[Watch five native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
-dissolve, diagonal shutter, prism iris, persistent echo ribbons and Scanline Tune.
+[Watch six native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
+dissolve, diagonal shutter, prism iris, persistent echo ribbons, Scanline Tune and Phosphor Sweep.
 Prism Iris uses typed helpers for the hexagonal aperture and returns early
 when the chromatic rim would not be visible. It also demonstrates a legacy
 local precision hint, spare semicolon and local `distance` name, handled by the
@@ -13,6 +13,11 @@ Scanline Tune adds a blue-tinted band of TV static that rolls through the cut.
 It uses qualified numeric helpers and a checked 3×3 neighbourhood sampled
 with legacy float counters. Set `interference` from 0 to 1 (default 0.85)
 to soften or remove the noise without changing the cut timing or its endpoints.
+
+Phosphor Sweep carries a fading RGB afterimage behind the moving slit of light.
+It uses a bounded, half-resolution persistent buffer and two vector forms of
+the same clamping helper. The `trail` control ranges from 0 (no history) to 0.96
+(default 0.86); both source endpoints stay exact.
 
 Use a `sonic-visualiser` layer in `isf-audio` mode:
 

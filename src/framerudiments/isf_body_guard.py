@@ -23,6 +23,10 @@ MAX_LOOP_DEPTH = 2
 MAX_TRIPS = 16
 MAX_CONTROL_TRIPS = 32
 MAX_HELPERS = 16
+OVERLOAD_VECTOR_TYPES = frozenset({"vec2", "vec3", "vec4"})
+# A call selects one implementation. Independently take the maximum for
+# each safety metric, even when the exact GLSL overload is statically apparent.
+HELPER_WORST_COST = frozenset({"expanded_steps", "expanded_calls", "expanded_expression_tokens", "helper_depth"})
 MAX_CONSTANTS = 8
 MAX_ALIASES = 8
 MAX_LOOP_BOUND = 32767
@@ -772,6 +776,8 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
     constants, loop_constants = {}, {}
     constant_array_elements = 0
     prototypes, definitions = {}, {}
+    vector_signatures = {}
+    helper_count = 0
     aliases = {}
     scratch_arrays = {}
     localized_arrays = set()
@@ -840,7 +846,7 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
             kind not in VALUE_TYPES
             or symbol.category != "id"
             or name in blocked
-            or name in definitions
+            or name in aliases
             or name.startswith("gl_")
             or "__" in name
         ):
@@ -876,10 +882,10 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
                 parser.pure_calls = allowed_calls
             end = parser.take(";").start
             body = "return " + _alias_reads(source[start:end], aliases) + ";"
-            definitions[name] = ([], body, dict(constants), {}, frozenset(aliases))
+            definitions[name] = [([], body, dict(constants), {}, frozenset(aliases))]
             aliases[name] = kind
             names.add(name)
-            declarations.append((kind, name, []))
+            declarations.append((kind, name, [], 0))
             continue
         parser.take("(")
         args = []
@@ -906,9 +912,18 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
                 parser.take(",")
         parser.take(")")
         if name != "main":
-            if name not in names and len(names - aliases.keys()) == MAX_HELPERS:
-                raise ValueError("ISF supports at most sixteen helper functions")
             signature = (kind, tuple((ty, const) for ty, _, const in args))
+            unary_vector = kind in OVERLOAD_VECTOR_TYPES and len(args) == 1 and args[0][0] == kind
+            if name in definitions:
+                if (
+                    not unary_vector or name not in vector_signatures or kind in vector_signatures[name]
+                    or name in prototypes or parser.peek() == ";" or main is not None
+                ):
+                    raise ValueError("ISF helper names must be unique except for distinct unary vec2/vec3/vec4 definitions with matching input and result types")
+            if name not in prototypes:
+                helper_count += 1
+                if helper_count > MAX_HELPERS:
+                    raise ValueError("ISF supports at most sixteen helper definitions")
             if parser.peek() == ";":
                 parser.take(";")
                 labels = [token for _, token, _ in args if token is not None]
@@ -929,6 +944,8 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
                 raise ValueError("ISF helper definition must match its prototype")
             if any(token is None for _, token, _ in args):
                 raise ValueError("ISF helper definitions require named parameters")
+            if unary_vector and name not in prototypes and main is None:
+                vector_signatures.setdefault(name, set()).add(kind)
         opening = parser.take("{")
         depth = 1
         while depth:
@@ -959,9 +976,10 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
         else:
             # Keep both lexical visibility and source order; forward calls need
             # a prototype already in scope at this definition.
-            definitions[name] = (args, body, dict(constants), dict(loop_constants), frozenset(names))
+            variants = definitions.setdefault(name, [])
+            declarations.append((kind, name, args, len(variants)))
+            variants.append((args, body, dict(constants), dict(loop_constants), frozenset(names)))
             names.add(name)
-            declarations.append((kind, name, args))
     if main is None:
         raise ValueError("ISF accepts exactly one void main() entry point")
     if scratch_arrays.keys() - localized_arrays:
@@ -971,13 +989,8 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
 
     functions, rendered, visiting = {}, {}, set()
 
-    def check(name):
-        if name in visiting:
-            raise ValueError("ISF recursive helper call is unsupported")
-        if name in functions:
-            return functions[name]
-        visiting.add(name)
-        args, body, earlier_constants, earlier_loop_constants, available = definitions[name]
+    def check_variant(name, definition):
+        args, body, earlier_constants, earlier_loop_constants, available = definition
         shadows = _alias_shadowing_parameters(args, available & aliases.keys())
         tokens = _tokens(body, max_tokens=MAX_ISF_BODY_TOKENS)
         # A hidden getter must not enter the callable environment.
@@ -1009,12 +1022,26 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
             parameters[parameter] = ty
             if const or ty == "sampler2D":
                 readonly.add(parameter)
-        report = guard.inspect_helper(parameters, readonly)
+        return guard.inspect_helper(parameters, readonly), guard.rendered_source()
+
+    def check(name):
+        if name in visiting:
+            raise ValueError("ISF recursive helper call is unsupported")
+        if name in functions:
+            return functions[name]
+        visiting.add(name)
+        variants = [check_variant(name, definition) for definition in definitions[name]]
+        reports, texts = zip(*variants)
+        report = {
+            key: (max if key in HELPER_WORST_COST else sum)(row[key] for row in reports)
+            for key in reports[0]
+        }
         if name in aliases:
             report["global_alias_type"] = aliases[name]
+        report["implementations"] = len(variants)
         visiting.remove(name)
         functions[name] = report
-        rendered[name] = guard.rendered_source()
+        rendered[name] = texts
         return report
 
     for name in definitions:
@@ -1022,8 +1049,8 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
     def emit(declaration):
         if isinstance(declaration, str):
             return declaration
-        kind, name, args = declaration
-        return f"{kind} {name}({_parameter_signature(args)}) {{ {rendered[name]} }}"
+        kind, name, args, variant = declaration
+        return f"{kind} {name}({_parameter_signature(args)}) {{ {rendered[name][variant]} }}"
 
     return (
         main, "\n".join(map(emit, declarations)), functions, constants, loop_constants,

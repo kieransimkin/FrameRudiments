@@ -224,6 +224,15 @@ including when a prototype precedes its definition. Output parameters,
 precision-decorated global variables and sampler precision hints remain
 unsupported.
 
+A bounded helper family may share one name across the signatures
+`vec2 f(vec2)`, `vec3 f(vec3)` and `vec4 f(vec4)`. Each variant counts
+toward the sixteen-definition limit; variants must be defined before
+`main` and before calls that need them. GLSL chooses the variant from the
+argument type. The checker validates every body and charges a call at
+the worst work and nesting cost of any variant. Overloaded prototypes,
+mixed input/result types and calls from one variant to the same family
+remain unsupported.
+
 ### Palette tables
 
 A helper or `main` can declare a one-dimensional local array of 1–16
@@ -415,8 +424,9 @@ value bindings brought it to 267. A pinned `DATE` clock brings it to
 268. Checked integer control bounds brought it to 269. Value parameters
 that shadow read-only aliases brought it to 270. Function-local scratch
 tables and legacy counted loops brought it to 271. Checked precision hints
-on numeric helper signatures bring it to **272 of 327**, including
-40 persistent shaders. At 1920 × 1080, 259 match; several full-size history buffers can
+on numeric helper signatures brought it to 272. Checked vector helper
+overloads bring it to **274 of 327**, including 40 persistent shaders.
+At 1920 × 1080, 261 match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
@@ -430,7 +440,9 @@ The unchanged Stereo Viewer matched a parameter-renamed reference over
 The unchanged RGB Halftone Lookaround matched a scoped reference across
 30 footage frames and reproduced exact seeks and repeat frames.
 Unchanged TV Static matched the precision-free desktop reference for
-30 transition frames, with exact repeat and seek frames.
+30 transition frames, with exact repeat and seek frames. Unchanged Bad TV
+and Luminance Melt also matched their non-overloaded desktop references
+over 30 frames each, with exact repeats and seeks.
 The collection is not bundled; static
 admission does not verify every shader's driver behaviour or output size.
 Shader files are

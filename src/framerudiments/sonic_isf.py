@@ -253,13 +253,14 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     )
     return fragment, dict(
         report,
-        helpers=len(functions) - aliases,
+        helpers=sum(row["implementations"] for row in functions.values()) - aliases,
+        overloaded_helpers=sum(row["implementations"] > 1 for row in functions.values()),
         global_aliases=aliases,
         constant_array_elements=constant_array_elements,
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-whole-float-loops-v29",
+        policy="trusted-isf-vector-overloads-v30",
         requires_date_start_utc=re.search(r"\bDATE\b", clean) is not None,
         legacy_coord_reads=legacy_coord_reads,
         legacy_helpers=legacy_helpers,
