@@ -102,7 +102,7 @@ def _strip_comments(source, *, allow_directives=False):
     return "".join(out)
 
 
-def _tokens(source):
+def _tokens(source, *, max_tokens=MAX_TOKENS):
     result = []
     for item in TOKEN.finditer(source):
         kind = item.lastgroup
@@ -111,16 +111,17 @@ def _tokens(source):
         if kind == "bad":
             raise ValueError(f"GL shader unsupported token {item.group()!r}")
         result.append(_Token(item.group(), kind, item.start(), item.end()))
-        if len(result) > MAX_TOKENS:
-            raise ValueError(f"GL shader exceeds {MAX_TOKENS} token limit")
+        if len(result) > max_tokens:
+            raise ValueError(f"GL shader exceeds {max_tokens} token limit")
     return result
 
 
 class _Checker:
-    def __init__(self, tokens, *, host_uniforms=None, pure_calls=None, host_private=HOST_PRIVATE):
+    def __init__(self, tokens, *, host_uniforms=None, pure_calls=None, host_private=HOST_PRIVATE, max_calls=MAX_CALLS):
         self.host_uniforms = HOST_UNIFORMS if host_uniforms is None else host_uniforms
         self.pure_calls = PURE_CALLS if pure_calls is None else pure_calls
         self.host_private = host_private
+        self.max_calls = max_calls
         self.tokens = tokens
         self.index = 0
         self.removals = []
@@ -179,7 +180,7 @@ class _Checker:
                     if val not in self.pure_calls:
                         raise ValueError(f"GL shader unsupported function or resource access: {val}")
                     self.calls += 1
-                    if self.calls > MAX_CALLS:
+                    if self.calls > self.max_calls:
                         raise ValueError("GL shader function call budget exceeded")
                 elif val not in visible and val not in {"true", "false"}:
                     raise ValueError(f"GL shader unknown or inaccessible identifier: {val}")

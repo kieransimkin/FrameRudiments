@@ -88,6 +88,8 @@ def inspect_bank(root, *, size=(512, 512)):
                         "short_arms",
                         "return_sites",
                         "expanded_steps",
+                        "source_tokens",
+                        "expanded_expression_tokens",
                         "policy",
                     )
                 },

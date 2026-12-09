@@ -98,7 +98,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     clean, compatibility = desktop_fragment(text[text.index("*/") + 2 :], reserved=reserved)
     clean, varyings = extract_varyings(clean, vertex, reserved, scopes)
     scopes.update(dict.fromkeys(varyings, "vec2"))
-    body, helpers, functions, constants = split_functions(clean, scopes, HELPERS)
+    body, helpers, functions, constants, source_tokens = split_functions(clean, scopes, HELPERS)
     if re.search(rf"\b(?:return|{OUTPUT})\b", body):
         raise ValueError("ISF audio has a reserved result name or an early return")
     # Each ISF output write is an ordinary assignment to our private accumulator.
@@ -132,9 +132,10 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     return fragment, dict(
         report,
         helpers=len(functions),
+        source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-vector-flow-v8",
+        policy="trusted-isf-expanded-budget-v9",
         varyings=varyings,
         vertex_profile=vertex,
         **compatibility,

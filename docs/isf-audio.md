@@ -85,7 +85,9 @@ needs one `void main()` (or `void main(void)`) and explicit `gl_FragColor` assig
 the output directly, including an `if (PASSINDEX == 0)` feedback pass with
 an `else` present pass. An `if` or `else` arm can be a braced block or one
 statement. Unbraced declarations are excluded; `else` binds to the nearest
-unmatched `if` as in GLSL. Counted loop bodies still require braces.
+unmatched `if` as in GLSL. Flat `else if` chains can have up to 20
+conditions, plus an optional final `else`. Genuinely nested blocks are still
+depth-limited. Counted loop bodies still require braces.
 
 A counted `for` uses a local integer counter, literal lower and upper
 bounds, `<` or `<=`, and `i++` or `++i`. It can run 1–16 times; nested loops
@@ -112,6 +114,10 @@ continue contribute to the definite-assignment check. Helpers may reference
 host inputs and call only earlier helpers; recursion, overloads and prototypes
 remain excluded. Each call pays
 the full transitive work of the helper, even inside loops and branches.
+ISF also caps source at 4,096 tokens, each function body at 3,072 tokens,
+and expanded expression work at 8,192 tokens after charging loop iterations
+and called helpers. The existing expanded statement and call limits still
+apply; the separate GL Transitions validator retains its original limits.
 Up to eight typed constants may precede all functions. Their initializers
 can use literals, value constructors and earlier constants, not uniforms,
 texture lookups or helpers. No mutable global state is admitted.
@@ -174,7 +180,8 @@ layouts brought that to 99. Single-statement branches and checked helper
 returns brought that to 116. Component-by-component assignment and literal
 vector indexing brought that to 131. Additional named image inputs now
 brought the count to 138. Pinned imports and checked output channels now
-match **151 of 327**, including 14 persistent shaders. Run
+brought the count to 151. Larger checked shader bodies and flat dispatch
+take it to **158 of 327**, including 18 persistent shaders. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

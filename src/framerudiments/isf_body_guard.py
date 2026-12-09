@@ -10,9 +10,14 @@ from .gl_shader_guard import (
     _tokens,
 )
 
+MAX_ISF_SOURCE_TOKENS = 4096
+MAX_ISF_BODY_TOKENS = 3072
+MAX_EXPRESSION_WORK = 8192
 MAX_STEPS = 256
 MAX_EXPANDED_CALLS = 384
+MAX_DIRECT_CALLS = 128
 MAX_BLOCK_DEPTH = 6
+MAX_IF_ARMS = 20
 MAX_LOOP_DEPTH = 2
 MAX_TRIPS = 16
 MAX_HELPERS = 16
@@ -56,13 +61,15 @@ class ISFBodyChecker(_Checker):
         self.reserved = {OUTPUT, WRAPPER, "isf_arg", *reserved}
         self.helper_depth = 0
         super().__init__(
-            _tokens(source),
+            _tokens(source, max_tokens=MAX_ISF_BODY_TOKENS),
             host_uniforms=uniforms,
             host_private=ISF_PRIVATE,
+            max_calls=MAX_DIRECT_CALLS,
             pure_calls=(PURE_CALLS - {"getFromColor", "getToColor"}) | helpers | self.functions.keys(),
         )
         self.expanded_steps = 0
         self.expanded_calls = 0
+        self.expanded_expression_tokens = 0
         self.loops = 0
         self.branches = 0
         self.deferred_locals = 0
@@ -114,6 +121,7 @@ class ISFBodyChecker(_Checker):
                         f"GL shader unknown or inaccessible identifier: {name} (uninitialized components)"
                     )
         steps, calls = 1, self.calls - before
+        work = len(tokens)
         for token, next_token in zip(tokens, tokens[1:]):
             if next_token.value == "(" and token.value in self.functions:
                 helper = self.functions[token.value]
@@ -122,6 +130,10 @@ class ISFBodyChecker(_Checker):
                     raise ValueError("ISF helper call chain exceeds its static depth limit")
                 steps += helper["expanded_steps"]
                 calls += helper["expanded_calls"]
+                work += helper["expanded_expression_tokens"]
+        self.expanded_expression_tokens += multiplier * work
+        if self.expanded_expression_tokens > MAX_EXPRESSION_WORK:
+            raise ValueError("ISF expanded expression tokens exceed the static budget")
         self._charge(multiplier, calls, steps=steps)
         self.take(stop)
 
@@ -152,21 +164,31 @@ class ISFBodyChecker(_Checker):
         )
 
     def _branch(self, visible, readonly, pending, scale, depth, loop_depth, helper):
-        self.take("if")
-        self.take("(")
-        self._expr(visible, scale, ")", pending=pending)
-        self.branches += 1
-        yes = self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper)
-        no = pending.copy()
-        if self.peek() == "else":
+        # A direct else-if chain is a list of alternatives, not nested bodies.
+        outcomes = []
+        while True:
+            if len(outcomes) >= MAX_IF_ARMS:
+                raise ValueError("ISF flat branch chain exceeds its static arm limit")
+            self.take("if")
+            self.take("(")
+            self._expr(visible, scale, ")", pending=pending)
+            self.branches += 1
+            outcomes.append(self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper))
+            if self.peek() != "else":
+                outcomes.append(pending)
+                break
             self.take("else")
-            no = self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper)
-        # A returning arm does not contribute an uninitialized value to the merge.
-        if yes is None:
-            return no
-        if no is None:
-            return yes
-        return {name: yes.get(name, 0) | no.get(name, 0) for name in yes.keys() | no.keys()}
+            if self.peek() != "if":
+                outcomes.append(self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper))
+                break
+        live = [flow for flow in outcomes if flow is not None]
+        if not live:
+            return None
+        merged = {}
+        for flow in live:
+            for name, missing in flow.items():
+                merged[name] = merged.get(name, 0) | missing
+        return merged
 
     def _loop(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         if loop_depth >= MAX_LOOP_DEPTH:
@@ -313,6 +335,7 @@ class ISFBodyChecker(_Checker):
             loops=self.loops,
             expanded_steps=self.expanded_steps,
             expanded_calls=self.expanded_calls,
+            expanded_expression_tokens=self.expanded_expression_tokens,
             helper_depth=self.helper_depth,
             deferred_locals=self.deferred_locals,
             short_arms=self.short_arms,
@@ -325,7 +348,10 @@ class ISFBodyChecker(_Checker):
 def split_functions(source, uniforms, host_helpers):
     """Parse only complete typed functions; never forward raw global declarations."""
     parser = _Checker(
-        _tokens(source), host_uniforms=uniforms, pure_calls=VALUE_TYPES, host_private=ISF_PRIVATE
+        _tokens(source, max_tokens=MAX_ISF_SOURCE_TOKENS),
+        host_uniforms=uniforms,
+        pure_calls=VALUE_TYPES,
+        host_private=ISF_PRIVATE,
     )
     private = ISF_PRIVATE | {WRAPPER, OUTPUT, "isf_arg", "gl_FragColor"}
     blocked = (
@@ -411,4 +437,4 @@ def split_functions(source, uniforms, host_helpers):
         functions[name] = report
         signature = ", ".join(f"{ty} {token.value}" for ty, token in args)
         checked.append(f"{kind} {name}({signature}) {{ {body} }}")
-    return main, "\n".join(checked), functions, constants
+    return main, "\n".join(checked), functions, constants, len(parser.tokens)

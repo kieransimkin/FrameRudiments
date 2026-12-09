@@ -86,15 +86,15 @@ void main() {
         float phase = IMG_NORM_PIXEL(pulse, vec2(0.5)).r;
         gl_FragColor = vec4(fract(phase + 0.017), 0.0, 0.0, 1.0);
     }
-    if (PASSINDEX == 1) { gl_FragColor = IMG_NORM_PIXEL(lag7, uv); }
-    if (PASSINDEX == 2) { gl_FragColor = IMG_NORM_PIXEL(lag6, uv); }
-    if (PASSINDEX == 3) { gl_FragColor = IMG_NORM_PIXEL(lag5, uv); }
-    if (PASSINDEX == 4) { gl_FragColor = IMG_NORM_PIXEL(lag4, uv); }
-    if (PASSINDEX == 5) { gl_FragColor = IMG_NORM_PIXEL(lag3, uv); }
-    if (PASSINDEX == 6) { gl_FragColor = IMG_NORM_PIXEL(lag2, uv); }
-    if (PASSINDEX == 7) { gl_FragColor = IMG_NORM_PIXEL(lag1, uv); }
-    if (PASSINDEX == 8) { gl_FragColor = IMG_NORM_PIXEL(inputImage, uv); }
-    if (PASSINDEX == 9) {
+    else if (PASSINDEX == 1) { gl_FragColor = IMG_NORM_PIXEL(lag7, uv); }
+    else if (PASSINDEX == 2) { gl_FragColor = IMG_NORM_PIXEL(lag6, uv); }
+    else if (PASSINDEX == 3) { gl_FragColor = IMG_NORM_PIXEL(lag5, uv); }
+    else if (PASSINDEX == 4) { gl_FragColor = IMG_NORM_PIXEL(lag4, uv); }
+    else if (PASSINDEX == 5) { gl_FragColor = IMG_NORM_PIXEL(lag3, uv); }
+    else if (PASSINDEX == 6) { gl_FragColor = IMG_NORM_PIXEL(lag2, uv); }
+    else if (PASSINDEX == 7) { gl_FragColor = IMG_NORM_PIXEL(lag1, uv); }
+    else if (PASSINDEX == 8) { gl_FragColor = IMG_NORM_PIXEL(inputImage, uv); }
+    else if (PASSINDEX == 9) {
         vec3 base = IMG_NORM_PIXEL(inputImage, uv).rgb;
         float phase = IMG_NORM_PIXEL(pulse, vec2(0.5)).r;
         vec3 warm = vec3(1.0, 0.32, 0.28);
