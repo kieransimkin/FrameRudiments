@@ -9,14 +9,25 @@ from .io import fields, integer, number, parse_json
 MAX_SHADER_BYTES = 256 * 1024
 MAX_INPUTS = 64
 GLSL_FLOAT_MAX = 3.4028234663852886e38
-INPUT_TYPES = {"image", "bool", "long", "float", "point2D", "color"}
+INPUT_TYPES = {"image", "bool", "long", "float", "point2D", "color", "audio", "audioFFT"}
+AUDIO_TYPES = {"audio", "audioFFT"}
 FILTER_IMAGE = "inputImage"
 TRANSITION_IMAGES = {"startImage", "endImage"}
 IMAGE_NAMES = {FILTER_IMAGE, *TRANSITION_IMAGES}
 HOST_NAMES = {
-    "main", "TIME", "TIMEDELTA", "DATE", "FRAMEINDEX", "PASSINDEX", "RENDERSIZE",
-    "isf_FragNormCoord", "IMG_PIXEL", "IMG_NORM_PIXEL", "IMG_THIS_PIXEL",
-    "IMG_THIS_NORM_PIXEL", "IMG_SIZE",
+    "main",
+    "TIME",
+    "TIMEDELTA",
+    "DATE",
+    "FRAMEINDEX",
+    "PASSINDEX",
+    "RENDERSIZE",
+    "isf_FragNormCoord",
+    "IMG_PIXEL",
+    "IMG_NORM_PIXEL",
+    "IMG_THIS_PIXEL",
+    "IMG_THIS_NORM_PIXEL",
+    "IMG_SIZE",
 }
 
 
@@ -50,15 +61,21 @@ def _exceeds(left, right):
 
 
 def _check_bounds(value, control, label):
-    if (("minimum" in control and _exceeds(control["minimum"], value))
-            or ("maximum" in control and _exceeds(value, control["maximum"]))):
+    if ("minimum" in control and _exceeds(control["minimum"], value)) or (
+        "maximum" in control and _exceeds(value, control["maximum"])
+    ):
         raise ValueError(f"{label} is outside the declared range")
 
 
 def _choices(entry, control, label):
     values, labels = entry.get("VALUES"), entry.get("LABELS")
-    if (not isinstance(values, list) or not values or not isinstance(labels, list)
-            or len(values) != len(labels) or any(not isinstance(text, str) for text in labels)):
+    if (
+        not isinstance(values, list)
+        or not values
+        or not isinstance(labels, list)
+        or len(values) != len(labels)
+        or any(not isinstance(text, str) for text in labels)
+    ):
         raise ValueError(f"{label} needs equally sized, nonempty VALUES and LABELS arrays")
     choices = []
     for value, text in zip(values, labels, strict=True):
@@ -79,25 +96,43 @@ def _input(entry, index):
     if not isinstance(kind, str) or kind not in INPUT_TYPES:
         raise ValueError(f"{label} TYPE must be one of {', '.join(sorted(INPUT_TYPES))}")
     allowed = {"NAME", "TYPE", "LABEL"}
-    if kind != "image":
+    if kind in AUDIO_TYPES:
+        allowed.add("MAX")
+    if kind != "image" and kind not in AUDIO_TYPES:
         allowed |= {"DEFAULT", "IDENTITY"}
-    if kind not in {"image", "bool"}:
+    if kind not in {"image", "bool", *AUDIO_TYPES}:
         allowed |= {"MIN", "MAX"}
     if kind == "long":
         allowed |= {"VALUES", "LABELS"}
     fields(entry, allowed, label)
     name = entry.get("NAME")
-    if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name)
-            or name.startswith("gl_") or "__" in name or name in HOST_NAMES
-            or (name in IMAGE_NAMES and kind != "image")):
-        raise ValueError(f"{label} NAME must be a non-reserved ASCII shader identifier of up to 64 characters")
+    if (
+        not isinstance(name, str)
+        or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name)
+        or name.startswith("gl_")
+        or "__" in name
+        or name in HOST_NAMES
+        or (name in IMAGE_NAMES and kind != "image")
+    ):
+        raise ValueError(
+            f"{label} NAME must be a non-reserved ASCII shader identifier of up to 64 characters"
+        )
     label = f"ISF input {name}"
     control = {"name": name, "type": kind}
     if "LABEL" in entry:
         if not isinstance(entry["LABEL"], str):
             raise ValueError(f"{label} LABEL must be a string")
         control["label"] = entry["LABEL"]
-    for key, field in (("MIN", "minimum"), ("MAX", "maximum"), ("DEFAULT", "default"), ("IDENTITY", "identity")):
+    if kind in AUDIO_TYPES:
+        if "MAX" in entry:
+            control["maximum_samples"] = integer(entry["MAX"], f"{label} MAX", minimum=1, maximum=4096)
+        return control
+    for key, field in (
+        ("MIN", "minimum"),
+        ("MAX", "maximum"),
+        ("DEFAULT", "default"),
+        ("IDENTITY", "identity"),
+    ):
         if key in entry:
             control[field] = _typed_value(kind, entry[key], f"{label} {key}")
     if "minimum" in control and "maximum" in control and _exceeds(control["minimum"], control["maximum"]):
@@ -133,14 +168,17 @@ def _kind(inputs):
 def _metadata(source):
     text = source.decode("utf-8-sig").lstrip()
     end = text.find("*/", 2)
-    if not text.startswith("/*") or end < 0 or not text[end + 2:].strip():
+    if not text.startswith("/*") or end < 0 or not text[end + 2 :].strip():
         raise ValueError("ISF needs a leading JSON block comment followed by a fragment body")
     try:
         data = parse_json(text[2:end])
     except RecursionError as exc:
         raise ValueError("ISF metadata is nested too deeply") from exc
-    fields(data, {"ISFVSN", "VSN", "DESCRIPTION", "CREDIT", "CATEGORIES", "INPUTS", "IMPORTED", "PASSES"},
-           "ISF metadata")
+    fields(
+        data,
+        {"ISFVSN", "VSN", "DESCRIPTION", "CREDIT", "CATEGORIES", "INPUTS", "IMPORTED", "PASSES"},
+        "ISF metadata",
+    )
     if data.get("ISFVSN") not in ("2", "2.0"):
         raise ValueError("ISFVSN must explicitly declare '2' or '2.0'")
     if data.get("IMPORTED", {}) != {}:

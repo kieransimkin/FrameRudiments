@@ -143,6 +143,8 @@ class LayerSurfaces:
         cacheable = self.enabled and key in self.dependencies
         if not self.native_renderers and key.startswith('layer:'):
             cacheable = False
+        if getattr(reporter, 'mode', None) == 'isf-audio':
+            cacheable = False  # shader pixels depend on the current GL driver
         material = getattr(reporter, 'material', None)
         if getattr(material, 'method', None) == 'fluid_2d':
             cacheable = False

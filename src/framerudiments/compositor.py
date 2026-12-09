@@ -954,7 +954,8 @@ class Compositor:
         if virtual is not None:
             virtual.close()
         for layer in self.layers:
-            if isinstance(layer, (NaturalMaterialLayer, ParticleEmitter, NoteLayer, ShootingStarLayer, SpriteGroupLayer, Sprite)):
+            if isinstance(layer, (NaturalMaterialLayer, ParticleEmitter, NoteLayer, ShootingStarLayer,
+                                  SpriteGroupLayer, Sprite, SonicVisualiserLayer)):
                 layer.close()
         for layer in self.lyric_art.values():
             layer.close()

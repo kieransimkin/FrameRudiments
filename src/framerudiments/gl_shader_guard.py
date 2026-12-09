@@ -117,7 +117,9 @@ def _tokens(source):
 
 
 class _Checker:
-    def __init__(self, tokens):
+    def __init__(self, tokens, *, host_uniforms=None, pure_calls=None):
+        self.host_uniforms = HOST_UNIFORMS if host_uniforms is None else host_uniforms
+        self.pure_calls = PURE_CALLS if pure_calls is None else pure_calls
         self.tokens = tokens
         self.index = 0
         self.removals = []
@@ -138,10 +140,9 @@ class _Checker:
         self.index += 1
         return token
 
-    @staticmethod
-    def _variable(token, current):
+    def _variable(self, token, current):
         name = token.value
-        if token.category != "id" or name.startswith("gl_") or name in PURE_CALLS or name in HOST_UNIFORMS or name in HOST_PRIVATE or name in current or name in {"transition", "true", "false"}:
+        if token.category != "id" or name.startswith("gl_") or name in self.pure_calls or name in self.host_uniforms or name in HOST_PRIVATE or name in current or name in {"transition", "true", "false"}:
             raise ValueError(f"GL shader invalid, duplicate or reserved local name: {name}")
         return name
 
@@ -170,7 +171,7 @@ class _Checker:
                     if not 1 <= len(val) <= 4 or any(ch not in SWIZZLES for ch in val):
                         raise ValueError("GL shader supports only vector swizzles")
                 elif after == "(":
-                    if val not in PURE_CALLS:
+                    if val not in self.pure_calls:
                         raise ValueError(f"GL shader unsupported function or resource access: {val}")
                     self.calls += 1
                     if self.calls > MAX_CALLS:
@@ -208,10 +209,10 @@ class _Checker:
                 kind = self.take().value
                 name = self.take().value
                 end = self.take(";")
-                if name not in HOST_UNIFORMS:
+                if name not in self.host_uniforms:
                     raise ValueError(f"GL transition unsupported shader uniform: {name}")
-                if HOST_UNIFORMS[name] != kind:
-                    raise ValueError(f"GL transition host uniform {name} must have type {HOST_UNIFORMS[name]}")
+                if self.host_uniforms[name] != kind:
+                    raise ValueError(f"GL transition host uniform {name} must have type {self.host_uniforms[name]}")
                 if name in self.declared_uniforms:
                     raise ValueError(f"GL shader duplicate host uniform: {name}")
                 self.declared_uniforms.add(name)
@@ -237,11 +238,11 @@ class _Checker:
         self.take("(")
         self.take("vec2")
         argument = self.take()
-        if argument.category != "id" or argument.value in HOST_UNIFORMS or argument.value in PURE_CALLS or argument.value in HOST_PRIVATE or argument.value.startswith("gl_"):
+        if argument.category != "id" or argument.value in self.host_uniforms or argument.value in self.pure_calls or argument.value in HOST_PRIVATE or argument.value.startswith("gl_"):
             raise ValueError("GL shader invalid transition argument")
         self.take(")")
         self.take("{")
-        visible = set(HOST_UNIFORMS) | self.global_constants | {argument.value}
+        visible = set(self.host_uniforms) | self.global_constants | {argument.value}
         locals_const = set()
         returned = False
         while self.peek() not in (None, "}"):
@@ -274,7 +275,7 @@ class _Checker:
                 token = self.take()
                 if self.peek() == "(":
                     raise ValueError(f"GL shader unsupported standalone call: {token.value}")
-                if token.value not in visible or token.value in HOST_UNIFORMS or token.value in locals_const or token.value == argument.value or token.value in self.global_constants:
+                if token.value not in visible or token.value in self.host_uniforms or token.value in locals_const or token.value == argument.value or token.value in self.global_constants:
                     raise ValueError("GL shader can assign only initialized mutable locals")
                 self.take("=")
                 self.expression(visible)

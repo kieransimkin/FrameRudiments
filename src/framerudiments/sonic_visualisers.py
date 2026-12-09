@@ -39,6 +39,7 @@ SONIC_MODES = (
         "living-ink",
         "motion-paint",
         "song-echo-map",
+        "isf-audio",
     )
 )
 FLUID_CONTROLS = {
@@ -124,6 +125,7 @@ class SonicVisualiserLayer:
                 "living_ink",
                 "motion_paint",
                 "echo_map",
+                "isf_audio",
                 "stage_track",
                 *MIX_FIELDS,
             },
@@ -405,6 +407,20 @@ class SonicVisualiserLayer:
             self.evidence["echo_map"] = self.echo.evidence
         elif "echo_map" in config:
             raise ValueError("Echo map settings apply only to song-echo-map")
+        self.isf = None
+        if self.mode == "isf-audio":
+            if project.data.get("effects") or project.data.get("effect_graph_backend") in ("gpu", "auto"):
+                raise ValueError("ISF audio cannot share this release's GL context with other GL compositor effects")
+            try:
+                from .sonic_isf import TrustedISFAudio
+            except ImportError as exc:
+                raise ValueError("Install framerudiments[gpu,scope] to render ISF audio") from exc
+
+            left, top, right, bottom = self.bounds
+            self.isf = TrustedISFAudio(project, config.get("isf_audio", {}), (right - left, bottom - top))
+            self.evidence["isf_audio"] = self.isf.evidence
+        elif "isf_audio" in config:
+            raise ValueError("ISF audio settings apply only to isf-audio")
         self.club_lens = None
         if self.mode == "club-lens":
             from .sonic_club_lens import ClubLens
@@ -531,6 +547,10 @@ class SonicVisualiserLayer:
             peak_count=len(events),
         ), events
 
+    def close(self):
+        if self.isf is not None:
+            self.isf.close()
+
     def _bands_at(self, now):
         bands = tuple(
             0.0 if all(motion.silent) else min(1.0, max(0.0, (motion.values(now)[1] + 1) / 2 * self.gain))
@@ -568,7 +588,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.echo is not None:
+        if self.isf is not None:
+            self.frame_report["isf_audio"] = self.isf.draw(canvas, ctx)
+        elif self.echo is not None:
             self.frame_report["echo_map"] = self.echo.draw(canvas, now, self.palette)
         elif self.paint is not None:
             self.frame_report["motion_paint"] = self.paint.draw(canvas, now, self.palette)

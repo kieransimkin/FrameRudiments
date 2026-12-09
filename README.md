@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Trusted ISF audio generators](docs/isf-audio.md) read stereo waveform and FFT textures on the source clock.
+[Watch Signal Prism with and without audio response](https://kieransimkin.github.io/FrameRudiments/isf-audio/).
+
 [Song Echo Map](docs/song-echo-map.md) draws separate arcs for recurring harmony and rhythm.
 [Watch the full-song map follow Star Lights Glow](https://kieransimkin.github.io/FrameRudiments/song-echo-map/).
 

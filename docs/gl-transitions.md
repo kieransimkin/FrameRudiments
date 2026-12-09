@@ -1,6 +1,6 @@
 # M9.2 — Pinned GL Transitions on the effect graph
 
-**Status:** M9.4 restricted-shader source gate implemented; exact-head CI and cross-vendor acceptance pending. This is **not ISF execution**. `inspect-isf` remains metadata-only.
+**Status:** M9.4 restricted-shader source gate implemented; exact-head CI and cross-vendor acceptance pending. The transition adapter **does not execute ISF**. `inspect-isf` remains metadata-only; the separate [ISF audio layer](isf-audio.md) covers a small generator subset.
 
 A two-image, one-pass [GL Transitions](https://gl-transitions.com/) fragment exposes `vec4 transition(vec2 uv)` and samples `getFromColor(uv)` / `getToColor(uv)`. FrameRudiments composes it using its existing ModernGL 3.3 `GLMatteBackend`, RGBA8 transport, explicit GPU resource budget and cleanup. No extra base-install dependency is added; install `framerudiments[gpu]` to render intermediate frames. With `progress = 0` or `1`, the exact respective input is copied without a GPU upload.
 

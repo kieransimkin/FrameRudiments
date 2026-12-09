@@ -33,7 +33,8 @@ identifies the RGBA control and toggle. This feature produces a static receipt.
 | Image conventions | No image means generator. One `inputImage` means filter. The `startImage` and `endImage` pair with a float `progress` from 0 to 1 means transition. Omitted transition bounds have the 0-to-1 meaning. |
 | Controls | At most 64 in declared order. `float`, `long` (signed 32-bit integer), `bool` (JSON boolean or numeric 0/1), `point2D` (two finite numbers) and `color` (four RGBA components from 0 to 1). Optional labels are display text. |
 | Values and ranges | Explicit `MIN` and `MAX` for numbers, points and colours. Optional `DEFAULT` and `IDENTITY` for controls. The receipt keeps missing fields absent. Checks compare vector bounds component by component. `long` can pair `VALUES` and `LABELS` in order. |
-| Exclusions | Audio textures, momentary events, extra fields, duplicate keys and input names, non-finite numbers and reserved host names. |
+| Audio metadata | `audio` and `audioFFT` record an optional integer `MAX` sample/bin count. Inspection still does not create textures or execute the fragment. |
+| Exclusions | Momentary events, extra fields, duplicate keys and input names, non-finite numbers and reserved host names. |
 
 The versioned `framerudiments.isf-metadata.v1` receipt contains the full-file
 digest and byte count, classification, pass count and the typed input list.
@@ -44,6 +45,9 @@ subsequent shader execution milestones have their own acceptance gates.
 The separate [M9.2 GL Transitions adapter](gl-transitions.md) does not
 execute ISF shader bodies.
 [Roadmap](unified-effects-transitions-rendering-roadmap.md#m9--external-shader-adapters).
+
+For trusted single-pass audio generators, see the separate
+[ISF audio renderer](isf-audio.md). Inspection alone never runs GLSL.
 
 ## Potential problems
 
