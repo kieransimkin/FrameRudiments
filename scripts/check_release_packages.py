@@ -69,7 +69,7 @@ REQUIRED_SOURCE = (
     "integration/qualify_stage_surfaces.py", "tests/test_stage_surfaces.py", "docs/stage-surfaces.md",
     "tests/test_isf_helpers.py", "tests/test_isf_definite_assignment.py", "tests/test_isf_compatibility.py",
     "integration/qualify_isf_transitions.py", "tests/test_isf_transitions.py", "docs/isf-transitions.md",
-    "examples/isf-transitions/crossfade.fs", "examples/isf-transitions/diagonal-shutter.fs",
+    "examples/isf-transitions/amber-zoom.fs", "examples/isf-transitions/crossfade.fs", "examples/isf-transitions/diagonal-shutter.fs",
     "examples/isf-transitions/prism-iris.fs", "examples/isf-transitions/echo-ribbons.fs",
     "tests/test_isf_work_budgets.py", "tests/test_isf_imports.py", "examples/isf-filters/texture-ink.fs",
     "tests/test_isf_named_images.py", "examples/isf-filters/mask-afterglow.fs",

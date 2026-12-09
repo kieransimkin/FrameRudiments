@@ -595,3 +595,7 @@ cross-driver pixel parity. Native layer-cache reuse is disabled for ISF pixels.
 The ISF demo renders on Mesa. Tests check causal waveform and FFT packing,
 exact pass order and RGBA float feedback, round trips across actual feedback
 checkpoints and excerpt repeats, and unchanged audio in the gallery.
+
+For two-image radial reductions, the checked CrossZoom loop shape can emit
+41 ordered taps with literal float counters. Generic fixed and dynamic loop
+checks are unchanged; all expanded samples and arithmetic are still metered.

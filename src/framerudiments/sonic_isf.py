@@ -256,8 +256,11 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         "empty_statements", "local_precision_qualifiers", "scoped_value_bindings", "control_loops",
         "exhaustive_choice_chains", "inlined_image_reads", "bounded_float_loops", "zero_witnesses", "counted_witnesses",
         "unevaluated_initializers", "palette_cells", "overload_forwards", "discarded_image_reads",
+        "unrolled_radial_taps", "unrolled_radial_tokens",
     ):
         report[key] += sum(row[key] for row in functions.values())
+    if source_tokens + report["unrolled_radial_tokens"] > MAX_ISF_SOURCE_TOKENS:
+        raise ValueError("ISF radial expansion exceeds its source token limit")
     source = (
         f"vec4 {WRAPPER}(vec2 isf_arg) {{vec4 {OUTPUT} = vec4(0); "
         f"{checker.rendered_source()} return {OUTPUT};}}"
@@ -289,7 +292,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-sort-networks-v45",
+        policy="trusted-isf-radial-taps-v46",
         record_types={name: list(fields) for name, fields in records.items()},
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,

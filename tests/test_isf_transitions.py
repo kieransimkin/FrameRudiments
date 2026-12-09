@@ -142,7 +142,7 @@ def test_disallowed_transition_bindings(fixture, case, match):
 
 def test_static_catalogue_and_combined_texture_estimate():
     report = inspect_bank(BANK)
-    assert report["matches"] == report["total"] == 10
+    assert report["matches"] == report["total"] == 11
     assert sum(row["persistent"] for row in report["files"]) == 2
     assert all(row["kind"] == "transition" and row["needs_transition"] for row in report["files"])
     assert all(not row["needs_input_image"] and not row["requires_controls"] for row in report["files"])

@@ -3,7 +3,7 @@
 [Checked legacy headers and helpers, scoped values and palettes, bounded controls and pinned clocks](docs/isf-audio.md#upstream-compatibility) expand the checked upstream ISF subset.
 
 [Timed ISF transitions](docs/isf-transitions.md) cut between two pinned stills or clips.
-[Watch ten cuts, including Honeycomb Glass, Copper Mosaic and magnetic tape](https://kieransimkin.github.io/FrameRudiments/isf-transitions/).
+[Watch eleven cuts, including Amber Zoom, Honeycomb Glass and magnetic tape](https://kieransimkin.github.io/FrameRudiments/isf-transitions/).
 
 [ISF image filters](docs/isf-filters.md) treat pinned PNG artwork and source-timed footage.
 [See Silver Median, Afterdark Rays and ten-pass persistence with scheduled event resets](https://kieransimkin.github.io/FrameRudiments/isf-filters/).

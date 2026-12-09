@@ -1,4 +1,4 @@
-"""Verify a single timed cut through ten ISF transitions on two prepared plates."""
+"""Verify a single timed cut through eleven ISF transitions on two prepared plates."""
 
 import argparse
 from contextlib import closing
@@ -29,6 +29,7 @@ ROWS = (
     ("magnetic-tear", "MAGNETIC TEAR"),
     ("copper-mosaic", "COPPER MOSAIC"),
     ("honeycomb-glass", "HONEYCOMB GLASS"),
+    ("amber-zoom", "AMBER ZOOM"),
 )
 
 
@@ -162,7 +163,7 @@ def qualify(output, local_master):
         shutil.copyfile(ROOT / "examples" / "isf-transitions" / name, shaders / name)
     shapes = {}
     ffmpeg, ffprobe = binaries()
-    for name, size in (("widescreen", (1280, 1002)), ("portrait", (504, 1260))):
+    for name, size in (("widescreen", (1280, 1002)), ("portrait", (504, 1460))):
         p = project(inputs, name, size, audio, refs, clock, source)
         with closing(Compositor(p, layer_cache=False)) as comp:
             edge_samples = {0: 0.0, 120: 0.0, 180: 0.5, 240: 1.0, 419: 1.0}
@@ -187,6 +188,8 @@ def qualify(output, local_master):
             assert honeycomb.evidence["guard"]["record_types"] == {
                 "GlassCell": ["horizontal", "vertical", "delay", "rim"],
             }
+            zoom = next(layer.isf for layer in comp.layers if layer.id == "amber-zoom")
+            assert zoom.evidence["guard"]["unrolled_radial_taps"] == 41
         with closing(Compositor(p, layer_cache=False)) as replay:
             assert replay.frame(i)[0].tobytes() == expected.tobytes()
         target = output / name
@@ -223,9 +226,9 @@ def qualify(output, local_master):
 body{{background:#0e1528;color:#edf7ff;font:1rem/1.55 system-ui;max-width:62rem;margin:auto;padding:1rem}}
 a{{color:#8fedde}}video{{display:block;width:100%}}.tall{{max-width:32rem}}
 </style><main><h1>ISF Transitions</h1>
-<p>A cool blue 24 fps dancer gives way to a warm 30 fps orbit plate. All ten shaders receive the
+<p>A cool blue 24 fps dancer gives way to a warm 30 fps orbit plate. All {len(ROWS)} shaders receive the
 same source-timed transition from seconds 2 to 4: dissolve, diagonal shutter, prism iris, persistent
-echo ribbons, a rolling band of TV static, a phosphor afterimage, a prismatic smear, a magnetic tape tear a wave of copper glass tiles, and a flash across honeycomb glass. The 60 fps exports play the same excerpt of
+echo ribbons, a rolling band of TV static, a phosphor afterimage, a prismatic smear, a magnetic tape tear, copper glass tiles, a flash across honeycomb glass, and an amber radial rush. The 60 fps exports play the same excerpt of
 <i>Star Lights Glow (Mystery Liquid Kick)</i>.</p>
 <video controls playsinline preload="none" poster="widescreen.png" src="widescreen/video.mp4"></video>
 <section class="tall"><h2>Portrait layout</h2>

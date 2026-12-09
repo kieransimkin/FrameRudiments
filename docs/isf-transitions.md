@@ -2,8 +2,10 @@
 
 Transition between independently pinned artwork or prepared footage using
 [ISF's `startImage`, `endImage` and `progress` convention](https://docs.isf.video/ref_json).
-[Watch ten native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
-dissolve, diagonal shutter, prism iris, persistent echo ribbons, Scanline Tune, Phosphor Sweep, Prismatic Smear, Magnetic Tear, Copper Mosaic and Honeycomb Glass.
+[Watch eleven native transitions on the same cut](https://kieransimkin.github.io/FrameRudiments/isf-transitions/):
+dissolve, diagonal shutter, prism iris, persistent echo ribbons, Scanline Tune,
+Phosphor Sweep, Prismatic Smear, Magnetic Tear, Copper Mosaic, Honeycomb Glass
+and Amber Zoom.
 Prism Iris uses typed helpers for the hexagonal aperture and returns early
 when the chromatic rim would not be visible. It also demonstrates a legacy
 local precision hint, spare semicolon and local `distance` name, handled by the
@@ -31,6 +33,12 @@ number of samples or the cut endpoints.
 Magnetic Tear offsets moving strips with split colour channels. Set
 `strength` to zero for a clean dissolve or turn it up for tape-like
 horizontal jumps. The first and last frames stay on the source plates.
+
+Amber Zoom demonstrates the checked 41-tap radial reduction. It replaces
+the loop counter with literal float values but preserves tap order, coordinate
+arithmetic and weight arithmetic. Every sample and helper call is still
+charged. The same profile accepts unchanged upstream CrossZoom with an explicit
+`strength` control (for example, `0.35`).
 
 Use a `sonic-visualiser` layer in `isf-audio` mode:
 

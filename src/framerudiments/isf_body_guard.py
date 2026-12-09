@@ -70,6 +70,21 @@ ISF_PRIVATE = (HOST_PRIVATE - {"out_color"}) | {FRAGMENT_RESULT}
 SWIZZLE_FAMILIES = ("xyzw", "rgba", "stpq")
 
 
+# A flat, ordered weighted RGB reduction can be emitted without any loop
+# header operations. Guard the original bindings and charge every sample/helper
+# and arithmetic expression at every tap. This is not a general loop exception.
+_RADIAL_TAP_COUNT = 41
+_RADIAL_BLOCK_TOKENS = 47
+_TAP_NAME = r"[A-Za-z_][A-Za-z_0-9]*"
+_RADIAL_REDUCTION = re.compile(
+    rf"\{{ float (?P<f>{_TAP_NAME}) = \( (?P<i>{_TAP_NAME}) \+ {_TAP_NAME} \) / 40\.0* ; "
+    rf"float (?P<w>{_TAP_NAME}) = 4\.0* \* \( (?P=f) - (?P=f) \* (?P=f) \) ; "
+    rf"{_TAP_NAME} \+= (?P<tap>{_TAP_NAME}) \( {_TAP_NAME} \+ {_TAP_NAME} "
+    rf"\* (?P=f) \* {_TAP_NAME} , {_TAP_NAME} \) \* (?P=w) ; "
+    rf"{_TAP_NAME} \+= (?P=w) ; \}}"
+)
+
+
 def _decimal_case(words):
     if len(words) == 1 and DECIMAL_INTEGER.fullmatch(words[0]):
         return int(words[0])
@@ -215,6 +230,8 @@ class ISFBodyChecker(_Checker):
         self.expanded_calls = 0
         self.expanded_expression_tokens = 0
         self.loops = 0
+        self.unrolled_radial_taps = 0
+        self.unrolled_radial_tokens = 0
         self.branches = 0
         self.deferred_locals = 0
         self.short_arms = 0
@@ -746,6 +763,7 @@ class ISFBodyChecker(_Checker):
     def _loop(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         if loop_depth >= MAX_LOOP_DEPTH:
             raise ValueError("ISF loop nesting exceeds its static limit")
+        loop_start = self.index
         self.take("for")
         self.take("(")
         if self.peek() in {"int", "float"}:
@@ -819,19 +837,31 @@ class ISFBodyChecker(_Checker):
         trips = (hi - first if up else first - lo) + inclusive
         if radius is not None:
             minimum_trips, trips = 2 * lo + 1, 2 * hi + 1
+        body_start = self.index
+        radial = False
+        if (
+            whole_float and interval is None and first == 0 and up and trips == _RADIAL_TAP_COUNT
+            and not loop_depth and visible.get("startImage") == visible.get("endImage") == "sampler2D"
+        ):
+            # Match one bounded slice, rather than joining arbitrary suffixes.
+            block = [token.value for token in self.tokens[body_start:body_start + _RADIAL_BLOCK_TOKENS]]
+            if len(block) == _RADIAL_BLOCK_TOKENS:
+                shape = _RADIAL_REDUCTION.fullmatch(" ".join(block))
+                radial = bool(shape and shape["i"] == name and shape["tap"] in self.functions)
         if whole_float and interval is not None:
             if not 1 <= minimum_trips <= trips <= MAX_TRIPS:
                 raise ValueError("ISF bounded float loop needs 1..16 iterations across the declared range")
             self.bounded_float_loops += 1
         elif interval is None:
-            if not 1 <= trips <= MAX_TRIPS:
+            if not radial and not 1 <= trips <= MAX_TRIPS:
                 raise ValueError("ISF for loop needs 1..16 fixed iterations")
         else:
             if not 1 <= minimum_trips <= trips <= MAX_CONTROL_TRIPS:
                 raise ValueError("ISF control-bounded loop needs 1..32 iterations across the declared range")
             self.control_loops += 1
-        self._charge(scale * (trips + 1))
+        self._charge(scale * (trips + 1), steps=0 if radial else 1)
         self.loops += 1
+        edits_before = len(self.compatibility_edits)
         final = first + (trips - 1) * (1 if up else -1)
         if not whole_float:
             self.counter_ranges[name] = min(first, final), max(first, final)
@@ -889,6 +919,24 @@ class ISFBodyChecker(_Checker):
         if natural is not None and any(counted_assigned.values()):
             self.counted_witnesses += 1
             natural = self._apply_witness(natural, counted_assigned)
+        if radial:
+            if len(self.compatibility_edits) != edits_before:
+                raise ValueError("ISF radial reduction must not require nested source rewrites")
+            tokens = self.tokens[body_start:self.index]
+            # Only the first RHS in the checked shape refers to the counter.
+            # Reject any other use (including a position expecting an lvalue).
+            if [i for i, token in enumerate(tokens) if token.value == name] != [5]:
+                raise ValueError("ISF radial counter must occur once in the tap fraction")
+            begin, end = tokens[0].start, tokens[-1].end
+            counter = tokens[5]
+            before, after = self.source[begin:counter.start], self.source[counter.end:end]
+            emitted = "{ " + " ".join(f"{before}{i}.0{after}" for i in range(trips)) + " }"
+            extra = len(tokens) * trips + 2 - (self.index - loop_start)
+            self.unrolled_radial_tokens += extra
+            if len(self.tokens) + self.unrolled_radial_tokens > MAX_ISF_BODY_TOKENS:
+                raise ValueError("ISF radial expansion exceeds its body token limit")
+            self.unrolled_radial_taps += trips
+            self.compatibility_edits.append((self.tokens[loop_start].start, end, emitted))
         return self._join_flow([natural, *exits], visible)
 
     def _pass_snapshot(self, name, local, pending, scale, immutable):
@@ -1191,6 +1239,8 @@ class ISFBodyChecker(_Checker):
             tokens=len(self.tokens),
             branches=self.branches,
             loops=self.loops,
+            unrolled_radial_taps=self.unrolled_radial_taps,
+            unrolled_radial_tokens=self.unrolled_radial_tokens,
             control_loops=self.control_loops,
             bounded_float_loops=self.bounded_float_loops,
             zero_witnesses=self.zero_witnesses,
