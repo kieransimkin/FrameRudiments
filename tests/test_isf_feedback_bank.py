@@ -109,7 +109,8 @@ def test_final_named_pass_displays_and_nonpersistent_does_not_accumulate(tmp_pat
         ([dict(TARGET="wave"), {}], "non-reserved"),
         ([dict(TARGET="trail", WIDTH="$WIDTH + 4"), {}], "fixed integer"),
         ([dict(TARGET="trail", PERSISTENT=1), {}], "boolean"),
-        ([dict(TARGET="trail")] * 6, "five"),
+        ([dict(TARGET=f"trail{i}") for i in range(13)], "one to 12"),
+        ([dict(TARGET="trail")] * 2, "unique"),
     ],
 )
 def test_pass_plan_is_validated_before_gl(tmp_path, passes, match):

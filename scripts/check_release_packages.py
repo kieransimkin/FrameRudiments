@@ -71,6 +71,7 @@ REQUIRED_SOURCE = (
     "integration/qualify_isf_transitions.py", "tests/test_isf_transitions.py", "docs/isf-transitions.md",
     "examples/isf-transitions/crossfade.fs", "examples/isf-transitions/diagonal-shutter.fs",
     "examples/isf-transitions/prism-iris.fs", "examples/isf-transitions/echo-ribbons.fs",
+    "tests/test_isf_pass_sizes.py", "examples/isf-filters/feedback-prism.fs",
     "integration/qualify_isf_filters.py", "tests/test_isf_image_filters.py", "docs/isf-filters.md",
     "examples/isf-filters/footage-afterimage.fs", "examples/isf-filters/image-pass.fs",
     "integration/qualify_isf_bank.py", "tests/test_isf_feedback_bank.py", "tests/test_isf_bounded_controls.py",

@@ -15,6 +15,7 @@ from .isf_vertex import extract_varyings, vertex_profile, vertex_source
 from .isf_body_guard import ISFBodyChecker, OUTPUT, WRAPPER, split_functions
 from .io import fields
 from .isf_metadata import AUDIO_TYPES, _check_bounds, _metadata, _typed_value
+from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
 from .isf_image_input import ISFImageInput
 
 GLSL_TYPES = {
@@ -150,20 +151,24 @@ def audio_texture(pcm, end, kind, count):
     return np.ascontiguousarray(np.clip(np.asarray(pooled).T, 0, 1), dtype="<f4")
 
 
-def target_dimension(value, base):
-    if type(value) is int:
-        return value
-    return max(1, base // int(float(value.split("/")[1]))) if "/" in value else base
+MAX_SAMPLER_SLOTS = 16
+MAX_LAYER_PIXELS = 2_097_152
 
 
 def plans(meta, size, *, image_bytes=0):
+    if (
+        len(size) != 2
+        or any(type(d) is not int or not 1 <= d <= MAX_PASS_SIDE for d in size)
+        or size[0] * size[1] > MAX_LAYER_PIXELS
+    ):
+        raise ValueError("ISF target exceeds the 2048-side / 2 Mi-pixel budget")
     result = []
     for row in meta["pass_plan"]:
-        if not row:
+        if "target" not in row:
             result.append(dict(target=None, size=size, dtype="f1", persistent=False))
         else:
-            w = target_dimension(row["width"], size[0])
-            h = target_dimension(row["height"], size[1])
+            w = pass_dimension(row["width"], "WIDTH", size[0])
+            h = pass_dimension(row["height"], "HEIGHT", size[1])
             result.append(
                 dict(
                     target=row["target"],
@@ -172,10 +177,14 @@ def plans(meta, size, *, image_bytes=0):
                     persistent=row["persistent"],
                 )
             )
+        if "description" in row:
+            result[-1]["description"] = row["description"]
+    named = [p for p in result if p["target"]]
+    samplers = sum(c["type"] in {"image", *AUDIO_TYPES} for c in meta.get("inputs", ()))
+    if len(named) + samplers > MAX_SAMPLER_SLOTS:
+        raise ValueError("ISF pass plan exceeds the portable 16 sampler slots")
     working_bytes = size[0] * size[1] * 4 + image_bytes
-    working_bytes += sum(
-        p["size"][0] * p["size"][1] * (32 if p["dtype"] == "f4" else 8) for p in result if p["target"]
-    )
+    working_bytes += sum(p["size"][0] * p["size"][1] * (32 if p["dtype"] == "f4" else 8) for p in named)
     if working_bytes > MAX_TARGET_BYTES:
         raise ValueError("ISF pass textures exceed the 64 MiB budget")
     return result
@@ -194,7 +203,7 @@ class TrustedISFAudio:
         fields(config, {"shader", "trusted_shader", "controls", "input_image", "transition", "vertex"}, "ISF")
         if config.get("trusted_shader") is not True or "shader" not in config:
             raise ValueError("ISF audio requires an exact shader pin and trusted_shader: true")
-        if size[0] * size[1] > 2_097_152 or max(size) > 2048:
+        if size[0] * size[1] > MAX_LAYER_PIXELS or max(size) > MAX_PASS_SIDE:
             raise ValueError("ISF audio target exceeds the 2048-side / 2 Mi-pixel budget")
         ref = project.ref(config["shader"])
         with Path(ref["path"]).open("rb") as stream:

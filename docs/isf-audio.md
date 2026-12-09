@@ -41,10 +41,9 @@ current-coordinate helpers use only the declared audio textures.
 ## Named passes and persistent feedback
 
 The [ISF multipass model](https://docs.isf.video/ref_multipass.html) is supported
-with up to five passes. The subset accepts a named target, optional
+with up to twelve passes. The subset accepts a named target, optional
 `PERSISTENT` boolean and optional `FLOAT` boolean for 32-bit RGBA. Each
-dimension may be a fixed positive integer, the corresponding `$WIDTH` or
-`$HEIGHT`, or that dimension divided by 2, 4 or 8. A final unnamed pass
+dimension uses a [bounded static expression](#static-pass-dimensions). A final unnamed pass
 renders to screen. If the last pass is named, the host displays its texture
 without re-running that shader.
 
@@ -139,16 +138,37 @@ remain unsupported. The catalogue pairs a same-name `.vs` if present, and
 reports its SHA-256 and profile for candidate projects; it never grants trust.
 Changing the file or line endings changes its pin.
 
+### Static pass dimensions
+
+The runtime supports up to **12 ordered passes**, with at most **16 sampler
+slots** shared by named targets and audio/image inputs. See the
+[ISF pass specification](https://docs.isf.video/ref_json.html#passes-and-target)
+for the format. FrameRudiments accepts positive fixed pixel counts (integers
+or integral decimal strings), and bounded expressions such as
+`$WIDTH / 3.0`, `floor($HEIGHT * 0.25)` and
+`max(floor($HEIGHT * 0.02), 1.0)`. It evaluates static dimensions exactly,
+rounds down and clamps to at least one pixel. Axes cannot reference each other
+or runtime shader inputs. A pass `DESCRIPTION` is kept as metadata, including
+on the final unnamed output pass. The 64 MiB allocation limit and the
+deterministic feedback replay limits are unchanged.
+
+The [footage gallery](https://kieransimkin.github.io/FrameRudiments/isf-filters/)
+includes a ten-pass prism: one floating-point state pixel, eight history
+buffers at one-third resolution, and a full-resolution composite.
+
 ### Upstream compatibility
 
 Against the [pinned VIDVOX ISF-Files collection](https://github.com/Vidvox/ISF-Files/tree/395072d48b3ce7351ccb20a5fda54470591324df/ISF),
 the same static catalogue at its default 512 × 512 pass-sizing probe went
 from 29 to 68 of 327 matches with typed helpers. Checked deferred assignments
 and native pixel coordinates then raised it to 81. Desktop compatibility
-and fixed vertex profiles raised the count to **93 of 327**. This added 14
-matches and corrected two earlier matches whose unsupported vertex companions
-were previously ignored. Run
+and fixed vertex profiles raised the count to 93 of 327, after correcting
+two unsupported companions the original scan ignored. The extended pass
+layouts now match **99 of 327**, including eleven persistent shaders. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
+Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
+another output size. The static check cannot know the dimensions of bound
+images, whose memory is accounted for when the project opens.
 Reviewed local copies of Color Test Grid, RGBtoHSV and Wipe Right also
 passed known-pixel checks on Mesa. The same goes for Deinterlace, Graph Paper
 and Long Exposure; the latter also passed a cold seek and repeat check.

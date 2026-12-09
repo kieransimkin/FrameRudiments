@@ -2,8 +2,8 @@
 
 Trusted ISF generators can still draw from audio, and a reviewed ISF filter can
 now sample a pinned `inputImage` texture. [Compare four footage treatments](https://kieransimkin.github.io/FrameRudiments/isf-filters/):
-untreated footage, a stereo FFT-driven colour split, halftone, and persistent
-afterimages. The four panels use the same prepared original animation and
+untreated footage, a stereo FFT-driven colour split, halftone, and a ten-pass
+feedback prism. The original two-pass afterimage is still available. The four panels use the same prepared original animation and
 an unchanged excerpt of *Star Lights Glow (Mystery Liquid Kick)*.
 
 ## Configure a still or a clip

@@ -21,7 +21,7 @@ ROWS = (
     ("image-pass", "SOURCE FOOTAGE"),
     ("signal-split", "AUDIO-REACTIVE SPLIT"),
     ("print-halftone", "BLUE PRINT / HALFTONE"),
-    ("footage-afterimage", "PERSISTENT AFTERIMAGE"),
+    ("feedback-prism", "TEN-PASS FEEDBACK PRISM"),
 )
 
 
@@ -111,6 +111,9 @@ def qualify(output, local_master):
         name = f"{key}.fs"
         shutil.copyfile(ROOT / "examples" / "isf-filters" / name, shaders / name)
     shutil.copyfile(ROOT / "examples" / "isf-tint.fs", shaders / "isf-tint.fs")
+    shutil.copyfile(
+        ROOT / "examples" / "isf-filters" / "footage-afterimage.fs", shaders / "footage-afterimage.fs"
+    )
     shapes = {}
     ffmpeg, ffprobe = binaries()
     for name, size in (("widescreen", (1056, 708)), ("portrait", (504, 1024))):
@@ -124,6 +127,7 @@ def qualify(output, local_master):
                 assert {row["isf_audio"]["input_image_frame"] for row in comp.frame_reports().values()} == {
                     index * PLATE_FPS // FPS
                 }
+                assert comp.frame_reports()["feedback-prism"]["isf_audio"]["passes"] == 10
             i = 294
             expected = comp.frame(i)[0]
             comp.frame(2)
@@ -140,7 +144,7 @@ def qualify(output, local_master):
         shapes[name] = dict(row, pcm_sha256=audio_digest(ffmpeg, video), gl_renderer=backend)
     assert shapes["widescreen"]["pcm_sha256"] == shapes["portrait"]["pcm_sha256"]
     catalogue = inspect_bank(shaders)
-    assert catalogue["matches"] == catalogue["total"] == 5
+    assert catalogue["matches"] == catalogue["total"] == 6
     write(output / "catalogue.json", catalogue)
     write(
         output / "evidence.json",
@@ -151,6 +155,7 @@ def qualify(output, local_master):
             footage_sha256=ref["sha256"],
             footage_fps=PLATE_FPS,
             filters=len(ROWS),
+            feedback_prism_passes=10,
             exact_cold_seek=True,
             videos=shapes,
         ),
@@ -164,13 +169,14 @@ body{{background:#0e1528;color:#edf7ff;font:1rem/1.55 system-ui;max-width:62rem;
 a{{color:#8fedde}}video{{display:block;width:100%}}.tall{{max-width:32rem}}
 </style><main><h1>ISF Footage Filters</h1>
 <p>The same prepared animation drives each filter: unmodified footage, an audio-reactive colour split,
-a halftone print, and persistent afterimages. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
+a halftone print, and a ten-pass feedback prism. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
 soundtrack plays unchanged. In the filter graph, the footage moves at its own 24 fps while the project
 and feedback use 60 fps.</p>
 <video controls playsinline preload="none" poster="widescreen.png" src="widescreen/video.mp4"></video>
 <section class="tall"><h2>Portrait layout</h2>
 <video controls playsinline preload="none" poster="portrait.png" src="portrait/video.mp4"></video></section>
-<h2>Reviewed local sources</h2><ul>{names}<li><a href="shaders/isf-tint.fs">Original tint fixture</a></li></ul>
+<h2>Reviewed local sources</h2><ul>{names}<li><a href="shaders/isf-tint.fs">Original tint fixture</a></li>
+<li><a href="shaders/footage-afterimage.fs">Original two-pass afterimage</a></li></ul>
 <p><a href="catalogue.json">Static support</a> · <a href="evidence.json">Frame timing and native test evidence</a>
  · <a href="../">All visualisations</a></p></main></html>
 """,

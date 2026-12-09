@@ -11,8 +11,11 @@ from .isf_vertex import vertex_profile
 LIMIT = 512
 
 
-def inspect_bank(root):
+def inspect_bank(root, *, size=(512, 512)):
     from .sonic_isf import MAX_BYTES, compile_fragment, plans
+
+    # Reject an invalid probe even for an empty bank.
+    plans({"pass_plan": [{}]}, size)
 
     root = Path(root).resolve(strict=True)
     if not root.is_dir():
@@ -42,7 +45,7 @@ def inspect_bank(root):
                 raise ValueError("Use up to four audio textures and 16 total inputs")
             if any(c["type"] == "audioFFT" and c.get("maximum_samples", 512) > 1024 for c in audio):
                 raise ValueError("audioFFT textures cannot exceed 1024 bins")
-            targets = [p["target"] for p in metadata["pass_plan"] if p]
+            targets = [p["target"] for p in metadata["pass_plan"] if "target" in p]
             companion = None
             sibling = path.with_suffix(".vs")
             # A companion is required when present, never silently ignored for a count.
@@ -57,12 +60,13 @@ def inspect_bank(root):
             _, control_flow = compile_fragment(
                 raw, inputs, targets, vertex=companion["profile"] if companion else None
             )
-            plans(metadata, (512, 512))
+            layout = plans(metadata, size)
             row.update(
                 status="static-subset-match",
                 description=metadata.get("description", ""),
                 credit=metadata.get("credit", ""),
                 passes=metadata["passes"],
+                pass_layout=layout,
                 kind=metadata["kind"],
                 vertex_companion=companion,
                 needs_input_image=metadata["kind"] == "filter",
@@ -95,7 +99,8 @@ def inspect_bank(root):
         rows.append(row)
     return {
         "schema": "framerudiments.isf-catalogue.v1",
-        "scope": "static-review-only; never executes",
+        "scope": "static-review-only; never executes; bound frame textures are not included",
+        "probe_size": size,
         "total": len(rows),
         "matches": sum(row["status"] == "static-subset-match" for row in rows),
         "files": rows,
@@ -105,8 +110,13 @@ def inspect_bank(root):
 def cli():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"), default=(512, 512))
     args = parser.parse_args()
-    print(json.dumps(inspect_bank(args.directory), ensure_ascii=False, indent=2))
+    try:
+        report = inspect_bank(args.directory, size=tuple(args.size))
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

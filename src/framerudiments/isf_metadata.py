@@ -4,6 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
+from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
 from .io import fields, integer, number, parse_json
 
 MAX_SHADER_BYTES = 256 * 1024
@@ -165,17 +166,23 @@ def _kind(inputs):
     return "transition"
 
 
+MAX_PASSES = 12
+
+
 def _passes(rows, inputs):
     """Parse a bounded ordered ISF pass plan without opening a GL context."""
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 5:
-        raise ValueError("ISF needs one to five passes")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_PASSES:
+        raise ValueError(f"ISF needs one to {MAX_PASSES} passes")
     occupied = HOST_NAMES | IMAGE_NAMES | {item["name"] for item in inputs}
     plan = []
     for index, item in enumerate(rows):
-        if item == {} and index == len(rows) - 1:
-            plan.append({})
+        fields(item, {"TARGET", "PERSISTENT", "FLOAT", "WIDTH", "HEIGHT", "DESCRIPTION"}, "ISF named pass")
+        description = item.get("DESCRIPTION")
+        if "DESCRIPTION" in item and (not isinstance(description, str) or len(description) > 1024):
+            raise ValueError("ISF pass DESCRIPTION must be text up to 1024 characters")
+        if item.keys() <= {"DESCRIPTION"} and index == len(rows) - 1:
+            plan.append({"description": description} if description is not None else {})
             continue
-        fields(item, {"TARGET", "PERSISTENT", "FLOAT", "WIDTH", "HEIGHT"}, "ISF named pass")
         target = item.get("TARGET")
         if (
             not isinstance(target, str)
@@ -187,6 +194,8 @@ def _passes(rows, inputs):
             raise ValueError("ISF named pass needs a unique non-reserved target")
         occupied.add(target)
         passed = {"target": target}
+        if description is not None:
+            passed["description"] = description
         for field in ("PERSISTENT", "FLOAT"):
             v = item.get(field, False)
             if type(v) is not bool:
@@ -194,10 +203,7 @@ def _passes(rows, inputs):
             passed[field.lower()] = v
         for field in ("WIDTH", "HEIGHT"):
             v = item.get(field, f"${field}")
-            if type(v) is int:
-                v = integer(v, f"ISF {field}", minimum=1, maximum=2048)
-            elif not isinstance(v, str) or not re.fullmatch(rf"\${field}(?:\s*/\s*(?:[248])(?:\.0+)?)?", v):
-                raise ValueError(f"ISF {field} supports a fixed integer or ${field} divided by 2, 4 or 8")
+            pass_dimension(v, field, MAX_PASS_SIDE)
             passed[field.lower()] = v
         plan.append(passed)
     return plan

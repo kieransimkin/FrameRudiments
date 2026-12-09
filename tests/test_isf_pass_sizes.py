@@ -1,0 +1,118 @@
+"""Check bounded pass dimensions and many-pass feedback against native rendering."""
+
+from contextlib import closing
+import json
+
+import pytest
+
+from framerudiments import Compositor, Project
+from framerudiments.isf_catalogue import inspect_bank
+from framerudiments.isf_metadata import _passes
+from framerudiments.isf_pass_size import pass_dimension
+from framerudiments.sonic_isf import plans
+from test_isf_feedback_bank import need_context
+from test_isf_image_filters import fixture as sprite_fixture, footage, pin, scene
+
+fixture = sprite_fixture
+
+
+@pytest.mark.parametrize(
+    ("dimension", "output"),
+    [
+        ("2", 2),
+        ("1.0", 1),
+        (" $WIDTH ", 127),
+        ("$WIDTH/3", 42),
+        ("floor($WIDTH/3.0)", 42),
+        ("max($WIDTH/100.0,1.0)", 1),
+        ("max(floor($WIDTH*0.02),2.0)", 2),
+        ("floor($WIDTH*min((0.3),1.0))", 38),
+        ("$WIDTH*0.125", 15),
+        ("max($WIDTH/486.0,8.0)", 8),
+    ],
+)
+def test_static_resize_arithmetic(dimension, output):
+    assert pass_dimension(dimension, "WIDTH", 127) == output
+
+
+@pytest.mark.parametrize(
+    "dimension",
+    [
+        True,
+        0,
+        2049,
+        1.5,
+        "2.5",
+        "$HEIGHT",
+        "$WIDTH + 4",
+        "$WIDTH / 0",
+        "$WIDTH*1.1",
+        "$WIDTH/0.25",
+        "max($WIDTH/2,2049)",
+        "$WIDTH*$user",
+        "$WIDTH / 2049",
+        "floor(floor($WIDTH))",
+        "1e2",
+        "$WIDTH\n/2",
+    ],
+)
+def test_unknown_or_expanding_size_expressions_fail_closed(dimension):
+    with pytest.raises(ValueError, match="bounded scale"):
+        pass_dimension(dimension, "WIDTH", 512)
+
+
+def test_named_and_output_pass_descriptions_and_sampler_cap():
+    meta = _passes(
+        [
+            {"TARGET": "state", "DESCRIPTION": "tiny", "WIDTH": "1.0", "HEIGHT": "1"},
+            {"DESCRIPTION": "present"},
+        ],
+        [],
+    )
+    p = plans({"pass_plan": meta}, (128, 61))
+    assert [(x["size"], x["description"]) for x in p] == [((1, 1), "tiny"), ((128, 61), "present")]
+    long = _passes([dict(TARGET=f"b{i}", WIDTH=1, HEIGHT=1) for i in range(12)], [])
+    with pytest.raises(ValueError, match="16 sampler"):
+        plans({"pass_plan": long, "inputs": [{"type": "audio"}] * 4 + [{"type": "image"}]}, (128, 61))
+    with pytest.raises(ValueError, match="DESCRIPTION"):
+        _passes([{"DESCRIPTION": 4}], [])
+
+
+def test_catalogue_probes_exact_size_and_enforces_texture_budget(tmp_path):
+    shader = tmp_path / "candidate.fs"
+    meta = {
+        "ISFVSN": "2",
+        "PASSES": [{"TARGET": f"big{i}", "FLOAT": True, "PERSISTENT": True} for i in range(7)] + [{}],
+    }
+    shader.write_text("/*" + json.dumps(meta) + "*/ void main(){gl_FragColor=vec4(1.0);}", encoding="utf-8")
+    small = inspect_bank(tmp_path)
+    assert small["matches"] == 1 and small["probe_size"] == (512, 512)
+    assert small["files"][0]["pass_layout"][0]["size"] == (512, 512)
+    large = inspect_bank(tmp_path, size=(1920, 1080))
+    assert large["matches"] == 0 and "64 MiB" in large["files"][0]["reason"]
+
+
+@pytest.mark.isf_gl
+def test_ten_pass_feedback_retains_prior_footage_and_replays_exactly(fixture):
+    need_context()
+    p = scene(fixture, {"footage": {"manifest": footage(fixture[3]), "edge": "error"}}, key="feedback-prism")
+    with closing(Compositor(p, layer_cache=False)) as comp:
+        early = comp.frame(0)[0].tobytes()
+        later = comp.frame(16)[0].tobytes()
+        assert early != later and comp.frame(30)[0].tobytes() == early
+        assert comp.frame(46)[0].tobytes() == later
+        e = comp.layers[0].isf.evidence["passes"]
+        assert len(e) == 10 and e[0]["size"] == (1, 1) and e[1]["size"] == (21, 16)
+        assert sum(p["persistent"] for p in e) == 9
+    with closing(Compositor(p, layer_cache=False)) as cold:
+        assert cold.frame(16)[0].tobytes() == later
+    root = fixture[3]
+    bypass = root / "feedback-hidden.fs"
+    shader = (root / "filter.fs").read_text(encoding="utf-8")
+    bypass.write_text(shader.replace("echoes * tint", "echoes * tint * 0.0"), encoding="utf-8")
+    layer = p.data["layers"][0]
+    opts = dict(layer["isf_audio"], shader=pin(root, bypass))
+    comparison = Project(dict(p.data, layers=[dict(layer, isf_audio=opts)]), root)
+    with closing(Compositor(comparison, layer_cache=False)) as clean:
+        assert clean.frame(0)[0].tobytes() == early
+        assert clean.frame(16)[0].tobytes() != later
