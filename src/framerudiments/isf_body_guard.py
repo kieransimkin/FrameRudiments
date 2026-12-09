@@ -387,8 +387,17 @@ class ISFBodyChecker(_Checker):
             raise ValueError("ISF loop nesting exceeds its static limit")
         self.take("for")
         self.take("(")
-        self.take("int")
-        name = self._variable(self.take(), visible)
+        if self.peek() == "int":
+            self.take("int")
+            name = self._variable(self.take(), visible)
+            initialized = pending
+        else:
+            name = self.take().value
+            if visible.get(name) != "int" or name in readonly:
+                raise ValueError("ISF loop counter must be a new or writable local int")
+            # Initializer runs before either the test or the first iteration;
+            # throughout the body the counter is protected like a new counter.
+            initialized = {key: value for key, value in pending.items() if key != name}
         self.take("=")
         first = self._literal()
         self.take(";")
@@ -441,7 +450,7 @@ class ISFBodyChecker(_Checker):
                 scale * trips,
                 depth + 1,
                 loop_depth + 1,
-                pending=pending,
+                pending=initialized,
                 nested=True,
                 helper=helper,
             )
@@ -748,6 +757,8 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
     constant_array_elements = 0
     prototypes, definitions = {}, {}
     aliases = {}
+    scratch_arrays = {}
+    localized_arrays = set()
     main = None
     while parser.peek() is not None:
         kind = parser.take().value
@@ -815,6 +826,17 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
             raise ValueError(
                 "ISF expects a unique typed helper or void main(); global declarations are unsupported"
             )
+        if name != "main" and parser.peek() == "[":
+            if kind in MATRIX_TYPES or name in names or main is not None:
+                raise ValueError("ISF scratch arrays need a unique scalar/vector declaration before main")
+            parser._variable(symbol, set())
+            length = _array_extent(parser)
+            if length + sum(size for _, size in scratch_arrays.values()) > MAX_ARRAY_ELEMENTS:
+                raise ValueError("ISF scratch arrays exceed 64 declared elements")
+            parser.take(";")
+            scratch_arrays[name] = (kind, length)
+            blocked.add(name)
+            continue
         if name != "main" and parser.peek() == "=":
             if name in names or main is not None or len(aliases) == MAX_ALIASES:
                 raise ValueError("ISF supports up to eight unique read-only global aliases before main")
@@ -888,6 +910,23 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
         # A parameter wins over the outer alias throughout the function.
         shadows = _alias_shadowing_parameters(args, aliases)
         body = _alias_reads(source[opening.end : closing.start], aliases.keys() - shadows)
+        if scratch_arrays:
+            tokens = _tokens(body, max_tokens=MAX_ISF_BODY_TOKENS)
+            reads = {
+                token.value for i, token in enumerate(tokens)
+                if token.value in scratch_arrays and (not i or tokens[i - 1].value != ".")
+            }
+            if reads & localized_arrays:
+                raise ValueError("ISF scratch arrays may be used by only one function")
+            if reads & {token.value for _, token, _ in args}:
+                raise ValueError("ISF scratch arrays cannot collide with a function parameter")
+            # No global storage reaches GL. The same local-array assignment and
+            # bounds checks run from the top of each invocation, even for helpers.
+            body = "".join(
+                f"{kind} {symbol}[{length}];\n"
+                for symbol, (kind, length) in scratch_arrays.items() if symbol in reads
+            ) + body
+            localized_arrays.update(reads)
         if name == "main":
             main = body
         else:
@@ -898,6 +937,8 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
             declarations.append((kind, name, args))
     if main is None:
         raise ValueError("ISF accepts exactly one void main() entry point")
+    if scratch_arrays.keys() - localized_arrays:
+        raise ValueError("ISF scratch arrays need a single function owner")
     if prototypes.keys() - definitions.keys():
         raise ValueError("ISF helper prototype has no definition")
 

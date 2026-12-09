@@ -113,7 +113,10 @@ unmatched `if` as in GLSL. Flat `else if` chains can have up to 20
 conditions, plus an optional final `else`. Genuinely nested blocks are still
 depth-limited. Counted loop bodies still require braces.
 
-A counted `for` uses a local integer counter. An increasing loop uses
+A counted `for` uses a local integer counter. It can declare the counter in
+its header or initialize an existing writable integer in that function, as in
+`int i; for (i=0; i<4; ++i) { ... }`. An existing counter keeps its actual
+exit value, including when the loop breaks. An increasing loop uses
 `<` or `<=` with `i++` or `++i`; a decreasing loop uses `>` or `>=`
 with `i--` or `--i`. Its bounds can be signed decimal literals or previously declared
 global `const int` values initialized by a single signed decimal literal.
@@ -125,8 +128,8 @@ once directly from that control. The full declared range must guarantee
 count. God Rays qualifies with all three sample counts (5, 10 and 25).
 The Constellation Memory demo uses the same check to offer four, six or
 eight audio-lit motes, with six as its default.
-Nested loops still pay their combined worst-case work. Loop counters
-and inputs cannot be assigned. A mutable local may be declared without an
+Nested loops still pay their combined worst-case work. A counter cannot be
+assigned within its loop body. Inputs remain read-only. A mutable local may be declared without an
 initializer. A vector may be filled one component at a time. Reading a
 component, or applying a compound operation to it, requires assignment on every
 path that reaches that operation. Reading the whole vector requires all its
@@ -231,9 +234,14 @@ This works for mutable or constant local tables and constant global tables.
 Global tables are read-only, share the eight-global-constant limit, and may
 contain at most 64 elements in total. Their initializers may use literals,
 numeric and vector constructors, and earlier non-array constants, not
-uniforms or other arrays. Arbitrary indexed writes, whole-array copies,
-mutable global arrays, array parameters and nested arrays are not supported.
-Inserted bounds checks count toward the shader work limit.
+uniforms or other arrays. An uninitialized legacy array at file scope can
+also be used as a scratch table if exactly one function uses it. FrameRudiments
+moves its declaration into that function and applies the same initialization,
+index and work checks on every invocation. There is no shared global storage
+or cross-call state. These legacy declarations may contain at most 64 elements
+in total and still count toward the owning function's local storage limit.
+Arbitrary indexed writes, whole-array copies, array parameters and nested
+arrays remain unsupported. Inserted bounds checks count toward the work limit.
 
 ### Schedule momentary events
 
@@ -391,8 +399,9 @@ persistence flag brought it to 234. Legacy desktop statements bring it to
 to 256. Bounded legacy headers brought it to 263. Checked scoped
 value bindings brought it to 267. A pinned `DATE` clock brings it to
 268. Checked integer control bounds brought it to 269. Value parameters
-that shadow read-only aliases bring it to **270 of 327**, including
-40 persistent shaders. At 1920 × 1080, 257 match; several full-size history buffers can
+that shadow read-only aliases brought it to 270. Function-local scratch
+tables and legacy counted loops bring it to **271 of 327**, including
+40 persistent shaders. At 1920 × 1080, 258 match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
@@ -403,6 +412,8 @@ passed known-pixel checks on Mesa. The same goes for Deinterlace, Graph Paper
 and Long Exposure; the latter also passed a cold seek and repeat check.
 The unchanged Stereo Viewer matched a parameter-renamed reference over
 30 frames, including its source endpoints; cold seeks and repeats matched.
+The unchanged RGB Halftone Lookaround matched a scoped reference across
+30 footage frames and reproduced exact seeks and repeat frames.
 The collection is not bundled; static
 admission does not verify every shader's driver behaviour or output size.
 Shader files are
