@@ -1,7 +1,7 @@
 # Trusted ISF audio generators and feedback
 
 Render a **reviewed local** [ISF 2 audio generator](https://docs.isf.video/primer_chapter_8.html)
-as a compositable layer. The [17-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
+as a compositable layer. [ISF image and footage filters](isf-filters.md) add an explicit pinned `inputImage` texture. The [17-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
 renders the bundled shader with audio response on and off using the same
 *Star Lights Glow (Mystery Liquid Kick)* excerpt. Install
 `framerudiments[gpu,scope]` and use a working OpenGL 3.3 context.
@@ -20,7 +20,7 @@ renders the bundled shader with audio response on and off using the same
 }
 ```
 
-Use an original, pinned two-channel source at its native sample rate. Audio
+When a shader declares an audio texture, use an original, pinned two-channel source at its native sample rate. Audio
 textures have two rows, left then right in ISF coordinates. A waveform samples
 the most recent declared number of source samples in chronological order,
 with zero at 0.5. The FFT uses a 2048-sample Hann window and linear frequency
@@ -92,7 +92,7 @@ bounds, `<` or `<=`, and `i++` or `++i`. It can run 1–16 times; nested loops
 are limited and charged for their combined worst-case work. Loop counters
 and inputs cannot be assigned. Initialized locals support bounded
 compound operations, including single-component writes. Dynamic loops,
-`break`, `continue`, early returns, imports, image inputs, extra user
+`break`, `continue`, early returns, imported image assets, extra user
 functions and wall-clock variables remain outside this subset.
 Shader files are
 limited to 64 KiB; the screen target is capped at a 2048-pixel side and 2,097,152

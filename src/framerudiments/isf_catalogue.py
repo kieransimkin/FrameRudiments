@@ -1,4 +1,4 @@
-"""Inventory local ISF files and preflight supported generators without GL."""
+"""Inventory local ISF files and preflight supported generators and filters without GL."""
 
 import argparse
 from hashlib import sha256
@@ -37,9 +37,9 @@ def inspect_bank(root):
             metadata = _metadata(raw)
             inputs = metadata["inputs"]
             audio = [c for c in inputs if c["type"] in AUDIO_TYPES]
-            if metadata["kind"] != "generator" or not 1 <= len(audio) <= 4 or len(inputs) > 16:
+            if metadata["kind"] not in ("generator", "filter") or len(audio) > 4 or len(inputs) > 16:
                 raise ValueError(
-                    "Only generators with 1..4 audio inputs and at most 16 total inputs are supported"
+                    "Use generators or inputImage filters with up to four audio and 16 total inputs"
                 )
             if any(c["type"] == "audioFFT" and c.get("maximum_samples", 512) > 1024 for c in audio):
                 raise ValueError("audioFFT textures cannot exceed 1024 bins")
@@ -50,11 +50,17 @@ def inspect_bank(root):
                 description=metadata.get("description", ""),
                 credit=metadata.get("credit", ""),
                 passes=metadata["passes"],
+                kind=metadata["kind"],
+                needs_input_image=metadata["kind"] == "filter",
                 persistent=any(p.get("persistent") for p in metadata["pass_plan"]),
                 control_flow={
                     key: control_flow[key] for key in ("branches", "loops", "expanded_steps", "policy")
                 },
-                requires_controls=[c["name"] for c in inputs if c not in audio and "default" not in c],
+                requires_controls=[
+                    c["name"]
+                    for c in inputs
+                    if c["type"] not in {"image", *AUDIO_TYPES} and "default" not in c
+                ],
             )
         except (ValueError, OSError) as exc:
             row.update(status="not-supported", reason=str(exc))

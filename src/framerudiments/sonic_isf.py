@@ -1,4 +1,4 @@
-"""Explicitly trusted, pinned ISF stereo audio generators and feedback."""
+"""Explicitly trusted, pinned ISF generators, image filters and feedback."""
 
 from collections import OrderedDict
 from hashlib import sha256
@@ -13,7 +13,7 @@ from .gl_shader_guard import PURE_CALLS, _strip_comments
 from .isf_body_guard import ISFBodyChecker, OUTPUT
 from .io import fields
 from .isf_metadata import AUDIO_TYPES, _check_bounds, _metadata, _typed_value
-from .sonic_scope import source_pcm
+from .isf_image_input import ISFImageInput
 
 GLSL_TYPES = {
     "float": "float",
@@ -21,6 +21,7 @@ GLSL_TYPES = {
     "long": "int",
     "point2D": "vec2",
     "color": "vec4",
+    "image": "sampler2D",
     "audio": "sampler2D",
     "audioFFT": "sampler2D",
 }
@@ -115,7 +116,7 @@ def target_dimension(value, base):
     return max(1, base // int(float(value.split("/")[1]))) if "/" in value else base
 
 
-def plans(meta, size):
+def plans(meta, size, *, image_bytes=0):
     result = []
     for row in meta["pass_plan"]:
         if not row:
@@ -131,7 +132,7 @@ def plans(meta, size):
                     persistent=row["persistent"],
                 )
             )
-    working_bytes = size[0] * size[1] * 4
+    working_bytes = size[0] * size[1] * 4 + image_bytes
     working_bytes += sum(
         p["size"][0] * p["size"][1] * (32 if p["dtype"] == "f4" else 8) for p in result if p["target"]
     )
@@ -150,7 +151,7 @@ void main() { out_color = texture(final_surface, isf_FragNormCoord); }
 
 class TrustedISFAudio:
     def __init__(self, project, config, size):
-        fields(config, {"shader", "trusted_shader", "controls"}, "ISF audio")
+        fields(config, {"shader", "trusted_shader", "controls", "input_image"}, "ISF")
         if config.get("trusted_shader") is not True or "shader" not in config:
             raise ValueError("ISF audio requires an exact shader pin and trusted_shader: true")
         if size[0] * size[1] > 2_097_152 or max(size) > 2048:
@@ -163,13 +164,23 @@ class TrustedISFAudio:
         meta = _metadata(raw)
         inputs = meta["inputs"]
         self.samplers = [c for c in inputs if c["type"] in AUDIO_TYPES]
-        if meta["kind"] != "generator" or not self.samplers or len(self.samplers) > 4 or len(inputs) > 16:
-            raise ValueError("ISF audio accepts a generator with 1..4 audio textures and at most 16 inputs")
+        if meta["kind"] not in ("generator", "filter") or len(self.samplers) > 4 or len(inputs) > 16:
+            raise ValueError(
+                "ISF accepts a generator or inputImage filter, up to four audio textures and 16 inputs"
+            )
+        if ("input_image" in config) != (meta["kind"] == "filter"):
+            raise ValueError("ISF inputImage filters require input_image; generators must not supply it")
+        self.image_input = ISFImageInput(project, config["input_image"]) if meta["kind"] == "filter" else None
+        self.image_index = None
         self.controls = {}
         overrides = config.get("controls", {})
-        fields(overrides, {c["name"] for c in inputs if c not in self.samplers}, "ISF controls")
+        fields(
+            overrides, {c["name"] for c in inputs if c["type"] not in {"image", *AUDIO_TYPES}}, "ISF controls"
+        )
         for control in inputs:
             name, kind = control["name"], control["type"]
+            if kind == "image":
+                continue
             if kind in AUDIO_TYPES:
                 cap = 4096 if kind == "audio" else FFT_SIZE // 2
                 control["texture_width"] = control.get("maximum_samples", min(512, cap))
@@ -184,12 +195,20 @@ class TrustedISFAudio:
             if "choices" in control and value not in [c["value"] for c in control["choices"]]:
                 raise ValueError(f"ISF audio {name} not in declared choices")
             self.controls[name] = tuple(value) if isinstance(value, list) else value
-        self.passes = plans(meta, size)
+        image_bytes = self.image_input.size[0] * self.image_input.size[1] * 4 if self.image_input else 0
+        self.passes = plans(meta, size, image_bytes=image_bytes)
         self.persistent = [p["target"] for p in self.passes if p["persistent"]]
         if self.persistent and project.slice_duration * project.fps > 72_000:
             raise ValueError("ISF feedback accepts at most 72000 samples on its source-frame clock")
         self.source, report = compile_fragment(raw, inputs, [p["target"] for p in self.passes if p["target"]])
-        self.pcm, pcm_hash = source_pcm(project)
+        self.pcm, pcm_hash = None, None
+        if self.samplers:
+            try:
+                from .sonic_scope import source_pcm
+            except ImportError as exc:
+                raise ValueError("ISF audio inputs require framerudiments[gpu,scope]") from exc
+            self.pcm, pcm_hash = source_pcm(project)
+        self.samples = project.end_sample - project.start_sample
         self.size, self.rate, self.start = size, project.sample_rate, project.start_sample
         self.fps = project.fps
         self.ctx = None
@@ -209,6 +228,8 @@ class TrustedISFAudio:
             guard=report,
             controls=self.controls,
             textures=self.samplers,
+            isf_kind=meta["kind"],
+            input_image=self.image_input.evidence if self.image_input else None,
             passes=self.passes,
             history="source-frame replay with bounded in-memory checkpoints" if self.persistent else "none",
             source_pcm_sha256=pcm_hash,
@@ -239,6 +260,13 @@ class TrustedISFAudio:
                 tex.repeat_x = tex.repeat_y = False
                 tex.swizzle = "RRR1"
                 self.textures[name] = tex
+            self.image_texture = None
+            if self.image_input is not None and "inputImage" in self.program:
+                texture = self._keep(self.ctx.texture(self.image_input.size, 4, dtype="f1"))
+                texture.filter = (moderngl.LINEAR, moderngl.LINEAR)
+                texture.repeat_x = texture.repeat_y = False
+                self.image_texture = texture
+                self.program["inputImage"].value = len(self.samplers)
             self.targets = {}
             for item in self.passes:
                 name = item["target"]
@@ -272,6 +300,12 @@ class TrustedISFAudio:
                 )
                 self.textures[name].use(unit)
                 self.program[name].value = unit
+        if self.image_texture is not None:
+            index_image = self.image_input.frame_number(elapsed)
+            if index_image != self.image_index:
+                self.image_texture.write(self.image_input.bytes(index_image))
+                self.image_index = index_image
+            self.image_texture.use(len(self.samplers))
         # Transient buffers have a transparent read slot until their pass runs.
         for item in self.passes:
             name = item["target"]
@@ -288,7 +322,9 @@ class TrustedISFAudio:
             self.ctx.viewport = (0, 0, *size)
             self.ctx.enable_only(0)
             destination.clear(0, 0, 0, 0)
-            for unit, (key, surfaces) in enumerate(self.targets.items(), len(self.samplers)):
+            for unit, (key, surfaces) in enumerate(
+                self.targets.items(), len(self.samplers) + int(self.image_input is not None)
+            ):
                 if key in self.program:
                     surfaces[self.read_slots[key]][0].use(unit)
                     self.program[key].value = unit
@@ -337,7 +373,7 @@ class TrustedISFAudio:
         for step in range(self.feedback_index + 1, index + 1):
             self.cached_frame = self._step(
                 step / self.fps,
-                min(len(self.pcm), step * self.rate // self.fps),
+                min(self.samples, step * self.rate // self.fps),
                 step,
                 capture=(step == index),
             )
@@ -358,11 +394,11 @@ class TrustedISFAudio:
                 self.close()
                 raise
         elapsed = max(0, ctx.source_seconds - self.start / self.rate)
-        end = min(len(self.pcm), max(0, math.floor(ctx.source_seconds * self.rate + 1e-7) - self.start))
+        end = min(self.samples, max(0, math.floor(ctx.source_seconds * self.rate + 1e-7) - self.start))
         index = math.floor(elapsed * self.fps + 1e-7)
         if self.persistent:
             elapsed = index / self.fps
-            end = min(len(self.pcm), index * self.rate // self.fps)
+            end = min(self.samples, index * self.rate // self.fps)
         with self.ctx:
             raw = self._feedback(index) if self.persistent else self._step(elapsed, end, index, capture=True)
         image.alpha_composite(
@@ -374,6 +410,7 @@ class TrustedISFAudio:
             elapsed_seconds=elapsed,
             feedback_index=index if self.persistent else None,
             passes=len(self.passes),
+            input_image_frame=self.image_input.frame_number(elapsed) if self.image_input else None,
         )
 
     def close(self):
@@ -386,4 +423,5 @@ class TrustedISFAudio:
             self.saved.clear()
             self.cached_frame = None
             self.feedback_index = -1
+            self.image_index = None
             self.ctx = None

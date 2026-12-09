@@ -266,6 +266,22 @@ jobs:
           cp "$RUNNER_TEMP/isf-bank/"{index.html,poster.png,catalogue.json,evidence.json} _site/isf-bank/
           cp "$RUNNER_TEMP/isf-bank/show/video.mp4" _site/isf-bank/show/
           cp -r "$RUNNER_TEMP/isf-bank/shaders" _site/isf-bank/
+      - name: Verify and publish ISF image and footage filters
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '2'
+          FRAMERUDIMENTS_REQUIRE_ISF_GL: '1'
+          NUMBA_CACHE_DIR: ${{ runner.temp }}/stemlab-numba
+        run: |
+          ruff check src/framerudiments/isf_image_input.py src/framerudiments/sonic_isf.py integration/qualify_isf_filters.py tests/test_isf_image_filters.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_isf_image_filters.py
+          python integration/qualify_isf_filters.py --output "$RUNNER_TEMP/isf-filters"
+          mkdir -p _site/isf-filters/{widescreen,portrait}
+          cp "$RUNNER_TEMP/isf-filters/"{index.html,evidence.json,catalogue.json,widescreen.png,portrait.png} _site/isf-filters/
+          cp -r "$RUNNER_TEMP/isf-filters/shaders" _site/isf-filters/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/isf-filters/$name/video.mp4" "_site/isf-filters/$name/video.mp4"
+          done
       - name: Verify and publish offline Stage Map
         run: |
           ruff check src/framerudiments/stage_surfaces.py integration/qualify_stage_surfaces.py tests/test_stage_surfaces.py

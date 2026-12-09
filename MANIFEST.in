@@ -6,6 +6,7 @@ include examples/isf-tint.fs
 include examples/isf-audio-prism.fs
 recursive-include examples/isf-bank *.fs
 recursive-include examples/isf-feedback *.fs
+recursive-include examples/isf-filters *.fs
 recursive-include examples/text-materials *.json *.png
 include examples/word_indicator_gap_comparison.py
 recursive-include examples gl-transition-*.glsl

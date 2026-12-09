@@ -67,6 +67,8 @@ REQUIRED_SOURCE = (
     "integration/qualify_voice_ribbons.py", "tests/test_note_voice_ribbons.py", "docs/note-voice-ribbons.md",
     "integration/qualify_groove_microscope.py", "tests/test_note_groove.py", "docs/note-groove-microscope.md",
     "integration/qualify_stage_surfaces.py", "tests/test_stage_surfaces.py", "docs/stage-surfaces.md",
+    "integration/qualify_isf_filters.py", "tests/test_isf_image_filters.py", "docs/isf-filters.md",
+    "examples/isf-filters/footage-afterimage.fs", "examples/isf-filters/image-pass.fs",
     "integration/qualify_isf_bank.py", "tests/test_isf_feedback_bank.py", "tests/test_isf_bounded_controls.py",
     "examples/isf-bank/harmonic-beads.fs", "examples/isf-feedback/constellation-memory.fs",
     "examples/isf-bank/ceramic-chladni.fs", "examples/isf-feedback/afterglow-orbit.fs",

@@ -1,0 +1,15 @@
+/*{"ISFVSN":"2.0","DESCRIPTION":"Turns the input into a blue paper print with a warm dot screen.",
+"CREDIT":"FrameRudiments contributors","INPUTS":[{"NAME":"inputImage","TYPE":"image"},
+{"NAME":"cells","TYPE":"float","DEFAULT":40.0,"MIN":12.0,"MAX":96.0}]}*/
+void main() {
+    vec2 uv = isf_FragNormCoord;
+    vec2 grid = vec2(cells * RENDERSIZE.x / RENDERSIZE.y, cells);
+    vec2 cell = (floor(uv * grid) + 0.5) / grid;
+    vec4 ink = IMG_NORM_PIXEL(inputImage, cell);
+    float brightness = dot(ink.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float radius = 0.074 + 0.55 * sqrt(brightness);
+    float mark = 1.0 - smoothstep(radius - 0.026, radius + 0.026, length(fract(uv * grid) - 0.5));
+    vec3 paper = vec3(0.049, 0.12, 0.22) + 0.2 * ink.rgb;
+    vec3 dotInk = brightness * vec3(1.0, 0.68, 0.34) + vec3(0.11, 0.30, 0.45);
+    gl_FragColor = vec4(mix(paper, dotInk, mark), ink.a);
+}

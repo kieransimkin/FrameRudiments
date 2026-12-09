@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[ISF image filters](docs/isf-filters.md) treat pinned PNG artwork and source-timed footage.
+[See colour split, halftone and persistent afterimages on the same clip](https://kieransimkin.github.io/FrameRudiments/isf-filters/).
+
 [ISF Audio Bank](docs/isf-audio.md) includes 17 ready-to-render shaders, bounded control flow, and deterministic persistent feedback.
 [Watch them together with a feedback-off comparison](https://kieransimkin.github.io/FrameRudiments/isf-bank/).
 
