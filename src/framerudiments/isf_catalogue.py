@@ -85,6 +85,7 @@ def inspect_bank(root, *, size=(512, 512)):
                         "deferred_locals",
                         "component_initializers",
                         "literal_indices",
+                        "counted_indices",
                         "numeric_aliases",
                         "desktop_guards",
                         "short_arms",

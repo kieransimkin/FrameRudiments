@@ -89,3 +89,63 @@ def test_real_component_assembly_matches_known_pixels(tmp_path):
     with closing(Compositor(p, layer_cache=False)) as c:
         for i, px in [(0, (51, 26, 102)), (18, (51, 51, 102)), (60, (51, 26, 102))]:
             assert c.frame(i)[0].getpixel((58, 58)) == pytest.approx(px, abs=1)
+
+
+
+def test_counted_indices_use_the_whole_proven_counter_range():
+    _, result = compile_code("""
+        vec3 weights = vec3(0.125, 0.25, 0.375);
+        float fold() {
+            vec3 colour;
+            colour.rg = vec2(0.25);
+            for (int i=0; i<2; ++i) { colour[i] += weights[i]; }
+            for (int i=2; i>=2; i--) { colour[i] = weights[i]; }
+            return colour.b;
+        }
+        void main(){gl_FragColor=vec4(fold());}
+    """)
+    assert result["loops"] == 0  # The counted loops are in the called helper.
+    assert result["counted_indices"] == 4
+    assert result["component_initializers"] == 2
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        ("vec3 v=vec3(0); for(int i=0;i<=3;++i){float x=v[i];}", "index range"),
+        ("vec3 v=vec3(0); for(int i=2;i>=-1;--i){v[i]=0.0;}", "index range"),
+        ("vec3 v; v.xy=vec2(0); for(int i=2;i>=0;--i){float x=v[i];}", "uninitialized"),
+        ("vec3 v; v.xy=vec2(0); for(int i=2;i>=0;--i){v[i]+=0.1;}", "compound writes"),
+        ("vec3 v; for(int i=0;i<3;++i){v[i]=0.0;} float x=v.z;", "uninitialized"),
+        ("vec3 v=vec3(0); for(int i=0;i<3;++i){float x=v[i+1];}", "single literal"),
+        ("vec3 v=vec3(0); for(int i=0;i<3;++i){} int i=0; float x=v[i];", "literal component"),
+        ("mat2 m=mat2(1); for(int i=0;i<2;++i){vec2 x=m[i];}", "literal column"),
+        ("vec3 v=vec3(0); for(int i=0;i<3;++i){i=2;v[i]=0.1;}", "mutable local"),
+    ],
+)
+def test_unproven_indexing_is_rejected(body, error):
+    with pytest.raises(ValueError, match=error):
+        main(body + "gl_FragColor=vec4(1.0);")
+
+
+@pytest.mark.isf_gl
+def test_descending_and_nested_counted_vector_indices_render_exactly(tmp_path):
+    need_context()
+    p, _ = fixture(
+        tmp_path,
+        body="""
+        vec3 offsets = vec3(0.0, 0.125, 0.25);
+        void main() {
+            vec3 result = vec3(0.125);
+            for (int i=2; i>=0; --i) {
+                for (int j=0; j<2; ++j) {
+                    result[i] += offsets[i] + offsets[j];
+                }
+            }
+            gl_FragColor = vec4(result, 1.0);
+        }
+        """,
+    )
+    with closing(Compositor(p, layer_cache=False)) as c:
+        assert c.frame(0)[0].getpixel((58, 58)) == pytest.approx((64, 128, 191), abs=1)
+        assert c.frame(60)[0].tobytes() == c.frame(0)[0].tobytes()

@@ -89,8 +89,9 @@ unmatched `if` as in GLSL. Flat `else if` chains can have up to 20
 conditions, plus an optional final `else`. Genuinely nested blocks are still
 depth-limited. Counted loop bodies still require braces.
 
-A counted `for` uses a local integer counter, `<` or `<=`, and `i++` or
-`++i`. Its bounds can be signed decimal literals or previously declared
+A counted `for` uses a local integer counter. An increasing loop uses
+`<` or `<=` with `i++` or `++i`; a decreasing loop uses `>` or `>=`
+with `i--` or `--i`. Its bounds can be signed decimal literals or previously declared
 global `const int` values initialized by a single signed decimal literal.
 Bounds must be between −32,767 and 32,767, and the loop must run exactly
 1–16 times. Nested loops still pay their combined worst-case work. Loop counters
@@ -99,8 +100,15 @@ initializer. A vector may be filled one component at a time. Reading a
 component, or applying a compound operation to it, requires assignment on every
 path that reaches that operation. Reading the whole vector requires all its
 components. Swizzles and literal indices such as `colour[0]` refer to the
-same component; dynamic indexing and shader arrays remain outside this subset. Constant locals still need an initializer. A
-counted loop may establish a value because it runs at least once; a branch
+same component. `colour[i]` is allowed when `i` is the immutable counter
+of an enclosing counted loop and every value it can take lies within the
+vector. This also works for reads of a vector-valued global alias.
+Every possible component has to be initialized before a read or compound
+write. A variable-index assignment establishes a new initialized component
+only if the counter can take exactly one value. Index expressions, arbitrary
+variables and shader arrays remain outside this subset. Constant locals
+still need an initializer. A counted loop may establish a value because it
+runs at least once; a branch
 without a corresponding assignment on every outcome may not. Initialized
 locals support bounded compound operations, including single-component writes.
 A local declaration may group up to twelve names of the same type, in
@@ -112,8 +120,8 @@ The ISF subset includes square `mat2`, `mat3` and `mat4` values in
 locals, constants and helper signatures, with fixed-size constructors,
 arithmetic, `transpose`, `determinant` and `matrixCompMult`. A fully
 initialized matrix can be read by a single literal column index, such as
-`basis[0]`. Assign a matrix as a whole; writing individual columns and
-dynamic indexing remain outside this subset.
+`basis[0]`. Assign a matrix as a whole; writing individual columns and indexing
+a matrix by a variable remain outside this subset.
 
 `gl_FragCoord` is read-only and has OpenGL’s bottom-left pixel origin and
 half-pixel centres in the current pass. Use `gl_FragCoord.xy / RENDERSIZE`
@@ -246,8 +254,9 @@ took it to 158. Interleaved constants, local copies of helper parameters,
 and fixed integer loop bounds brought it to 174. Checked forward
 declarations brought it to 178 and event inputs to 184. Read-only global
 aliases brought it to 193. Fixed-size matrices, scoped blocks and
-grouped locals bring it to **201 of 327**, including 26 persistent
-shaders. At 1920 × 1080, 192 also match. Run
+grouped locals brought it to 201. Proven vector indexing in fixed loops
+brings it to **203 of 327**, including 26 persistent shaders. At
+1920 × 1080, 194 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound
