@@ -1,7 +1,7 @@
 # Trusted ISF audio generators and feedback
 
 Render a **reviewed local** [ISF 2 audio generator](https://docs.isf.video/primer_chapter_8.html)
-as a compositable layer. [ISF image and footage filters](isf-filters.md) add an explicit pinned `inputImage` texture. [Timed ISF transitions](isf-transitions.md) add two pinned images and host-driven progress. The [20-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
+as a compositable layer. [ISF image and footage filters](isf-filters.md) add an explicit pinned `inputImage` texture. [Timed ISF transitions](isf-transitions.md) add two pinned images and host-driven progress. The [21-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
 renders the bundled shader with audio response on and off using the same
 *Star Lights Glow (Mystery Liquid Kick)* excerpt. Install
 `framerudiments[gpu,scope]` and use a working OpenGL 3.3 context.
@@ -625,3 +625,17 @@ arguments. Normal tile sizes are unchanged. At sizes so close to zero that
 ordinary binary32 coordinate arithmetic risks overflow, it uses the original
 zero-size branch. A non-finite noise value cannot leave a distance unassigned.
 Tile Current demonstrates the same edge treatment with spectrum-driven ink.
+
+### Persistent radial spectrum
+
+Spectral Beacon stores the beam heading in one floating-point pixel and the
+FFT history in a second, full-size floating-point surface. Both replay on the
+source clock. A top-level `PASSINDEX` arm may return immediately after a full
+colour write; the checker makes the remaining statements that arm’s exclusive
+alternative. Nested, partial-output and other early returns still fail closed.
+
+The exact upstream *Radial Spectrogram* file has an inverted `size` range
+(`MIN: 1`, `MAX: 0.05`). The catalogue preserves that information. The
+reviewed compatibility profile requires explicit `isf_audio.controls.size`
+from 0 to 0.05 radians, for example 0.026. It does not adopt the contradictory
+header’s default, swap the bounds, or repair other shaders’ metadata.

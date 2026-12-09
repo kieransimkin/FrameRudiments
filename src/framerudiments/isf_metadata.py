@@ -8,6 +8,11 @@ import re
 from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
 from .io import fields, integer, number, parse_json
 
+# Only the exact reviewed upstream Radial Spectrogram has this contradictory
+# size header. Keep its authored maximum, use the nonnegative angular
+# domain, and require an explicit value; never infer a corrected DEFAULT.
+RADIAL_SPECTROGRAM_SHA256 = "d0d4086502dd7d014a61180f96fdfda1e7e66764f516d06055b5b83f002ad133"
+
 MAX_SHADER_BYTES = 256 * 1024
 MAX_INPUTS = 64
 GLSL_FLOAT_MAX = 3.4028234663852886e38
@@ -380,6 +385,23 @@ def _metadata(source, *, report_invalid_defaults=False):
     entries = data.get("INPUTS", [])
     if not isinstance(entries, list) or len(entries) > MAX_INPUTS:
         raise ValueError(f"ISF INPUTS must be an array of up to {MAX_INPUTS} entries")
+    radial_range = None
+    if sha256(source).hexdigest() == RADIAL_SPECTROGRAM_SHA256:
+        normalized = []
+        for entry in entries:
+            if (
+                isinstance(entry, dict) and entry.get("NAME") == "size" and entry.get("TYPE") == "float"
+                and entry.get("MIN") == 1 and entry.get("MAX") == 0.05 and entry.get("DEFAULT") == 0.001
+            ):
+                radial_range = dict(
+                    authored={"minimum": 1, "maximum": 0.05, "default": 0.001},
+                    accepted={"minimum": 0.0, "maximum": 0.05},
+                    requires_explicit_value=True,
+                )
+                entry = {key: value for key, value in entry.items() if key != "DEFAULT"}
+                entry["MIN"] = 0.0
+            normalized.append(entry)
+        entries = normalized
     inputs = [
         _input(entry, index, report_invalid_defaults=report_invalid_defaults)
         for index, entry in enumerate(entries)
@@ -397,6 +419,8 @@ def _metadata(source, *, report_invalid_defaults=False):
     }
     if legacy_description:
         result["legacy_blank_description"] = True
+    if radial_range:
+        result["legacy_radial_size"] = radial_range
     for key, field in (("DESCRIPTION", "description"), ("CREDIT", "credit"), ("VSN", "shader_version")):
         if key in data:
             if not isinstance(data[key], str):

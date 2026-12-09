@@ -50,6 +50,7 @@ def qualification(output, local_master):
             (orbit, "afterglow-no-memory", {"memory": 0}),
             (ROOT / "examples/isf-feedback/echo-iris.fs", "echo-iris", {}),
             (ROOT / "examples/isf-feedback/constellation-memory.fs", "constellation-memory", {}),
+            (ROOT / "examples/isf-feedback/spectral-beacon.fs", "spectral-beacon", {}),
         ]
     )
     board = Image.new("RGB", (W, H), "#0c1426")
@@ -136,6 +137,9 @@ def qualification(output, local_master):
         assert all(tile(next_frame, key) != tile(initial, key) for key in by_id)
         comp.frame(10)
         assert comp.frame(frame)[0].tobytes() == initial.tobytes()
+        beacon = next(layer.isf for layer in comp.layers if layer.id == "spectral-beacon")
+        assert beacon.evidence["guard"]["early_pass_return"]
+        assert [slot["dtype"] for slot in beacon.passes] == ["f4", "f4", "f1"]
         renderer = comp.layers[0].isf.evidence["gl_renderer"]
     target = output / "show"
     ffmpeg, ffprobe = binaries()

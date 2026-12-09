@@ -139,7 +139,9 @@ def inspect_bank(root, *, size=(512, 512)):
             )
             if metadata.get("legacy_blank_description"):
                 row["legacy_blank_description"] = True
-            for form in ("product_macros", "sorting_macros", "grid_gathers", "packed_glyphs", "packed_glyph_clock", "truchet_tiles"):
+            if "legacy_radial_size" in metadata:
+                row["legacy_radial_size"] = metadata["legacy_radial_size"]
+            for form in ("product_macros", "sorting_macros", "grid_gathers", "packed_glyphs", "packed_glyph_clock", "truchet_tiles", "early_pass_return"):
                 if form in control_flow:
                     row["control_flow"][form] = control_flow[form]
             invalid_defaults = {

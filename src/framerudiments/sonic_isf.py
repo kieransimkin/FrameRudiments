@@ -32,6 +32,7 @@ from .isf_palette import PALETTE_PREFIX
 from .isf_sort_network import lower_grid_gathers
 from .isf_truchet import lower_truchet
 from .isf_glyphs import COST_BODY, GLYPH_CALL, GLYPH_PREFIX, glyph_glsl, lower_glyph_decoder
+from .isf_pass_return import lower_pass_return
 from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
 from .isf_image_input import ISFImageInput
 
@@ -193,6 +194,10 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
     clean, truchet = lower_truchet(clean, unit_sizes)
     if truchet:
         compatibility["truchet_tiles"] = True
+    if targets:
+        clean, pass_return = lower_pass_return(clean)
+        if pass_return:
+            compatibility["early_pass_return"] = True
     # Do not rename actual builtin calls. No admitted swizzle can be
     # named length, but excluding dotted identifiers keeps the split clear.
     for name, alias in uniform_aliases.items():
@@ -315,7 +320,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-truchet-tiles-v49",
+        policy="trusted-isf-pass-return-v50",
         record_types={name: list(fields) for name, fields in records.items()},
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,
@@ -638,6 +643,9 @@ class TrustedISFAudio:
         invalid_defaults = {c["name"]: c["invalid_default"] for c in inputs if "invalid_default" in c}
         if invalid_defaults:
             self.evidence["overridden_invalid_defaults"] = invalid_defaults
+
+        if "legacy_radial_size" in meta:
+            self.evidence["legacy_radial_size"] = meta["legacy_radial_size"]
 
         if self.date_start is not None:
             self.evidence["date_start_utc"] = config["date_start_utc"]
