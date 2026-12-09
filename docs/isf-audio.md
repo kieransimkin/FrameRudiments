@@ -46,7 +46,10 @@ The [ISF multipass model](https://docs.isf.video/ref_multipass.html) is supporte
 with up to twelve passes. The subset accepts a named target, optional
 `PERSISTENT` boolean and optional `FLOAT` boolean for 32-bit RGBA. Each
 dimension uses a [bounded static expression](#static-pass-dimensions). A final unnamed pass
-renders to screen. If the last pass is named, the host displays its texture
+renders to screen. Set `FLOAT: true` on the final unnamed pass to draw into
+a full-size RGBA32F surface before converting to RGBA8 for composition. That
+surface is transient, is not bound as a shader input, and is included in the
+working texture estimate. If the last pass is named, the host displays its texture
 without re-running that shader.
 
 ```json
@@ -444,7 +447,7 @@ integers from a declared `long` `VALUES` set) brought it to 277. Checked choice-
 280. Checked per-draw budgeting for braced top-level `PASSINDEX`
 chains brings it to 281. Inlining exact normalised-coordinate forwarding helpers brings it to
 282. Checked small float-radius loops bring it to 283. Checked non-running initializers bring it to 284. Literal RGB palettes and checked lookup lowering bring it to
-285. Counted integer choice proofs bring it to 287. Explicit bindings for unusable float defaults bring it to 289. Checked repeated products bring it to 290. Checked scalar and sampling overloads bring it to 291. Checked float records bring it to 292. Accounting for uniforms separately from texture slots brings it to **294 of 327**, including 44 persistent shaders. Color Scales stores its
+285. Counted integer choice proofs bring it to 287. Explicit bindings for unusable float defaults bring it to 289. Checked repeated products bring it to 290. Checked scalar and sampling overloads bring it to 291. Checked float records bring it to 292. Accounting for uniforms separately from texture slots brings it to 294. Checked floating-point final passes bring it to **295 of 327**, including 44 persistent shaders. Color Scales stores its
 13 groups of 12 swatches in a generated immutable table. The conversion
 requires an exact rectangular sequence of integer equality branches, one
 literal RGB swatch per cell and a zero fallback; indices are checked and
@@ -532,7 +535,13 @@ Prism Foundry shows 20 value controls and one sampled image. The existing
 pin checks, texture dimensions, per-draw work budgets and pass slot limits
 are unchanged.
 
-At 1920 × 1080, 294 match the checked subset. The catalogue reports planned sizes and estimated
+An explicit floating-point unnamed final pass preserves the shader's
+extended-range values until the final output conversion. RE RGB Gradient
+Generator uses this form; Sunburst Print demonstrates it in the footage
+gallery. It does not add an HDR delivery format, a named feedback texture,
+or a sampler slot to the authored shader.
+
+At 1920 × 1080, 295 match the checked subset. The catalogue reports planned sizes and estimated
 working texture bytes, not a memory cutoff. Drivers can still fail to
 allocate large pass layouts. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.

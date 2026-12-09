@@ -276,7 +276,11 @@ def _passes(rows, inputs):
             display["description"] = description
         if label is not None:
             display["label"] = label
-        if item.keys() <= {"DESCRIPTION", "NAME", "MAIN"} and index == len(rows) - 1:
+        if item.keys() <= {"DESCRIPTION", "NAME", "MAIN", "FLOAT"} and index == len(rows) - 1:
+            if "FLOAT" in item:
+                if type(item["FLOAT"]) is not bool:
+                    raise ValueError("ISF FLOAT pass option must be boolean")
+                display["float"] = item["FLOAT"]
             plan.append(display)
             continue
         target = item.get("TARGET")

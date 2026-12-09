@@ -361,6 +361,10 @@ def _working_texture_bytes(layout, size, image_bytes):
     allocated = set()
     for row in layout:
         if row["target"] is None:
+            if row["dtype"] == "f4":
+                # One transient final surface, in addition to the RGBA8
+                # compositor readback. It is never sampled by the effect.
+                total += row["size"][0] * row["size"][1] * 16
             continue
         width, height = row["size"]
         surface = width * height * (16 if row["dtype"] == "f4" else 4)
@@ -383,7 +387,7 @@ def plans(meta, size, *, controls=None, pass_reads=None):
     sizing = dict(declarations=meta.get("inputs", ()), values=controls)
     for row in meta["pass_plan"]:
         if "target" not in row:
-            result.append(dict(target=None, size=size, dtype="f1", persistent=False))
+            result.append(dict(target=None, size=size, dtype="f4" if row.get("float") else "f1", persistent=False))
         else:
             w = pass_dimension(row["width"], "WIDTH", size[0], **sizing)
             h = pass_dimension(row["height"], "HEIGHT", size[1], **sizing)
@@ -686,7 +690,13 @@ class TrustedISFAudio:
                     self.targets[name] = [surface(item), surface(item)]
             self.inactive_sampler = self._keep(self.ctx.texture((1, 1), 4, bytes(4), dtype="f1")) if pool else None
             self.read_slots = dict.fromkeys(self.targets, 0)
-            if self.passes[-1]["target"] is not None:
+            final = self.passes[-1]
+            self.float_output = None
+            if final["target"] is None and final["dtype"] == "f4":
+                self.float_output = surface(final)
+                # This is a one-to-one format conversion, not rescaling.
+                self.float_output[0].filter = (moderngl.NEAREST, moderngl.NEAREST)
+            if final["target"] is not None or self.float_output is not None:
                 display = self._keep(self.ctx.program(vertex_shader=VERTEX, fragment_shader=DISPLAY))
                 self.display = self._keep(self.ctx.vertex_array(display, []))
                 display["final_surface"].value = 0
@@ -721,7 +731,7 @@ class TrustedISFAudio:
         for pass_index, item in enumerate(self.passes):
             name, size = item["target"], item["size"]
             if name is None:
-                destination = self.target
+                destination = self.float_output[1] if self.float_output is not None else self.target
             else:
                 write_slot = 0 if "pool_slot" in item else 1 - self.read_slots[name]
                 destination = self.targets[name][write_slot][1]
@@ -763,10 +773,11 @@ class TrustedISFAudio:
                 self.read_slots[name] = write_slot
         if capture:
             final = self.passes[-1]["target"]
-            if final is not None:
+            if final is not None or self.float_output is not None:
                 self.target.use()
                 self.ctx.viewport = (0, 0, *self.size)
-                self.targets[final][self.read_slots[final]][0].use(0)
+                texture = self.targets[final][self.read_slots[final]][0] if final is not None else self.float_output[0]
+                texture.use(0)
                 self.display.render(vertices=3)
             return self.target.read(components=4, alignment=1)
         return None
