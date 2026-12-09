@@ -259,7 +259,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-control-loops-v26",
+        policy="trusted-isf-alias-parameters-v27",
         requires_date_start_utc=re.search(r"\bDATE\b", clean) is not None,
         legacy_coord_reads=legacy_coord_reads,
         legacy_helpers=legacy_helpers,

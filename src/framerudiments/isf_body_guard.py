@@ -722,6 +722,15 @@ def _alias_reads(source, aliases):
     return "".join(parts) + source[previous_end:]
 
 
+def _alias_shadowing_parameters(args, visible_aliases):
+    """Only typed value parameters can hide an earlier lowered alias."""
+    return {
+        token.value for ty, token, _ in args
+        if ty in VALUE_TYPES and token is not None
+        and token.category == "id" and token.value in visible_aliases
+    }
+
+
 def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_controls=(), control_bounds=None):
     """Check complete helpers and matching prototypes without forwarding raw declarations."""
     parser = _Checker(
@@ -876,7 +885,9 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
         while depth:
             closing = parser.take()
             depth += (closing.value == "{") - (closing.value == "}")
-        body = _alias_reads(source[opening.end : closing.start], aliases)
+        # A parameter wins over the outer alias throughout the function.
+        shadows = _alias_shadowing_parameters(args, aliases)
+        body = _alias_reads(source[opening.end : closing.start], aliases.keys() - shadows)
         if name == "main":
             main = body
         else:
@@ -899,15 +910,17 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
             return functions[name]
         visiting.add(name)
         args, body, earlier_constants, earlier_loop_constants, available = definitions[name]
+        shadows = _alias_shadowing_parameters(args, available & aliases.keys())
         tokens = _tokens(body, max_tokens=MAX_ISF_BODY_TOKENS)
+        # A hidden getter must not enter the callable environment.
         calls = {
             token.value for token, after in zip(tokens, tokens[1:])
-            if after.value == "(" and token.value in available
+            if after.value == "(" and token.value in available and token.value not in shadows
         }
         dependencies = {callee: check(callee) for callee in sorted(calls)}
         visible = dict(uniforms, **earlier_constants)
         guard = ISFBodyChecker(
-            body, visible, host_helpers, functions=dependencies, reserved=names,
+            body, visible, host_helpers, functions=dependencies, reserved=names - shadows,
             loop_constants=earlier_loop_constants,
             local_controls=set(local_controls) - {token.value for _, token, _ in args},
             local_callables=names - aliases.keys(),
@@ -919,7 +932,7 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
         parameters, readonly = {}, set()
         for ty, token, const in args:
             if (
-                token.category == "id" and token.value in shadowable
+                token.category == "id" and (token.value in shadowable or token.value in shadows)
                 and token.value not in parameters and token.value not in guard.reserved and ty in VALUE_TYPES
             ):
                 parameter = token.value

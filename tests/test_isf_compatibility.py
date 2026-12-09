@@ -460,3 +460,53 @@ def test_same_named_locals_bind_and_restore_at_known_pixels(fixture):
     p = scene(fixture, None, changes=lambda opts: opts.update(shader=pin(root, raw)))
     with closing(Compositor(p, layer_cache=False)) as c:
         assert c.frame(0)[0].getpixel((16, 16)) == (191, 64, 128)
+
+
+ALIAS_SHADOW = """
+float ratio = RENDERSIZE.x / RENDERSIZE.y;
+float aspect() { return ratio; }
+float adjust(float value);
+float adjust(float ratio) {
+    ratio += .25;
+    return ratio + aspect() * .125;
+}
+void main() {
+    gl_FragColor = vec4(adjust(.125), ratio * .25, 0., 1.);
+}
+"""
+
+
+def test_alias_lowering_respects_function_parameters():
+    source, report = compile_fragment((HEADER + ALIAS_SHADOW).encode(), {})
+    assert "return ratio();" in source
+    assert "return ratio + aspect()" in source
+    assert "ratio() * .25" in source
+    assert report["global_aliases"] == 1
+
+
+@pytest.mark.parametrize("helpers", [
+    "float ratio=TIME; float bad(float ratio){return ratio();}",
+    "float ratio=TIME; float bad(float ratio, float ratio){return ratio;}",
+    "float ratio=TIME; float bad(const float ratio){ratio=.5;return ratio;}",
+    "float ratio=TIME; float bad(sampler2D ratio){return 0.;}",
+    "float helper(){return TIME;} float bad(float helper){return helper;}",
+    "float early(float ratio){return ratio;} float ratio=TIME;",
+    "float ratio=TIME; float bad(){ratio=.5;return ratio;}",
+    "float ratio=TIME; float bad(){return ratio();}",
+])
+def test_alias_parameter_scope_does_not_open_other_bindings(helpers):
+    with pytest.raises(ValueError):
+        compile_fragment((HEADER + helpers + "void main(){gl_FragColor=vec4(1.);}").encode(), {})
+
+
+@pytest.mark.isf_gl
+def test_alias_and_same_named_parameter_have_distinct_values(fixture):
+    need_context()
+    root = fixture[3]
+    raw = root / "alias-param.fs"
+    raw.write_text(HEADER + ALIAS_SHADOW, encoding="utf-8")
+    p = scene(fixture, None, changes=lambda opts: opts.update(shader=pin(root, raw)))
+    with closing(Compositor(p, layer_cache=False)) as comp:
+        # Both channels encode the pass aspect ratio independently; red also
+        # includes the locally changed parameter passed to adjust().
+        assert comp.frame(0)[0].getpixel((16, 16))[:2] == (138, 85)

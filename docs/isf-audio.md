@@ -200,9 +200,12 @@ non-texture host inputs such as `TIME`, `RENDERSIZE` and transition
 `progress`, and use the bounded numeric built-ins. They cannot sample a
 texture or call a user-defined helper. Reads are lowered to checked
 helper calls, so they use the current pass's uniforms and count towards
-the same transitive work and nesting limits. Reassigning, shadowing or
-calling an alias as a function is not supported. No mutable global state
-is admitted.
+the same transitive work and nesting limits. A typed value parameter can
+reuse the name of an alias declared before that helper: references within
+the helper then use its parameter, while references elsewhere still
+read the alias. The parameter is not callable and a `const` parameter
+stays read-only. Aliases themselves cannot be reassigned or called, and
+a sampler parameter cannot hide an alias. No mutable global state is admitted.
 
 ### Palette tables
 
@@ -387,8 +390,9 @@ persistence flag brought it to 234. Legacy desktop statements bring it to
 239. Named-pass snapshots brought it to 243. Checked legacy helper names bring it
 to 256. Bounded legacy headers brought it to 263. Checked scoped
 value bindings brought it to 267. A pinned `DATE` clock brings it to
-268. Checked integer control bounds bring it to **269 of 327**, including
-40 persistent shaders. At 1920 × 1080, 256 match; several full-size history buffers can
+268. Checked integer control bounds brought it to 269. Value parameters
+that shadow read-only aliases bring it to **270 of 327**, including
+40 persistent shaders. At 1920 × 1080, 257 match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
@@ -397,6 +401,8 @@ images, whose memory is accounted for when the project opens.
 Reviewed local copies of Color Test Grid, RGBtoHSV and Wipe Right also
 passed known-pixel checks on Mesa. The same goes for Deinterlace, Graph Paper
 and Long Exposure; the latter also passed a cold seek and repeat check.
+The unchanged Stereo Viewer matched a parameter-renamed reference over
+30 frames, including its source endpoints; cold seeks and repeats matched.
 The collection is not bundled; static
 admission does not verify every shader's driver behaviour or output size.
 Shader files are
