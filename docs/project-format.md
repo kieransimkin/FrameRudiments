@@ -271,7 +271,8 @@ format also supports explicit, pinned [ISF audio generators](isf-audio.md),
 [image filters](isf-filters.md), and [timed transitions](isf-transitions.md)
 as sonic visualiser layers. For shaders declaring momentary event inputs,
 `isf_audio.events` accepts a [source-frame schedule](isf-audio.md#schedule-momentary-events)
-that repeats with the excerpt.
+that repeats with the excerpt. Shaders that read `DATE` require
+[a pinned UTC start](isf-audio.md#pin-a-calendar-clock).
 
 The top-level `effects` list is additive to v1. See [visualisers.md](visualisers.md)
 for the `id`, `engine`, `preset`, `input_mix`, `seed`, `trusted_preset` and

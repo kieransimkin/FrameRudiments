@@ -1,6 +1,7 @@
 """Explicitly trusted, pinned ISF generators, filters, transitions and feedback."""
 
 from collections import OrderedDict
+from datetime import datetime, timedelta
 from hashlib import sha256
 import math
 from pathlib import Path
@@ -41,6 +42,7 @@ GLSL_TYPES = {
 HOST = {
     "TIME": "float",
     "TIMEDELTA": "float",
+    "DATE": "vec4",
     "RENDERSIZE": "vec2",
     "FRAMEINDEX": "int",
     "PASSINDEX": "int",
@@ -53,6 +55,8 @@ FFT_SIZE = 2048
 MAX_TARGET_BYTES = 64 * 1024 * 1024
 MAX_CHECKPOINT_BYTES = 32 * 1024 * 1024
 MAX_EVENT_PULSES = 4096
+UTC_START = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z")
+LAST_SECOND_OF_DAY_F32 = float(np.nextafter(np.float32(86400), np.float32(0)))
 # A reviewed legacy control collides with the GLSL length() builtin.
 LEGACY_VALUE_NAMES = {"length": "float"}
 UNIFORM_ALIAS_PREFIX = "isf_host_input_"
@@ -95,6 +99,25 @@ def _event_schedule(project, config, names):
             previous = frame
         schedule[name] = frozenset(frames)
     return schedule
+
+
+def _date_start(value, duration):
+    if not isinstance(value, str) or not UTC_START.fullmatch(value):
+        raise ValueError("ISF DATE needs date_start_utc as an ISO 8601 timestamp ending in Z")
+    try:
+        start = datetime.fromisoformat(value[:-1] + "+00:00")
+        start + timedelta(seconds=float(duration))
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("ISF date_start_utc and the excerpt must fit the UTC calendar") from exc
+    return start
+
+
+def _date_at(start, elapsed):
+    now = start + timedelta(seconds=float(elapsed))
+    second = now.hour * 3600 + now.minute * 60 + now.second + now.microsecond / 1_000_000
+    # Keep GLSL's single-precision conversion inside the current day until
+    # the calendar actually rolls over.
+    return float(now.year), float(now.month), float(now.day), min(second, LAST_SECOND_OF_DAY_F32)
 
 
 def compile_fragment(raw, controls, targets=(), *, vertex=None):
@@ -218,7 +241,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-scoped-value-bindings-v24",
+        policy="trusted-isf-pinned-date-v25",
+        requires_date_start_utc=re.search(r"\bDATE\b", clean) is not None,
         legacy_coord_reads=legacy_coord_reads,
         legacy_helpers=legacy_helpers,
         image_rects=image_rects,
@@ -310,6 +334,7 @@ class TrustedISFAudio:
                 "trusted_shader",
                 "controls",
                 "events",
+                "date_start_utc",
                 "input_image",
                 "transition",
                 "vertex",
@@ -431,6 +456,11 @@ class TrustedISFAudio:
             [p["target"] for p in self.passes if p["target"]],
             vertex=companion["profile"] if companion else None,
         )
+        self.date_start = None
+        if report["requires_date_start_utc"]:
+            self.date_start = _date_start(config.get("date_start_utc"), project.slice_duration)
+        elif "date_start_utc" in config:
+            raise ValueError("ISF date_start_utc is only used by shaders that read DATE")
         self.uniform_aliases = report["uniform_aliases"]
         self.image_rects = report["image_rects"]
         self.vertex = vertex_source(companion["profile"], report["varyings"]) if companion else VERTEX
@@ -476,6 +506,8 @@ class TrustedISFAudio:
             fft="Hann amplitude, linear bins, DC through below Nyquist, peak pooling",
         )
 
+        if self.date_start is not None:
+            self.evidence["date_start_utc"] = config["date_start_utc"]
         if self.events:
             self.evidence["event_frames"] = {name: sorted(frames) for name, frames in self.events.items()}
         if self.timing is not None:
@@ -556,6 +588,7 @@ class TrustedISFAudio:
 
     def _step(self, elapsed, end, index, *, capture):
         pulses = {name: index in frames for name, frames in self.events.items()}
+        date = _date_at(self.date_start, elapsed) if self.date_start is not None else None
         for unit, item in enumerate(self.samplers):
             name = item["name"]
             if name in self.textures:
@@ -602,6 +635,8 @@ class TrustedISFAudio:
                 FRAMEINDEX=index,
                 PASSINDEX=pass_index,
             )
+            if date is not None:
+                settings["DATE"] = date
             if self.timing is not None:
                 settings["progress"] = self._progress(elapsed)
             for key, value in settings.items():

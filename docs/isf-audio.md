@@ -72,6 +72,22 @@ for a single `IMG_PIXEL` or `IMG_NORM_PIXEL` call on the same pass target.
 It does not create a sampler, shadow image inputs or controls, or change
 which target texture is bound at the start of a pass.
 
+## Pin a calendar clock
+
+Shaders that read [ISF `DATE`](https://docs.isf.video/ref_variables.html#date),
+such as VIDVOX Digital Clock, need a UTC timestamp on the layer:
+
+```json
+"date_start_utc": "2026-12-31T23:59:59.750Z"
+```
+
+Set it beside `shader` inside `isf_audio`. It is the calendar time at the
+first frame of the excerpt; `DATE` advances with the existing source clock.
+The vector contains year, month (1–12), day and seconds since midnight.
+Every pass receives the same timestamp, and seeking or repeating the
+excerpt reproduces it without reading the machine clock. The catalogue
+flags shaders that need this setting in `requires_date_start_utc`.
+
 ## Find compatible shaders without executing them
 
 ```sh
@@ -363,8 +379,8 @@ bindings brought it to 232. Checked control-sized targets and the legacy
 persistence flag brought it to 234. Legacy desktop statements bring it to
 239. Named-pass snapshots brought it to 243. Checked legacy helper names bring it
 to 256. Bounded legacy headers brought it to 263. Checked scoped
-value bindings bring it to **267 of 327**, including 40 persistent shaders.
-At 1920 × 1080, 254 match; several full-size history buffers can
+value bindings brought it to 267. A pinned `DATE` clock brings it to
+**268 of 327**, including 40 persistent shaders. At 1920 × 1080, 255 match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at

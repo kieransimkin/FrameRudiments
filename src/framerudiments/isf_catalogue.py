@@ -77,6 +77,7 @@ def inspect_bank(root, *, size=(512, 512)):
                 event_inputs=event_names(inputs),
                 imported_texture_hints=metadata["imports"],
                 needs_transition=metadata["kind"] == "transition",
+                requires_date_start_utc=control_flow["requires_date_start_utc"],
                 persistent=any(p.get("persistent") for p in metadata["pass_plan"]),
                 control_flow={
                     key: control_flow[key]
