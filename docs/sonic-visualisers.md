@@ -1,5 +1,7 @@
 # Peak- and spectrum-driven visualisers
 
+See also [Standing-Wave Sand, Stereo Silk, Spectral Tides and Stem Weather Map](sonic-mix-visualisers.md).
+
 For ripple interference, drops, ink and currents, see the [fluid modes](sonic-fluid-visualisers.md).
 
 A `sonic-visualiser` layer paints into its own transparent viewport. It reads

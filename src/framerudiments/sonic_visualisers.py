@@ -12,6 +12,7 @@ from .effects import alpha_scaled
 from .io import fields, integer, number, rectangle
 from .music_motion import AnalysisMotion, _recording
 from .note_view_support import text
+from .sonic_mix_inputs import MIX_FIELDS, MIX_MODES, PitchInputs, StereoRecording, WeatherInputs, tide_state
 
 SPECTRAL_MODES = ("spectral-caustics", "frequency-weather", "band-braid")
 TRANSIENT_MODES = ("stem-relay", "transient-shadow-theatre", "resonant-glass")
@@ -20,7 +21,7 @@ DROPLET_ART = ("droplet-glass", "droplet-fountain", "droplet-merger")
 DROPLET_MODES = ("droplet-crowns",) + DROPLET_ART
 FLUID_FLOW = ("ink-eddies", "laminar-currents")
 FLUID_MODES = FLUID_IMPACTS + FLUID_FLOW + DROPLET_ART
-SONIC_MODES = SPECTRAL_MODES + TRANSIENT_MODES + FLUID_MODES
+SONIC_MODES = SPECTRAL_MODES + TRANSIENT_MODES + FLUID_MODES + MIX_MODES
 FLUID_CONTROLS = {
     "speed": (1.0, 0.25, 3.0),
     "damping": (1.0, 0.2, 4.0),
@@ -92,6 +93,7 @@ class SonicVisualiserLayer:
                 "opacity",
                 "fluid",
                 "drop_timing",
+                *MIX_FIELDS,
             },
             "sonic visualiser",
         )
@@ -145,7 +147,7 @@ class SonicVisualiserLayer:
         self.spectrum, self.gain = [], 1.0
         if "spectrum" in config:
             self._spectrum(project, config["spectrum"])
-        elif self.mode in (*SPECTRAL_MODES, "resonant-glass", "laminar-currents"):
+        elif self.mode in (*SPECTRAL_MODES, "resonant-glass", "laminar-currents", "spectral-tides"):
             raise ValueError("This sonic visualiser requires a spectrum recording")
         rows = config.get("peaks", [])
         if not isinstance(rows, list) or len(rows) > 8:
@@ -204,6 +206,32 @@ class SonicVisualiserLayer:
                 clock=project.data["clock"],
                 spectrum_mix=self.drop_timing.mix,
             )
+        self.mix_input = None
+        allowed_mix = {
+            "standing-wave-sand": {"pitch_analysis", "pitch_midi"},
+            "stereo-silk": {"stereo"},
+            "spectral-tides": {"tides"},
+            "stem-weather-map": {"weather_tracks", "weather_history_seconds"},
+        }.get(self.mode, set())
+        if set(config).intersection(MIX_FIELDS) - allowed_mix:
+            raise ValueError("Sonic mix settings belong to a different mode")
+        if self.mode == "standing-wave-sand":
+            self.mix_input = PitchInputs(project, config)
+        elif self.mode == "stereo-silk":
+            if "stereo" not in config:
+                raise ValueError("Stereo Silk needs a pinned stereo recording")
+            self.mix_input = StereoRecording(project, config["stereo"])
+        elif self.mode == "stem-weather-map":
+            self.mix_input = WeatherInputs(project, config, self.names)
+        elif self.mode == "spectral-tides":
+            tides = config.get("tides", {})
+            fields(tides, {"memory_seconds"}, "spectral tides")
+            self.tide_memory = number(
+                tides.get("memory_seconds", 1.2), "Tides memory", minimum=0.1, maximum=4
+            )
+            self.evidence["tides"] = dict(memory_seconds=self.tide_memory)
+        if self.mix_input is not None:
+            self.evidence["mix"] = self.mix_input.evidence
         self.frame_report = None
 
     def _spectrum(self, project, cfg):
@@ -315,6 +343,16 @@ class SonicVisualiserLayer:
         )
         return bands or (0.0, 0.0, 0.0)
 
+    def _mix_frame(self, ctx, hits):
+        now = ctx.source_seconds
+        if self.mode == "standing-wave-sand":
+            return dict(pitches=self.mix_input.at(now, ctx.output_seconds))
+        if self.mode == "stereo-silk":
+            return self.mix_input.at(now)
+        if self.mode == "stem-weather-map":
+            return self.mix_input.at(now, self.start, hits)
+        return tide_state(self._bands_at, now, self.start, hits, self.tide_memory)
+
     def draw(self, image, ctx):
         now = ctx.source_seconds
         start = bisect_right(self.times, now - self.lifetime)
@@ -335,7 +373,18 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.mode in SPECTRAL_MODES:
+        if self.mode in MIX_MODES:
+            data = self._mix_frame(ctx, active)
+            self.frame_report["mix"] = data
+            if self.mode in ("standing-wave-sand", "stereo-silk"):
+                from .sonic_mix_fields import draw_fields
+
+                draw_fields(self.mode, canvas, now, self.palette, self.seed, data)
+            else:
+                from .sonic_mix_landscapes import draw_landscapes
+
+                draw_landscapes(self.mode, canvas, now, self.palette, self.seed, data)
+        elif self.mode in SPECTRAL_MODES:
             from .sonic_spectral_art import draw_spectral
 
             draw_spectral(self.mode, canvas, bands, active, now, self.palette, self.seed, self.lifetime)

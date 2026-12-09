@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Four views of a mix](docs/sonic-mix-visualisers.md): nodal sand, stereo silk, spectral tides and stem weather.
+[Compare all four on Arcadians](https://kieransimkin.github.io/FrameRudiments/mix-visualisers/).
+
 [Beat-synced droplets](docs/beat-synced-droplets.md) add glass, fountain and viscous drop art and put launches or contacts on the beat.
 [Watch the four-way beat comparison](https://kieransimkin.github.io/FrameRudiments/beat-droplets/).
 
