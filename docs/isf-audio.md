@@ -251,6 +251,21 @@ an offset unwritten, the fixed profile supplies the centre coordinate
 rather than an undefined value. Sorting Smear uses the pixel-neighbour
 profile, not a blur recipe.
 
+Four more pinned profiles cover feedback and geometry:
+
+| Upstream effect | Fixed host behaviour |
+| --- | --- |
+| Life | One-pixel neighbours in pixel coordinates for the saved state. |
+| Optical Flow Distort | Clamped four-pixel neighbours in normalized coordinates for the feedback mask. |
+| 3d Rotate | A perspective-projected quad controlled by `xrot`, `yrot`, `zrot` and `zoom`. Rotation values are in half-turns, as in the companion. |
+| Vertex Manipulator | A quad positioned by `topleft`, `topright`, `bottomleft` and `bottomright` in pass pixels, measured from the lower left. |
+
+The geometry profiles move the draw area; the fragment still chooses how
+to sample the image. For Vertex Manipulator, a full-frame 1920 × 1080 quad
+uses `[0,1080]`, `[1920,1080]`, `[0,0]` and `[1920,0]` respectively.
+These profiles validate their declared control types even when the fragment
+does not declare additional varyings.
+
 Other vertex files remain unsupported. The catalogue pairs a same-name
 `.vs` if present and reports its SHA-256 and profile; it never grants trust.
 Changing the file or line endings changes its pin.
@@ -293,8 +308,9 @@ aliases brought it to 193. Fixed-size matrices, scoped blocks and
 grouped locals brought it to 201. Proven vector indexing in fixed loops
 brought it to 203. Bounded local palette tables brought it to 205.
 Constant global palettes brought it to 206. The fixed blur and glow
-companions bring it to **214 of 327**, including 28 persistent shaders.
-At 1920 × 1080, 204 also match. Run
+companions brought it to 214. The feedback-neighbour and geometry profiles
+bring it to **218 of 327**, including 30 persistent shaders. At
+1920 × 1080, 208 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

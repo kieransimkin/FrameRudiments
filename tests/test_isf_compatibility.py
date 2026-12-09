@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from hashlib import sha256
+import json
 
 import pytest
 
@@ -187,4 +188,66 @@ def test_native_blur_taps_follow_each_pass_axis_and_fill_unavailable_taps(fixtur
         with closing(Compositor(p, layer_cache=False)) as c:
             frame = c.frame(0)[0]
             assert frame.getpixel((42, 34)) == pytest.approx(expected, abs=1)
+            assert c.frame(30)[0].tobytes() == frame.tobytes()
+
+
+@pytest.mark.parametrize("profile", ["pixel-neighbours-v1", "flow-neighbours-v1"])
+@pytest.mark.isf_gl
+def test_native_neighbour_profiles_use_the_correct_units(fixture, monkeypatch, profile):
+    need_context()
+    root = fixture[3]
+    raw = b"test-only fixed neighbour description"
+    vertex = root / "neighbour.vs"
+    vertex.write_bytes(raw)
+    monkeypatch.setitem(PINS, sha256(raw).hexdigest(), profile)
+    shader = root / "neighbour.fs"
+    scale = "RENDERSIZE" if profile == "pixel-neighbours-v1" else "vec2(1.0)"
+    shader.write_text(
+        HEADER
+        + f"in vec2 left_coord; void main() {{gl_FragColor = vec4(left_coord/{scale}, 0.0, 1.0);}}",
+        encoding="utf-8",
+    )
+    p = scene(fixture, None, changes=lambda opts: opts.update(shader=pin(root, shader), vertex=pin(root, vertex)))
+    with closing(Compositor(p, layer_cache=False)) as c:
+        frame = c.frame(0)[0]
+        # Pixel offsets subtract one full pixel. The normalised, clamped
+        # four-pixel variant interpolates its coordinates between vertices.
+        expected = (249, 125, 0) if profile == "pixel-neighbours-v1" else (237, 125, 0)
+        assert frame.getpixel((73, 34)) == pytest.approx(expected, abs=1)
+
+
+@pytest.mark.parametrize("profile", ["perspective-quad-v1", "pixel-corner-quad-v1"])
+@pytest.mark.isf_gl
+def test_native_geometry_profiles_clip_and_restore_the_same_quad(fixture, monkeypatch, profile):
+    need_context()
+    root = fixture[3]
+    raw = b"test-only fixed geometry description"
+    vertex = root / "geometry.vs"
+    vertex.write_bytes(raw)
+    monkeypatch.setitem(PINS, sha256(raw).hexdigest(), profile)
+    shader = root / "geometry.fs"
+    if profile == "perspective-quad-v1":
+        types = dict.fromkeys(("xrot", "yrot", "zrot", "zoom"), "float")
+        small = dict(xrot=0., yrot=0., zrot=0., zoom=.5)
+        full = dict(small, zoom=1.)
+    else:
+        types = dict.fromkeys(("topleft", "topright", "bottomleft", "bottomright"), "point2D")
+        small = dict(topleft=[16, 36], topright=[48, 36], bottomleft=[16, 12], bottomright=[48, 12])
+        full = dict(topleft=[0, 48], topright=[64, 48], bottomleft=[0, 0], bottomright=[64, 0])
+    inputs = [{"NAME": k, "TYPE": t} for k, t in types.items()]
+    shader.write_text(
+        "/*" + json.dumps({"ISFVSN": "2", "INPUTS": inputs}) + "*/\n"
+        "void main(){gl_FragColor = vec4(0.25,0.5,0.75,1.0);}",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="geometry profile needs"):
+        compile_fragment(shader.read_bytes(), [], vertex=profile)
+    for controls, outer in [(small, (0, 0, 0)), (full, (64, 128, 191))]:
+        p = scene(fixture, None, changes=lambda opts: opts.update(
+            shader=pin(root, shader), vertex=pin(root, vertex), controls=controls
+        ))
+        with closing(Compositor(p, layer_cache=False)) as c:
+            frame = c.frame(0)[0]
+            assert frame.getpixel((12, 12)) == pytest.approx(outer, abs=1)
+            assert frame.getpixel((42, 34)) == pytest.approx((64, 128, 191), abs=1)
             assert c.frame(30)[0].tobytes() == frame.tobytes()

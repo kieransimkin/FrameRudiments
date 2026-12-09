@@ -5,7 +5,7 @@ now sample a pinned `inputImage` texture. [Compare six footage treatments](https
 untreated footage, a stereo FFT-driven colour split, halftone, a ten-pass
 feedback prism with ten flat pass branches and two [scheduled pulse resets](isf-audio.md#schedule-momentary-events), an independently timed mask with persistent afterglow, and ink from an imported still texture. The original two-pass afterimage is still available. The halftone example reads its ink coefficients from a three-entry constant palette in a reverse loop whose index is proved in range. Texture Ink uses a read-only global offset driven by `TIME`, applies a 2 × 2 matrix inside a scoped block, calls a helper declared by a prototype and defined after `main`, and uses a constant declared between a helper and `main`. The six panels use the same prepared original animation and
 an unchanged excerpt of *Star Lights Glow (Mystery Liquid Kick)*.
-Reviewed upstream blur and glow filters that use a companion file can bind
+Reviewed upstream blur, glow and geometry filters that use a companion file can bind
 it through the [fixed vertex profiles](isf-audio.md#desktop-directives-and-fixed-vertex-profiles).
 
 ## Configure a still or a clip

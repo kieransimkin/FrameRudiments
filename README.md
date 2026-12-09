@@ -1,6 +1,6 @@
 # FrameRudiments
 
-[Checked helpers, palette tables, and fixed vertex profiles for blur and glow](docs/isf-audio.md#upstream-compatibility) expand the checked upstream ISF subset.
+[Checked helpers, palette tables, and fixed vertex profiles for blur, feedback and geometry](docs/isf-audio.md#upstream-compatibility) expand the checked upstream ISF subset.
 
 [Timed ISF transitions](docs/isf-transitions.md) cut between two pinned stills or clips.
 [Watch four cuts from dissolve to persistent echo ribbons](https://kieransimkin.github.io/FrameRudiments/isf-transitions/).

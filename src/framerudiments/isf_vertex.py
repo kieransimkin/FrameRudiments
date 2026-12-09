@@ -25,6 +25,11 @@ PINS = {
     "fe5f5b2b1867ed79d68a187c98468a8f6aa006b1f4875ea81162c009fa4b816b": "fixed-glow-taps-v1",
     "dadb6eec86b313cb740cb4513782d37252e8b514d4564dd8a40e1480aa4c4f12": "clamped-neighbours-v1",
     "d898af7c675289cf410ad2f8af897110a5cfcf46f130801613c6e0db28f708c1": "clamped-neighbours-v1",
+    # Reviewed geometry and feedback neighbours from the same upstream tree.
+    "9d9c147aa916dab161997e8ccfe6a29467a229909b6c787ee42a416d4d89d535": "pixel-neighbours-v1",
+    "1117174b74b897ae100f8325b4542e215564ff92e2aa814d0fa790faf3ce2ef0": "flow-neighbours-v1",
+    "0463ddb0ada014c251c4233c2f2ea90cc2e7409b241d3b08bfb49f8a927b4332": "perspective-quad-v1",
+    "3efd9466cc3a7b51568f04c6068f8104be70f6b47d78abd9b3511a59a94b44c8": "pixel-corner-quad-v1",
 }
 NEIGHBOURS = {
     "left_coord": "-d.x, 0.0",
@@ -61,6 +66,14 @@ PROFILES = {
     "edge-blur-taps-v1": ({"texOffsets": "", **NEIGHBOURS}, "blurAmount"),
     "multiscale-blur-taps-v1": ({"texOffsets": ""}, "blurAmount"),
     "fixed-glow-taps-v1": ({"texOffsets": ""}, None),
+    "pixel-neighbours-v1": (NEIGHBOURS, None),
+    "flow-neighbours-v1": (NEIGHBOURS, None),
+    "perspective-quad-v1": ({}, None),
+    "pixel-corner-quad-v1": ({}, None),
+}
+GEOMETRY_CONTROLS = {
+    "perspective-quad-v1": dict.fromkeys(("xrot", "yrot", "zrot", "zoom"), "float"),
+    "pixel-corner-quad-v1": dict.fromkeys(("topleft", "topright", "bottomleft", "bottomright"), "vec2"),
 }
 TAP_COUNTS = {
     "fast-blur-taps-v1": 5, "edge-blur-taps-v1": 5,
@@ -100,6 +113,9 @@ def extract_varyings(source, profile, reserved, uniforms):
     allowed, control = PROFILES.get(profile, ({}, None))
     if control and uniforms.get(control) != "float":
         raise ValueError(f"ISF vertex profile needs the declared float input {control}")
+    for name, kind in GEOMETRY_CONTROLS.get(profile, {}).items():
+        if uniforms.get(name) != kind:
+            raise ValueError(f"ISF geometry profile needs the declared {kind} input {name}")
     names = []
     while (match := DECLARATION.match(source)) is not None:
         name = match[1]
@@ -110,7 +126,7 @@ def extract_varyings(source, profile, reserved, uniforms):
             raise ValueError("ISF varying array size must match its pinned vertex profile")
         names.append(name)
         source = source[match.end() :]
-    if profile is not None and not names:
+    if profile is not None and profile not in GEOMETRY_CONTROLS and not names:
         raise ValueError("ISF fragment does not declare inputs for the pinned vertex profile")
     return source, names
 
@@ -171,6 +187,28 @@ def _blur_assignments(profile, names):
     return "\n".join(lines)
 
 
+def _vertex_position(profile):
+    if profile == "pixel-corner-quad-v1":
+        return """    vec2 corner = p.y < 0.0
+        ? (p.x < 0.0 ? bottomleft : bottomright)
+        : (p.x < 0.0 ? topleft : topright);
+    gl_Position = vec4(2.0 * (corner / RENDERSIZE) - 1.0, 0.0, 1.0);"""
+    if profile == "perspective-quad-v1":
+        # The reviewed quad starts at z=0. Work in clip space, applying its
+        # Z, Y, X turns and translation before perspective division in GL.
+        return """    float aspect = RENDERSIZE.x / RENDERSIZE.y;
+    vec3 point = vec3(p * vec2(aspect, 1.0) * zoom, 0.0);
+    vec3 turn = 3.141592653589793 * vec3(-xrot, yrot, -zrot);
+    vec3 cs = cos(turn);
+    vec3 sn = sin(turn);
+    point.xy = mat2(cs.z, -sn.z, sn.z, cs.z) * point.xy;
+    point.xz = mat2(cs.y, sn.y, -sn.y, cs.y) * point.xz;
+    point.yz = mat2(cs.x, sn.x, -sn.x, cs.x) * point.yz;
+    float depth = point.z + aspect;
+    gl_Position = vec4(point.x, point.y * aspect, depth, depth);"""
+    return "    gl_Position = vec4(p, 0.0, 1.0);"
+
+
 def vertex_source(profile, names):
     offsets, control = PROFILES[profile]
     fields = varying_declarations(profile, names, "out")
@@ -183,12 +221,19 @@ def vertex_source(profile, names):
     translated_coord = (radius * vec2(cos(phase), sin(phase)) + vec2(0.5)) / RENDERSIZE + vec2(0.5);"""
     elif profile == "morphology-neighbours-v1":
         assignments = "\n".join(f"    {name} = isf_FragNormCoord + vec2({offsets[name]});" for name in names)
+    elif profile == "pixel-neighbours-v1":
+        assignments = "    vec2 pixel = isf_FragNormCoord * RENDERSIZE, d = vec2(1.0);\n" + "\n".join(
+            f"    {name} = pixel + vec2({offsets[name]});" for name in names
+        )
+    elif profile in GEOMETRY_CONTROLS:
+        assignments = ""
     else:
-        assignments = "    vec2 d = spread / RENDERSIZE;\n" if control else "    vec2 d = 1.0 / RENDERSIZE;\n"
-        assignments += "\n".join(
+        spread = control or ("4.0" if profile == "flow-neighbours-v1" else "1.0")
+        assignments = f"    vec2 d = {spread} / RENDERSIZE;\n" + "\n".join(
             f"    {name} = clamp(isf_FragNormCoord + vec2({offsets[name]}), 0.0, 1.0);" for name in names
         )
     uniforms = f"uniform float {control};\n" if control else ""
+    uniforms += "".join(f"uniform {kind} {name};\n" for name, kind in GEOMETRY_CONTROLS.get(profile, {}).items())
     if profile in TAP_COUNTS:
         uniforms += "uniform int PASSINDEX;\n"
     return (
@@ -204,5 +249,5 @@ void main() {
     isf_FragNormCoord = p * 0.5 + 0.5;
 """
         + assignments
-        + "\n    gl_Position = vec4(p, 0.0, 1.0);\n}\n"
+        + "\n" + _vertex_position(profile) + "\n}\n"
     )
