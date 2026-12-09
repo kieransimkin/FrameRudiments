@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Club Lens](docs/club-lens.md) adds cue-driven colour and local light sweeps over protected footage.
+[Watch Club Lens in both aspect ratios](https://kieransimkin.github.io/FrameRudiments/club-lens/).
+
 [Circuit Atlas](docs/circuit-atlas.md) sends source-timed pulses through an authored patchbay that can change at cue boundaries.
 [Watch Circuit Atlas](https://kieransimkin.github.io/FrameRudiments/circuit-atlas/).
 

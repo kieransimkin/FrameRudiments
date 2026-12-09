@@ -34,6 +34,7 @@ SONIC_MODES = (
         "pressure-emblem",
         "infinity-shutters",
         "circuit-atlas",
+        "club-lens",
     )
 )
 FLUID_CONTROLS = {
@@ -114,6 +115,7 @@ class SonicVisualiserLayer:
                 "emblem",
                 "shutters",
                 "circuit",
+                "club_lens",
                 "stage_track",
                 *MIX_FIELDS,
             },
@@ -337,10 +339,26 @@ class SonicVisualiserLayer:
             self.evidence["circuit"] = self.circuit.evidence
         elif "circuit" in config:
             raise ValueError("Circuit settings apply only to circuit-atlas")
+        self.club_lens = None
+        if self.mode == "club-lens":
+            from .sonic_club_lens import ClubLens
+
+            self.club_lens = ClubLens(
+                project,
+                config.get("club_lens", {}),
+                config.get("stage_track", {}),
+                self.names,
+                self.events,
+                self.seed,
+            )
+            self.evidence["club_lens"] = self.club_lens.evidence
+        elif "club_lens" in config:
+            raise ValueError("Club Lens settings apply only to club-lens")
         if "stage_track" in config and self.mode not in (
             "pressure-emblem",
             "infinity-shutters",
             "circuit-atlas",
+            "club-lens",
         ):
             raise ValueError("stage_track needs a supported scene visualiser")
         self.frame_report = None
@@ -484,7 +502,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.circuit is not None:
+        if self.club_lens is not None:
+            self.frame_report["club_lens"] = self.club_lens.draw(canvas, ctx, bands, self.palette)
+        elif self.circuit is not None:
             self.frame_report["circuit"] = self.circuit.draw(canvas, ctx, bands, self.palette)
         elif self.shutters is not None:
             self.frame_report["shutters"] = self.shutters.draw(canvas, ctx, bands, active, self.palette)
