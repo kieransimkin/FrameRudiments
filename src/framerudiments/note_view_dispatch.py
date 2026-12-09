@@ -13,6 +13,7 @@ from .note_kinetic import KineticInstrumentView
 from .note_harmony import HarmonicLatticeView
 from .note_voice_ribbons import VoiceRibbonsView
 from .note_groove import GrooveMicroscopeView
+from .note_motif import MotifMapView
 from .note_photo_fretboard import PhotoFretboardView
 from .note_practice import KeyboardPracticeView, RhythmReceptorsView, VocalGuideView
 
@@ -37,6 +38,7 @@ SETTINGS = {
     "harmonic-lattice": "harmony",
     "voice-ribbons": "ribbons",
     "groove-microscope": "groove",
+    "motif-map": "motif",
     "photo-fretboard": "photo_fretboard",
 }
 LABELLED = frozenset(set(SETTINGS) - {"score", "note-impacts"})
@@ -65,6 +67,8 @@ def make_view(layer):
         return PhotoFretboardView(layer, layer.cfg.get("photo_fretboard", {}))
     if layer.view == "groove-microscope":
         return GrooveMicroscopeView(layer, layer.cfg.get("groove", {}))
+    if layer.view == "motif-map":
+        return MotifMapView(layer, layer.cfg.get("motif", {}))
     if layer.view == "voice-ribbons":
         return VoiceRibbonsView(layer, layer.cfg.get("ribbons", {}))
     if layer.view == "harmonic-lattice":

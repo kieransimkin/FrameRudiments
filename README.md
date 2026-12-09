@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[MIDI motif map](docs/note-motif-map.md): see phrases return at the same pitch or transposed.
+[Watch the motif map demo](https://kieransimkin.github.io/FrameRudiments/motif-map/).
+
 [Groove microscope](docs/note-groove-microscope.md): compare MIDI attacks against straight or swung source-grid references without retiming the take.
 [Watch both groove comparisons](https://kieransimkin.github.io/FrameRudiments/groove-microscope/).
 

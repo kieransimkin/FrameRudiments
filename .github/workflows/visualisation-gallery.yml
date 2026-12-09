@@ -264,6 +264,12 @@ jobs:
           for view in straight swing; do
             cp "_groove_proof/$view/video.mp4" "_site/groove-microscope/$view/video.mp4"
           done
+      - name: Publish the MIDI motif map
+        run: |
+          python integration/qualify_motif_map.py --output _motif_proof
+          mkdir -p _site/motif-map/example
+          cp _motif_proof/{index.html,evidence.json,poster.png} _site/motif-map/
+          cp _motif_proof/example/video.mp4 _site/motif-map/example/
       - name: Validate generated site and image count
         run: |
           python - <<'PY'
