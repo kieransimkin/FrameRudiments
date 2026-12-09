@@ -38,6 +38,7 @@ SONIC_MODES = (
         "phosphor-scope",
         "living-ink",
         "motion-paint",
+        "song-echo-map",
     )
 )
 FLUID_CONTROLS = {
@@ -122,6 +123,7 @@ class SonicVisualiserLayer:
                 "scope",
                 "living_ink",
                 "motion_paint",
+                "echo_map",
                 "stage_track",
                 *MIX_FIELDS,
             },
@@ -395,6 +397,14 @@ class SonicVisualiserLayer:
             self.evidence["motion_paint"] = self.paint.evidence
         elif "motion_paint" in config:
             raise ValueError("Motion Paint settings apply only to motion-paint")
+        self.echo = None
+        if self.mode == "song-echo-map":
+            from .sonic_echo_map import SongEchoMap
+
+            self.echo = SongEchoMap(project, config.get("echo_map", {}))
+            self.evidence["echo_map"] = self.echo.evidence
+        elif "echo_map" in config:
+            raise ValueError("Echo map settings apply only to song-echo-map")
         self.club_lens = None
         if self.mode == "club-lens":
             from .sonic_club_lens import ClubLens
@@ -558,7 +568,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.paint is not None:
+        if self.echo is not None:
+            self.frame_report["echo_map"] = self.echo.draw(canvas, now, self.palette)
+        elif self.paint is not None:
             self.frame_report["motion_paint"] = self.paint.draw(canvas, now, self.palette)
         elif self.ink is not None:
             self.frame_report["living_ink"] = self.ink.draw(canvas, now, self.palette)

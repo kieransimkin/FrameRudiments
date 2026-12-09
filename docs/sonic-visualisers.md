@@ -1,5 +1,7 @@
 # Peak- and spectrum-driven visualisers
 
+For a full-song comparison of recurring harmony and rhythm, see [Song Echo Map](song-echo-map.md).
+
 For an audio-driven trail that follows actual image motion, see [Motion Paint](motion-paint.md).
 
 For a reaction–diffusion layer that continues growing between peaks, see [Living Ink](living-ink.md).

@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Song Echo Map](docs/song-echo-map.md) draws separate arcs for recurring harmony and rhythm.
+[Watch the full-song map follow Star Lights Glow](https://kieransimkin.github.io/FrameRudiments/song-echo-map/).
+
 [Motion Paint](docs/motion-paint.md) carries colour through footage using optical flow.
 [Compare motion-following paint against a stationary trail](https://kieransimkin.github.io/FrameRudiments/motion-paint/).
 
