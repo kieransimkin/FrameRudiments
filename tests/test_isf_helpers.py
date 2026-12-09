@@ -315,3 +315,62 @@ def test_readonly_alias_follows_source_time_and_native_pass_size(tmp_path):
         assert pixel(c, 0) == pytest.approx((128, 0, 255), abs=1)
         assert pixel(c, 30) == pytest.approx((128, 32, 255), abs=1)
         assert pixel(c, 60) == pixel(c, 0)
+
+
+
+def test_local_declarations_are_sequential_and_charge_each_initializer():
+    _, result = compile_code("""
+        float f(float z) { return z * 0.5; }
+        void main() {
+            float a = f(1.0), b = (TIME > 0.0) ? f(a) : a, c;
+            { float temp = b; c = temp; }
+            gl_FragColor = vec4(a, b, c, 1.0);
+        }
+    """)
+    assert result["deferred_locals"] == 1
+    assert result["expanded_steps"] == 8
+
+
+@pytest.mark.parametrize(
+    ("body", "match"),
+    [
+        ("float a, b=a;", "uninitialized"),
+        ("float a = b, b = 0.0;", "inaccessible"),
+        ("float a=0.0, a=1.0;", "duplicate"),
+        ("const float a=0.0, b;", "expected"),
+        ("float a=0.0,;", "reserved local"),
+        ("float a,b,c,d,e,f,g,h,i,j,k,l,m;", "twelve locals"),
+        ("float a; {float b=0.0; a=b;} a=b;", "inaccessible"),
+        ("mat2 axes; vec2 a=axes[0];", "uninitialized"),
+        ("mat2 axes=mat2(1.0); vec2 a=axes[2];", "in-range literal column"),
+        ("mat3 axes=mat3(1.0); int j=0; vec3 a=axes[j];", "in-range literal column"),
+        ("mat2 axes=mat2(1.0); axes[0]=vec2(1.0);", "literal component"),
+        ("mat2 axes=mat2(1.0); float a=axes[0][0];", "literal component"),
+    ],
+)
+def test_local_groups_and_matrices_preserve_scope_and_initialization(body, match):
+    with pytest.raises(ValueError, match=match):
+        compile_code("void main(){" + body + "gl_FragColor=vec4(1.0);}")
+
+
+@pytest.mark.isf_gl
+def test_matrix_value_helpers_and_standalone_scope_render_known_pixels(tmp_path):
+    need_context()
+    p, _ = fixture(
+        tmp_path,
+        body="""
+        mat2 transform(const in mat2 axes) { return transpose(axes); }
+        void main() {
+            mat2 axes = mat2(0.25, 0.5, 0.0, 0.75);
+            vec2 a, b = axes[0];
+            {
+                mat2 flip = transform(axes);
+                a = flip * vec2(0.5, 0.0);
+            }
+            gl_FragColor = vec4(a.x, b.y, determinant(axes), 1.0);
+        }
+        """,
+    )
+    with closing(Compositor(p, layer_cache=False)) as comp:
+        assert comp.frame(0)[0].getpixel((58, 58)) == pytest.approx((32, 128, 48), abs=1)
+        assert comp.frame(60)[0].tobytes() == comp.frame(0)[0].tobytes()

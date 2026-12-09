@@ -149,13 +149,14 @@ class _Checker:
         return name
 
     def expression(self, visible, *, stop=";", vector_index=None):
+        endings = {stop} if isinstance(stop, str) else stop
         start = self.index
         depth = 0
         ternaries = 0
         while self.peek() is not None:
             tok = self.tokens[self.index]
             val = tok.value
-            if val == stop and depth == 0:
+            if val in endings and depth == 0 and (val != "," or ternaries == 0):
                 break
             if val == "[" and vector_index is not None:
                 vector_index(self.tokens, self.index, start)

@@ -7,9 +7,12 @@ vec2 wrap_ink(vec2);
 vec2 inkScroll = vec2(TIME * 0.07, -TIME * 0.03);
 
 vec2 ink_coordinates(in vec2 uv) {
-    uv *= 1.5;
-    uv += inkScroll;
-    return wrap_ink(uv);
+    vec2 mapped;
+    {
+        mat2 basis = mat2(1.5);
+        mapped = basis * uv + inkScroll;
+    }
+    return wrap_ink(mapped);
 }
 
 const vec3 luminance = vec3(0.2126, 0.7152, 0.0722);

@@ -166,7 +166,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-readonly-aliases-v12",
+        policy="trusted-isf-matrices-v13",
         varyings=varyings,
         vertex_profile=vertex,
         **compatibility,

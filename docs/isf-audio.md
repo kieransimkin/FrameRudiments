@@ -103,6 +103,18 @@ same component; dynamic indexing and shader arrays remain outside this subset. C
 counted loop may establish a value because it runs at least once; a branch
 without a corresponding assignment on every outcome may not. Initialized
 locals support bounded compound operations, including single-component writes.
+A local declaration may group up to twelve names of the same type, in
+left-to-right initialization order. Standalone braced blocks use the
+same nesting limit as branch bodies: locals stay inside the block,
+while assignments to outer locals remain visible.
+
+The ISF subset includes square `mat2`, `mat3` and `mat4` values in
+locals, constants and helper signatures, with fixed-size constructors,
+arithmetic, `transpose`, `determinant` and `matrixCompMult`. A fully
+initialized matrix can be read by a single literal column index, such as
+`basis[0]`. Assign a matrix as a whole; writing individual columns and
+dynamic indexing remain outside this subset.
+
 `gl_FragCoord` is read-only and has OpenGL’s bottom-left pixel origin and
 half-pixel centres in the current pass. Use `gl_FragCoord.xy / RENDERSIZE`
 for pass-normalised coordinates. Dynamic loops,
@@ -110,7 +122,7 @@ for pass-normalised coordinates. Dynamic loops,
 macros and wall-clock variables remain outside this subset.
 
 Reviewed shaders can define up to 16 typed helper functions. Helpers take up
-to eight value or `sampler2D` parameters. Value parameters are local copies:
+to twelve value or `sampler2D` parameters. Value parameters are local copies:
 an unqualified or explicit `in` parameter can change inside the helper
 without changing the caller. `const` (or `const in`) parameters and all
 samplers are read-only. `out` and `inout` remain unsupported. A helper can return from
@@ -233,8 +245,9 @@ brought the count to 151. Larger checked shader bodies and flat dispatch
 took it to 158. Interleaved constants, local copies of helper parameters,
 and fixed integer loop bounds brought it to 174. Checked forward
 declarations brought it to 178 and event inputs to 184. Read-only global
-aliases bring it to **193 of 327**, including 26 persistent shaders.
-At 1920 × 1080, 184 also match. Run
+aliases brought it to 193. Fixed-size matrices, scoped blocks and
+grouped locals bring it to **201 of 327**, including 26 persistent
+shaders. At 1920 × 1080, 192 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

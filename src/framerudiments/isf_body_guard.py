@@ -5,7 +5,7 @@ import re
 from .gl_shader_guard import (
     HOST_PRIVATE,
     PURE_CALLS,
-    VALUE_TYPES,
+    VALUE_TYPES as COMMON_VALUE_TYPES,
     _Checker,
     _tokens,
 )
@@ -27,7 +27,13 @@ MAX_LOOP_BOUND = 32767
 # A leading zero can make a GLSL integer octal; trip counting uses decimal only.
 DECIMAL_INTEGER = re.compile(r"(?:0|[1-9][0-9]{0,4})")
 WRAPPER = "isf_run_fragment"
-MAX_PARAMETERS = 8
+MAX_PARAMETERS = 12
+MAX_DECLARATORS = 12
+MATRIX_TYPES = frozenset({"mat2", "mat3", "mat4"})
+VALUE_TYPES = COMMON_VALUE_TYPES | MATRIX_TYPES
+ISF_PURE_CALLS = (PURE_CALLS - {"getFromColor", "getToColor"}) | MATRIX_TYPES | {
+    "transpose", "determinant", "matrixCompMult",
+}
 MAX_HELPER_DEPTH = 6
 OUTPUT = "isf_host_colour"
 FRAGMENT_RESULT = "isf_fragment_output"
@@ -70,7 +76,7 @@ class ISFBodyChecker(_Checker):
             host_uniforms=uniforms,
             host_private=ISF_PRIVATE,
             max_calls=MAX_DIRECT_CALLS,
-            pure_calls=(PURE_CALLS - {"getFromColor", "getToColor"}) | helpers | self.functions.keys(),
+            pure_calls=ISF_PURE_CALLS | helpers | self.functions.keys(),
         )
         self.expanded_steps = 0
         self.expanded_calls = 0
@@ -104,7 +110,13 @@ class ISFBodyChecker(_Checker):
                 or (pos - 2 >= start and tokens[pos - 2].value == ".")
             ):
                 raise ValueError("ISF vector indexing requires a single literal component")
-            _index_mask(names.get(tokens[pos - 1].value, ""), tokens[pos + 1].value)
+            kind = names.get(tokens[pos - 1].value, "")
+            index = tokens[pos + 1].value
+            if kind in MATRIX_TYPES:
+                if index not in "0123" or len(index) != 1 or int(index) >= int(kind[-1]):
+                    raise ValueError("ISF matrix indexing requires an in-range literal column")
+            else:
+                _index_mask(kind, index)
             self.literal_indices += 1
 
         self.expression(names, stop=stop, vector_index=validate_index)
@@ -119,7 +131,7 @@ class ISFBodyChecker(_Checker):
                     accessor = tokens[i + 1].value
                     if accessor == ".":
                         read_mask = _component_mask(names[name], tokens[i + 2].value)
-                    elif accessor == "[":
+                    elif accessor == "[" and names[name] not in MATRIX_TYPES:
                         read_mask = _index_mask(names[name], tokens[i + 2].value)
                 if pending[name] & read_mask:
                     raise ValueError(
@@ -140,7 +152,12 @@ class ISFBodyChecker(_Checker):
         if self.expanded_expression_tokens > MAX_EXPRESSION_WORK:
             raise ValueError("ISF expanded expression tokens exceed the static budget")
         self._charge(multiplier, calls, steps=steps)
-        self.take(stop)
+        if isinstance(stop, str):
+            return self.take(stop).value
+        ending = self.take().value
+        if ending not in stop:
+            raise ValueError("ISF declaration needs a comma or semicolon")
+        return ending
 
     def _literal(self):
         negative = self.peek() == "-"
@@ -248,6 +265,10 @@ class ISFBodyChecker(_Checker):
         self, local, immutable, pending, scale, depth, loop_depth, *, helper, allow_declaration=True
     ):
         action = self.peek()
+        if action == "{":
+            return self._block(
+                local, immutable, scale, depth + 1, loop_depth, pending=pending, nested=True, helper=helper
+            )
         if action == "return":
             if not helper:
                 raise ValueError("ISF main does not accept an early return")
@@ -266,19 +287,22 @@ class ISFBodyChecker(_Checker):
             if not allow_declaration:
                 raise ValueError("ISF declarations in an if arm require braces")
             kind = self.take().value
-            name = self._variable(self.take(), local)
-            if self.peek() == ";" and not constant:
-                self.take(";")
-                self._charge(scale)
-                self.deferred_locals += 1
-                pending[name] = _all_components(kind)
-            else:
-                self.take("=")
-                self._expr(local, scale, pending=pending)
-            local[name] = kind
-            if constant:
-                immutable.add(name)
-            return pending
+            for _ in range(MAX_DECLARATORS):
+                name = self._variable(self.take(), local)
+                if self.peek() in {",", ";"} and not constant:
+                    ending = self.take().value
+                    self._charge(scale)
+                    self.deferred_locals += 1
+                    pending[name] = _all_components(kind)
+                else:
+                    self.take("=")
+                    ending = self._expr(local, scale, frozenset({",", ";"}), pending=pending)
+                local[name] = kind
+                if constant:
+                    immutable.add(name)
+                if ending == ";":
+                    return pending
+            raise ValueError("ISF accepts at most twelve locals per declaration")
 
         token = self.take()
         if constant or token.category != "id" or token.value not in local or token.value in immutable:
@@ -393,7 +417,7 @@ def split_functions(source, uniforms, host_helpers):
     )
     private = ISF_PRIVATE | {WRAPPER, OUTPUT, "isf_arg", "gl_FragColor"}
     blocked = (
-        set(uniforms) | host_helpers | (PURE_CALLS - {"getFromColor", "getToColor"}) | VALUE_TYPES | private
+        set(uniforms) | host_helpers | ISF_PURE_CALLS | VALUE_TYPES | private
     )
     names, declarations = set(), []
     constants, loop_constants = {}, {}
@@ -454,7 +478,7 @@ def split_functions(source, uniforms, host_helpers):
             # use textures or invoke shader-defined helpers.
             scalar_uniforms = {key for key, ty in uniforms.items() if ty != "sampler2D"}
             allowed_calls = parser.pure_calls
-            parser.pure_calls = PURE_CALLS - {"getFromColor", "getToColor"}
+            parser.pure_calls = ISF_PURE_CALLS
             try:
                 parser.expression(scalar_uniforms | constants.keys() | aliases)
             finally:
@@ -479,7 +503,7 @@ def split_functions(source, uniforms, host_helpers):
                     parser.take("in")
                 argument_type = parser.take().value
                 if argument_type not in VALUE_TYPES | {"sampler2D"} or len(args) == MAX_PARAMETERS:
-                    raise ValueError("ISF helper parameters must be typed values or sampler2D (up to eight)")
+                    raise ValueError("ISF helper parameters must be typed values or sampler2D (up to twelve)")
                 token = None if parser.peek() in {",", ")"} else parser.take()
                 args.append((argument_type, token, const))
                 if parser.peek() != ",":
