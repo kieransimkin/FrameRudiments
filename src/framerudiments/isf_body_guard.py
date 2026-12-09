@@ -111,7 +111,7 @@ def _index_mask(kind, index):
 class ISFBodyChecker(_Checker):
     def __init__(
         self, source, uniforms, helpers, *, functions=None, reserved=(), loop_constants=None, pass_targets=(),
-        local_controls=(), local_callables=(), control_bounds=None,
+        local_controls=(), local_callables=(), control_bounds=None, control_choices=None,
     ):
         self.functions = {} if functions is None else functions
         self.reserved = {OUTPUT, WRAPPER, "isf_arg", *LOCAL_PRECISION, *reserved}
@@ -121,6 +121,8 @@ class ISFBodyChecker(_Checker):
         self.local_callables = LOCAL_BUILTIN_SHADOWS | frozenset(local_callables)
         self.scoped_value_bindings = 0
         self.control_bounds = control_bounds or {}
+        self.control_choices = control_choices or {}
+        self.exhaustive_choice_chains = 0
         self.loop_aliases = {}
         self.control_loops = 0
         self.helper_depth = 0
@@ -377,19 +379,50 @@ class ISFBodyChecker(_Checker):
                     merged[name] = merged.get(name, 0) | missing
         return merged
 
+    def _choice_equality(self, start, visible, readonly):
+        words = [token.value for token in self.tokens[start : self.index - 1]]
+        if words.count("==") != 1:
+            return None
+        pivot = words.index("==")
+        for lhs, rhs in ((words[:pivot], words[pivot + 1 :]), (words[pivot + 1 :], words[:pivot])):
+            if len(lhs) == 1 and lhs[0] in self.control_choices and lhs[0] in readonly:
+                name = lhs[0]
+                if visible.get(name) != "int":
+                    return None
+                if len(rhs) == 1 and DECIMAL_INTEGER.fullmatch(rhs[0]):
+                    return name, int(rhs[0])
+                if len(rhs) == 2 and rhs[0] == "-" and DECIMAL_INTEGER.fullmatch(rhs[1]):
+                    return name, -int(rhs[1])
+        return None
+
     def _branch(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         # A direct else-if chain is a list of alternatives, not nested bodies.
         outcomes = []
+        selector, seen = None, set()
+        simple_choices = bool(self.control_choices)
         while True:
             if len(outcomes) >= MAX_IF_ARMS:
                 raise ValueError("ISF flat branch chain exceeds its static arm limit")
             self.take("if")
             self.take("(")
+            start = self.index
             self._expr(visible, scale, ")", pending=pending)
+            if simple_choices:
+                case = self._choice_equality(start, visible, readonly)
+                if case is None or (selector is not None and case[0] != selector):
+                    simple_choices = False
+                else:
+                    selector, value = case
+                    seen.add(value)
             self.branches += 1
             outcomes.append(self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper))
             if self.peek() != "else":
-                outcomes.append(pending)
+                # Only remove the implicit fallthrough. Every explicit arm is
+                # still checked, joined and charged, even for impossible values.
+                if simple_choices and self.control_choices[selector] <= seen:
+                    self.exhaustive_choice_chains += 1
+                else:
+                    outcomes.append(pending)
                 break
             self.take("else")
             if self.peek() != "if":
@@ -713,6 +746,7 @@ class ISFBodyChecker(_Checker):
             branches=self.branches,
             loops=self.loops,
             control_loops=self.control_loops,
+            exhaustive_choice_chains=self.exhaustive_choice_chains,
             expanded_steps=self.expanded_steps,
             expanded_calls=self.expanded_calls,
             expanded_expression_tokens=self.expanded_expression_tokens,

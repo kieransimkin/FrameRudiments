@@ -1,11 +1,12 @@
 # ISF image and footage filters
 
 Trusted ISF generators can still draw from audio, and a reviewed ISF filter can
-now sample a pinned `inputImage` texture. [Compare six footage treatments](https://kieransimkin.github.io/FrameRudiments/isf-filters/):
+now sample a pinned `inputImage` texture. [Compare seven footage treatments](https://kieransimkin.github.io/FrameRudiments/isf-filters/):
 untreated footage (a [legacy-header example](isf-metadata.md)), a stereo
 FFT-driven colour split, halftone, a ten-pass
-feedback prism with ten flat pass branches and two [scheduled pulse resets](isf-audio.md#schedule-momentary-events), an independently timed mask with persistent afterglow, and ink from an imported still texture. The original two-pass afterimage is still available. The halftone example reads its ink coefficients from a three-entry constant palette in a reverse loop whose index is proved in range. It also uses the checked legacy two-argument
-`distance` helper to draw round halftone dots. Texture Ink uses a read-only global offset driven by `TIME`, applies a 2 × 2 matrix inside a scoped block, calls a helper declared by a prototype and defined after `main`, and uses a constant declared between a helper and `main`. The six panels use the same prepared original animation and
+feedback prism with ten flat pass branches and two [scheduled pulse resets](isf-audio.md#schedule-momentary-events), an independently timed mask with persistent afterglow, ink from an imported still texture, and Split-Dye Print
+with three closed-set print stocks (copper cyan, violet gold and silver ink). The original two-pass afterimage is still available. The halftone example reads its ink coefficients from a three-entry constant palette in a reverse loop whose index is proved in range. It also uses the checked legacy two-argument
+`distance` helper to draw round halftone dots. Texture Ink uses a read-only global offset driven by `TIME`, applies a 2 × 2 matrix inside a scoped block, calls a helper declared by a prototype and defined after `main`, and uses a constant declared between a helper and `main`. The seven panels use the same prepared original animation and
 an unchanged excerpt of *Star Lights Glow (Mystery Liquid Kick)*.
 Reviewed upstream blur, glow, light-leak and geometry filters that use a companion file can bind
 it through the [fixed vertex profiles](isf-audio.md#desktop-directives-and-fixed-vertex-profiles).

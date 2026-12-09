@@ -85,6 +85,7 @@ def inspect_bank(root, *, size=(512, 512)):
                         "branches",
                         "loops",
                         "control_loops",
+                        "exhaustive_choice_chains",
                         "helpers",
                         "overloaded_helpers",
                         "global_aliases",

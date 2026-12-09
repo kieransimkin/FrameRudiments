@@ -216,11 +216,18 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     translated, assignments = re.subn(writes, OUTPUT, body)
     if not assignments or re.search(r"\bgl_FragColor\b", translated):
         raise ValueError("ISF requires explicit gl_FragColor assignments")
+    # A project cannot set a manual long to anything outside its declared
+    # choices. Only that exact finite host domain establishes exhaustiveness.
+    control_choices = {
+        item["name"]: frozenset(choice["value"] for choice in item["choices"])
+        for item in controls if item["type"] == "long" and item.get("choices")
+        and item["name"] in local_controls
+    }
     partial_output = re.search(rf"\b{OUTPUT}\s*\.", translated) is not None
     checker = ISFBodyChecker(
         translated, dict(scopes, **constants), HELPERS, functions=functions,
         loop_constants=loop_constants, pass_targets=targets,
-        local_controls=local_controls, control_bounds=control_bounds,
+        local_controls=local_controls, control_bounds=control_bounds, control_choices=control_choices,
         local_callables={name for name, report in functions.items() if "global_alias_type" not in report},
     )
     report = checker.inspect(complete_output=partial_output)
@@ -260,7 +267,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-float-sentinels-v31",
+        policy="trusted-isf-choice-chains-v32",
         requires_date_start_utc=re.search(r"\bDATE\b", clean) is not None,
         legacy_coord_reads=legacy_coord_reads,
         legacy_helpers=legacy_helpers,
