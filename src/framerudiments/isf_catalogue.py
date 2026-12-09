@@ -98,6 +98,7 @@ def inspect_bank(root, *, size=(512, 512)):
                         "continue_sites",
                         "empty_statements",
                         "local_precision_qualifiers",
+                        "feedback_snapshots",
                         "expanded_steps",
                         "source_tokens",
                         "expanded_expression_tokens",

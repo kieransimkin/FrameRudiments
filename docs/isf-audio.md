@@ -64,6 +64,14 @@ seeks and excerpt repeats reconstruct prior states, using bounded in-memory
 checkpoints when available. The pass pool is limited to 64 MiB, checkpoints
 to 32 MiB, and feedback to 72,000 source frames.
 
+Some older effects read a pass into a same-named local, for example
+`vec4 inkTrail = IMG_NORM_PIXEL(inkTrail, uv);`. The initializer samples
+the named texture; subsequent reads in that block see a read-only
+`vec4` snapshot instead. This is supported in the fragment's main body
+for a single `IMG_PIXEL` or `IMG_NORM_PIXEL` call on the same pass target.
+It does not create a sampler, shadow image inputs or controls, or change
+which target texture is bound at the start of a pass.
+
 ## Find compatible shaders without executing them
 
 ```sh
@@ -338,8 +346,9 @@ shadowing brought it to 225. Checked early exits from fixed loops
 brought it to 230. Read-only legacy pixel rectangles for declared image
 bindings brought it to 232. Checked control-sized targets and the legacy
 persistence flag brought it to 234. Legacy desktop statements bring it to
-**239 of 327**, including 33 persistent shaders.
-At 1920 × 1080, 229 also match. Run
+239. Named-pass snapshots bring it to **243 of 327**, including 37 persistent
+shaders. At 1920 × 1080, 230 match; several full-size history buffers can
+still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

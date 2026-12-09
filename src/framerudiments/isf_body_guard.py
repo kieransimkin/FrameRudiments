@@ -32,6 +32,8 @@ MAX_DECLARATORS = 12
 MAX_ARRAY_LENGTH = 16
 MAX_ARRAY_ELEMENTS = 64
 MATRIX_TYPES = frozenset({"mat2", "mat3", "mat4"})
+PASS_SNAPSHOT_CALLS = frozenset({"IMG_PIXEL", "IMG_NORM_PIXEL"})
+IMAGE_CALLS = PASS_SNAPSHOT_CALLS | {"IMG_SIZE", "IMG_THIS_PIXEL", "IMG_THIS_NORM_PIXEL"}
 LOCAL_PRECISION = frozenset({"highp", "mediump", "lowp"})
 PRECISION_TYPES = (COMMON_VALUE_TYPES | MATRIX_TYPES) - {"bool", "bvec2", "bvec3", "bvec4"}
 VALUE_TYPES = COMMON_VALUE_TYPES | MATRIX_TYPES
@@ -98,9 +100,13 @@ def _index_mask(kind, index):
 
 
 class ISFBodyChecker(_Checker):
-    def __init__(self, source, uniforms, helpers, *, functions=None, reserved=(), loop_constants=None):
+    def __init__(
+        self, source, uniforms, helpers, *, functions=None, reserved=(), loop_constants=None, pass_targets=()
+    ):
         self.functions = {} if functions is None else functions
         self.reserved = {OUTPUT, WRAPPER, "isf_arg", *LOCAL_PRECISION, *reserved}
+        self.pass_targets = frozenset(pass_targets)
+        self.feedback_snapshots = 0
         self.helper_depth = 0
         self.loop_constants = {} if loop_constants is None else loop_constants
         super().__init__(
@@ -239,9 +245,15 @@ class ISFBodyChecker(_Checker):
         tokens = self.tokens[start : self.index]
         for i, token in enumerate(tokens):
             name = token.value
+            if name in IMAGE_CALLS and i + 2 < len(tokens) and tokens[i + 1].value == "(":
+                sampled = tokens[i + 2].value
+                if sampled in self.pass_targets and names.get(sampled) == "vec4":
+                    raise ValueError("ISF feedback snapshot is a value, not a sampler")
             if i > 0 and tokens[i - 1].value == ".":
                 continue
             kind = names.get(name, "")
+            if name in self.pass_targets and kind == "sampler2D" and i + 1 < len(tokens) and tokens[i + 1].value == ".":
+                raise ValueError("ISF pass sampler cannot use a value swizzle")
             if _array_length(kind) and i + start not in array_masks:
                 raise ValueError("ISF local arrays may only be read one element at a time")
             if not pending or name not in pending:
@@ -405,6 +417,28 @@ class ISFBodyChecker(_Checker):
         # normal loop exits. The header still proves at least one iteration.
         return self._join_flow([natural, *exits], visible)
 
+    def _pass_snapshot(self, name, local, pending, scale):
+        # This declaration's name is introduced only after its initializer:
+        # its sample still refers to the pass sampler, not to a vec4 or a
+        # new texture. Keep that sampler's name read-only in both scopes.
+        self.take("=")
+        prefix = [token.value for token in self.tokens[self.index : self.index + 4]]
+        if len(prefix) != 4 or prefix[0] not in PASS_SNAPSHOT_CALLS or prefix[1:] != ["(", name, ","]:
+            raise ValueError("ISF feedback snapshot needs IMG_PIXEL or IMG_NORM_PIXEL of the same pass target")
+        start = self.index + 1
+        self._expr(local, scale, pending=pending)
+        depth = 0
+        for index in range(start, self.index - 1):
+            word = self.tokens[index].value
+            depth += (word == "(") - (word == ")")
+            if not depth:
+                if index != self.index - 2:
+                    raise ValueError("ISF feedback snapshot needs a single image sample")
+                break
+        local[name] = "vec4"
+        self.feedback_snapshots += 1
+        return pending
+
     def _statement(
         self, local, immutable, pending, scale, depth, loop_depth, *, helper, allow_declaration=True
     ):
@@ -449,8 +483,14 @@ class ISFBodyChecker(_Checker):
             if not allow_declaration:
                 raise ValueError("ISF declarations in an if arm require braces")
             kind = self.take().value
-            for _ in range(MAX_DECLARATORS):
-                name = self._variable(self.take(), local)
+            for position in range(MAX_DECLARATORS):
+                token = self.take()
+                if (
+                    position == 0 and not constant and kind == "vec4"
+                    and token.value in self.pass_targets and local.get(token.value) == "sampler2D"
+                ):
+                    return self._pass_snapshot(token.value, local, pending, scale)
+                name = self._variable(token, local)
                 local_kind = kind
                 length = 0
                 if self.peek() == "[":
@@ -591,6 +631,7 @@ class ISFBodyChecker(_Checker):
             continue_sites=self.continue_sites,
             empty_statements=self.empty_statements,
             local_precision_qualifiers=self.local_precision_qualifiers,
+            feedback_snapshots=self.feedback_snapshots,
         )
 
 

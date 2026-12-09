@@ -9,7 +9,8 @@ void main() {
     float mask = IMG_PIXEL(maskImage, maskRect.xy + uv * maskRect.zw).r;
     if (PASSINDEX == 0) {
         vec2 drift = uv + vec2(-0.002, -0.004);
-        float older = IMG_NORM_PIXEL(maskHistory, drift).r;
+        vec4 maskHistory = IMG_NORM_PIXEL(maskHistory, drift);
+        float older = maskHistory.r;
         gl_FragColor = vec4(max(mask, older * 0.948), mask, 0.0, 1.0);
     } else {
         vec4 source = IMG_NORM_PIXEL(inputImage, uv);

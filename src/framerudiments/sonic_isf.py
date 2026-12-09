@@ -172,7 +172,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         raise ValueError("ISF requires explicit gl_FragColor assignments")
     partial_output = re.search(rf"\b{OUTPUT}\s*\.", translated) is not None
     checker = ISFBodyChecker(
-        translated, dict(scopes, **constants), HELPERS, functions=functions, loop_constants=loop_constants
+        translated, dict(scopes, **constants), HELPERS, functions=functions,
+        loop_constants=loop_constants, pass_targets=targets,
     )
     report = checker.inspect(complete_output=partial_output)
     for key in (
@@ -210,7 +211,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-desktop-statements-v20",
+        policy="trusted-isf-feedback-snapshots-v21",
         image_rects=image_rects,
         uniform_aliases=uniform_aliases,
         varyings=varyings,

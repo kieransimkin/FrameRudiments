@@ -9,7 +9,7 @@ from framerudiments import Compositor, Project
 from framerudiments.isf_catalogue import inspect_bank
 from framerudiments.isf_metadata import _passes
 from framerudiments.isf_pass_size import pass_dimension
-from framerudiments.sonic_isf import plans
+from framerudiments.sonic_isf import compile_fragment, plans
 from test_isf_feedback_bank import need_context
 from test_isf_image_filters import fixture as sprite_fixture, footage, pin, scene
 
@@ -196,3 +196,57 @@ def test_configured_history_resolution_reaches_gpu_and_survives_replay(fixture):
     with closing(Compositor(build(.5), layer_cache=False)) as c:
         assert c.layers[0].isf.passes[0]["size"] == (32, 24)
         assert c.frame(17)[0].tobytes() != sample
+
+
+SNAPSHOT = (
+    "vec4 state = IMG_PIXEL(state, vec2(.5));"
+    "gl_FragColor = vec4(1. - state.r, .25, .5, 1.);"
+)
+
+
+def snapshot_shader(body):
+    meta = {"ISFVSN": "2", "PASSES": [{"TARGET": "state", "PERSISTENT": True, "WIDTH": 1, "HEIGHT": 1}, {}]}
+    return ("/*" + json.dumps(meta) + "*/ void main() {" + body + "}").encode()
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ("vec4 state = vec4(1); gl_FragColor = state;", "same pass target"),
+        ("vec4 state = IMG_PIXEL(state, vec2(.5)) + vec4(.2); gl_FragColor = state;", "single image sample"),
+        ("vec4 state = IMG_PIXEL(state, vec2(.5)); state.r = 0.; gl_FragColor = state;", "mutable local"),
+        ("vec4 state = IMG_PIXEL(state, vec2(.5)); gl_FragColor = IMG_PIXEL(state, vec2(.5));", "not a sampler"),
+        ("float state = 1.; gl_FragColor = vec4(state);", "reserved local name"),
+        ("vec4 state; gl_FragColor = state;", "expected '='"),
+        ("if (PASSINDEX == 0) {vec4 state = IMG_PIXEL(state,vec2(.5));} gl_FragColor = vec4(state.r);",
+         "swizzle"),
+    ],
+)
+def test_snapshot_is_checked_and_does_not_change_other_bindings(body, message):
+    with pytest.raises(ValueError, match=message):
+        compile_fragment(snapshot_shader(body), [], ["state"])
+
+
+def test_snapshot_syntax_does_not_shadow_input_samplers():
+    with pytest.raises(ValueError, match="reserved local name"):
+        compile_fragment(snapshot_shader(SNAPSHOT), [{"name": "state", "type": "image"}])
+
+
+@pytest.mark.isf_gl
+def test_feedback_snapshot_uses_prior_pixel_and_does_not_escape_its_pass_branch(fixture):
+    need_context()
+    root = fixture[3]
+    path = root / "snapshot.fs"
+    path.write_bytes(snapshot_shader(
+        f"if(PASSINDEX==0) {{{SNAPSHOT}}}"
+        "else {gl_FragColor = IMG_PIXEL(state, vec2(.5));}"
+    ))
+    p = scene(fixture, None, changes=lambda opts: opts.update(shader=pin(root, path)))
+    with closing(Compositor(p, layer_cache=False)) as c:
+        first = c.frame(0)[0].getpixel((16, 16))
+        second = c.frame(1)[0].getpixel((16, 16))
+        assert first == (255, 64, 128) and second == (0, 64, 128)
+        assert c.frame(31)[0].getpixel((16, 16)) == second
+        assert c.layers[0].isf.evidence["guard"]["feedback_snapshots"] == 1
+    with closing(Compositor(p, layer_cache=False)) as c:
+        assert c.frame(13)[0].getpixel((16, 16)) == second

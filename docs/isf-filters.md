@@ -101,7 +101,9 @@ This alias is not exposed for audio textures or pass buffers. Prefer
 shaders that only need the dimensions. Mask Afterglow demonstrates the
 legacy form in the filter gallery. Its `historyScale` control chooses the
 resolution of the persistent mask buffer at project load time, defaulting
-to half the output width and height.
+to half the output width and height. The feedback pass reads from a
+[same-named snapshot](isf-audio.md#named-passes-and-persistent-feedback)
+without changing the pass order or its saved state.
 
 ## Pin standard ISF imports
 
