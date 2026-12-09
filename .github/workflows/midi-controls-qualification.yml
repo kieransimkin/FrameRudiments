@@ -28,7 +28,7 @@ jobs:
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q
           tests/test_midi_controls_m15.py tests/test_osc_controls_m15.py
           tests/test_note_visualisers.py tests/test_note_preview.py
-          tests/test_note_arrangement.py tests/test_note_suite.py tests/test_note_practice.py tests/test_note_generated.py tests/test_note_spatial.py tests/test_note_instrument.py tests/test_note_kinetic.py tests/test_note_harmony.py tests/test_note_photo_fretboard.py --junitxml=midi-tests.xml
+          tests/test_note_arrangement.py tests/test_note_suite.py tests/test_note_practice.py tests/test_note_generated.py tests/test_note_spatial.py tests/test_note_instrument.py tests/test_note_kinetic.py tests/test_note_harmony.py tests/test_note_photo_fretboard.py tests/test_note_voice_ribbons.py --junitxml=midi-tests.xml
       - name: Require all MIDI/OSC cases and native port qualification
         run: |
           python -c "import xml.etree.ElementTree as E; assert not E.parse('midi-tests.xml').findall('.//skipped')"

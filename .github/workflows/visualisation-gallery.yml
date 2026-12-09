@@ -250,6 +250,12 @@ jobs:
           cp _photo_fretboard_proof/example/video.mp4 _site/photo-fretboard/example/
           cp _photo_fretboard_proof/squier/{evidence.json,poster.png} _site/photo-fretboard/squier/
           cp _photo_fretboard_proof/squier/example/video.mp4 _site/photo-fretboard/squier/example/
+      - name: Publish the voice-leading ribbons demo
+        run: |
+          python integration/qualify_voice_ribbons.py --output _voice_ribbon_proof
+          mkdir -p _site/voice-ribbons/example
+          cp _voice_ribbon_proof/{index.html,evidence.json,poster.png} _site/voice-ribbons/
+          cp _voice_ribbon_proof/example/video.mp4 _site/voice-ribbons/example/
       - name: Validate generated site and image count
         run: |
           python - <<'PY'

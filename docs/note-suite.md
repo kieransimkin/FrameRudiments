@@ -32,6 +32,8 @@ The [3D harmonic lattice](note-harmonic-lattice.md) compares pitch-class sets at
 
 The [photo fretboard](note-photo-fretboard.md) projects the same string/fret mappings onto a calibrated still photograph.
 
+[Voice-leading ribbons](note-voice-ribbons.md) trace explicitly separated lines without folding octaves or inferring chord voices.
+
 ## Shared input and composition
 
 All views are ordinary `type: "notes"` layers with a pinned finite

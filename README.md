@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Voice-leading ribbons](docs/note-voice-ribbons.md) show sustained and moving voices at their actual MIDI pitches and octaves.
+[Watch the voice-leading demo](https://kieransimkin.github.io/FrameRudiments/voice-ribbons/).
+
 [Calibrated photo fretboard](docs/note-photo-fretboard.md): render source-timed MIDI markers directly on a photograph of a guitar or bass.
 [Watch the synthetic board and purple Squier demos](https://kieransimkin.github.io/FrameRudiments/photo-fretboard/).
 

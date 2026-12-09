@@ -59,12 +59,12 @@ def window(layer, now, mode="scroll"):
     return now - layer.history, now + layer.ahead
 
 
-def axis(draw, layer, now, size, settings, *, mode="scroll"):
+def axis(draw, layer, now, size, settings, *, mode="scroll", bottom_fraction=0.95, fit_labels=False):
     """Draw continuous output seconds. Source beat/tempo authority is unchanged."""
     w, h = size
     left = w * settings.get("label_fraction", 0.16)
     top = h * 0.13
-    bottom = h * 0.95
+    bottom = h * bottom_fraction
     low, high = window(layer, now, mode)
     span = high - low
     step = settings.get("grid_seconds")
@@ -82,7 +82,12 @@ def axis(draw, layer, now, size, settings, *, mode="scroll"):
             continue
         px = x(stamp)
         draw.line((px, top, px, bottom), fill="#294256", width=max(1, round(w / 960)))
-        label(draw, (px + 2, h * 0.035), f"{stamp:g}s", layer, min(h * 0.045, w * 0.027))
+        stamp_label = f"{stamp:g}s"
+        size_px = min(h * 0.045, w * 0.027)
+        tx = px + 2
+        if fit_labels and layer.labels:
+            tx = min(tx, w - w * 0.02 - draw.textlength(stamp_label, font=font(layer, size_px)))
+        label(draw, (tx, h * 0.035), stamp_label, layer, size_px)
     return left, top, w - w * 0.02, bottom, x
 
 
