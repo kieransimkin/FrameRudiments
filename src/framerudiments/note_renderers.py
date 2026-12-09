@@ -123,7 +123,9 @@ class NoteLayer:
         from .note_view_support import ids
 
         self.tracks = ids(config.get("tracks", list(range(128))), "Note tracks")
-        interval = config.get("note_range", [21, 108] if self.view == "piano-roll" else [0, 127])
+        interval = config.get(
+            "note_range", [21, 108] if self.view in ("piano-roll", "keyboard-practice") else [0, 127]
+        )
         if not isinstance(interval, list) or len(interval) != 2:
             raise ValueError("Note range needs two MIDI keys")
         self.low = integer(interval[0], "Lowest note", maximum=127)
@@ -245,12 +247,14 @@ class NoteLayer:
             self.frame_report.update(self.extra.frame_report)
         return self.bounds
 
-    def _piano(self, canvas, now, notes, active):
+    def _piano(self, canvas, now, notes, active, *, coach=None):
         w, h = canvas.size
         draw = ImageDraw.Draw(canvas)
         pad = max(0, min(round(w * 0.012), (w - 1) // 2, (h - 1) // 2))
         strike = min(h - 1, round(h * (1 - self.keyboard_fraction)))
-        area = max(0, strike - pad)
+        fall_top = max(pad, min(strike, round(h * 0.1))) if coach else pad
+        area = max(0, strike - fall_top)
+        note_colour = coach.note_colour if coach else self._colour
 
         def edges(key):
             a, b, black = self.geometry[key]
@@ -259,7 +263,7 @@ class NoteLayer:
         for key in range(self.low, self.high + 1):
             x0, x1, black = edges(key)
             if not black:
-                draw.line((x0, pad, x0, strike), fill="#23394d", width=max(1, round(w / 640)))
+                draw.line((x0, fall_top, x0, strike), fill="#23394d", width=max(1, round(w / 640)))
         for note in notes:
             x0, x1, _black = edges(note.key)
             if self.direction == "falling":
@@ -268,16 +272,18 @@ class NoteLayer:
             else:
                 y0 = strike - (now - note.start_seconds) / self.history * area
                 y1 = strike - (now - min(now, note.end_seconds)) / self.history * area
-            y0, y1 = max(pad, y0), min(strike, y1)
+            y0, y1 = max(fall_top, y0), min(strike, y1)
             if y1 > y0:
                 inset = min((x1 - x0) * 0.12, max(1.0, w / 480))
                 draw.rounded_rectangle(
                     (x0 + inset, y0, x1 - inset, y1),
                     radius=min((x1 - x0) / 5, (y1 - y0) / 3),
-                    fill=self._colour(note),
+                    fill=note_colour(note),
                     outline="#d9ffff" if note in active else None,
                     width=max(1, round(w / 640)),
                 )
+                if coach:
+                    coach.note_label(draw, note, (x0 + inset, y0, x1 - inset, y1))
         held = {n.key: n for n in sorted(active, key=lambda n: n.velocity)}
         for black in (False, True):
             for key, (a, b, is_black) in self.geometry.items():
@@ -286,11 +292,13 @@ class NoteLayer:
                 x0, x1, _ = edges(key)
                 fill = "#101b2d" if black else "#ebeff3"
                 if key in held:
-                    fill = self._colour(held[key])
+                    fill = note_colour(held[key])
                 end = strike + (h - strike) * (0.63 if black else 1)
                 draw.rectangle(
                     (x0, strike, x1, end), fill=fill, outline="#344052", width=max(1, round(w / 640))
                 )
+                if coach and key in held:
+                    coach.note_label(draw, held[key], (x0, strike, x1, strike + (end - strike) * 0.6))
         draw.line((pad, strike, w - pad, strike), fill="#c5ffeb", width=max(1, round(h / 140)))
         if self.labels:
             key_width = (w - 2 * pad) / max(1, sum(not v[2] for v in self.geometry.values()))

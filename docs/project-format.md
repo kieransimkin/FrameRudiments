@@ -52,6 +52,7 @@ retain their selected cadence. See [Canvas presentation](canvas-presentation.md)
 | `captions` | `box` [left,top,right,bottom], `font_size`, optional `min_font_size`, `colour`, `panel`, `stroke`, `line_spacing`, `mode` (`current` or `neighbours`). |
 | `identity` | List of `{text, style}`; each style uses the same text-block fields as captions. |
 | `layers` | Ordered sprite, legacy bar and modular rudiment layers described below. |
+| MIDI practice | Use `type: "notes"` with [vocal-guide, rhythm-receptors or keyboard-practice](note-practice.md). |
 | Beat-synced sprite sheets | [`sprite_animation` and individual frame offsets](sprite-animation.md) across image-backed sprite and particle renderers. |
 | Chained particle effects | Optional [emitter program](particle-programs.md) for child events, true path trails, shapes, and collisions. |
 | Group sprite motion | Use `type: "sprite-group"` for [swarming, flocking, shoaling and schooling](sprite-groups.md), with native Rudiment steering and beat-driven predators. |

@@ -57,6 +57,7 @@ REQUIRED_SOURCE = (
     "integration/fixtures/note-suite-score/layout.json", "integration/fixtures/note-suite-score/page-1.png",
     "integration/fixtures/note-suite-score/page-2.png", "integration/fixtures/note-suite-score/NOTICE.md",
     "tests/test_note_arrangement.py", "tests/test_note_suite.py", "docs/note-suite.md",
+    "tests/test_note_practice.py", "docs/note-practice.md",
     "docs/media/arrangement-overview-native.png", "docs/media/score-native.png",
     "integration/qualify_note_visualisers.py", "tests/test_note_visualisers.py", "tests/test_note_preview.py",
     "tests/test_preview_adaptive_stream.py",

@@ -14,6 +14,10 @@ The gallery also demonstrates every view below. Its players reserve a separate
 control band below the picture, keeping all arrangement rows visible on phones. These are encoded renderer
 outputs, rather than interface mockups or recordings of a physical performance.*
 
+The same CI gallery also includes three lesson- and game-inspired
+[MIDI practice views](note-practice.md): a vocal pitch guide, directional rhythm
+receptors and a two-hand keyboard with authored fingering.
+
 ## Shared input and composition
 
 All views are ordinary `type: "notes"` layers with a pinned finite

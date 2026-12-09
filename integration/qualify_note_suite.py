@@ -16,7 +16,7 @@ import wave
 ROOT = Path(__file__).resolve().parents[1]
 if "--installed" not in sys.argv:
     sys.path.insert(0, str(ROOT / "src"))
-from framerudiments import Project, __version__  # noqa: E402
+from framerudiments import NoteTimeline, Project, __version__  # noqa: E402
 from framerudiments.compositor import Compositor  # noqa: E402
 from framerudiments.encoding import binaries, probe  # noqa: E402
 from framerudiments.layer_frame_cache import LayerFrameCache  # noqa: E402
@@ -152,6 +152,23 @@ def projects(directory, data, take, pin):
             dict(id="hat", label="Hi-hat", keys=[42], shape="cross", colour="#52d6cf"),
         ]
     )
+    melody = [(i, n) for i, n in enumerate(take.notes) if n.track == 3]
+    bass = [(i, n) for i, n in enumerate(take.notes) if n.track == 1]
+    phrase = ("Fol", "low", "the", "light", "sing", "it", "back", "home")
+    # Authored illustrative take: deliberately late, with one semitone deviation.
+    take_name = "illustrative-vocal-take.json"
+    comparison = NoteTimeline.from_notes(
+        Project(data, directory),
+        [
+            dict(
+                key=n.key + (1 if i == 3 else 0),
+                start_seconds=n.start_seconds + 0.09,
+                end_seconds=min(4, n.end_seconds + 0.045),
+            )
+            for i, (_, n) in enumerate(melody)
+        ],
+        provenance=dict(kind="synthetic vocal comparison; no recorded voice"),
+    ).write(directory / take_name)
     views = [
         ("arrangement-scroll", dict(view="arrangement")),
         ("arrangement-overview", dict(view="arrangement", arrangement=dict(time_mode="overview"))),
@@ -183,6 +200,56 @@ def projects(directory, data, take, pin):
         (
             "note-highway",
             dict(view="note-highway", tracks=[5], note_map={"64": 0, "67": 1, "69": 2, "71": 3, "72": 4}),
+        ),
+        (
+            "vocal-guide",
+            dict(
+                view="vocal-guide",
+                tracks=[3],
+                palette=["#5ce0ce"],
+                vocal=dict(
+                    notes_sha256=pin["sha256"],
+                    syllables=[
+                        dict(note_index=index, text=syllable, accent=i in (3, 7))
+                        for i, ((index, _), syllable) in enumerate(zip(melody, phrase))
+                    ],
+                    performance=dict(path=take_name, sha256=comparison["sha256"]),
+                ),
+            ),
+        ),
+        (
+            "rhythm-receptors",
+            dict(
+                view="rhythm-receptors",
+                tracks=[5],
+                rhythm=dict(
+                    lanes=[
+                        dict(direction=direction, keys=keys)
+                        for direction, keys in zip(
+                            ("left", "down", "up", "right"), ([64], [67], [69], [71, 72])
+                        )
+                    ],
+                ),
+            ),
+        ),
+        (
+            "keyboard-practice",
+            dict(
+                view="keyboard-practice",
+                tracks=[1, 3],
+                note_range=[36, 80],
+                practice=dict(
+                    notes_sha256=pin["sha256"],
+                    parts=[dict(hand="left", tracks=[1]), dict(hand="right", tracks=[3])],
+                    fingers=[
+                        dict(note_index=index, finger=finger)
+                        for (index, _), finger in [
+                            *zip(bass, [5, 1, 2, 1]),
+                            *zip(melody, [1, 2, 3, 5, 4, 3, 2, 1]),
+                        ]
+                    ],
+                ),
+            ),
         ),
     ]
     result = {}
@@ -263,7 +330,7 @@ def qualify(output):
                 finally:
                     cold.close()
                     fresh.close()
-            estimate = (perf_counter() - sample) / comparisons * (240 * 14 + 1200) * 2
+            estimate = (perf_counter() - sample) / comparisons * (240 * (len(candidates) + 3) + 1200) * 2
             ownership = dict(
                 owner="active invocation",
                 estimated_seconds=estimate,
@@ -298,6 +365,16 @@ def qualify(output):
             finally:
                 changed.close()
                 reference.close()
+            # Reopen before the full video exports can evict these sampled frames.
+            cache.close()
+            cache = LayerFrameCache(directory)
+            owner = Compositor(Project(edited, output / "inputs"), layer_cache=cache)
+            reopening = counted(owner)
+            try:
+                owner.frame(75)
+                assert reopening == {"notes": 0, "pads": 0}, reopening
+            finally:
+                owner.close()
             for name, cfg in candidates.items():
                 print("Native suite export: " + name, flush=True)
                 render(
@@ -318,10 +395,22 @@ def qualify(output):
                 crf=16,
                 layer_cache=False,
             )
-            print("Native pinned score working-cache export", flush=True)
+            print("Native pinned score and vocal working-cache exports", flush=True)
             render(
                 Project(candidates["score"], output / "inputs"),
                 output / "score-staged",
+                ffmpeg=ffmpeg,
+                ffprobe=ffprobe,
+                preset="veryfast",
+                crf=16,
+                layer_cache=cache,
+                work_cache=output / "working-cache",
+                reserve_bytes=64 * 1024**2,
+                min_free_bytes=0,
+            )
+            render(
+                Project(candidates["vocal-guide"], output / "inputs"),
+                output / "vocal-staged",
                 ffmpeg=ffmpeg,
                 ffprobe=ffprobe,
                 preset="veryfast",
@@ -335,22 +424,14 @@ def qualify(output):
             stats = cache.stats()
         finally:
             cache.close()
-        reopened = LayerFrameCache(directory)
-        owner = Compositor(Project(edited, output / "inputs"), layer_cache=reopened)
-        reopening = counted(owner)
-        try:
-            owner.frame(75)
-            assert reopening == {"notes": 0, "pads": 0}, reopening
-        finally:
-            owner.close()
-            reopened.close()
     videos = {}
     decoded = {}
-    for name in [*candidates, "reference", "score-staged"]:
+    for name in [*candidates, "reference", "score-staged", "vocal-staged"]:
         decoded[name], videos[name] = decode(output / name / "video.mp4", ffmpeg, ffprobe)
         assert videos[name]["frames"] == 240
     assert decoded["arrangement-scroll"] == decoded["reference"]
     assert decoded["score"] == decoded["score-staged"]
+    assert decoded["vocal-guide"] == decoded["vocal-staged"]
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT))
     report = dict(
@@ -369,6 +450,7 @@ def qualify(output):
         reopened_draws=reopening,
         encoded_arrangement_equals_uncached=True,
         pinned_score_staged_equals_original=True,
+        pinned_vocal_take_staged_equals_original=True,
         working_cache_empty=True,
         cache_temporary_removed=not Path(directory).exists(),
         render_ownership=ownership,
@@ -415,14 +497,30 @@ def qualify(output):
             "Perspective note highway",
             "Existing rhythm-game presentation with an explicit five-lane map.",
         ),
+        "vocal-guide": (
+            "Vocal pitch guide",
+            "Pitch bars, authored syllables, gold accents and a simulated comparison take that never reveals future notes.",
+        ),
+        "rhythm-receptors": (
+            "Directional rhythm receptors",
+            "Four mapped directional lanes, shrinking holds and attack flashes, without gameplay scoring.",
+        ),
+        "keyboard-practice": (
+            "Two-hand keyboard practice",
+            "Tracks are assigned to a specific hand and authored finger numbers appear on the blocks and held keys.",
+        ),
     }
     figures = "".join(
         f'<figure class="{"wide" if name.startswith("arrangement") else ""}"><h2>{captions[name][0]}</h2><div class="player"><video id="v-{name}" controls muted playsinline preload="none" poster="{name}-poster.png" src="{name}/video.mp4"></video><button class="picture" data-video="v-{name}" aria-label="Play or pause {captions[name][0]}"></button></div><figcaption>{captions[name][1]}</figcaption></figure>'
         for name in candidates
     )
-    html = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FrameRudiments arrangement and note views</title><style>body{margin:auto;padding:24px;max-width:1100px;background:#0b1423;color:#e5ebf5;font:17px/1.5 system-ui}a{color:#64ded7}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px}.wide{grid-column:1/-1}figure{margin:0}img,video{display:block;max-width:100%;width:100%;height:auto}.player{position:relative;container-type:inline-size;background:#000}video{height:calc(100cqw * 9 / 16 + 64px);object-fit:contain;object-position:center top}.picture{position:absolute;inset:0 0 64px;width:100%;border:0;background:transparent;cursor:pointer}.picture:focus-visible{outline:3px solid #ffd078}figcaption{font-size:15px}h1{line-height:1.15}small{color:#b6c5d9}</style><h1>An arrangement, twelve ways to see its notes</h1><p>Actual FrameRudiments VERSION native output from one original authored five-part MIDI pattern: 50 notes in four seconds. Every video is encoded and fully decoded at 60 fps. Natural held/still frames are counted in the proof. The soundtrack is silent.</p><div class="grid">FIGURES</div><h2>Independent layers</h2><img src="comparison.png" alt="Actual arrangement overview above its independently cached pad matrix"><p>Editing the arrangement redraws its 16 sampled frames and reuses the pad layer. Reopening the cache reuses both. The complete arrangement export matches its uncached reference; staging both pinned score pages preserves decoded output.</p><p><a href="qualification.json">Native checks, cadence and media hashes</a> · <a href="https://github.com/kieransimkin/FrameRudiments/blob/vVERSION/docs/note-suite.md">Input contracts and examples</a> · <a href="../note-visualisers/">Original keyboard and highway demonstration</a></p><small>Original synthetic material. No transcription, inferred fingering/chords, live-controller or physical-phone acceptance is implied. Score engraved using VexFlow 5.11.0 (MIT), with bundled Bravura (SIL OFL 1.1).</small><script>document.querySelectorAll('.picture').forEach(b=>b.addEventListener('click',()=>{const v=document.getElementById(b.dataset.video);if(v.paused){v.play()}else{v.pause()}}));</script></html>""".replace(
-        "VERSION", __version__
-    ).replace("FIGURES", figures)
+    html = (
+        """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FrameRudiments arrangement and note views</title><style>body{margin:auto;padding:24px;max-width:1100px;background:#0b1423;color:#e5ebf5;font:17px/1.5 system-ui}a{color:#64ded7}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px}.wide{grid-column:1/-1}figure{margin:0}img,video{display:block;max-width:100%;width:100%;height:auto}.player{position:relative;container-type:inline-size;background:#000}video{height:calc(100cqw * 9 / 16 + 64px);object-fit:contain;object-position:center top}.picture{position:absolute;inset:0 0 64px;width:100%;border:0;background:transparent;cursor:pointer}.picture:focus-visible{outline:3px solid #ffd078}figcaption{font-size:15px}h1{line-height:1.15}small{color:#b6c5d9}</style><h1>An arrangement, fifteen ways to see its notes</h1><p>Actual FrameRudiments VERSION native output from one original authored five-part MIDI pattern: 50 notes in four seconds. Every video is encoded and fully decoded at 60 fps. Natural held/still frames are counted in the proof. The soundtrack is silent.</p><div class="grid">FIGURES</div><h2>Independent layers</h2><img src="comparison.png" alt="Actual arrangement overview above its independently cached pad matrix"><p>Editing the arrangement redraws its 16 sampled frames and reuses the pad layer. Reopening the cache reuses both. The complete arrangement export matches its uncached reference; staging the pinned score pages and the vocal comparison take preserves decoded output.</p><p><a href="qualification.json">Native checks, cadence and media hashes</a> · <a href="https://github.com/kieransimkin/FrameRudiments/blob/REVISION/docs/note-suite.md">Input contracts and examples</a> · <a href="../note-visualisers/">Original keyboard and highway demonstration</a></p><small>Original synthetic material. No transcription, inferred fingering/chords, live-controller or physical-phone acceptance is implied. Score engraved using VexFlow 5.11.0 (MIT), with bundled Bravura (SIL OFL 1.1).</small><script>document.querySelectorAll('.picture').forEach(b=>b.addEventListener('click',()=>{const v=document.getElementById(b.dataset.video);if(v.paused){v.play()}else{v.pause()}}));</script></html>""".replace(
+            "VERSION", __version__
+        )
+        .replace("REVISION", revision)
+        .replace("FIGURES", figures)
+    )
     (output / "index.html").write_text(html + "\n", encoding="utf-8")
     print(
         json.dumps(

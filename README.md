@@ -1,5 +1,10 @@
 # FrameRudiments
 
+[MIDI practice visualisations](docs/note-practice.md): follow a sung melody with
+pitch bars and syllables, read directional rhythm lanes, or practise piano
+hands separately with authored finger prompts.
+[Watch the CI note gallery](https://kieransimkin.github.io/FrameRudiments/note-suite/).
+
 [Hosted Ubuntu CI dependency setup and troubleshooting](docs/ci-render-dependencies.md).
 
 New 0.4.57: [low-space pause and automatic resume](docs/chunked-rendering.md#low-space-pause-and-resume).

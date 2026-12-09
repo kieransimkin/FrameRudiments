@@ -76,3 +76,19 @@ provides the maintained engraver API; no handwritten notation engine was added.
 This shortlist adds no model downloads, transcription job, controller session,
 third-party account or purchase. Use reviewed source notes and retain platform
 safe regions when designing an actual music video or Short.
+
+## Singing and practice views (December 2026)
+
+| Source | Useful distinction | Implemented here |
+| --- | --- | --- |
+| [SingStar Legends game manual, pp. 10–11](https://www.videogamemanual.com/PS2/SingStar%20Legends%20%28USA%29.pdf#page=10) | Expected pitch and length are separate from the player's trace; lyrics are shown alongside the staff-like guide. | **Vocal guide:** reference bars plus a separate, causal saved comparison trace. No scoring or live mic. |
+| [UltraStar Deluxe format specification](https://github.com/UltraStar-Deluxe/format/blob/main/The%20UltraStar%20File%20Format%20%28v1%29.md) | Time, length, pitch and syllable belong to a note occurrence; special notes can be emphasised. | Source-bound syllables and optional gold accent markers, not import of UltraStar charts or points. |
+| [Guitar Hero Live calibration](https://support.activision.com/content/atvi/support/web/no/guitar-hero-live/articles/advanced-calibration-for-a-guitar-hero-live-controller.html) and [StepMania gameplay implementation](https://github.com/stepmania/stepmania/blob/5_1-new/src/Player.cpp) | A hit line makes onset legible at a glance. A flat lane with a directional silhouette is an alternative to a perspective fret highway. | **Rhythm receptors:** authored arrow lanes, adjustable direction/speed, attack flashes and physical-key hold tails. |
+| [Synthesia hand assignment](https://www.synthesiagame.com/support/Guide/assignHands) and [Piano Marvel learning workflow](https://pianomarvel.com/en/article/what-is-practice-mode) | Separate hands offer an alternative to an undifferentiated roll. Splitting a piece makes practice easier to follow. | **Keyboard practice:** assigned hand colours, an optional single-hand selection and authored finger numbers per occurrence. No fingering inference or wait-for-input mode. |
+
+Ideas not adopted: inferred sheet music (the reviewed [score follower](note-suite.md)
+already covers this without guessing notation), scoring/hit windows (different
+from offline rendering), and live vocal trajectories (requires an approved
+capture or analysis source besides MIDI note intervals). No game assets, chart
+files, songs, scoring rules or UI code were used. See the
+[project settings and reproducible examples](note-practice.md).
