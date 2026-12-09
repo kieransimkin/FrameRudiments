@@ -28,6 +28,8 @@ for real-depth track planes, a fixed reading camera and a slow orbit.
 
 The [kinetic MIDI sculpture](note-kinetic-instrument.md) turns timed attacks into synchronized 3D marble strikes.
 
+The [3D harmonic lattice](note-harmonic-lattice.md) compares pitch-class sets at successive note boundaries.
+
 ## Shared input and composition
 
 All views are ordinary `type: "notes"` layers with a pinned finite

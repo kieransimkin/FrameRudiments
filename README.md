@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[3D harmonic lattice](docs/note-harmonic-lattice.md): see common tones, note arrivals and releases on a triangular interval map.
+[Watch the harmony demo](https://kieransimkin.github.io/FrameRudiments/midi-harmony/).
+
 [Kinetic MIDI sculpture](docs/note-kinetic-instrument.md): marbles strike 3D instrument targets at MIDI note onsets.
 [Watch the sculpture](https://kieransimkin.github.io/FrameRudiments/midi-kinetic/).
 

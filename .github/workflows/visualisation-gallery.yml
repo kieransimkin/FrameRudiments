@@ -236,6 +236,12 @@ jobs:
           mkdir -p _site/midi-kinetic/sculpture
           cp _kinetic_midi_proof/{index.html,evidence.json,poster.png} _site/midi-kinetic/
           cp _kinetic_midi_proof/sculpture/video.mp4 _site/midi-kinetic/sculpture/
+      - name: Publish the harmonic MIDI lattice
+        run: |
+          python integration/qualify_harmonic_lattice.py --output _harmonic_lattice_proof
+          mkdir -p _site/midi-harmony/lattice
+          cp _harmonic_lattice_proof/{index.html,evidence.json,poster.png} _site/midi-harmony/
+          cp _harmonic_lattice_proof/lattice/video.mp4 _site/midi-harmony/lattice/
       - name: Validate generated site and image count
         run: |
           python - <<'PY'

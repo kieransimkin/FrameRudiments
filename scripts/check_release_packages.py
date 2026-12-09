@@ -62,6 +62,7 @@ REQUIRED_SOURCE = (
     "integration/qualify_spatial_score.py", "tests/test_note_spatial.py", "docs/note-spatial-score.md",
     "integration/qualify_instrument_views.py", "tests/test_note_instrument.py", "docs/note-instruments-3d.md",
     "integration/qualify_kinetic_instrument.py", "tests/test_note_kinetic.py", "docs/note-kinetic-instrument.md",
+    "integration/qualify_harmonic_lattice.py", "tests/test_note_harmony.py", "docs/note-harmonic-lattice.md",
     "docs/media/arrangement-overview-native.png", "docs/media/score-native.png",
     "integration/qualify_note_visualisers.py", "tests/test_note_visualisers.py", "tests/test_note_preview.py",
     "tests/test_preview_adaptive_stream.py",
