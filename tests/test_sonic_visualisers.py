@@ -8,10 +8,11 @@ from dancerudiments_authoring.recording import Recording, RecordingClock, write_
 import pytest
 
 from framerudiments import Compositor, Project
-from framerudiments.sonic_visualisers import SONIC_MODES, peak_samples
+from framerudiments.sonic_visualisers import SPECTRAL_MODES, TRANSIENT_MODES, peak_samples
 import test_sprite_groups as shared
 
 fixture = shared.fixture
+CLASSIC_MODES = SPECTRAL_MODES + TRANSIENT_MODES
 
 
 def pin_record(root, source):
@@ -83,7 +84,7 @@ def test_plateaus_flams_boundaries_and_refractory_policy():
     assert list(peak_samples([0.9, 0, 0.1, 0.2, 0.9], 0.5, 0)) == []
 
 
-@pytest.mark.parametrize("mode", SONIC_MODES)
+@pytest.mark.parametrize("mode", CLASSIC_MODES)
 def test_native_pixels_follow_saved_inputs_and_replay_at_same_source_time(fixture, mode):
     project = build(fixture, mode, repeats=2)
     with closing(Compositor(project, layer_cache=False)) as c:
@@ -132,13 +133,13 @@ def test_relay_peak_duration_must_fit_travel(fixture):
 
 def test_all_six_scenes_are_visually_distinct(fixture):
     pixels = set()
-    for mode in SONIC_MODES:
+    for mode in CLASSIC_MODES:
         with closing(Compositor(build(fixture, mode), layer_cache=False)) as c:
             pixels.add(c.frame(22)[0].tobytes())
-    assert len(pixels) == len(SONIC_MODES)
+    assert len(pixels) == len(CLASSIC_MODES)
 
 
-@pytest.mark.parametrize("mode", SONIC_MODES)
+@pytest.mark.parametrize("mode", CLASSIC_MODES)
 def test_changing_signal_at_same_timestamp_changes_pixels(fixture, mode):
     def vary(cfg):
         if mode in ("spectral-caustics", "frequency-weather", "band-braid"):

@@ -1,5 +1,11 @@
 # FrameRudiments
 
+[Beat-synced droplets](docs/beat-synced-droplets.md) add glass, fountain and viscous drop art and put launches or contacts on the beat.
+[Watch the four-way beat comparison](https://kieransimkin.github.io/FrameRudiments/beat-droplets/).
+
+[Music-reactive fluid visualisers](docs/sonic-fluid-visualisers.md): interfering ripples, falling droplets, ink and currents.
+[Compare all four on Arcadians](https://kieransimkin.github.io/FrameRudiments/fluid-visualisers/).
+
 [Six peak and spectrum visualisers](docs/sonic-visualisers.md) turn the same saved StemLab analysis into refracting light, band-driven weather and timed impacts.
 [Watch all six on Arcadians](https://kieransimkin.github.io/FrameRudiments/sonic-visualisers/).
 

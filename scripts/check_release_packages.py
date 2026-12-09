@@ -66,6 +66,8 @@ REQUIRED_SOURCE = (
     "integration/qualify_photo_fretboard.py", "tests/test_note_photo_fretboard.py", "docs/note-photo-fretboard.md",
     "integration/qualify_voice_ribbons.py", "tests/test_note_voice_ribbons.py", "docs/note-voice-ribbons.md",
     "integration/qualify_groove_microscope.py", "tests/test_note_groove.py", "docs/note-groove-microscope.md",
+    "integration/qualify_beat_droplets.py", "tests/test_sonic_drop_timing.py", "docs/beat-synced-droplets.md",
+    "integration/qualify_fluid_visualisers.py", "tests/test_sonic_fluids.py", "docs/sonic-fluid-visualisers.md",
     "integration/qualify_sonic_visualisers.py", "tests/test_sonic_visualisers.py", "docs/sonic-visualisers.md",
     "integration/qualify_motif_map.py", "tests/test_note_motif.py", "docs/note-motif-map.md",
     "docs/media/arrangement-overview-native.png", "docs/media/score-native.png",

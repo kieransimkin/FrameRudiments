@@ -1,5 +1,7 @@
 # Peak- and spectrum-driven visualisers
 
+For ripple interference, drops, ink and currents, see the [fluid modes](sonic-fluid-visualisers.md).
+
 A `sonic-visualiser` layer paints into its own transparent viewport. It reads
 pinned, saved StemLab recordings on the original source clock. It does not
 compute an FFT while rendering, quantize hit times, separate stems, or change

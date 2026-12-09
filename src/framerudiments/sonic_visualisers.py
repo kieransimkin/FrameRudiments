@@ -15,7 +15,18 @@ from .note_view_support import text
 
 SPECTRAL_MODES = ("spectral-caustics", "frequency-weather", "band-braid")
 TRANSIENT_MODES = ("stem-relay", "transient-shadow-theatre", "resonant-glass")
-SONIC_MODES = SPECTRAL_MODES + TRANSIENT_MODES
+FLUID_IMPACTS = ("ripple-pool", "droplet-crowns")
+DROPLET_ART = ("droplet-glass", "droplet-fountain", "droplet-merger")
+DROPLET_MODES = ("droplet-crowns",) + DROPLET_ART
+FLUID_FLOW = ("ink-eddies", "laminar-currents")
+FLUID_MODES = FLUID_IMPACTS + FLUID_FLOW + DROPLET_ART
+SONIC_MODES = SPECTRAL_MODES + TRANSIENT_MODES + FLUID_MODES
+FLUID_CONTROLS = {
+    "speed": (1.0, 0.25, 3.0),
+    "damping": (1.0, 0.2, 4.0),
+    "spread": (1.0, 0.25, 2.0),
+    "drop_seconds": (0.22, 0.06, 0.7),
+}
 DEFAULT_PALETTE = ("#55e4cd", "#b49aff", "#ffab75", "#70bbff")
 MAX_SCAN_PIPS = 262_144
 MAX_EVENTS_PER_FRAME = 96
@@ -79,6 +90,8 @@ class SonicVisualiserLayer:
                 "travel_seconds",
                 "rendezvous_seconds",
                 "opacity",
+                "fluid",
+                "drop_timing",
             },
             "sonic visualiser",
         )
@@ -114,19 +127,44 @@ class SonicVisualiserLayer:
         )
         if self.mode == "stem-relay" and not self.travel < self.lifetime:
             raise ValueError("Sonic relay travel must be shorter than the hit lifetime")
+        self.fluid = None
+        if self.mode in FLUID_MODES:
+            fluid = config.get("fluid", {})
+            fields(fluid, set(FLUID_CONTROLS), "sonic fluid controls")
+            self.fluid = {
+                key: number(fluid.get(key, default), f"Sonic fluid {key}", minimum=low, maximum=high)
+                for key, (default, low, high) in FLUID_CONTROLS.items()
+            }
+            if self.mode in DROPLET_MODES and self.fluid["drop_seconds"] >= self.lifetime:
+                raise ValueError("Droplet fall must be shorter than the hit lifetime")
+        elif "fluid" in config:
+            raise ValueError("Sonic fluid controls apply only to fluid modes")
         self.master = project.audio_ref["sha256"]
         self.start = project.start_sample / project.sample_rate
         self.end = project.end_sample / project.sample_rate
         self.spectrum, self.gain = [], 1.0
         if "spectrum" in config:
             self._spectrum(project, config["spectrum"])
-        elif self.mode in (*SPECTRAL_MODES, "resonant-glass"):
+        elif self.mode in (*SPECTRAL_MODES, "resonant-glass", "laminar-currents"):
             raise ValueError("This sonic visualiser requires a spectrum recording")
         rows = config.get("peaks", [])
         if not isinstance(rows, list) or len(rows) > 8:
             raise ValueError("Sonic peaks needs a list of up to eight recorded axes")
-        if self.mode in TRANSIENT_MODES and not rows:
+        if self.mode in (*TRANSIENT_MODES, "ripple-pool", "ink-eddies") and not rows:
             raise ValueError("This sonic visualiser requires at least one peak axis")
+        self.drop_timing = None
+        if self.mode in DROPLET_MODES:
+            from .sonic_drop_timing import DropTiming
+
+            self.drop_timing = DropTiming(config.get("drop_timing", {}))
+            if self.drop_timing.mix and not self.spectrum:
+                raise ValueError("Drop spectrum_mix requires a spectrum recording")
+            if self.drop_timing.periodic and rows:
+                raise ValueError("Use peak-to-beat to combine peak tracks with beat timing")
+            if not self.drop_timing.periodic and not rows:
+                raise ValueError("This drop timing requires at least one peak axis")
+        elif "drop_timing" in config:
+            raise ValueError("drop_timing applies only to droplet modes")
         self.names, tracks, events = [], [], []
         for index, row in enumerate(rows):
             track, hits = self._peaks(project, row, index)
@@ -135,6 +173,19 @@ class SonicVisualiserLayer:
             events.extend(hits)
         self.events = sorted(events)
         self.times = [event[0] for event in self.events]
+        if self.drop_timing is not None:
+            self.drop_names = self.drop_timing.lanes if self.drop_timing.periodic else tuple(self.names)
+            self.drops = tuple(
+                self.drop_timing.events(
+                    project.clock,
+                    self.start,
+                    self.end,
+                    self.fluid["drop_seconds"],
+                    self.events,
+                    self._bands_at,
+                )
+            )
+            self.drop_times = tuple(drop.launch for drop in self.drops)
         self.evidence = dict(
             mode=self.mode,
             source_sha256=self.master,
@@ -144,6 +195,15 @@ class SonicVisualiserLayer:
             peak_policy="first sample of each local maximum plateau, no video-frame or beat quantization",
             frame_peak_limit=MAX_EVENTS_PER_FRAME,
         )
+        if self.fluid is not None:
+            self.evidence["fluid"] = self.fluid.copy()
+        if self.drop_timing is not None:
+            self.evidence["drop_timing"] = dict(
+                mode=self.drop_timing.mode,
+                events=len(self.drops),
+                clock=project.data["clock"],
+                spectrum_mix=self.drop_timing.mix,
+            )
         self.frame_report = None
 
     def _spectrum(self, project, cfg):
@@ -248,16 +308,19 @@ class SonicVisualiserLayer:
             peak_count=len(events),
         ), events
 
+    def _bands_at(self, now):
+        bands = tuple(
+            0.0 if all(motion.silent) else min(1.0, max(0.0, (motion.values(now)[1] + 1) / 2 * self.gain))
+            for motion in self.spectrum
+        )
+        return bands or (0.0, 0.0, 0.0)
+
     def draw(self, image, ctx):
         now = ctx.source_seconds
         start = bisect_right(self.times, now - self.lifetime)
         stop = bisect_right(self.times, now + 1e-9)
         hits = self.events[max(start, stop - MAX_EVENTS_PER_FRAME) : stop]
-        bands = tuple(
-            0.0 if all(motion.silent) else min(1.0, max(0.0, (motion.values(now)[1] + 1) / 2 * self.gain))
-            for motion in self.spectrum
-        )
-        bands = bands or (0.0, 0.0, 0.0)
+        bands = self._bands_at(now)
         active = tuple((index, max(0.0, now - time), strength) for time, index, strength in hits)
         self.frame_report = dict(
             mode=self.mode,
@@ -276,6 +339,60 @@ class SonicVisualiserLayer:
             from .sonic_spectral_art import draw_spectral
 
             draw_spectral(self.mode, canvas, bands, active, now, self.palette, self.seed, self.lifetime)
+        elif self.drop_timing is not None:
+            from .sonic_fluid_impacts import draw_impacts, drop_has_landed
+
+            begin = bisect_right(self.drop_times, now - self.lifetime)
+            end = bisect_right(self.drop_times, now + 1e-9)
+            drops = self.drops[max(begin, end - MAX_EVENTS_PER_FRAME) : end]
+            drop_hits = tuple((drop.axis, max(0.0, now - drop.launch), drop.strength) for drop in drops)
+            if self.mode == "droplet-crowns":
+                draw_impacts(
+                    self.mode,
+                    canvas,
+                    bands,
+                    drop_hits,
+                    now,
+                    self.palette,
+                    self.seed,
+                    self.lifetime,
+                    self.fluid,
+                )
+            else:
+                from .sonic_droplet_art import draw_droplets
+
+                draw_droplets(
+                    self.mode,
+                    canvas,
+                    bands,
+                    drop_hits,
+                    now,
+                    self.palette,
+                    self.seed,
+                    self.lifetime,
+                    self.fluid,
+                )
+            falling, landed = [], []
+            for drop, (_, age, _) in zip(drops, drop_hits):
+                row = drop.report(self.drop_names, now, self.drop_timing.mode)
+                stage = landed if drop_has_landed(age, self.fluid["drop_seconds"]) else falling
+                stage.append(row)
+            self.frame_report["fluid"] = dict(falling=falling, landed=landed)
+            self.frame_report["omitted_drop_count"] = max(0, end - begin - MAX_EVENTS_PER_FRAME)
+        elif self.mode == "ripple-pool":
+            from .sonic_fluid_impacts import draw_impacts
+
+            draw_impacts(
+                self.mode, canvas, bands, active, now, self.palette, self.seed, self.lifetime, self.fluid
+            )
+            self.frame_report["fluid"] = dict(wave_impulses=len(active))
+        elif self.mode in FLUID_FLOW:
+            from .sonic_fluid_flow import draw_flow
+
+            draw_flow(
+                self.mode, canvas, bands, active, now, self.palette, self.seed, self.lifetime, self.fluid
+            )
+            self.frame_report["fluid"] = dict(pulses=len(active))
         else:
             from .sonic_transient_art import draw_transient
 
