@@ -136,6 +136,8 @@ def inspect_bank(root, *, size=(512, 512)):
                     and not (metadata["kind"] == "transition" and c["name"] == "progress")
                 ],
             )
+            if "product_macros" in control_flow:
+                row["control_flow"]["product_macros"] = control_flow["product_macros"]
             invalid_defaults = {
                 c["name"]: dict(authored=c["invalid_default"], minimum=c["minimum"], maximum=c["maximum"])
                 for c in inputs if "invalid_default" in c

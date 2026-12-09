@@ -442,7 +442,7 @@ integers from a declared `long` `VALUES` set) brought it to 277. Checked choice-
 280. Checked per-draw budgeting for braced top-level `PASSINDEX`
 chains brings it to 281. Inlining exact normalised-coordinate forwarding helpers brings it to
 282. Checked small float-radius loops bring it to 283. Checked non-running initializers bring it to 284. Literal RGB palettes and checked lookup lowering bring it to
-285. Counted integer choice proofs bring it to 287. Explicit bindings for unusable float defaults bring it to **289 of 327**, including 44 persistent shaders. Color Scales stores its
+285. Counted integer choice proofs bring it to 287. Explicit bindings for unusable float defaults bring it to 289. Checked repeated products bring it to **290 of 327**, including 44 persistent shaders. Color Scales stores its
 13 groups of 12 swatches in a generated immutable table. The conversion
 requires an exact rectangular sequence of integer equality branches, one
 literal RGB swatch per cell and a zero fallback; indices are checked and
@@ -495,7 +495,15 @@ not establish these guarantees. No authored arithmetic, branches or work
 bounds change. This admits Chroma Desaturation Mask and Color Replacement;
 Three-Ink Register demonstrates both proofs in the footage gallery.
 
-At 1920 × 1080, 289 match the checked subset. The catalogue reports planned sizes and estimated
+Reviewed desktop fragments can use one-argument macros whose entire body
+is the parameter multiplied by itself two or three times. Expansion preserves
+the original token order and precedence, including any authored parentheses.
+Every copy counts against the normal source and work budgets. Other
+function macros, conditionals outside the fixed desktop forms, and includes
+remain unsupported. Mosaic uses this route, and Copper Mosaic demonstrates
+it in the native transition gallery.
+
+At 1920 × 1080, 290 match the checked subset. The catalogue reports planned sizes and estimated
 working texture bytes, not a memory cutoff. Drivers can still fail to
 allocate large pass layouts. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
