@@ -64,7 +64,7 @@ class _Token:
     end: int
 
 
-def _strip_comments(source):
+def _strip_comments(source, *, allow_directives=False):
     """Replace comments with spaces, retaining offsets and every newline.
 
     Strings, backslash line splicing and non-ASCII *code* are not part of the
@@ -92,7 +92,7 @@ def _strip_comments(source):
             i = end
         else:
             ch = source[i]
-            if ch == "#":
+            if ch == "#" and not allow_directives:
                 raise ValueError("GL shader preprocessor directives/includes are not permitted")
             if ch in "\"'\\":
                 raise ValueError("GL shader strings, quoting and line splicing are unsupported")

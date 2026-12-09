@@ -9,7 +9,9 @@ import re
 import numpy as np
 from PIL import Image
 
-from .gl_shader_guard import PURE_CALLS, _strip_comments
+from .gl_shader_guard import FORBIDDEN_STATEMENTS, HOST_PRIVATE, PURE_CALLS
+from .isf_compat import desktop_fragment
+from .isf_vertex import extract_varyings, vertex_profile, vertex_source
 from .isf_body_guard import ISFBodyChecker, OUTPUT, WRAPPER, split_functions
 from .io import fields
 from .isf_metadata import AUDIO_TYPES, _check_bounds, _metadata, _typed_value
@@ -56,10 +58,9 @@ vec4 IMG_THIS_NORM_PIXEL(sampler2D tex) { return IMG_NORM_PIXEL(tex, isf_FragNor
 """
 
 
-def compile_fragment(raw, controls, targets=()):
+def compile_fragment(raw, controls, targets=(), *, vertex=None):
     """Translate the one ISF output assignment into the existing guarded grammar."""
     text = raw.decode("utf-8-sig").lstrip()
-    clean = _strip_comments(text[text.index("*/") + 2 :])
     names = [c["name"] for c in controls] + list(targets)
     scopes = dict(HOST, **{c["name"]: GLSL_TYPES[c["type"]] for c in controls})
     scopes.update({name: "sampler2D" for name in targets})
@@ -68,6 +69,26 @@ def compile_fragment(raw, controls, targets=()):
         for name in names
     ):
         raise ValueError("ISF audio input shadows a host function or reserved name")
+    reserved = (
+        set(scopes)
+        | HELPERS
+        | PURE_CALLS
+        | HOST_PRIVATE
+        | FORBIDDEN_STATEMENTS
+        | {
+            "transition",
+            "void",
+            "const",
+            "return",
+            "true",
+            "false",
+            "sampler2D",
+            WRAPPER,
+        }
+    )
+    clean, compatibility = desktop_fragment(text[text.index("*/") + 2 :], reserved=reserved)
+    clean, varyings = extract_varyings(clean, vertex, reserved, scopes)
+    scopes.update(dict.fromkeys(varyings, "vec2"))
     body, helpers, functions, constants = split_functions(clean, scopes, HELPERS)
     if re.search(rf"\b(?:return|{OUTPUT})\b", body):
         raise ValueError("ISF audio has a reserved result name or an early return")
@@ -82,10 +103,12 @@ def compile_fragment(raw, controls, targets=()):
     uniforms = "\n".join(
         f"uniform {ty} {key};"
         for key, ty in scopes.items()
-        if key not in {"isf_FragNormCoord", "gl_FragCoord"}
+        if key not in {"isf_FragNormCoord", "gl_FragCoord", *varyings}
     )
     fragment = (
         "#version 330\nin vec2 isf_FragNormCoord;\nout vec4 out_color;\n"
+        + "\n".join(f"in vec2 {name};" for name in varyings)
+        + "\n"
         + uniforms
         + "\n"
         + LIBRARY
@@ -99,7 +122,10 @@ def compile_fragment(raw, controls, targets=()):
         helpers=len(functions),
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-definite-assignment-v5",
+        policy="trusted-isf-desktop-compatibility-v6",
+        varyings=varyings,
+        vertex_profile=vertex,
+        **compatibility,
     )
 
 
@@ -165,7 +191,7 @@ void main() { out_color = texture(final_surface, isf_FragNormCoord); }
 
 class TrustedISFAudio:
     def __init__(self, project, config, size):
-        fields(config, {"shader", "trusted_shader", "controls", "input_image", "transition"}, "ISF")
+        fields(config, {"shader", "trusted_shader", "controls", "input_image", "transition", "vertex"}, "ISF")
         if config.get("trusted_shader") is not True or "shader" not in config:
             raise ValueError("ISF audio requires an exact shader pin and trusted_shader: true")
         if size[0] * size[1] > 2_097_152 or max(size) > 2048:
@@ -251,7 +277,18 @@ class TrustedISFAudio:
         self.persistent = [p["target"] for p in self.passes if p["persistent"]]
         if self.persistent and project.slice_duration * project.fps > 72_000:
             raise ValueError("ISF feedback accepts at most 72000 samples on its source-frame clock")
-        self.source, report = compile_fragment(raw, inputs, [p["target"] for p in self.passes if p["target"]])
+        companion = None
+        if "vertex" in config:
+            vref = project.ref(config["vertex"])
+            companion = vertex_profile(vref["path"], vref["sha256"])
+        self.source, report = compile_fragment(
+            raw,
+            inputs,
+            [p["target"] for p in self.passes if p["target"]],
+            vertex=companion["profile"] if companion else None,
+        )
+        self.vertex = vertex_source(companion["profile"], report["varyings"]) if companion else VERTEX
+        self.vertices = 6 if companion else 3
         self.pcm, pcm_hash = None, None
         if self.samplers:
             try:
@@ -276,6 +313,7 @@ class TrustedISFAudio:
         self.evidence = dict(
             shader=ref,
             explicit_trust=True,
+            vertex_companion=companion,
             guard=report,
             controls=self.controls,
             textures=self.samplers,
@@ -311,7 +349,9 @@ class TrustedISFAudio:
         self.ctx = GLMatteBackend._make_context(moderngl, None)
         self.evidence["gl_renderer"] = self.ctx.info.get("GL_RENDERER", "unknown")
         with self.ctx:
-            self.program = self._keep(self.ctx.program(vertex_shader=VERTEX, fragment_shader=self.source))
+            self.program = self._keep(
+                self.ctx.program(vertex_shader=self.vertex, fragment_shader=self.source)
+            )
             self.vao = self._keep(self.ctx.vertex_array(self.program, []))
             self.target = self._keep(self.ctx.simple_framebuffer(self.size, components=4))
             self.textures = {}
@@ -408,7 +448,7 @@ class TrustedISFAudio:
             for key, value in settings.items():
                 if key in self.program:
                     self.program[key].value = value
-            self.vao.render(vertices=3)
+            self.vao.render(vertices=self.vertices)
             if name is not None:
                 self.read_slots[name] = write_slot
         if capture:

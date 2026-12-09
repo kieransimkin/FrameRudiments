@@ -24,10 +24,10 @@
   ]
 }
 */
-const float hexSlope = 0.866;
+#define HEX_SLOPE 0.866
 
 float hexRadius(vec2 uv) {
-    return max(abs(uv.y), abs(uv.x) * hexSlope + abs(uv.y) * 0.5);
+    return max(abs(uv.y), abs(uv.x) * HEX_SLOPE + abs(uv.y) * 0.5);
 }
 
 void main() {

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from .isf_metadata import AUDIO_TYPES, _metadata
+from .isf_vertex import vertex_profile
 
 LIMIT = 512
 
@@ -41,7 +42,21 @@ def inspect_bank(root):
                 raise ValueError("Use up to four audio textures and 16 total inputs")
             if any(c["type"] == "audioFFT" and c.get("maximum_samples", 512) > 1024 for c in audio):
                 raise ValueError("audioFFT textures cannot exceed 1024 bins")
-            _, control_flow = compile_fragment(raw, inputs, [p["target"] for p in metadata["pass_plan"] if p])
+            targets = [p["target"] for p in metadata["pass_plan"] if p]
+            companion = None
+            sibling = path.with_suffix(".vs")
+            # A companion is required when present, never silently ignored for a count.
+            if sibling.exists() or sibling.is_symlink():
+                if (
+                    sibling.is_symlink()
+                    or not sibling.is_file()
+                    or not sibling.resolve().is_relative_to(root)
+                ):
+                    raise ValueError("ISF vertex companion is not a regular file in the collection")
+                companion = dict(file=sibling.relative_to(root).as_posix(), **vertex_profile(sibling))
+            _, control_flow = compile_fragment(
+                raw, inputs, targets, vertex=companion["profile"] if companion else None
+            )
             plans(metadata, (512, 512))
             row.update(
                 status="static-subset-match",
@@ -49,6 +64,7 @@ def inspect_bank(root):
                 credit=metadata.get("credit", ""),
                 passes=metadata["passes"],
                 kind=metadata["kind"],
+                vertex_companion=companion,
                 needs_input_image=metadata["kind"] == "filter",
                 needs_transition=metadata["kind"] == "transition",
                 persistent=any(p.get("persistent") for p in metadata["pass_plan"]),
@@ -60,6 +76,8 @@ def inspect_bank(root):
                         "helpers",
                         "helper_depth",
                         "deferred_locals",
+                        "numeric_aliases",
+                        "desktop_guards",
                         "expanded_steps",
                         "policy",
                     )

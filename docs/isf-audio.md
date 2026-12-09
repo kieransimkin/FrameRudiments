@@ -99,8 +99,8 @@ locals support bounded compound operations, including single-component writes.
 `gl_FragCoord` is read-only and has OpenGL’s bottom-left pixel origin and
 half-pixel centres in the current pass. Use `gl_FragCoord.xy / RENDERSIZE`
 for pass-normalised coordinates. Dynamic loops,
-`break`, `continue`, early returns, imported image assets, arbitrary
-preprocessor directives and wall-clock variables remain outside this subset.
+`break`, `continue`, early returns, imported image assets, general macros
+and wall-clock variables remain outside this subset.
 
 Reviewed shaders can define up to 16 typed helper functions. Helpers take up
 to eight read-only value or `sampler2D` parameters and end with one top-level
@@ -111,13 +111,43 @@ Up to eight typed constants may precede all functions. Their initializers
 can use literals, value constructors and earlier constants, not uniforms,
 texture lookups or helpers. No mutable global state is admitted.
 
+### Desktop directives and fixed vertex profiles
+
+The ISF adapter recognises numeric `#define NAME 0.5` aliases and the
+desktop branches of exactly `#ifdef GL_ES`, `#ifndef GL_ES` and
+`#if __VERSION__ <= 120`, with balanced `#else`/`#endif`. It resolves them
+before its existing source checks. It still rejects includes, general macros,
+user-supplied version declarations and other directives, including unsupported
+directives in inactive branches. The separate GL Transitions grammar is unchanged.
+
+The [ISF vertex companion convention](https://docs.isf.video/ref_converting.html)
+pairs a fragment with a same-name `.vs` file. A supported project pins the
+companion explicitly under the same `isf_audio` settings, beside `shader`:
+
+```json
+"vertex": {
+  "path": "Sharpen RGB.vs",
+  "sha256": "28ef3314b843aeaccea752f74a8e9b41fe095c1bfdd875b32fb4079f7113b675"
+}
+```
+
+Only exact reviewed companion digests are recognised. FrameRudiments generates
+its own fixed vertex program for that profile instead of compiling the companion
+bytes. The four profiles cover clamped pixel neighbours, a variable pixel
+spread, morphology offsets, and rotated coordinates. All other vertex files
+remain unsupported. The catalogue pairs a same-name `.vs` if present, and
+reports its SHA-256 and profile for candidate projects; it never grants trust.
+Changing the file or line endings changes its pin.
+
 ### Upstream compatibility
 
 Against the [pinned VIDVOX ISF-Files collection](https://github.com/Vidvox/ISF-Files/tree/395072d48b3ce7351ccb20a5fda54470591324df/ISF),
 the same static catalogue at its default 512 × 512 pass-sizing probe went
 from 29 to 68 of 327 matches with typed helpers. Checked deferred assignments
-and native pixel coordinates then raised the count to **81 of 327**:
-52 filters (seven persistent), 23 transitions and six generators. Run
+and native pixel coordinates then raised it to 81. Desktop compatibility
+and fixed vertex profiles raised the count to **93 of 327**. This added 14
+matches and corrected two earlier matches whose unsupported vertex companions
+were previously ignored. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Reviewed local copies of Color Test Grid, RGBtoHSV and Wipe Right also
 passed known-pixel checks on Mesa. The same goes for Deinterlace, Graph Paper
