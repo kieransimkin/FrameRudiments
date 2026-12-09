@@ -277,3 +277,84 @@ def test_native_constant_tables_share_values_with_initialized_local_arrays(tmp_p
     with closing(Compositor(p, layer_cache=False)) as c:
         for index, expected in [(0, (32, 64, 32)), (30, (96, 128, 128)), (59, (96, 128, 128)), (60, (32, 64, 32))]:
             assert c.frame(index)[0].getpixel((58, 58)) == pytest.approx(expected, abs=1)
+
+
+def test_inner_loop_exits_keep_outer_definite_assignment():
+    _, report = main("""
+        float ready;
+        for (int outer=0; outer<2; ++outer) {
+            for (int inner=0; inner<2; ++inner) {
+                if (TIME < 0.5) break;
+                continue;
+            }
+            ready = 0.25;
+        }
+        abs(mod(ready, 0.2));
+        gl_FragColor = vec4(ready);
+    """)
+    assert report["break_sites"] == 1
+    assert report["continue_sites"] == 1
+    assert report["expanded_steps"] > 12
+    assert report["expanded_calls"] == 3
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("float x; for(int i=0;i<3;++i){if(TIME>0.0)break; x=0.1;} gl_FragColor=vec4(x);", "uninitialized"),
+        ("float x; for(int i=0;i<3;++i){if(TIME>0.0)continue; x=0.1;} gl_FragColor=vec4(x);", "uninitialized"),
+        ("for(int i=0;i<3;++i){break; gl_FragColor=vec4(1);} gl_FragColor=vec4(0);", "unreachable"),
+        ("for(int i=0;i<3;++i){continue; gl_FragColor=vec4(1);} gl_FragColor=vec4(0);", "unreachable"),
+        ("while(true){break;} gl_FragColor=vec4(0);", "mutable local"),
+        ("sin(TIME += 1.0); gl_FragColor=vec4(0);", "unsupported expression operation"),
+        ("for(int i=0;i<16;++i){for(int j=0;j<16;++j){if(TIME>0.0)break;}} gl_FragColor=vec4(0);", "budget"),
+    ],
+)
+def test_early_loop_exit_cannot_hide_bad_state_or_reduce_the_work_proof(source, expected):
+    with pytest.raises(ValueError, match=expected):
+        main(source)
+
+
+def test_helper_return_and_early_loop_exits_are_distinct_paths():
+    _, report = compile_code("""
+        float readValue() {
+            float x;
+            for (int i=0;i<3;++i) {
+                if (TIME < 0.5) return 0.1;
+                x = 0.3;
+                if (i==0) continue;
+                break;
+            }
+            return x;
+        }
+        void main(){gl_FragColor=vec4(readValue());}
+    """)
+    assert report["return_sites"] == 2
+    assert report["break_sites"] == report["continue_sites"] == 1
+
+
+@pytest.mark.isf_gl
+def test_native_fixed_loop_break_and_continue_at_known_pixels(tmp_path):
+    need_context()
+    p, _ = fixture(
+        tmp_path,
+        body="""
+        vec3 values(float stop) {
+            float x = 0.0;
+            float seen = 0.0;
+            for (int i=0; i<6; ++i) {
+                if (float(i) >= stop) break;
+                if (i == 1 || i == 3) continue;
+                x += float(i) * 0.0625;
+                seen += 0.125;
+            }
+            return vec3(x, seen, 0.25);
+        }
+        void main() {
+            gl_FragColor = vec4(values(TIME < 0.25 ? 3.0 : 6.0), 1.0);
+        }
+        """,
+    )
+    with closing(Compositor(p, layer_cache=False)) as c:
+        for frame, expected in [(0,(32,64,64)), (30,(175,128,64)), (60,(32,64,64))]:
+            assert c.frame(frame)[0].getpixel((58,58)) == pytest.approx(expected, abs=1)

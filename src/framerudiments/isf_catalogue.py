@@ -93,6 +93,8 @@ def inspect_bank(root, *, size=(512, 512)):
                         "desktop_guards",
                         "short_arms",
                         "return_sites",
+                        "break_sites",
+                        "continue_sites",
                         "expanded_steps",
                         "source_tokens",
                         "expanded_expression_tokens",

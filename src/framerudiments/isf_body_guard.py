@@ -120,6 +120,9 @@ class ISFBodyChecker(_Checker):
         self.literal_indices = 0
         self.counted_indices = 0
         self.counter_ranges = {}
+        self.loop_exits = []
+        self.break_sites = 0
+        self.continue_sites = 0
         self.array_elements = 0
         self.clamped_indices = []
         self.source = source
@@ -308,6 +311,18 @@ class ISFBodyChecker(_Checker):
             allow_declaration=False,
         )
 
+    @staticmethod
+    def _join_flow(outcomes, visible):
+        live = [flow for flow in outcomes if flow is not None]
+        if not live:
+            return None
+        merged = {}
+        for flow in live:
+            for name, missing in flow.items():
+                if name in visible:
+                    merged[name] = merged.get(name, 0) | missing
+        return merged
+
     def _branch(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         # A direct else-if chain is a list of alternatives, not nested bodies.
         outcomes = []
@@ -326,14 +341,7 @@ class ISFBodyChecker(_Checker):
             if self.peek() != "if":
                 outcomes.append(self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper))
                 break
-        live = [flow for flow in outcomes if flow is not None]
-        if not live:
-            return None
-        merged = {}
-        for flow in live:
-            for name, missing in flow.items():
-                merged[name] = merged.get(name, 0) | missing
-        return merged
+        return self._join_flow(outcomes, visible)
 
     def _loop(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         if loop_depth >= MAX_LOOP_DEPTH:
@@ -371,8 +379,10 @@ class ISFBodyChecker(_Checker):
         # Any indexed read must be valid for the entire range. An indexed
         # write can only establish a definitely known component if the range
         # has one value; ordinary writes still flow out of the first step.
+        exits = []
+        self.loop_exits.append(exits)
         try:
-            return self._block(
+            natural = self._block(
                 visible | {name: "int"},
                 readonly | {name},
                 scale * trips,
@@ -383,7 +393,12 @@ class ISFBodyChecker(_Checker):
                 helper=helper,
             )
         finally:
+            self.loop_exits.pop()
             del self.counter_ranges[name]
+        # Conservatively keep the least-initialized state of a completed
+        # iteration, a break or a continue. Early helper returns never join
+        # normal loop exits. The header still proves at least one iteration.
+        return self._join_flow([natural, *exits], visible)
 
     def _statement(
         self, local, immutable, pending, scale, depth, loop_depth, *, helper, allow_declaration=True
@@ -393,6 +408,18 @@ class ISFBodyChecker(_Checker):
             return self._block(
                 local, immutable, scale, depth + 1, loop_depth, pending=pending, nested=True, helper=helper
             )
+        if action in {"break", "continue"}:
+            if not self.loop_exits:
+                raise ValueError(f"ISF {action} needs an enclosing fixed counted loop")
+            self.take(action)
+            self.take(";")
+            self._charge(scale)
+            if action == "break":
+                self.break_sites += 1
+            else:
+                self.continue_sites += 1
+            self.loop_exits[-1].append(pending)
+            return None
         if action == "return":
             if not helper:
                 raise ValueError("ISF main does not accept an early return")
@@ -447,6 +474,14 @@ class ISFBodyChecker(_Checker):
                     return pending
             raise ValueError("ISF accepts at most twelve locals per declaration")
 
+        if (
+            not constant and action in ISF_PURE_CALLS and action not in VALUE_TYPES
+            and self.index + 1 < len(self.tokens) and self.tokens[self.index + 1].value == "("
+        ):
+            # Some legacy fragments discard a numeric call. This is
+            # side-effect-free, but still pays the ordinary expression budget.
+            self._expr(local, scale, pending=pending)
+            return pending
         token = self.take()
         if constant or token.category != "id" or token.value not in local or token.value in immutable:
             raise ValueError("ISF may assign an initialized mutable local or gl_FragColor only")
@@ -492,7 +527,7 @@ class ISFBodyChecker(_Checker):
             self.take("{")
         while self.peek() not in (None, "}"):
             if flow is None:
-                raise ValueError("ISF helper contains unreachable statements after a guaranteed return")
+                raise ValueError("ISF helper contains unreachable statements after a guaranteed return or loop exit")
             flow = self._statement(local, immutable, flow, scale, depth, loop_depth, helper=helper)
         if nested:
             self.take("}")
@@ -533,6 +568,8 @@ class ISFBodyChecker(_Checker):
             array_elements=self.array_elements,
             clamped_indices=len(self.clamped_indices),
             return_sites=self.return_sites,
+            break_sites=self.break_sites,
+            continue_sites=self.continue_sites,
         )
 
 

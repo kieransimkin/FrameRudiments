@@ -164,7 +164,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     report = checker.inspect(complete_output=partial_output)
     for key in (
         "deferred_locals", "short_arms", "return_sites", "component_initializers", "literal_indices",
-        "counted_indices", "array_elements", "clamped_indices",
+        "counted_indices", "array_elements", "clamped_indices", "break_sites", "continue_sites",
     ):
         report[key] += sum(row[key] for row in functions.values())
     source = (
@@ -196,7 +196,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-legacy-names-v17",
+        policy="trusted-isf-loop-exits-v18",
         uniform_aliases=uniform_aliases,
         varyings=varyings,
         vertex_profile=vertex,

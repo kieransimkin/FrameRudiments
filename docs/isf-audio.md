@@ -125,9 +125,14 @@ a matrix by a variable remain outside this subset.
 
 `gl_FragCoord` is read-only and has OpenGL’s bottom-left pixel origin and
 half-pixel centres in the current pass. Use `gl_FragCoord.xy / RENDERSIZE`
-for pass-normalised coordinates. Dynamic loops,
-`break`, `continue`, returns from `main`, general
-macros and wall-clock variables remain outside this subset.
+for pass-normalised coordinates. Inside a fixed counted loop, `break`
+exits the innermost loop and `continue` skips the rest of its current
+iteration. The validator still charges the maximum iteration count, and
+keeps only values initialized on every possible path out of the loop.
+Side-effect-free numeric calls may stand alone when a legacy shader
+discards their result; those calls are still charged. Dynamic loops,
+returns from `main`, general macros and wall-clock variables remain outside
+this subset.
 
 Reviewed shaders can define up to 16 typed helper functions. Helpers take up
 to twelve value or `sampler2D` parameters. Value parameters are local copies:
@@ -317,8 +322,9 @@ brought it to 203. Bounded local palette tables brought it to 205.
 Constant global palettes brought it to 206. The fixed blur and glow
 companions brought it to 214. The feedback-neighbour and geometry profiles
 brought it to 218. The Light Leak companion and checked helper parameter
-shadowing bring it to **225 of 327**, including 30 persistent shaders.
-At 1920 × 1080, 215 also match. Run
+shadowing brought it to 225. Checked early exits from fixed loops
+bring it to **230 of 327**, including 30 persistent shaders.
+At 1920 × 1080, 220 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound
