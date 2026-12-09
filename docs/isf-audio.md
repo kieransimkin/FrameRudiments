@@ -609,3 +609,10 @@ legacy row ordering is preserved. The rest of the source is checked normally;
 this does not add general unsigned GLSL, bitwise operators or dynamic array
 indexing. Glyph Telemetry demonstrates the decoder with original symbols,
 a rolling scan and colour driven by the source waveform.
+
+The packed calendar profile also admits the legacy Tiny Date Time Overlay.
+It preserves the original 12/24-hour and placement choices, including the
+blank leading column in 24-hour mode. The day and time come from the pinned
+`date_start_utc` on the source clock. Only the verified local modulo reads
+and digit formulas are specialized; arbitrary unsigned arithmetic remains
+unsupported.

@@ -184,7 +184,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         raise ValueError("ISF shader uses a reserved uniform alias")
     if re.search(rf"\b{GLYPH_PREFIX}[A-Za-z_0-9]*", clean):
         raise ValueError("ISF shader uses the reserved packed glyph prefix")
-    clean, glyphs = lower_glyph_decoder(clean)
+    clean, glyphs, glyph_clock = lower_glyph_decoder(clean)
     # Do not rename actual builtin calls. No admitted swizzle can be
     # named length, but excluding dotted identifiers keeps the split clear.
     for name, alias in uniform_aliases.items():
@@ -247,6 +247,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
             raise ValueError("ISF packed glyph table exceeds its source token budget")
         helpers = helpers.replace(checked, glyph_glsl(glyphs))
         compatibility["packed_glyphs"] = len(glyphs)
+        if glyph_clock:
+            compatibility["packed_glyph_clock"] = True
     if re.search(rf"\b(?:return|{OUTPUT})\b", body):
         raise ValueError("ISF audio has a reserved result name or an early return")
     # Each ISF output write is an ordinary assignment to our private accumulator.
@@ -305,7 +307,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-packed-glyphs-v47",
+        policy="trusted-isf-packed-glyph-clock-v48",
         record_types={name: list(fields) for name, fields in records.items()},
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,

@@ -38,10 +38,12 @@ ROWS = (
     ("tape-bloom", "TAPE BLOOM"),
     ("afterdark-rays", "AFTERDARK RAYS"),
     ("silver-median", "SILVER MEDIAN"),
+    ("utc-beacon", "UTC BEACON"),
 )
 
 
 MASK_FPS = 30
+BEACON_START = "2028-02-28T23:59:57Z"
 
 
 def mask_frame(index):
@@ -107,6 +109,8 @@ def project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, sour
                 ),
             )
         )
+        if key == "utc-beacon":
+            layers[-1]["isf_audio"]["date_start_utc"] = BEACON_START
         if key == "tidal-lens":
             layers[-1]["isf_audio"]["controls"] = {"bend": 0.44}
         if key == "feedback-prism":
@@ -205,6 +209,9 @@ def qualify(output, local_master):
             assert comp.frame(i)[0].tobytes() == expected.tobytes()
             expected.save(output / f"{name}.png")
             backend = comp.layers[0].isf.evidence["gl_renderer"]
+            beacon = next(layer.isf for layer in comp.layers if layer.id == "utc-beacon")
+            assert beacon.evidence["guard"]["packed_glyph_clock"]
+            assert beacon.evidence["date_start_utc"] == BEACON_START
             register = next(layer.isf for layer in comp.layers if layer.id == "three-ink-register").evidence["guard"]
             assert register["exhaustive_choice_chains"] == 2 and register["counted_witnesses"] == 1
             silver = next(layer.isf for layer in comp.layers if layer.id == "silver-median")
