@@ -56,6 +56,41 @@ ISF_PRIVATE = (HOST_PRIVATE - {"out_color"}) | {FRAGMENT_RESULT}
 SWIZZLE_FAMILIES = ("xyzw", "rgba", "stpq")
 
 
+def _decimal_case(words):
+    if len(words) == 1 and DECIMAL_INTEGER.fullmatch(words[0]):
+        return int(words[0])
+    if len(words) == 2 and words[0] == "-" and DECIMAL_INTEGER.fullmatch(words[1]):
+        return -int(words[1])
+    return None
+
+
+def _choice_argument(tokens, opening, position, arity):
+    """Recover one argument, without mistaking nested commas for separators."""
+    depth, count, start = 1, 0, opening + 1
+    argument = None
+    for i in range(start, len(tokens)):
+        value = tokens[i].value
+        if depth == 1 and value in {"?", ":"}:
+            # The unparenthesized middle of a ternary can contain a comma.
+            break
+        if depth == 1 and value in {",", ")"}:
+            if i == start:
+                break
+            if count == position:
+                argument = [token.value for token in tokens[start:i]]
+            count += 1
+            if value == ")":
+                if count == arity:
+                    return argument
+                break
+            start = i + 1
+        elif value in {"(", "["}:
+            depth += 1
+        elif value in {")", "]"}:
+            depth -= 1
+    raise ValueError("ISF choice-dispatch helper needs an unambiguous argument list")
+
+
 def _array_length(kind):
     return int(kind.rsplit("[", 1)[1][:-1]) if kind.endswith("]") else 0
 
@@ -123,6 +158,8 @@ class ISFBodyChecker(_Checker):
         self.control_bounds = control_bounds or {}
         self.control_choices = control_choices or {}
         self.exhaustive_choice_chains = 0
+        self.choice_parameters = {}
+        self.choice_contract = None
         self.loop_aliases = {}
         self.control_loops = 0
         self.helper_depth = 0
@@ -215,7 +252,7 @@ class ISFBodyChecker(_Checker):
         else:
             self.literal_indices += 1
 
-    def _expr(self, names, multiplier, stop=";", *, pending=None):
+    def _expr(self, names, multiplier, stop=";", *, pending=None, readonly=()):
         before = self.calls
         start = self.index
 
@@ -308,9 +345,19 @@ class ISFBodyChecker(_Checker):
                 )
         steps, calls = 1, self.calls - before + new_clamps
         work = len(tokens) + 12 * new_clamps
-        for token, next_token in zip(tokens, tokens[1:]):
+        for i, (token, next_token) in enumerate(zip(tokens, tokens[1:])):
             if next_token.value == "(" and token.value in self.functions:
                 helper = self.functions[token.value]
+                if contract := helper.get("choice_contract"):
+                    position, arity, accepted = contract
+                    arg = _choice_argument(tokens, i + 1, position, arity)
+                    value = _decimal_case(arg)
+                    if len(arg) == 1 and arg[0] in readonly and names.get(arg[0]) == "int":
+                        domain = self.control_choices.get(arg[0], ())
+                    else:
+                        domain = () if value is None else {value}
+                    if not domain or not accepted.issuperset(domain):
+                        raise ValueError("ISF choice-dispatch helper argument is not proved in its declared cases")
                 self.helper_depth = max(self.helper_depth, helper["helper_depth"] + 1)
                 if self.helper_depth > MAX_HELPER_DEPTH:
                     raise ValueError("ISF helper call chain exceeds its static depth limit")
@@ -379,36 +426,36 @@ class ISFBodyChecker(_Checker):
                     merged[name] = merged.get(name, 0) | missing
         return merged
 
-    def _choice_equality(self, start, visible, readonly):
+    def _choice_equality(self, start, visible, selectors):
         words = [token.value for token in self.tokens[start : self.index - 1]]
         if words.count("==") != 1:
             return None
         pivot = words.index("==")
         for lhs, rhs in ((words[:pivot], words[pivot + 1 :]), (words[pivot + 1 :], words[:pivot])):
-            if len(lhs) == 1 and lhs[0] in self.control_choices and lhs[0] in readonly:
-                name = lhs[0]
-                if visible.get(name) != "int":
-                    return None
-                if len(rhs) == 1 and DECIMAL_INTEGER.fullmatch(rhs[0]):
-                    return name, int(rhs[0])
-                if len(rhs) == 2 and rhs[0] == "-" and DECIMAL_INTEGER.fullmatch(rhs[1]):
-                    return name, -int(rhs[1])
+            if len(lhs) == 1 and lhs[0] in selectors and visible.get(lhs[0]) == "int":
+                if (value := _decimal_case(rhs)) is not None:
+                    return lhs[0], value
         return None
 
     def _branch(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         # A direct else-if chain is a list of alternatives, not nested bodies.
         outcomes = []
         selector, seen = None, set()
-        simple_choices = bool(self.control_choices)
+        # Parameter contracts are only inferred for a whole helper dispatch:
+        # no preamble can mutate the argument before its first comparison.
+        parameters = self.choice_parameters if helper and depth == 0 and self.index == 0 else {}
+        selectors = parameters.keys() if helper else self.control_choices.keys() & readonly
+        simple_choices = bool(selectors)
         while True:
             if len(outcomes) >= MAX_IF_ARMS:
                 raise ValueError("ISF flat branch chain exceeds its static arm limit")
-            self.take("if")
+            condition_start = self.take("if").start
             self.take("(")
             start = self.index
-            self._expr(visible, scale, ")", pending=pending)
+            self._expr(visible, scale, ")", pending=pending, readonly=readonly)
+            condition_end = self.tokens[self.index - 1].end
             if simple_choices:
-                case = self._choice_equality(start, visible, readonly)
+                case = self._choice_equality(start, visible, selectors)
                 if case is None or (selector is not None and case[0] != selector):
                     simple_choices = False
                 else:
@@ -419,7 +466,15 @@ class ISFBodyChecker(_Checker):
             if self.peek() != "else":
                 # Only remove the implicit fallthrough. Every explicit arm is
                 # still checked, joined and charged, even for impossible values.
-                if simple_choices and self.control_choices[selector] <= seen:
+                if (
+                    simple_choices and selector in parameters and self.peek() is None
+                    and len(outcomes) >= 2 and all(flow is None for flow in outcomes)
+                ):
+                    self.choice_contract = (parameters[selector], len(self.parameters), frozenset(seen))
+                    # The driver sees a syntactically total helper. Calls with
+                    # a value outside these cases cannot reach compilation.
+                    self.compatibility_edits.append((condition_start, condition_end, " "))
+                elif simple_choices and selector in self.control_choices and self.control_choices[selector] <= seen:
                     self.exhaustive_choice_chains += 1
                 else:
                     outcomes.append(pending)
@@ -521,7 +576,7 @@ class ISFBodyChecker(_Checker):
         # normal loop exits. The header still proves at least one iteration.
         return self._join_flow([natural, *exits], visible)
 
-    def _pass_snapshot(self, name, local, pending, scale):
+    def _pass_snapshot(self, name, local, pending, scale, immutable):
         # This declaration's name is introduced only after its initializer:
         # its sample still refers to the pass sampler, not to a vec4 or a
         # new texture. Keep that sampler's name read-only in both scopes.
@@ -530,7 +585,7 @@ class ISFBodyChecker(_Checker):
         if len(prefix) != 4 or prefix[0] not in PASS_SNAPSHOT_CALLS or prefix[1:] != ["(", name, ","]:
             raise ValueError("ISF feedback snapshot needs IMG_PIXEL or IMG_NORM_PIXEL of the same pass target")
         start = self.index + 1
-        self._expr(local, scale, pending=pending)
+        self._expr(local, scale, pending=pending, readonly=immutable)
         depth = 0
         for index in range(start, self.index - 1):
             word = self.tokens[index].value
@@ -567,7 +622,7 @@ class ISFBodyChecker(_Checker):
             if not helper:
                 raise ValueError("ISF main does not accept an early return")
             self.take("return")
-            self._expr(local, scale, pending=pending)
+            self._expr(local, scale, pending=pending, readonly=immutable)
             self.return_sites += 1
             return None
         if action == "if":
@@ -593,7 +648,7 @@ class ISFBodyChecker(_Checker):
                     position == 0 and not constant and kind == "vec4"
                     and token.value in self.pass_targets and local.get(token.value) == "sampler2D"
                 ):
-                    return self._pass_snapshot(token.value, local, pending, scale)
+                    return self._pass_snapshot(token.value, local, pending, scale, immutable)
                 symbol = token.value
                 binds_control = symbol in self.local_controls and symbol in immutable
                 binds_callable = symbol in self.local_callables and symbol not in local
@@ -602,7 +657,7 @@ class ISFBodyChecker(_Checker):
                     and (binds_control or binds_callable)
                 ):
                     self.take("=")
-                    ending = self._expr(local, scale, frozenset({",", ";"}), pending=pending)
+                    ending = self._expr(local, scale, frozenset({",", ";"}), pending=pending, readonly=immutable)
                     if ending != ";":
                         raise ValueError("ISF scoped value binding needs a single initialized declaration")
                     # GLSL introduces the local after its initializer: that
@@ -631,7 +686,7 @@ class ISFBodyChecker(_Checker):
                     self.take("=")
                     if length:
                         def element():
-                            return self._expr(local, scale, frozenset({",", ")"}), pending=pending)
+                            return self._expr(local, scale, frozenset({",", ")"}), pending=pending, readonly=immutable)
 
                         _array_constructor(self, kind, length, element)
                         ending = self.take().value
@@ -639,7 +694,7 @@ class ISFBodyChecker(_Checker):
                             raise ValueError("ISF array declaration needs a comma or semicolon")
                     else:
                         begin = self.index
-                        ending = self._expr(local, scale, frozenset({",", ";"}), pending=pending)
+                        ending = self._expr(local, scale, frozenset({",", ";"}), pending=pending, readonly=immutable)
                         if kind == "int" and self.index - begin == 2 and self.bound_writes.get(name) == 1:
                             source = self.tokens[begin].value
                             if source in immutable and source in self.control_bounds:
@@ -657,7 +712,7 @@ class ISFBodyChecker(_Checker):
         ):
             # Some legacy fragments discard a numeric call. This is
             # side-effect-free, but still pays the ordinary expression budget.
-            self._expr(local, scale, pending=pending)
+            self._expr(local, scale, pending=pending, readonly=immutable)
             return pending
         token = self.take()
         if constant or token.category != "id" or token.value not in local or token.value in immutable:
@@ -686,7 +741,7 @@ class ISFBodyChecker(_Checker):
         missing = pending.get(name, 0)
         if operator != "=" and missing & write_mask:
             raise ValueError("ISF compound writes require initialized components")
-        self._expr(local, scale, pending=pending)
+        self._expr(local, scale, pending=pending, readonly=immutable)
         if partial and definite_write and missing & write_mask:
             self.component_initializers += 1
         remainder = missing & ~write_mask if definite_write else missing
@@ -732,6 +787,8 @@ class ISFBodyChecker(_Checker):
         return self._report()
 
     def inspect_helper(self, parameters, readonly_parameters):
+        self.parameters = parameters
+        self.choice_parameters = {key: index for index, (key, kind) in enumerate(parameters.items()) if kind == "int"}
         names = self.host_uniforms | parameters
         readonly = (self.host_uniforms.keys() - parameters.keys()) | readonly_parameters
         if self._block(names, readonly, 1, 0, 0, helper=True) is not None:
@@ -800,7 +857,9 @@ def _alias_shadowing_parameters(args, visible_aliases):
     }
 
 
-def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_controls=(), control_bounds=None):
+def split_functions(
+    source, uniforms, host_helpers, *, shadowable=(), local_controls=(), control_bounds=None, control_choices=None,
+):
     """Check complete helpers and matching prototypes without forwarding raw declarations."""
     parser = _Checker(
         _tokens(source, max_tokens=MAX_ISF_SOURCE_TOKENS),
@@ -1045,6 +1104,10 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
             loop_constants=earlier_loop_constants,
             local_controls=set(local_controls) - {token.value for _, token, _ in args},
             local_callables=names - aliases.keys(),
+            control_choices={
+                key: values for key, values in (control_choices or {}).items()
+                if key not in {token.value for _, token, _ in args}
+            },
             control_bounds={
                 key: bounds for key, bounds in (control_bounds or {}).items()
                 if key not in {token.value for _, token, _ in args}
@@ -1062,7 +1125,8 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
             parameters[parameter] = ty
             if const or ty == "sampler2D":
                 readonly.add(parameter)
-        return guard.inspect_helper(parameters, readonly), guard.rendered_source()
+        report = guard.inspect_helper(parameters, readonly)
+        return report, guard.rendered_source(), guard.choice_contract
 
     def check(name):
         if name in visiting:
@@ -1071,11 +1135,15 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_cont
             return functions[name]
         visiting.add(name)
         variants = [check_variant(name, definition) for definition in definitions[name]]
-        reports, texts = zip(*variants)
+        reports, texts, contracts = zip(*variants)
         report = {
             key: (max if key in HELPER_WORST_COST else sum)(row[key] for row in reports)
             for key in reports[0]
         }
+        if any(contracts):
+            if len(variants) != 1:
+                raise ValueError("ISF choice-dispatch helpers cannot be overloaded")
+            report["choice_contract"] = contracts[0]
         if name in aliases:
             report["global_alias_type"] = aliases[name]
         report["implementations"] = len(variants)

@@ -200,9 +200,17 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         item["name"] for item in controls if item["type"] not in {"event", "image", *AUDIO_TYPES}
     } - uniform_aliases.keys() - HOST.keys() - {"progress"}
     control_bounds = _integer_control_bounds(controls)
+    # A project cannot set a manual long to anything outside its declared
+    # choices. Only that exact finite host domain establishes exhaustiveness.
+    control_choices = {
+        item["name"]: frozenset(choice["value"] for choice in item["choices"])
+        for item in controls if item["type"] == "long" and item.get("choices")
+        and item["name"] in local_controls
+    }
     body, helpers, functions, constants, loop_constants, source_tokens, aliases, constant_array_elements = (
         split_functions(
             clean, scopes, HELPERS, local_controls=local_controls, control_bounds=control_bounds,
+            control_choices=control_choices,
             shadowable=(
                 {name for name, kind in input_types.items() if kind != "sampler2D"}
                 - uniform_aliases.keys() - HOST.keys()
@@ -216,13 +224,6 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     translated, assignments = re.subn(writes, OUTPUT, body)
     if not assignments or re.search(r"\bgl_FragColor\b", translated):
         raise ValueError("ISF requires explicit gl_FragColor assignments")
-    # A project cannot set a manual long to anything outside its declared
-    # choices. Only that exact finite host domain establishes exhaustiveness.
-    control_choices = {
-        item["name"]: frozenset(choice["value"] for choice in item["choices"])
-        for item in controls if item["type"] == "long" and item.get("choices")
-        and item["name"] in local_controls
-    }
     partial_output = re.search(rf"\b{OUTPUT}\s*\.", translated) is not None
     checker = ISFBodyChecker(
         translated, dict(scopes, **constants), HELPERS, functions=functions,
@@ -235,6 +236,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         "deferred_locals", "short_arms", "return_sites", "component_initializers", "literal_indices",
         "counted_indices", "array_elements", "clamped_indices", "break_sites", "continue_sites",
         "empty_statements", "local_precision_qualifiers", "scoped_value_bindings", "control_loops",
+        "exhaustive_choice_chains",
     ):
         report[key] += sum(row[key] for row in functions.values())
     source = (
@@ -267,7 +269,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-choice-chains-v32",
+        policy="trusted-isf-choice-dispatch-v33",
+        choice_dispatch_helpers=sum("choice_contract" in row for row in functions.values()),
         requires_date_start_utc=re.search(r"\bDATE\b", clean) is not None,
         legacy_coord_reads=legacy_coord_reads,
         legacy_helpers=legacy_helpers,
