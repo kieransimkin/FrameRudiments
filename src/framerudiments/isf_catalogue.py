@@ -87,6 +87,7 @@ def inspect_bank(root, *, size=(512, 512)):
                         "literal_indices",
                         "counted_indices",
                         "array_elements",
+                        "constant_array_elements",
                         "clamped_indices",
                         "numeric_aliases",
                         "desktop_guards",

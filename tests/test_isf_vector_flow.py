@@ -179,9 +179,9 @@ def test_local_array_element_flow_and_generated_clamp():
         ("float t[2]; t = 0.5;", "written one element at a time"),
         ("float t[2]; t[0]=0.25; t[1]=0.5; gl_FragColor=vec4(t);", "read one element at a time"),
         ("float t[17];", "explicit length"),
-        ("const float t[2];", "mutable scalar or vector"),
-        ("mat2 t[2];", "mutable scalar or vector"),
-        ("float t[2] = float[2](0.,1.);", "element-wise initialization"),
+        ("const float t[2];", "expected '='"),
+        ("mat2 t[2];", "scalar or vector"),
+        ("float t[2] = float[3](0.,1.,2.);", "constructor length"),
         ("float a[16], b[16], c[16], d[16], e[1];", "storage exceeds"),
         ("float t[2]; int i=0; float x=t[i+100000];", "small offset"),
         ("float t[2]; for(int i=0;i<3;++i){t[i]=0.5;}", "outside the fixed array"),
@@ -213,3 +213,67 @@ def test_array_reads_clamp_edges_and_retain_defined_values(tmp_path):
         for frame, expected in [(0, (32, 64, 96)), (21, (32, 191, 96)), (31, (159, 191, 96)),
                                 (41, (159, 191, 223)), (60, (32, 64, 96))]:
             assert c.frame(frame)[0].getpixel((58, 58)) == pytest.approx(expected, abs=1)
+
+
+
+def test_global_table_respects_order_and_keeps_checks_on_named_reads():
+    source, result = compile_code("""
+        const float gain = 0.5;
+        const vec2 values[2] = vec2[](vec2(gain), vec2(0.25));
+        void main() {
+            int pick = FRAMEINDEX;
+            gl_FragColor = vec4(values[pick], 0.0, 1.0);
+        }
+    """)
+    assert "const vec2 values[2]" in source
+    assert "values[clamp(pick, 0, 1)]" in source
+    assert result["constant_array_elements"] == 2 and result["clamped_indices"] == 1
+
+
+@pytest.mark.parametrize(
+    ("source", "error"),
+    [
+        ("const float t[2] = float[1](1.0);", "constructor length"),
+        ("const float t[2] = float[2](0.0);", "exactly one"),
+        ("const float t[2] = float[2](0.0,1.0,2.0);", "exactly one"),
+        ("const float t[2] = float[](0.0,TIME);", "inaccessible identifier"),
+        ("const float t[2] = float[](0.0,next); const float next=1.0;", "inaccessible identifier"),
+        ("const float t[0] = float[]();", "explicit length"),
+        ("const mat2 t[2] = mat2[](mat2(1.0),mat2(1.0));", "scalar or vector"),
+        ("const float t[2] = float[](0.0,1.0); const float y=t;", "inaccessible identifier"),
+        ("const float t[2] = float[](0.0,1.0); void main(){t[0]=1.0;gl_FragColor=vec4(1.0);}", "mutable local"),
+        ("void main(){const float t[2]=float[](0.0,1.0);t[0]=1.0;gl_FragColor=vec4(1.0);}", "mutable local"),
+    ],
+)
+def test_constant_table_malformed_or_runtime_initializers_are_rejected(source, error):
+    if "main()" not in source:
+        source += "void main(){gl_FragColor=vec4(1.0);}"
+    with pytest.raises(ValueError, match=error):
+        compile_code(source)
+
+
+def test_global_array_storage_budget_spans_declarations():
+    rows = ", ".join(["0.0"] * 16)
+    source = " ".join(f"const float t{i}[16] = float[16]({rows});" for i in range(5))
+    with pytest.raises(ValueError, match="at most 64 elements"):
+        compile_code(source + "void main(){gl_FragColor=vec4(1.0);}")
+
+
+@pytest.mark.isf_gl
+def test_native_constant_tables_share_values_with_initialized_local_arrays(tmp_path):
+    need_context()
+    p, _ = fixture(
+        tmp_path,
+        body="""
+        const vec2 palette[2] = vec2[2](vec2(0.125, 0.25), vec2(0.375, 0.5));
+        vec4 drawColour(int index) {
+            const vec2 ramps[2] = vec2[](vec2(0.125), vec2(0.5));
+            vec2 tones[2] = vec2[2](palette[index], ramps[index]);
+            return vec4(tones[0], tones[1].x, 1.0);
+        }
+        void main(){gl_FragColor=drawColour(int(TIME*4.0)-1);}
+        """,
+    )
+    with closing(Compositor(p, layer_cache=False)) as c:
+        for index, expected in [(0, (32, 64, 32)), (30, (96, 128, 128)), (59, (96, 128, 128)), (60, (32, 64, 32))]:
+            assert c.frame(index)[0].getpixel((58, 58)) == pytest.approx(expected, abs=1)

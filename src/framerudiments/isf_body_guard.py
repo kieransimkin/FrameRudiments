@@ -47,6 +47,28 @@ def _array_length(kind):
     return int(kind.rsplit("[", 1)[1][:-1]) if kind.endswith("]") else 0
 
 
+def _array_extent(parser):
+    parser.take("[")
+    size = parser.take().value
+    if not DECIMAL_INTEGER.fullmatch(size) or not 1 <= int(size) <= MAX_ARRAY_LENGTH:
+        raise ValueError("ISF arrays need an explicit length of 1..16")
+    parser.take("]")
+    return int(size)
+
+
+def _array_constructor(parser, kind, length, element):
+    parser.take(kind)
+    parser.take("[")
+    if parser.peek() != "]" and parser.take().value != str(length):
+        raise ValueError("ISF array constructor length must match the declaration")
+    parser.take("]")
+    parser.take("(")
+    for i in range(length):
+        ending = element()
+        if ending != (")" if i == length - 1 else ","):
+            raise ValueError("ISF array constructor requires exactly one value per element")
+
+
 def _all_components(kind):
     if length := _array_length(kind):
         return (1 << length) - 1
@@ -394,20 +416,13 @@ class ISFBodyChecker(_Checker):
                 local_kind = kind
                 length = 0
                 if self.peek() == "[":
-                    if constant or kind in MATRIX_TYPES:
-                        raise ValueError("ISF local arrays need mutable scalar or vector elements")
-                    self.take("[")
-                    size = self.take().value
-                    if not DECIMAL_INTEGER.fullmatch(size) or not 1 <= int(size) <= MAX_ARRAY_LENGTH:
-                        raise ValueError("ISF local arrays need an explicit length of 1..16")
-                    length = int(size)
-                    self.take("]")
+                    if kind in MATRIX_TYPES:
+                        raise ValueError("ISF arrays need scalar or vector elements")
+                    length = _array_extent(self)
                     local_kind = f"{kind}[{length}]"
                     self.array_elements += length
                     if self.array_elements > MAX_ARRAY_ELEMENTS:
                         raise ValueError("ISF array storage exceeds 64 elements per function")
-                    if self.peek() not in {",", ";"}:
-                        raise ValueError("ISF local arrays require element-wise initialization")
                 if self.peek() in {",", ";"} and not constant:
                     ending = self.take().value
                     self._charge(scale, steps=max(1, length))
@@ -415,7 +430,16 @@ class ISFBodyChecker(_Checker):
                     pending[name] = _all_components(local_kind)
                 else:
                     self.take("=")
-                    ending = self._expr(local, scale, frozenset({",", ";"}), pending=pending)
+                    if length:
+                        def element():
+                            return self._expr(local, scale, frozenset({",", ")"}), pending=pending)
+
+                        _array_constructor(self, kind, length, element)
+                        ending = self.take().value
+                        if ending not in {",", ";"}:
+                            raise ValueError("ISF array declaration needs a comma or semicolon")
+                    else:
+                        ending = self._expr(local, scale, frozenset({",", ";"}), pending=pending)
                 local[name] = local_kind
                 if constant:
                     immutable.add(name)
@@ -549,6 +573,7 @@ def split_functions(source, uniforms, host_helpers):
     )
     names, declarations = set(), []
     constants, loop_constants = {}, {}
+    constant_array_elements = 0
     prototypes, definitions = {}, {}
     aliases = {}
     main = None
@@ -563,10 +588,31 @@ def split_functions(source, uniforms, host_helpers):
             if type_name not in VALUE_TYPES or name in blocked or name in names or "__" in name:
                 raise ValueError("ISF needs a typed, non-reserved global constant")
             parser._variable(symbol, set(constants))
+            if parser.peek() == "[":
+                if type_name in MATRIX_TYPES:
+                    raise ValueError("ISF arrays need scalar or vector elements")
+                length = _array_extent(parser)
+                constant_array_elements += length
+                if constant_array_elements > MAX_ARRAY_ELEMENTS:
+                    raise ValueError("ISF global constant arrays may contain at most 64 elements")
+                start = parser.take("=").end
+
+                earlier = {name for name, typ in constants.items() if not _array_length(typ)}
+
+                def constant_element():
+                    parser.expression(earlier, stop=frozenset({",", ")"}))
+                    return parser.take().value
+
+                _array_constructor(parser, type_name, length, constant_element)
+                end = parser.take(";").start
+                constants[name] = f"{type_name}[{length}]"
+                blocked.add(name)
+                declarations.append(f"const {type_name} {name}[{length}] = {source[start:end]};")
+                continue
             parser.take("=")
             start = parser.tokens[parser.index - 1].end
             first = parser.index
-            parser.expression(set(constants))
+            parser.expression({name for name, typ in constants.items() if not _array_length(typ)})
             literal = [token.value for token in parser.tokens[first : parser.index]]
             value = None
             if type_name == "int" and literal:
@@ -723,4 +769,7 @@ def split_functions(source, uniforms, host_helpers):
         kind, name, args = declaration
         return f"{kind} {name}({_parameter_signature(args)}) {{ {rendered[name]} }}"
 
-    return main, "\n".join(map(emit, declarations)), functions, constants, loop_constants, len(parser.tokens), len(aliases)
+    return (
+        main, "\n".join(map(emit, declarations)), functions, constants, loop_constants,
+        len(parser.tokens), len(aliases), constant_array_elements,
+    )

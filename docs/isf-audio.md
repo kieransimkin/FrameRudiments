@@ -165,7 +165,7 @@ the same transitive work and nesting limits. Reassigning, shadowing or
 calling an alias as a function is not supported. No mutable global state
 is admitted.
 
-### Local palette tables
+### Palette tables
 
 A helper or `main` can declare a one-dimensional local array of 1–16
 scalar or vector values, with at most 64 declared elements per function.
@@ -179,9 +179,19 @@ offset of up to 16, such as `colours[ix + 1]`. If the value is not a
 proved loop counter, all elements must be initialized first. FrameRudiments
 adds an integer clamp that keeps in-range lookups unchanged and selects the
 nearest edge for indices that would otherwise be out of bounds. The offset
-is applied after clamping to avoid arithmetic overflow. Arbitrary indexed
-writes, whole-array copies, global arrays, array parameters and nested arrays
-are not supported. Inserted bounds checks count toward the shader work limit.
+is applied after clamping to avoid arithmetic overflow.
+
+A table can also be initialized with a same-type array constructor:
+`const vec2 palette[2] = vec2[2](vec2(0.125), vec2(0.5));`.
+The constructor may omit its length as `vec2[]`, but the declaration must
+specify it, and the constructor must supply exactly that many elements.
+This works for mutable or constant local tables and constant global tables.
+Global tables are read-only, share the eight-global-constant limit, and may
+contain at most 64 elements in total. Their initializers may use literals,
+numeric and vector constructors, and earlier non-array constants, not
+uniforms or other arrays. Arbitrary indexed writes, whole-array copies,
+mutable global arrays, array parameters and nested arrays are not supported.
+Inserted bounds checks count toward the shader work limit.
 
 ### Schedule momentary events
 
@@ -273,8 +283,9 @@ and fixed integer loop bounds brought it to 174. Checked forward
 declarations brought it to 178 and event inputs to 184. Read-only global
 aliases brought it to 193. Fixed-size matrices, scoped blocks and
 grouped locals brought it to 201. Proven vector indexing in fixed loops
-brought it to 203. Bounded local palette tables bring it to **205 of 327**,
-including 27 persistent shaders. At 1920 × 1080, 195 also match. Run
+brought it to 203. Bounded local palette tables brought it to 205.
+Constant global palettes bring it to **206 of 327**, including 27
+persistent shaders. At 1920 × 1080, 196 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

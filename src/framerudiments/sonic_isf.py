@@ -124,8 +124,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     clean, compatibility = desktop_fragment(text[text.index("*/") + 2 :], reserved=reserved)
     clean, varyings = extract_varyings(clean, vertex, reserved, scopes)
     scopes.update(dict.fromkeys(varyings, "vec2"))
-    body, helpers, functions, constants, loop_constants, source_tokens, aliases = split_functions(
-        clean, scopes, HELPERS
+    body, helpers, functions, constants, loop_constants, source_tokens, aliases, constant_array_elements = (
+        split_functions(clean, scopes, HELPERS)
     )
     if re.search(rf"\b(?:return|{OUTPUT})\b", body):
         raise ValueError("ISF audio has a reserved result name or an early return")
@@ -169,10 +169,11 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         report,
         helpers=len(functions) - aliases,
         global_aliases=aliases,
+        constant_array_elements=constant_array_elements,
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-local-array-v15",
+        policy="trusted-isf-constant-tables-v16",
         varyings=varyings,
         vertex_profile=vertex,
         **compatibility,
