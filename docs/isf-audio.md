@@ -1,7 +1,7 @@
 # Trusted ISF audio generators and feedback
 
 Render a **reviewed local** [ISF 2 audio generator](https://docs.isf.video/primer_chapter_8.html)
-as a compositable layer. [ISF image and footage filters](isf-filters.md) add an explicit pinned `inputImage` texture. [Timed ISF transitions](isf-transitions.md) add two pinned images and host-driven progress. The [18-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
+as a compositable layer. [ISF image and footage filters](isf-filters.md) add an explicit pinned `inputImage` texture. [Timed ISF transitions](isf-transitions.md) add two pinned images and host-driven progress. The [19-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
 renders the bundled shader with audio response on and off using the same
 *Star Lights Glow (Mystery Liquid Kick)* excerpt. Install
 `framerudiments[gpu,scope]` and use a working OpenGL 3.3 context.
@@ -599,3 +599,13 @@ checkpoints and excerpt repeats, and unchanged audio in the gallery.
 For two-image radial reductions, the checked CrossZoom loop shape can emit
 41 ordered taps with literal float counters. Generic fixed and dynamic loop
 checks are unchanged; all expanded samples and arithmetic are still metered.
+
+### Packed bitmap glyphs
+
+The checked 8×16 bitmap decoder accepts a 96-entry table of four hexadecimal
+words per glyph. Its generated GLSL bounds the lookup before converting the
+index and uses unsigned masks and shifts only inside that fixed decoder. The
+legacy row ordering is preserved. The rest of the source is checked normally;
+this does not add general unsigned GLSL, bitwise operators or dynamic array
+indexing. Glyph Telemetry demonstrates the decoder with original symbols,
+a rolling scan and colour driven by the source waveform.

@@ -20,8 +20,13 @@ SOURCES = [
     *sorted((ROOT / "examples/isf-bank").glob("*.fs")),
     *sorted((ROOT / "examples/isf-feedback").glob("*.fs")),
 ]
-COLS = 5
-W, H = 1392, 92 + ((len(SOURCES) + 2 + COLS - 1) // COLS) * 183
+COLS = 6
+W = 24 + COLS * 275
+FEEDBACK = [path for path in SOURCES if path.parent.name == "isf-feedback"]
+GENERATORS = [path for path in SOURCES if path not in FEEDBACK]
+GENERATOR_ROWS = (len(GENERATORS) + COLS - 1) // COLS
+FEEDBACK_ROWS = (len(FEEDBACK) + 2 + COLS - 1) // COLS
+H = (93 + (GENERATOR_ROWS + FEEDBACK_ROWS) * 183) & ~1
 
 
 def qualification(output, local_master):
@@ -36,11 +41,11 @@ def qualification(output, local_master):
     catalogue = inspect_bank(shaders)
     assert catalogue["matches"] == catalogue["total"] == len(SOURCES) >= 18
     write(output / "catalogue.json", catalogue)
-    rows = [(path, path.stem, {}) for path in SOURCES if path.parent.name != "isf-feedback"]
+    rows = [(path, path.stem, {}) for path in GENERATORS]
     orbit = ROOT / "examples/isf-feedback/afterglow-orbit.fs"
     rows.extend(
         [
-            (None, "FEEDBACK COMPARISON BELOW", {}),
+            (None, "FEEDBACK COMPARISON", {}),
             (orbit, "afterglow-orbit", {}),
             (orbit, "afterglow-no-memory", {"memory": 0}),
             (ROOT / "examples/isf-feedback/echo-iris.fs", "echo-iris", {}),
@@ -58,7 +63,12 @@ def qualification(output, local_master):
     )
     layers = []
     for i, (path, key, controls) in enumerate(rows):
-        xx, yy = 18 + i % COLS * 275, 84 + i // COLS * 183
+        feedback_row = i >= len(GENERATORS)
+        slot = i - len(GENERATORS) if feedback_row else i
+        count = len(rows) - len(GENERATORS) if feedback_row else len(GENERATORS)
+        count = min(COLS, count - slot // COLS * COLS)
+        xx = (W - (count - 1) * 275 - 260) // 2 + slot % COLS * 275
+        yy = 84 + (slot // COLS + (GENERATOR_ROWS if feedback_row else 0)) * 183
         art.rounded_rectangle((xx, yy, xx + 260, yy + 173), radius=10, fill="#15213a", outline="#31486c")
         title = key.replace("-", " ").upper()
         art.text((xx + 12, yy + 5), title, font=ImageFont.load_default(size=14), fill="#dbe7f8")

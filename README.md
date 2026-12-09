@@ -8,7 +8,7 @@
 [ISF image filters](docs/isf-filters.md) treat pinned PNG artwork and source-timed footage.
 [See Silver Median, Afterdark Rays and ten-pass persistence with scheduled event resets](https://kieransimkin.github.io/FrameRudiments/isf-filters/).
 
-[ISF Audio Bank](docs/isf-audio.md) includes 18 ready-to-render shaders (including Spectral Stained Glass), bounded control flow, and deterministic persistent feedback.
+[ISF Audio Bank](docs/isf-audio.md) includes 19 ready-to-render shaders (including Glyph Telemetry and Spectral Stained Glass), bounded control flow, and deterministic persistent feedback.
 [Watch them together with a feedback-off comparison](https://kieransimkin.github.io/FrameRudiments/isf-bank/).
 
 [Stage Map](docs/stage-surfaces.md) slices a visual master into frame-aligned display feeds.

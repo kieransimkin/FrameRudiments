@@ -30,6 +30,7 @@ from .isf_metadata import (
 )
 from .isf_palette import PALETTE_PREFIX
 from .isf_sort_network import lower_grid_gathers
+from .isf_glyphs import COST_BODY, GLYPH_CALL, GLYPH_PREFIX, glyph_glsl, lower_glyph_decoder
 from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
 from .isf_image_input import ISFImageInput
 
@@ -152,7 +153,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
     scopes = dict(HOST, **{uniform_aliases.get(name, name): kind for name, kind in input_types.items()})
     scopes.update({name: "sampler2D" for name in targets})
     if any(
-        name.startswith((UNIFORM_ALIAS_PREFIX, LEGACY_FUNCTION_PREFIX, PALETTE_PREFIX))
+        name.startswith((UNIFORM_ALIAS_PREFIX, LEGACY_FUNCTION_PREFIX, PALETTE_PREFIX, GLYPH_PREFIX))
         or LEGACY_IMAGE_RECT.fullmatch(name)
         or (name in PURE_CALLS and (name not in uniform_aliases or name in targets))
         or name in {"vv_FragNormCoord", "transition", "isf_arg", FRAGMENT_RESULT, OUTPUT, WRAPPER}
@@ -181,6 +182,9 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         clean, compatibility["grid_gathers"] = lower_grid_gathers(clean,MAX_SOURCE_CHARS,MAX_ISF_SOURCE_TOKENS)
     if re.search(rf"\b{UNIFORM_ALIAS_PREFIX}[A-Za-z_0-9]*", clean):
         raise ValueError("ISF shader uses a reserved uniform alias")
+    if re.search(rf"\b{GLYPH_PREFIX}[A-Za-z_0-9]*", clean):
+        raise ValueError("ISF shader uses the reserved packed glyph prefix")
+    clean, glyphs = lower_glyph_decoder(clean)
     # Do not rename actual builtin calls. No admitted swizzle can be
     # named length, but excluding dotted identifiers keeps the split clear.
     for name, alias in uniform_aliases.items():
@@ -234,6 +238,15 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
             ),
         )
     )
+    if glyphs is not None:
+        checked = f"float {GLYPH_CALL}(float code, vec2 point) {{  {COST_BODY}  }}"
+        if helpers.count(checked) != 1:
+            raise ValueError("ISF packed glyph helper must pass its unchanged work check")
+        # 96 rows × 10 tokens per uvec4 plus declaration/array separators.
+        if source_tokens + 1080 > MAX_ISF_SOURCE_TOKENS:
+            raise ValueError("ISF packed glyph table exceeds its source token budget")
+        helpers = helpers.replace(checked, glyph_glsl(glyphs))
+        compatibility["packed_glyphs"] = len(glyphs)
     if re.search(rf"\b(?:return|{OUTPUT})\b", body):
         raise ValueError("ISF audio has a reserved result name or an early return")
     # Each ISF output write is an ordinary assignment to our private accumulator.
@@ -292,7 +305,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-radial-taps-v46",
+        policy="trusted-isf-packed-glyphs-v47",
         record_types={name: list(fields) for name, fields in records.items()},
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,
