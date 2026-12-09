@@ -24,11 +24,17 @@
   ]
 }
 */
+const float hexSlope = 0.866;
+
+float hexRadius(vec2 uv) {
+    return max(abs(uv.y), abs(uv.x) * hexSlope + abs(uv.y) * 0.5);
+}
+
 void main() {
     vec4 a = IMG_THIS_NORM_PIXEL(startImage);
     vec4 b = IMG_THIS_NORM_PIXEL(endImage);
     vec2 uv = isf_FragNormCoord - vec2(0.5);
-    float sides = max(abs(uv.y), abs(uv.x) * 0.866 + abs(uv.y) * 0.5);
+    float sides = hexRadius(uv);
     float edge = mix(-0.03, 0.73, progress);
     float amount = 1.0 - smoothstep(edge - 0.018, edge + 0.018, sides);
     if (progress <= 0.0) {

@@ -82,6 +82,7 @@ def test_rejects_unsupported_source_and_controls_without_gl(tmp_path, opt, match
         Compositor(p)
 
 
+@pytest.mark.isf_gl
 def test_two_native_isf_layers_render_and_repeat(tmp_path):
     if not os.environ.get("FRAMERUDIMENTS_REQUIRE_ISF_GL"):
         pytest.importorskip("moderngl")

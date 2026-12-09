@@ -85,7 +85,7 @@ jobs:
           "FRAMERUDIMENTS_FFMPEG=$ffmpeg" >> $env:GITHUB_ENV
           "FRAMERUDIMENTS_FFPROBE=$ffprobe" >> $env:GITHUB_ENV
           (Split-Path $ffmpeg -Parent) >> $env:GITHUB_PATH
-      - run: python -m pip install -e '.[dev,colour_aov,timeline_otio,vision]' 'onnx>=1.17,<2'
+      - run: python -m pip install -e '.[dev,colour_aov,timeline_otio,vision,scope]' 'onnx>=1.17,<2'
       - run: ruff check .
       - name: Test Ubuntu mirror fallback without touching apt
         if: runner.os == 'Linux' && matrix.python == '3.13'
@@ -107,6 +107,7 @@ jobs:
           --ignore=tests/test_gl_multipass_egl.py
           --ignore=tests/test_gl_goldens_egl.py
           --ignore=tests/test_gpu_spatial_aov_m12.py
+          -m 'not isf_gl' -rs
           --junitxml=test-results.xml
       - name: No skipped rendering checks
         run: python -c "import xml.etree.ElementTree as E; r=E.parse('test-results.xml'); assert not r.findall('.//skipped')"

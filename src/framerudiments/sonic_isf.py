@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 
 from .gl_shader_guard import PURE_CALLS, _strip_comments
-from .isf_body_guard import ISFBodyChecker, OUTPUT
+from .isf_body_guard import ISFBodyChecker, OUTPUT, WRAPPER, split_functions
 from .io import fields
 from .isf_metadata import AUDIO_TYPES, _check_bounds, _metadata, _typed_value
 from .isf_image_input import ISFImageInput
@@ -59,34 +59,42 @@ def compile_fragment(raw, controls, targets=()):
     """Translate the one ISF output assignment into the existing guarded grammar."""
     text = raw.decode("utf-8-sig").lstrip()
     clean = _strip_comments(text[text.index("*/") + 2 :])
-    entry = re.fullmatch(r"\s*void\s+main\s*\(\s*\)\s*\{(.*)\}\s*", clean, re.DOTALL)
-    if entry is None:
-        raise ValueError("ISF audio accepts exactly one void main() entry point")
-    body = entry[1]
+    names = [c["name"] for c in controls] + list(targets)
+    scopes = dict(HOST, **{c["name"]: GLSL_TYPES[c["type"]] for c in controls})
+    scopes.update({name: "sampler2D" for name in targets})
+    if any(
+        name in PURE_CALLS or name in {"transition", "isf_arg", "out_color", OUTPUT, WRAPPER}
+        for name in names
+    ):
+        raise ValueError("ISF audio input shadows a host function or reserved name")
+    body, helpers, functions, constants = split_functions(clean, scopes, HELPERS)
     if re.search(rf"\b(?:return|{OUTPUT})\b", body):
         raise ValueError("ISF audio has a reserved result name or an early return")
     # Each ISF output write is an ordinary assignment to our private accumulator.
     translated, assignments = re.subn(r"\bgl_FragColor(?=\s*=(?!=))", OUTPUT, body)
     if not assignments or re.search(r"\bgl_FragColor\b", translated):
         raise ValueError("ISF audio requires complete gl_FragColor assignments")
-    names = [c["name"] for c in controls] + list(targets)
-    scopes = dict(HOST, **{c["name"]: GLSL_TYPES[c["type"]] for c in controls})
-    scopes.update({name: "sampler2D" for name in targets})
-    if any(name in PURE_CALLS or name in {"transition", "isf_arg", "out_color", OUTPUT} for name in names):
-        raise ValueError("ISF audio input shadows a host function or reserved name")
-    checker = ISFBodyChecker(translated, scopes, HELPERS)
+    checker = ISFBodyChecker(translated, dict(scopes, **constants), HELPERS, functions=functions)
     report = checker.inspect()
-    source = f"vec4 transition(vec2 isf_arg) {{vec4 {OUTPUT} = vec4(0); {translated} return {OUTPUT};}}"
+    source = f"vec4 {WRAPPER}(vec2 isf_arg) {{vec4 {OUTPUT} = vec4(0); {translated} return {OUTPUT};}}"
     uniforms = "\n".join(f"uniform {ty} {key};" for key, ty in scopes.items() if key != "isf_FragNormCoord")
     fragment = (
         "#version 330\nin vec2 isf_FragNormCoord;\nout vec4 out_color;\n"
         + uniforms
         + "\n"
         + LIBRARY
+        + helpers
+        + "\n"
         + source
-        + "\nvoid main() { out_color = transition(isf_FragNormCoord); }"
+        + f"\nvoid main() {{ out_color = {WRAPPER}(isf_FragNormCoord); }}"
     )
-    return fragment, dict(report, uniforms=sorted(scopes), policy="trusted-isf-bounded-controls-v3")
+    return fragment, dict(
+        report,
+        helpers=len(functions),
+        constants=len(constants),
+        uniforms=sorted(scopes),
+        policy="trusted-isf-bounded-helpers-v4",
+    )
 
 
 def window(pcm, end, count):

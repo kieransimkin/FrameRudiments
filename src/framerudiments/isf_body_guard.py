@@ -3,6 +3,7 @@
 import re
 
 from .gl_shader_guard import (
+    HOST_PRIVATE,
     PURE_CALLS,
     SWIZZLES,
     VALUE_TYPES,
@@ -15,31 +16,53 @@ MAX_EXPANDED_CALLS = 384
 MAX_BLOCK_DEPTH = 6
 MAX_LOOP_DEPTH = 2
 MAX_TRIPS = 16
+MAX_HELPERS = 16
+MAX_CONSTANTS = 8
+WRAPPER = "isf_run_fragment"
+MAX_PARAMETERS = 8
+MAX_HELPER_DEPTH = 6
 OUTPUT = "isf_host_colour"
 
 
 class ISFBodyChecker(_Checker):
-    def __init__(self, source, uniforms, helpers):
+    def __init__(self, source, uniforms, helpers, *, functions=None, reserved=()):
+        self.functions = {} if functions is None else functions
+        self.reserved = {OUTPUT, WRAPPER, "isf_arg", *reserved}
+        self.helper_depth = 0
         super().__init__(
             _tokens(source),
             host_uniforms=uniforms,
-            pure_calls=(PURE_CALLS - {"getFromColor", "getToColor"}) | helpers,
+            pure_calls=(PURE_CALLS - {"getFromColor", "getToColor"}) | helpers | self.functions.keys(),
         )
         self.expanded_steps = 0
         self.expanded_calls = 0
         self.loops = 0
         self.branches = 0
 
-    def _charge(self, multiplier, calls=0):
-        self.expanded_steps += multiplier
+    def _variable(self, token, current):
+        return super()._variable(token, current | self.reserved)
+
+    def _charge(self, multiplier, calls=0, *, steps=1):
+        self.expanded_steps += multiplier * steps
         self.expanded_calls += multiplier * calls
         if self.expanded_steps > MAX_STEPS or self.expanded_calls > MAX_EXPANDED_CALLS:
             raise ValueError("ISF expanded control-flow work exceeds its static budget")
 
     def _expr(self, names, multiplier, stop=";"):
         before = self.calls
+        start = self.index
         self.expression(names, stop=stop)
-        self._charge(multiplier, self.calls - before)
+        tokens = self.tokens[start : self.index]
+        steps, calls = 1, self.calls - before
+        for token, next_token in zip(tokens, tokens[1:]):
+            if next_token.value == "(" and token.value in self.functions:
+                helper = self.functions[token.value]
+                self.helper_depth = max(self.helper_depth, helper["helper_depth"] + 1)
+                if self.helper_depth > MAX_HELPER_DEPTH:
+                    raise ValueError("ISF helper call chain exceeds its static depth limit")
+                steps += helper["expanded_steps"]
+                calls += helper["expanded_calls"]
+        self._charge(multiplier, calls, steps=steps)
         self.take(stop)
 
     def _literal(self):
@@ -95,7 +118,7 @@ class ISFBodyChecker(_Checker):
             visible | {name}, readonly | {name}, scale * trips, depth + 1, loop_depth + 1, nested=True
         )
 
-    def _block(self, visible, readonly, scale, depth, loop_depth, *, nested=False):
+    def _block(self, visible, readonly, scale, depth, loop_depth, *, nested=False, terminal_return=False):
         if depth > MAX_BLOCK_DEPTH:
             raise ValueError("ISF block nesting exceeds its static limit")
         local, immutable = set(visible), set(readonly)
@@ -103,6 +126,12 @@ class ISFBodyChecker(_Checker):
             self.take("{")
         while self.peek() not in (None, "}"):
             action = self.peek()
+            if action == "return" and terminal_return:
+                self.take("return")
+                self._expr(local, scale)
+                if self.peek() is not None:
+                    raise ValueError("ISF helper return must be its final top-level statement")
+                return
             if action == "if":
                 self._branch(local, immutable, scale, depth, loop_depth)
             elif action == "for":
@@ -137,10 +166,20 @@ class ISFBodyChecker(_Checker):
                 self._expr(local, scale)
         if nested:
             self.take("}")
+        if terminal_return:
+            raise ValueError("ISF helper requires a final top-level return value")
 
     def inspect(self):
         names = set(self.host_uniforms)
         self._block(names | {OUTPUT}, names, 1, 0, 0)
+        return self._report()
+
+    def inspect_helper(self, parameters):
+        names = set(self.host_uniforms) | set(parameters)
+        self._block(names, names, 1, 0, 0, terminal_return=True)
+        return self._report()
+
+    def _report(self):
         if self.peek() is not None:
             raise ValueError("ISF shader has an unmatched closing brace")
         return dict(
@@ -149,4 +188,94 @@ class ISFBodyChecker(_Checker):
             loops=self.loops,
             expanded_steps=self.expanded_steps,
             expanded_calls=self.expanded_calls,
+            helper_depth=self.helper_depth,
         )
+
+
+def split_functions(source, uniforms, host_helpers):
+    """Parse only complete typed functions; never forward raw global declarations."""
+    parser = _Checker(_tokens(source), host_uniforms=uniforms, pure_calls=VALUE_TYPES)
+    private = HOST_PRIVATE | {WRAPPER, OUTPUT, "isf_arg", "gl_FragColor"}
+    blocked = (
+        set(uniforms) | host_helpers | (PURE_CALLS - {"getFromColor", "getToColor"}) | VALUE_TYPES | private
+    )
+    names, declarations = set(), []
+    constants, checked = {}, []
+    main = None
+    while parser.peek() is not None:
+        kind = parser.take().value
+        if kind == "const":
+            if declarations or main is not None or len(constants) == MAX_CONSTANTS:
+                raise ValueError("ISF permits at most eight typed constants before all functions")
+            type_name = parser.take().value
+            symbol = parser.take()
+            name = symbol.value
+            if type_name not in VALUE_TYPES or name in blocked or "__" in name:
+                raise ValueError("ISF needs a typed, non-reserved global constant")
+            parser._variable(symbol, set(constants))
+            parser.take("=")
+            start = parser.tokens[parser.index - 1].end
+            parser.expression(set(constants))
+            end = parser.take(";").start
+            constants[name] = type_name
+            blocked.add(name)
+            checked.append(f"const {type_name} {name} = {source[start:end]};")
+            continue
+        symbol = parser.take()
+        name = symbol.value
+        if kind == "void" and name == "main":
+            if main is not None:
+                raise ValueError("ISF accepts exactly one void main() entry point")
+        elif (
+            kind not in VALUE_TYPES
+            or symbol.category != "id"
+            or name in blocked
+            or name in names
+            or name.startswith("gl_")
+            or "__" in name
+        ):
+            raise ValueError(
+                "ISF expects a unique typed helper or void main(); global declarations are unsupported"
+            )
+        parser.take("(")
+        args = []
+        if name == "main" and parser.peek() == "void":
+            parser.take("void")
+        if name != "main" and parser.peek() != ")":
+            while True:
+                argument_type = parser.take().value
+                if argument_type not in VALUE_TYPES | {"sampler2D"} or len(args) == MAX_PARAMETERS:
+                    raise ValueError("ISF helper parameters must be typed values or sampler2D (up to eight)")
+                args.append((argument_type, parser.take()))
+                if parser.peek() != ",":
+                    break
+                parser.take(",")
+        parser.take(")")
+        opening = parser.take("{")
+        depth = 1
+        while depth:
+            closing = parser.take()
+            depth += (closing.value == "{") - (closing.value == "}")
+        body = source[opening.end : closing.start]
+        if name == "main":
+            main = body
+        else:
+            if len(declarations) == MAX_HELPERS:
+                raise ValueError("ISF supports at most sixteen helper functions")
+            names.add(name)
+            declarations.append((kind, name, args, body))
+    if main is None:
+        raise ValueError("ISF accepts exactly one void main() entry point")
+
+    functions = {}
+    visible = dict(uniforms, **constants)
+    for kind, name, args, body in declarations:
+        guard = ISFBodyChecker(body, visible, host_helpers, functions=functions, reserved=names)
+        parameters = []
+        for _, token in args:
+            parameters.append(guard._variable(token, set(parameters)))
+        report = guard.inspect_helper(parameters)
+        functions[name] = report
+        signature = ", ".join(f"{ty} {token.value}" for ty, token in args)
+        checked.append(f"{kind} {name}({signature}) {{ {body} }}")
+    return main, "\n".join(checked), functions, constants

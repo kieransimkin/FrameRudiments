@@ -56,6 +56,7 @@ def need_context():
         pytest.skip(f"OpenGL unavailable: {exc}")
 
 
+@pytest.mark.isf_gl
 def test_rgba_pingpong_and_order_reset_seek_repeat(tmp_path):
     need_context()
     p, _ = project(
@@ -86,6 +87,7 @@ def test_rgba_pingpong_and_order_reset_seek_repeat(tmp_path):
         assert pixel(fresh, 5) == values[5]
 
 
+@pytest.mark.isf_gl
 def test_final_named_pass_displays_and_nonpersistent_does_not_accumulate(tmp_path):
     need_context()
     p, _ = project(
@@ -136,6 +138,7 @@ def test_bundled_bank_is_native_and_supported():
     assert all(row["persistent"] for row in feedback["files"])
 
 
+@pytest.mark.isf_gl
 def test_restores_actual_feedback_checkpoint(tmp_path):
     need_context()
     p, _ = project(

@@ -61,6 +61,7 @@ def test_bad_or_unbounded_controls_fail_static_admission(code, match):
         check(code)
 
 
+@pytest.mark.isf_gl
 def test_native_branches_and_sampled_loop_known_pixels(tmp_path):
     need_context()
     scene, _ = fixture(

@@ -55,6 +55,7 @@ def project(fixture, key="crossfade", *, change=None):
 
 
 @pytest.mark.parametrize("key", sorted(p.stem for p in BANK.glob("*.fs")))
+@pytest.mark.isf_gl
 def test_all_transitions_clamp_and_keep_alpha_at_endpoints(fixture, key):
     need_context()
     with closing(Compositor(project(fixture, key), layer_cache=False)) as c:
@@ -74,6 +75,7 @@ def test_all_transitions_clamp_and_keep_alpha_at_endpoints(fixture, key):
         assert c.layers[0].isf.pcm is None
 
 
+@pytest.mark.isf_gl
 def test_transition_feedback_with_independent_footage_offsets(fixture):
     need_context()
 

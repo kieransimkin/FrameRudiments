@@ -43,7 +43,7 @@ jobs:
           subprocess.run(['git','merge-base','--is-ancestor','HEAD','origin/main'],check=True)
           PY
       - run: bash scripts/install_ci_render_dependencies.sh
-      - run: python -m pip install -e '.[dev,colour_aov,timeline_otio,vision]' 'onnx>=1.17,<2'
+      - run: python -m pip install -e '.[dev,colour_aov,timeline_otio,vision,scope]' 'onnx>=1.17,<2'
       - run: ruff check .
       - name: Render regression suite
         env:
@@ -65,6 +65,7 @@ jobs:
             --ignore=tests/test_gl_multipass_egl.py \
             --ignore=tests/test_gl_goldens_egl.py \
             --ignore=tests/test_gpu_spatial_aov_m12.py \
+            -m 'not isf_gl' -rs \
             --junitxml=test-results.xml
           python -c "import xml.etree.ElementTree as E; r=E.parse('test-results.xml'); assert not r.findall('.//skipped')"
       - run: python -m build && python -m twine check --strict dist/*

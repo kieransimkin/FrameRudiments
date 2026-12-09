@@ -51,6 +51,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = ["isf_gl: requires a working native ISF OpenGL context"]
 
 [tool.ruff]
 line-length = 110

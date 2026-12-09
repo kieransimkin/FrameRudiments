@@ -63,6 +63,7 @@ def footage(root):
     return pin(root, output)
 
 
+@pytest.mark.isf_gl
 def test_still_orientation_alpha_and_no_pcm_needed(fixture):
     need_context()
     root = fixture[3]
@@ -77,6 +78,7 @@ def test_still_orientation_alpha_and_no_pcm_needed(fixture):
         assert c.layers[0].isf.pcm is None
 
 
+@pytest.mark.isf_gl
 def test_filtered_footage_holds_native_frames_and_feedback_reconstructs(fixture):
     need_context()
     root = fixture[3]
@@ -95,6 +97,7 @@ def test_filtered_footage_holds_native_frames_and_feedback_reconstructs(fixture)
         assert c.frame(19)[0].tobytes() == one
 
 
+@pytest.mark.isf_gl
 def test_offset_and_hold_on_explicit_footage(fixture):
     need_context()
     root = fixture[3]

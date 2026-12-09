@@ -53,7 +53,8 @@ def inspect_bank(root):
                 needs_transition=metadata["kind"] == "transition",
                 persistent=any(p.get("persistent") for p in metadata["pass_plan"]),
                 control_flow={
-                    key: control_flow[key] for key in ("branches", "loops", "expanded_steps", "policy")
+                    key: control_flow[key]
+                    for key in ("branches", "loops", "helpers", "helper_depth", "expanded_steps", "policy")
                 },
                 requires_controls=[
                     c["name"]

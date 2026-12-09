@@ -82,7 +82,7 @@ any asset for execution.
 **Trust boundary:** review every shader and pin the exact byte hash before
 enabling it. The bounded source validator is **not** a driver sandbox.
 No downloaded or untrusted asset should be marked trusted. The shader body
-needs one `void main()` and full `gl_FragColor` assignments. A branch may write
+needs one `void main()` (or `void main(void)`) and full `gl_FragColor` assignments. A branch may write
 the output directly, including an `if (PASSINDEX == 0)` feedback pass with
 an `else` present pass. Braces are required for `if`, `else if`, `else` and
 `for` bodies.
@@ -92,8 +92,28 @@ bounds, `<` or `<=`, and `i++` or `++i`. It can run 1–16 times; nested loops
 are limited and charged for their combined worst-case work. Loop counters
 and inputs cannot be assigned. Initialized locals support bounded
 compound operations, including single-component writes. Dynamic loops,
-`break`, `continue`, early returns, imported image assets, extra user
-functions and wall-clock variables remain outside this subset.
+`break`, `continue`, early returns, imported image assets, arbitrary
+preprocessor directives and wall-clock variables remain outside this subset.
+
+Reviewed shaders can define up to 16 typed helper functions. Helpers take up
+to eight read-only value or `sampler2D` parameters and end with one top-level
+return expression. Helpers may reference host inputs and call only earlier
+helpers; recursion, overloads and prototypes remain excluded. Each call pays
+the full transitive work of the helper, even inside loops and branches.
+Up to eight typed constants may precede all functions. Their initializers
+can use literals, value constructors and earlier constants, not uniforms,
+texture lookups or helpers. No mutable global state is admitted.
+
+### Upstream compatibility
+
+Against the [pinned VIDVOX ISF-Files collection](https://github.com/Vidvox/ISF-Files/tree/395072d48b3ce7351ccb20a5fda54470591324df/ISF),
+the same static catalogue at its default 512 × 512 pass-sizing probe went
+from **29 to 68 of 327** matches: 41 filters, 22 transitions and five
+generators, with four persistent filters. Run
+`python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
+Reviewed local copies of Color Test Grid, RGBtoHSV and Wipe Right also
+passed known-pixel checks on Mesa. The collection is not bundled; static
+admission does not verify every shader's driver behaviour or output size.
 Shader files are
 limited to 64 KiB; the screen target is capped at a 2048-pixel side and 2,097,152
 pixels. Output colour and alpha read back from GL to the ordinary compositor.
