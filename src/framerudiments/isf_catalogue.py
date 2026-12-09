@@ -104,6 +104,7 @@ def inspect_bank(root, *, size=(512, 512)):
                         "feedback_snapshots",
                         "legacy_helpers",
                         "legacy_coord_reads",
+                        "scoped_value_bindings",
                         "expanded_steps",
                         "source_tokens",
                         "expanded_expression_tokens",

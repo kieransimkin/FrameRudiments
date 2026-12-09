@@ -404,3 +404,59 @@ def test_v1_coordinate_is_a_host_read_and_not_a_local_alias():
     with pytest.raises(ValueError, match="reserved"):
         compile_fragment((HEADER + "void main(){vec2 vv_FragNormCoord=vec2(1.);"
                          "gl_FragColor=vec4(vv_FragNormCoord,0.,1.);}").encode(), [])
+
+
+SCOPED_CONTROLS = [{"name": "gain", "type": "float"}]
+SCOPED_BODY = """
+    float red=0.;
+    {
+        float gain = gain + .25;
+        gain += .25;
+        red = gain;
+    }
+    float distance = distance(vec2(0.), vec2(.5, 0.));
+    gl_FragColor = vec4(red, gain, distance, 1.);
+"""
+
+
+def scoped_fragment(body, *, helpers="", controls=None):
+    if controls is None:
+        controls = SCOPED_CONTROLS
+    return compile_fragment((HEADER + helpers + "void main() {" + body + "}").encode(), controls)
+
+
+def test_scoped_values_keep_outer_bindings_visible_to_initializers():
+    source, report = scoped_fragment(SCOPED_BODY)
+    assert report["scoped_value_bindings"] == 2
+    assert "float gain = gain + .25;" in source
+    assert "uniform float gain;" in source
+
+
+@pytest.mark.parametrize(("body", "reason"), [
+    ("float gain; gl_FragColor=vec4(1.);", "expected '='"),
+    ("float TIME=TIME; gl_FragColor=vec4(TIME);", "reserved"),
+    ("float gain=gain; float gain=1.; gl_FragColor=vec4(gain);", "reserved"),
+    ("{float gain=gain;} gain=0.; gl_FragColor=vec4(gain);", "mutable local"),
+    ("float distance=1.; gl_FragColor=vec4(distance(vec2(0.),vec2(1.)));", "not callable"),
+    ("float gain=gain, other=0.; gl_FragColor=vec4(other);", "single initialized"),
+])
+def test_scoped_values_cannot_escape_or_bypass_other_bindings(body, reason):
+    with pytest.raises(ValueError, match=reason):
+        scoped_fragment(body)
+
+
+def test_same_named_local_does_not_become_a_callable_helper():
+    with pytest.raises(ValueError, match="not callable"):
+        scoped_fragment("float foo=0.; gl_FragColor=vec4(foo(1.));", helpers="float foo(float x){return x;}")
+
+
+@pytest.mark.isf_gl
+def test_same_named_locals_bind_and_restore_at_known_pixels(fixture):
+    need_context()
+    root = fixture[3]
+    raw = root / "scoped.fs"
+    header = '/*{"ISFVSN":"2","INPUTS":[{"NAME":"gain","TYPE":"float","DEFAULT":0.25}]}*/'
+    raw.write_text(header + "void main() {" + SCOPED_BODY + "}", encoding="utf-8")
+    p = scene(fixture, None, changes=lambda opts: opts.update(shader=pin(root, raw)))
+    with closing(Compositor(p, layer_cache=False)) as c:
+        assert c.frame(0)[0].getpixel((16, 16)) == (191, 64, 128)

@@ -40,9 +40,9 @@ void main() {
     vec4 a = IMG_THIS_NORM_PIXEL(startImage);
     vec4 b = IMG_THIS_NORM_PIXEL(endImage);
     vec2 uv = isf_FragNormCoord - vec2(0.5);
-    float sides = hexRadius(uv);
+    float distance = hexRadius(uv);
     float edge = mix(-0.03, 0.73, progress);
-    float amount = 1.0 - smoothstep(edge - 0.018, edge + 0.018, sides);
+    float amount = 1.0 - smoothstep(edge - 0.018, edge + 0.018, distance);
     if (progress <= 0.0) {
         gl_FragColor = a;
     } else if (progress >= 1.0) {

@@ -156,9 +156,12 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     clean, legacy_helpers = legacy_helper_names(clean)
     clean, varyings = extract_varyings(clean, vertex, reserved, scopes)
     scopes.update(varying_types(vertex, varyings))
+    local_controls = {
+        item["name"] for item in controls if item["type"] not in {"event", "image", *AUDIO_TYPES}
+    } - uniform_aliases.keys() - HOST.keys() - {"progress"}
     body, helpers, functions, constants, loop_constants, source_tokens, aliases, constant_array_elements = (
         split_functions(
-            clean, scopes, HELPERS,
+            clean, scopes, HELPERS, local_controls=local_controls,
             shadowable=(
                 {name for name, kind in input_types.items() if kind != "sampler2D"}
                 - uniform_aliases.keys() - HOST.keys()
@@ -176,12 +179,14 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     checker = ISFBodyChecker(
         translated, dict(scopes, **constants), HELPERS, functions=functions,
         loop_constants=loop_constants, pass_targets=targets,
+        local_controls=local_controls,
+        local_callables={name for name, report in functions.items() if "global_alias_type" not in report},
     )
     report = checker.inspect(complete_output=partial_output)
     for key in (
         "deferred_locals", "short_arms", "return_sites", "component_initializers", "literal_indices",
         "counted_indices", "array_elements", "clamped_indices", "break_sites", "continue_sites",
-        "empty_statements", "local_precision_qualifiers",
+        "empty_statements", "local_precision_qualifiers", "scoped_value_bindings",
     ):
         report[key] += sum(row[key] for row in functions.values())
     source = (
@@ -213,7 +218,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-legacy-metadata-v23",
+        policy="trusted-isf-scoped-value-bindings-v24",
         legacy_coord_reads=legacy_coord_reads,
         legacy_helpers=legacy_helpers,
         image_rects=image_rects,

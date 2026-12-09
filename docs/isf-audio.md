@@ -258,6 +258,13 @@ a shader can use its three-argument triangle `sign` and GLSL's unary
 `sign` together. Helper visibility, non-recursion, and work checks still
 apply. General overload resolution for shader-defined helpers is not supported.
 
+An explicitly initialised numeric local can reuse a declared value control,
+a shader helper's name, or the legacy local name `distance`. Its initializer
+still sees the outer binding; later statements use the local value. The outer
+control remains read-only, and the local cannot be called like a function.
+Timed host names, resource names, and uninitialised shadow declarations are
+not part of this compatibility rule.
+
 The [ISF vertex companion convention](https://docs.isf.video/ref_converting.html)
 pairs a fragment with a same-name `.vs` file. A supported project pins the
 companion explicitly under the same `isf_audio` settings, beside `shader`:
@@ -355,8 +362,9 @@ brought it to 230. Read-only legacy pixel rectangles for declared image
 bindings brought it to 232. Checked control-sized targets and the legacy
 persistence flag brought it to 234. Legacy desktop statements bring it to
 239. Named-pass snapshots brought it to 243. Checked legacy helper names bring it
-to 256. Bounded legacy headers bring it to **263 of 327**, including 39
-persistent shaders. At 1920 × 1080, 250 match; several full-size history buffers can
+to 256. Bounded legacy headers brought it to 263. Checked scoped
+value bindings bring it to **267 of 327**, including 40 persistent shaders.
+At 1920 × 1080, 254 match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at

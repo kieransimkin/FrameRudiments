@@ -32,6 +32,7 @@ MAX_DECLARATORS = 12
 MAX_ARRAY_LENGTH = 16
 MAX_ARRAY_ELEMENTS = 64
 MATRIX_TYPES = frozenset({"mat2", "mat3", "mat4"})
+LOCAL_BUILTIN_SHADOWS = frozenset({"distance"})
 PASS_SNAPSHOT_CALLS = frozenset({"IMG_PIXEL", "IMG_NORM_PIXEL"})
 IMAGE_CALLS = PASS_SNAPSHOT_CALLS | {"IMG_SIZE", "IMG_THIS_PIXEL", "IMG_THIS_NORM_PIXEL"}
 LOCAL_PRECISION = frozenset({"highp", "mediump", "lowp"})
@@ -101,12 +102,16 @@ def _index_mask(kind, index):
 
 class ISFBodyChecker(_Checker):
     def __init__(
-        self, source, uniforms, helpers, *, functions=None, reserved=(), loop_constants=None, pass_targets=()
+        self, source, uniforms, helpers, *, functions=None, reserved=(), loop_constants=None, pass_targets=(),
+        local_controls=(), local_callables=(),
     ):
         self.functions = {} if functions is None else functions
         self.reserved = {OUTPUT, WRAPPER, "isf_arg", *LOCAL_PRECISION, *reserved}
         self.pass_targets = frozenset(pass_targets)
         self.feedback_snapshots = 0
+        self.local_controls = frozenset(local_controls)
+        self.local_callables = LOCAL_BUILTIN_SHADOWS | frozenset(local_callables)
+        self.scoped_value_bindings = 0
         self.helper_depth = 0
         self.loop_constants = {} if loop_constants is None else loop_constants
         super().__init__(
@@ -252,6 +257,8 @@ class ISFBodyChecker(_Checker):
             if i > 0 and tokens[i - 1].value == ".":
                 continue
             kind = names.get(name, "")
+            if kind and name in self.local_callables and i + 1 < len(tokens) and tokens[i + 1].value == "(":
+                raise ValueError("ISF a local value is not callable")
             if name in self.pass_targets and kind == "sampler2D" and i + 1 < len(tokens) and tokens[i + 1].value == ".":
                 raise ValueError("ISF pass sampler cannot use a value swizzle")
             if _array_length(kind) and i + start not in array_masks:
@@ -490,6 +497,23 @@ class ISFBodyChecker(_Checker):
                     and token.value in self.pass_targets and local.get(token.value) == "sampler2D"
                 ):
                     return self._pass_snapshot(token.value, local, pending, scale)
+                symbol = token.value
+                binds_control = symbol in self.local_controls and symbol in immutable
+                binds_callable = symbol in self.local_callables and symbol not in local
+                if (
+                    position == 0 and not constant and kind in PRECISION_TYPES
+                    and (binds_control or binds_callable)
+                ):
+                    self.take("=")
+                    ending = self._expr(local, scale, frozenset({",", ";"}), pending=pending)
+                    if ending != ";":
+                        raise ValueError("ISF scoped value binding needs a single initialized declaration")
+                    # GLSL introduces the local after its initializer: that
+                    # expression uses the outer value/builtin, not this local.
+                    local[symbol] = kind
+                    immutable.discard(symbol)
+                    self.scoped_value_bindings += 1
+                    return pending
                 name = self._variable(token, local)
                 local_kind = kind
                 length = 0
@@ -632,6 +656,7 @@ class ISFBodyChecker(_Checker):
             empty_statements=self.empty_statements,
             local_precision_qualifiers=self.local_precision_qualifiers,
             feedback_snapshots=self.feedback_snapshots,
+            scoped_value_bindings=self.scoped_value_bindings,
         )
 
 
@@ -658,7 +683,7 @@ def _alias_reads(source, aliases):
     return "".join(parts) + source[previous_end:]
 
 
-def split_functions(source, uniforms, host_helpers, *, shadowable=()):
+def split_functions(source, uniforms, host_helpers, *, shadowable=(), local_controls=()):
     """Check complete helpers and matching prototypes without forwarding raw declarations."""
     parser = _Checker(
         _tokens(source, max_tokens=MAX_ISF_SOURCE_TOKENS),
@@ -845,6 +870,8 @@ def split_functions(source, uniforms, host_helpers, *, shadowable=()):
         guard = ISFBodyChecker(
             body, visible, host_helpers, functions=dependencies, reserved=names,
             loop_constants=earlier_loop_constants,
+            local_controls=set(local_controls) - {token.value for _, token, _ in args},
+            local_callables=names - aliases.keys(),
         )
         parameters, readonly = {}, set()
         for ty, token, const in args:

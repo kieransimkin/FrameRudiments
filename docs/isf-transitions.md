@@ -6,7 +6,7 @@ Transition between independently pinned artwork or prepared footage using
 dissolve, diagonal shutter, prism iris and persistent echo ribbons.
 Prism Iris uses typed helpers for the hexagonal aperture and returns early
 when the chromatic rim would not be visible. It also demonstrates a legacy
-local precision hint and spare semicolon, both stripped by the
+local precision hint, spare semicolon and local `distance` name, handled by the
 [desktop adapter](isf-audio.md#desktop-directives-and-fixed-vertex-profiles).
 
 Use a `sonic-visualiser` layer in `isf-audio` mode:
