@@ -1,7 +1,7 @@
 # Trusted ISF audio generators and feedback
 
 Render a **reviewed local** [ISF 2 audio generator](https://docs.isf.video/primer_chapter_8.html)
-as a compositable layer. [ISF image and footage filters](isf-filters.md) add an explicit pinned `inputImage` texture. [Timed ISF transitions](isf-transitions.md) add two pinned images and host-driven progress. The [17-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
+as a compositable layer. [ISF image and footage filters](isf-filters.md) add an explicit pinned `inputImage` texture. [Timed ISF transitions](isf-transitions.md) add two pinned images and host-driven progress. The [18-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
 renders the bundled shader with audio response on and off using the same
 *Star Lights Glow (Mystery Liquid Kick)* excerpt. Install
 `framerudiments[gpu,scope]` and use a working OpenGL 3.3 context.
@@ -425,8 +425,14 @@ value bindings brought it to 267. A pinned `DATE` clock brings it to
 that shadow read-only aliases brought it to 270. Function-local scratch
 tables and legacy counted loops brought it to 271. Checked precision hints
 on numeric helper signatures brought it to 272. Checked vector helper
-overloads bring it to **274 of 327**, including 40 persistent shaders.
-At 1920 × 1080, 261 match; several full-size history buffers can
+overloads brought it to 274. Bounded float distance sentinels bring it to
+**275 of 327**, including 40 persistent shaders. The unchanged upstream
+Worley Cells shader uses `1e10` to seed its two nearest-distance values.
+ISF expressions accept decimal-point or exponent float literals up to
+`1e10` in magnitude; the integer, loop, index, alias and GL Transition
+limits are unchanged. Spectral Stained Glass uses the same bounded
+cell technique in the bundled audio bank, with stereo FFT lighting.
+At 1920 × 1080, 262 match; several full-size history buffers can
 still exceed the memory budget. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at

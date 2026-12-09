@@ -30,6 +30,7 @@ HELPER_WORST_COST = frozenset({"expanded_steps", "expanded_calls", "expanded_exp
 MAX_CONSTANTS = 8
 MAX_ALIASES = 8
 MAX_LOOP_BOUND = 32767
+MAX_FLOAT_LITERAL = 1e10
 # A leading zero can make a GLSL integer octal; trip counting uses decimal only.
 DECIMAL_INTEGER = re.compile(r"(?:0|[1-9][0-9]{0,4})")
 WHOLE_FLOAT = re.compile(r"(0|[1-9][0-9]{0,4})\.0*|\.0+")
@@ -165,6 +166,11 @@ class ISFBodyChecker(_Checker):
 
     def _variable(self, token, current):
         return super()._variable(token, set(current) | self.reserved)
+
+    def _numeric_limit(self, literal):
+        # Decimal point/exponent makes this a float literal, not a GLSL int.
+        # Loop and index parsers keep their own independent, smaller bounds.
+        return MAX_FLOAT_LITERAL if any(mark in literal for mark in ".eE") else super()._numeric_limit(literal)
 
     def _charge(self, multiplier, calls=0, *, steps=1):
         self.expanded_steps += multiplier * steps

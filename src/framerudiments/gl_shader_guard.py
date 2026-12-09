@@ -148,6 +148,9 @@ class _Checker:
             raise ValueError(f"GL shader invalid, duplicate or reserved local name: {name}")
         return name
 
+    def _numeric_limit(self, literal):
+        return 1e9
+
     def expression(self, visible, *, stop=";", vector_index=None):
         endings = {stop} if isinstance(stop, str) else stop
         start = self.index
@@ -168,7 +171,7 @@ class _Checker:
                     value = float(val)
                 except (ValueError, OverflowError) as exc:
                     raise ValueError("GL shader numeric literal is invalid") from exc
-                if not isfinite(value) or value > 1e9:
+                if not isfinite(value) or value > self._numeric_limit(val):
                     raise ValueError("GL shader numeric literal is outside the supported range")
             elif tok.category == "id":
                 before = self.tokens[self.index - 1].value if self.index > start else None

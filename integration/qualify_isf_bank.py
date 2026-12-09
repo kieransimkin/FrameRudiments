@@ -34,7 +34,7 @@ def qualification(output, local_master):
     for src in SOURCES:
         shutil.copyfile(src, shaders / src.name)
     catalogue = inspect_bank(shaders)
-    assert catalogue["matches"] == catalogue["total"] == len(SOURCES) >= 17
+    assert catalogue["matches"] == catalogue["total"] == len(SOURCES) >= 18
     write(output / "catalogue.json", catalogue)
     rows = [(path, path.stem, {}) for path in SOURCES if path.parent.name != "isf-feedback"]
     orbit = ROOT / "examples/isf-feedback/afterglow-orbit.fs"
