@@ -57,8 +57,8 @@ def test_maybe_uninitialized_reads_are_rejected(code):
 @pytest.mark.parametrize(
     ("code", "match"),
     [
-        ("vec4 tint; tint.r = 1.0; gl_FragColor = tint;", "whole-value assignment"),
-        ("float x; x+=1.0; gl_FragColor = vec4(x);", "whole-value assignment"),
+        ("vec4 tint; tint.r = 1.0; gl_FragColor = tint;", "uninitialized components"),
+        ("float x; x+=1.0; gl_FragColor = vec4(x);", "compound writes require initialized"),
         ("const float x; gl_FragColor = vec4(x);", "expected '='"),
         ("gl_FragCoord.x = 0.0; gl_FragColor = vec4(1.0);", "mutable local"),
         ("float gl_FragCoord=0.0; gl_FragColor = vec4(1.0);", "reserved"),

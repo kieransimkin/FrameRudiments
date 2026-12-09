@@ -91,8 +91,11 @@ A counted `for` uses a local integer counter, literal lower and upper
 bounds, `<` or `<=`, and `i++` or `++i`. It can run 1–16 times; nested loops
 are limited and charged for their combined worst-case work. Loop counters
 and inputs cannot be assigned. A mutable local may be declared without an
-initializer, but must receive a complete value on every path before any read
-or partial/compound write. Constant locals still need an initializer. A
+initializer. A vector may be filled one component at a time. Reading a
+component, or applying a compound operation to it, requires assignment on every
+path that reaches that operation. Reading the whole vector requires all its
+components. Swizzles and literal indices such as `colour[0]` refer to the
+same component; dynamic indexing and shader arrays remain outside this subset. Constant locals still need an initializer. A
 counted loop may establish a value because it runs at least once; a branch
 without a corresponding assignment on every outcome may not. Initialized
 locals support bounded compound operations, including single-component writes.
@@ -168,7 +171,8 @@ and native pixel coordinates then raised it to 81. Desktop compatibility
 and fixed vertex profiles raised the count to 93 of 327, after correcting
 two unsupported companions the original scan ignored. The extended pass
 layouts brought that to 99. Single-statement branches and checked helper
-returns now match **116 of 327**, including 13 persistent shaders. Run
+returns brought that to 116. Component-by-component assignment and literal
+vector indexing now match **131 of 327**, including 14 persistent shaders. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

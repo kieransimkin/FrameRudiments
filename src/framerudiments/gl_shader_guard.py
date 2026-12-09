@@ -146,7 +146,7 @@ class _Checker:
             raise ValueError(f"GL shader invalid, duplicate or reserved local name: {name}")
         return name
 
-    def expression(self, visible, *, stop=";"):
+    def expression(self, visible, *, stop=";", vector_index=None):
         start = self.index
         depth = 0
         ternaries = 0
@@ -155,6 +155,10 @@ class _Checker:
             val = tok.value
             if val == stop and depth == 0:
                 break
+            if val == "[" and vector_index is not None:
+                vector_index(self.tokens, self.index, start)
+                self.index += 3
+                continue
             if val in {";", "{", "}", "[", "]", "=", "++", "--", "+=", "-=", "*=", "/=", "%"}:
                 raise ValueError(f"GL shader unsupported expression operation: {val}")
             if tok.category == "number":

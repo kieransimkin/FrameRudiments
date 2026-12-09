@@ -5,7 +5,6 @@ import re
 from .gl_shader_guard import (
     HOST_PRIVATE,
     PURE_CALLS,
-    SWIZZLES,
     VALUE_TYPES,
     _Checker,
     _tokens,
@@ -22,6 +21,31 @@ WRAPPER = "isf_run_fragment"
 MAX_PARAMETERS = 8
 MAX_HELPER_DEPTH = 6
 OUTPUT = "isf_host_colour"
+SWIZZLE_FAMILIES = ("xyzw", "rgba", "stpq")
+
+
+def _all_components(kind):
+    return (1 << int(kind[-1])) - 1 if kind.endswith(("2", "3", "4")) and "vec" in kind else 1
+
+
+def _component_mask(kind, swizzle, *, write=False):
+    family = next((f for f in SWIZZLE_FAMILIES if all(ch in f for ch in swizzle)), "")
+    if "vec" not in kind or not 1 <= len(swizzle) <= 4 or not family:
+        raise ValueError("ISF swizzle needs vector components from one naming family")
+    indices = {family.index(ch) for ch in swizzle}
+    mask = sum(1 << i for i in indices)
+    if mask & ~_all_components(kind) or (write and len(indices) != len(swizzle)):
+        raise ValueError("ISF swizzle is outside the vector or repeats a written component")
+    return mask
+
+
+def _index_mask(kind, index):
+    if "vec" not in kind or index not in {"0", "1", "2", "3"}:
+        raise ValueError("ISF vector indexing requires a literal component of a declared vector")
+    mask = 1 << int(index)
+    if mask & ~_all_components(kind):
+        raise ValueError("ISF vector index is outside the vector")
+    return mask
 
 
 class ISFBodyChecker(_Checker):
@@ -41,9 +65,11 @@ class ISFBodyChecker(_Checker):
         self.deferred_locals = 0
         self.short_arms = 0
         self.return_sites = 0
+        self.component_initializers = 0
+        self.literal_indices = 0
 
     def _variable(self, token, current):
-        return super()._variable(token, current | self.reserved)
+        return super()._variable(token, set(current) | self.reserved)
 
     def _charge(self, multiplier, calls=0, *, steps=1):
         self.expanded_steps += multiplier * steps
@@ -51,11 +77,39 @@ class ISFBodyChecker(_Checker):
         if self.expanded_steps > MAX_STEPS or self.expanded_calls > MAX_EXPANDED_CALLS:
             raise ValueError("ISF expanded control-flow work exceeds its static budget")
 
-    def _expr(self, names, multiplier, stop=";"):
+    def _expr(self, names, multiplier, stop=";", *, pending=None):
         before = self.calls
         start = self.index
-        self.expression(names, stop=stop)
+
+        def validate_index(tokens, pos, start):
+            if (
+                pos <= start
+                or pos + 2 >= len(tokens)
+                or tokens[pos + 2].value != "]"
+                or (pos - 2 >= start and tokens[pos - 2].value == ".")
+            ):
+                raise ValueError("ISF vector indexing requires a single literal component")
+            _index_mask(names.get(tokens[pos - 1].value, ""), tokens[pos + 1].value)
+            self.literal_indices += 1
+
+        self.expression(names, stop=stop, vector_index=validate_index)
         tokens = self.tokens[start : self.index]
+        if pending:
+            for i, token in enumerate(tokens):
+                name = token.value
+                if name not in pending or (i > 0 and tokens[i - 1].value == "."):
+                    continue
+                read_mask = _all_components(names[name])
+                if i + 2 < len(tokens):
+                    accessor = tokens[i + 1].value
+                    if accessor == ".":
+                        read_mask = _component_mask(names[name], tokens[i + 2].value)
+                    elif accessor == "[":
+                        read_mask = _index_mask(names[name], tokens[i + 2].value)
+                if pending[name] & read_mask:
+                    raise ValueError(
+                        f"GL shader unknown or inaccessible identifier: {name} (uninitialized components)"
+                    )
         steps, calls = 1, self.calls - before
         for token, next_token in zip(tokens, tokens[1:]):
             if next_token.value == "(" and token.value in self.functions:
@@ -84,9 +138,9 @@ class ISFBodyChecker(_Checker):
         if self.peek() != "if":
             self.short_arms += 1
         return self._statement(
-            set(visible),
+            dict(visible),
             set(readonly),
-            set(pending),
+            dict(pending),
             scale,
             depth,
             loop_depth,
@@ -97,7 +151,7 @@ class ISFBodyChecker(_Checker):
     def _branch(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         self.take("if")
         self.take("(")
-        self._expr(visible - pending, scale, ")")
+        self._expr(visible, scale, ")", pending=pending)
         self.branches += 1
         yes = self._arm(visible, readonly, pending, scale, depth + 1, loop_depth, helper)
         no = pending.copy()
@@ -109,7 +163,7 @@ class ISFBodyChecker(_Checker):
             return no
         if no is None:
             return yes
-        return yes | no
+        return {name: yes.get(name, 0) | no.get(name, 0) for name in yes.keys() | no.keys()}
 
     def _loop(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         if loop_depth >= MAX_LOOP_DEPTH:
@@ -141,7 +195,7 @@ class ISFBodyChecker(_Checker):
         self.loops += 1
         # Analyse the first iteration conservatively and charge every possible iteration.
         return self._block(
-            visible | {name},
+            visible | {name: "int"},
             readonly | {name},
             scale * trips,
             depth + 1,
@@ -159,7 +213,7 @@ class ISFBodyChecker(_Checker):
             if not helper:
                 raise ValueError("ISF main does not accept an early return")
             self.take("return")
-            self._expr(local - pending, scale)
+            self._expr(local, scale, pending=pending)
             self.return_sites += 1
             return None
         if action == "if":
@@ -172,17 +226,17 @@ class ISFBodyChecker(_Checker):
         if self.peek() in VALUE_TYPES:
             if not allow_declaration:
                 raise ValueError("ISF declarations in an if arm require braces")
-            self.take()
+            kind = self.take().value
             name = self._variable(self.take(), local)
             if self.peek() == ";" and not constant:
                 self.take(";")
                 self._charge(scale)
                 self.deferred_locals += 1
-                pending.add(name)
+                pending[name] = _all_components(kind)
             else:
                 self.take("=")
-                self._expr(local - pending, scale)
-            local.add(name)
+                self._expr(local, scale, pending=pending)
+            local[name] = kind
             if constant:
                 immutable.add(name)
             return pending
@@ -190,25 +244,38 @@ class ISFBodyChecker(_Checker):
         token = self.take()
         if constant or token.category != "id" or token.value not in local or token.value in immutable:
             raise ValueError("ISF may assign an initialized mutable local or gl_FragColor only")
-        partial = self.peek() == "."
-        if partial:
+        name = token.value
+        write_mask = _all_components(local[name])
+        accessor = self.peek()
+        partial = accessor in {".", "["}
+        if accessor == ".":
             self.take(".")
-            swizzle = self.take().value
-            if not 1 <= len(swizzle) <= 4 or set(swizzle) - SWIZZLES or len(set(swizzle)) != len(swizzle):
-                raise ValueError("ISF local write needs a non-repeating swizzle")
+            write_mask = _component_mask(local[name], self.take().value, write=True)
+        elif accessor == "[":
+            self.take("[")
+            write_mask = _index_mask(local[name], self.take().value)
+            self.take("]")
+            self.literal_indices += 1
         operator = self.take().value
         if operator not in {"=", "+=", "-=", "*=", "/="}:
             raise ValueError("ISF assignment must use a bounded arithmetic assignment")
-        if token.value in pending and (partial or operator != "="):
-            raise ValueError("ISF deferred local requires a whole-value assignment before partial writes")
-        self._expr(local - pending, scale)
-        pending.discard(token.value)
+        missing = pending.get(name, 0)
+        if operator != "=" and missing & write_mask:
+            raise ValueError("ISF compound writes require initialized components")
+        self._expr(local, scale, pending=pending)
+        if partial and missing & write_mask:
+            self.component_initializers += 1
+        remainder = missing & ~write_mask
+        if remainder:
+            pending[name] = remainder
+        else:
+            pending.pop(name, None)
         return pending
 
     def _block(self, visible, readonly, scale, depth, loop_depth, *, pending=(), nested=False, helper=False):
         if depth > MAX_BLOCK_DEPTH:
             raise ValueError("ISF block nesting exceeds its static limit")
-        local, immutable, flow = set(visible), set(readonly), set(pending)
+        local, immutable, flow = dict(visible), set(readonly), dict(pending)
         if nested:
             self.take("{")
         while self.peek() not in (None, "}"):
@@ -217,15 +284,15 @@ class ISFBodyChecker(_Checker):
             flow = self._statement(local, immutable, flow, scale, depth, loop_depth, helper=helper)
         if nested:
             self.take("}")
-        return None if flow is None else flow & visible
+        return None if flow is None else {name: mask for name, mask in flow.items() if name in visible}
 
     def inspect(self):
-        names = set(self.host_uniforms)
-        self._block(names | {OUTPUT}, names, 1, 0, 0)
+        names = self.host_uniforms
+        self._block(names | {OUTPUT: "vec4"}, names, 1, 0, 0)
         return self._report()
 
     def inspect_helper(self, parameters):
-        names = set(self.host_uniforms) | set(parameters)
+        names = self.host_uniforms | parameters
         if self._block(names, names, 1, 0, 0, helper=True) is not None:
             raise ValueError("ISF helper must return a value on every path")
         return self._report()
@@ -242,6 +309,8 @@ class ISFBodyChecker(_Checker):
             helper_depth=self.helper_depth,
             deferred_locals=self.deferred_locals,
             short_arms=self.short_arms,
+            component_initializers=self.component_initializers,
+            literal_indices=self.literal_indices,
             return_sites=self.return_sites,
         )
 
@@ -325,9 +394,10 @@ def split_functions(source, uniforms, host_helpers):
     visible = dict(uniforms, **constants)
     for kind, name, args, body in declarations:
         guard = ISFBodyChecker(body, visible, host_helpers, functions=functions, reserved=names)
-        parameters = []
-        for _, token in args:
-            parameters.append(guard._variable(token, set(parameters)))
+        parameters = {}
+        for ty, token in args:
+            parameter = guard._variable(token, parameters)
+            parameters[parameter] = ty
         report = guard.inspect_helper(parameters)
         functions[name] = report
         signature = ", ".join(f"{ty} {token.value}" for ty, token in args)

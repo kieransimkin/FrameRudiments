@@ -1,0 +1,91 @@
+"""Regression coverage for definite assignment of individual vector components."""
+
+from contextlib import closing
+
+import pytest
+
+from framerudiments import Compositor
+from framerudiments.gl_shader_guard import inspect_restricted_gl_transition
+from test_isf_feedback_bank import need_context
+from test_isf_helpers import compile_code
+from test_sonic_isf import fixture
+
+
+def main(code):
+    return compile_code("void main() {" + code + "}")
+
+
+def test_components_merge_by_alias_and_support_literals():
+    _, r = main("""
+        vec4 colour;
+        colour[0] = 0.1;
+        if (TIME > 0.15) colour.y = colour.r;
+        else colour[1] = colour[0] + 0.1;
+        colour.zw = vec2(colour.g, 1.0);
+        colour.r += colour.b;
+        gl_FragColor = colour;
+    """)
+    assert r["component_initializers"] == 4
+    assert r["literal_indices"] == 3
+    with pytest.raises(ValueError, match=r"unsupported expression operation: \["):
+        inspect_restricted_gl_transition("vec4 transition(vec2 uv) {return vec4(uv[0]);}")
+
+
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        ("vec2 v; v.x=0.1; gl_FragColor=vec4(v,0,1);", "uninitialized components"),
+        ("vec2 v; v.x=0.1; gl_FragColor=vec4(v[1]);", "uninitialized components"),
+        ("vec2 v; v.x=0.1; v.y+=0.2; gl_FragColor=vec4(v,0,1);", "compound writes"),
+        ("vec2 v; v.x=v.y; gl_FragColor=vec4(1);", "uninitialized components"),
+        ("vec2 v; if(TIME>0.0) v.x=0.1; else v.y=0.2; gl_FragColor=vec4(v,0,1);", "uninitialized components"),
+        ("vec2 v; if(TIME>0.0) v.x=0.1; gl_FragColor=vec4(v.x);", "uninitialized components"),
+        ("vec2 v=vec2(0); v.xr=vec2(1); gl_FragColor=vec4(v,0,1);", "one naming family"),
+        ("vec2 v=vec2(0); v.xx=vec2(1); gl_FragColor=vec4(v,0,1);", "repeats"),
+        ("vec2 v=vec2(0); v[2]=1.0; gl_FragColor=vec4(v,0,1);", "outside the vector"),
+        ("vec2 v=vec2(0); gl_FragColor=vec4(v[2]);", "outside the vector"),
+        ("float x=0.1; gl_FragColor=vec4(x[0]);", "declared vector"),
+        ("vec2 v=vec2(0); gl_FragColor=vec4(v[FRAMEINDEX]);", "literal component"),
+        ("vec2 v=vec2(0); gl_FragColor=vec4(v[1+0]);", "single literal"),
+        ("vec2 v=vec2(0); gl_FragColor=vec4(v.xy[0]);", "single literal"),
+        ("float v[2]; gl_FragColor=vec4(1);", "expected '='"),
+    ],
+)
+def test_partial_state_and_vector_indexing_fail_closed(text, error):
+    with pytest.raises(ValueError, match=error):
+        main(text)
+
+
+def test_helper_returns_only_initialized_components():
+    _, r = compile_code("""
+        float sample(float x){
+            vec3 v; v[0]=x;
+            if (x<0.0) return v.r;
+            v.g = v[0]+0.25;
+            return v[1];
+        }
+        void main(){gl_FragColor=vec4(sample(TIME));}
+    """)
+    assert r["component_initializers"] == 2
+    assert r["literal_indices"] == 3
+
+
+@pytest.mark.isf_gl
+def test_real_component_assembly_matches_known_pixels(tmp_path):
+    need_context()
+    p, _ = fixture(
+        tmp_path,
+        body="""
+        void main() {
+            vec4 v;
+            v[0] = 0.2;
+            if (TIME > 0.2) v[1] = v.r;
+            else v.g = v[0] * 0.5;
+            v.ba = vec2(0.4, 1.0);
+            gl_FragColor = v;
+        }
+    """,
+    )
+    with closing(Compositor(p, layer_cache=False)) as c:
+        for i, px in [(0, (51, 26, 102)), (18, (51, 51, 102)), (60, (51, 26, 102))]:
+            assert c.frame(i)[0].getpixel((58, 58)) == pytest.approx(px, abs=1)

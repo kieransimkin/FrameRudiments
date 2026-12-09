@@ -10,6 +10,8 @@ void main() {
     float radius = 0.074 + 0.55 * sqrt(brightness);
     float mark = 1.0 - smoothstep(radius - 0.026, radius + 0.026, length(fract(uv * grid) - 0.5));
     vec3 paper = vec3(0.049, 0.12, 0.22) + 0.2 * ink.rgb;
-    vec3 dotInk = brightness * vec3(1.0, 0.68, 0.34) + vec3(0.11, 0.30, 0.45);
+    vec3 dotInk;
+    dotInk[0] = brightness + 0.11;
+    dotInk.gb = brightness * vec2(0.68, 0.34) + vec2(0.30, 0.45);
     gl_FragColor = vec4(mix(paper, dotInk, mark), ink.a);
 }
