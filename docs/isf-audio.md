@@ -116,9 +116,14 @@ without changing the caller. `const` (or `const in`) parameters and all
 samplers are read-only. `out` and `inout` remain unsupported. A helper can return from
 a branch, but every reachable path must return a value. Only paths that
 continue contribute to the definite-assignment check. Helpers may reference
-host inputs and call only earlier helpers; recursion, overloads and prototypes
-remain excluded. Each call pays
-the full transitive work of the helper, even inside loops and branches.
+host inputs and call an earlier helper or one with a typed prototype
+already in scope. Place a prototype such as `vec2 wrap_ink(vec2);` before
+the call and supply one definition with the same return type, parameter
+types and qualifiers. Parameter names are optional in prototypes and
+required in definitions. This also supports putting the definitions after
+`main`. Missing definitions, mismatches, overloads and direct or indirect
+recursion are rejected. Each call pays the full transitive work of the
+helper, even inside loops and branches.
 ISF also caps source at 4,096 tokens, each function body at 3,072 tokens,
 and expanded expression work at 8,192 tokens after charging loop iterations
 and called helpers. The existing expanded statement and call limits still
@@ -189,8 +194,9 @@ vector indexing brought that to 131. Additional named image inputs now
 brought the count to 138. Pinned imports and checked output channels now
 brought the count to 151. Larger checked shader bodies and flat dispatch
 took it to 158. Interleaved constants, local copies of helper parameters,
-and fixed integer loop bounds bring it to **174 of 327**, including 18
-persistent shaders. Of those, 168 also match at 1920 × 1080. Run
+and fixed integer loop bounds brought it to 174. Checked forward
+declarations bring it to **178 of 327**, including 18 persistent shaders.
+Of those, 172 also match at 1920 × 1080. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

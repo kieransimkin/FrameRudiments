@@ -126,6 +126,80 @@ def test_native_helper_mutates_its_copy_and_signed_constant_loop_matches_pixel(t
         assert comp.frame(60)[0].tobytes() == comp.frame(0)[0].tobytes()
 
 
+def test_forward_helpers_charge_a_shared_callee_on_each_path():
+    fragment, report = compile_code("""
+        float tail(float);
+        float left(float x) { return tail(x); }
+        float right(float x) { return tail(x); }
+        void main() { gl_FragColor = vec4(left(0.25) + right(0.25)); }
+        float tail(float x) { return x + 0.125; }
+    """)
+    assert report["helpers"] == 3
+    assert report["helper_depth"] == 2
+    assert report["expanded_calls"] == 5
+    assert report["expanded_steps"] == 5
+    assert fragment.index("float tail(float);") < fragment.index("float left(float x)")
+
+
+@pytest.mark.parametrize(
+    ("source", "match"),
+    [
+        ("float f(float x); void main(){gl_FragColor=vec4(f(0.0));}", "has no definition"),
+        ("float f(float); vec2 f(float x){return vec2(x);}", "match its prototype"),
+        ("float f(float); float f(int x){return float(x);}", "match its prototype"),
+        ("float f(in float); float f(const in float x){return x;}", "match its prototype"),
+        ("float f(float); float f(float); float f(float x){return x;}", "only one prototype"),
+        ("float f(float 2); float f(float x){return x;}", "parameter labels"),
+        ("float f(float x, float x); float f(float a, float b){return a+b;}", "parameter labels"),
+        ("float f(out float); float f(float x){return x;}", "typed values"),
+        ("float f(float); float f(float x){return f(x);}", "recursive"),
+        ("float b(float); float a(float x){return b(x);} float b(float x){return a(x);}", "recursive"),
+        ("float a(float x){return b(x);} float b(float); float b(float x){return x;}", "unsupported function"),
+        ("float a(float x){return b(x);} float b(float x){return x;}", "unsupported function"),
+        ("float f(float); float f(float){return 0.0;}", "require named"),
+    ],
+)
+def test_forward_signatures_reject_ambiguous_or_unbounded_graphs(source, match):
+    with pytest.raises(ValueError, match=match):
+        compile_code(source + (" void main(){gl_FragColor=vec4(0);}" if "main()" not in source else ""))
+
+
+def test_forward_call_budget_includes_loop_amplification():
+    with pytest.raises(ValueError, match="static budget"):
+        compile_code("""
+            float work(float);
+            void main() {
+                float x = 0.0;
+                for(int i=0; i<16; ++i) { x += work(x); }
+                gl_FragColor = vec4(x);
+            }
+            float work(float x) {
+                for(int i=0; i<16; ++i) { x += 0.01; }
+                return x;
+            }
+        """)
+
+
+@pytest.mark.isf_gl
+def test_native_forward_prototypes_and_source_order(tmp_path):
+    need_context()
+    p, _ = fixture(
+        tmp_path,
+        body="""
+        float readLuma(sampler2D, const in vec2);
+        float exactOffset(void);
+        float colour(in vec2 uv) { return readLuma(wave, uv) * 0.5; }
+        const vec2 samplePoint = vec2(0.5, 0.0);
+        void main() { gl_FragColor = vec4(colour(samplePoint), exactOffset(), 0.0, 1.0); }
+        float exactOffset() { return 0.125; }
+        float readLuma(sampler2D tex, const in vec2 uv) { return IMG_NORM_PIXEL(tex, uv).r; }
+        """,
+    )
+    with closing(Compositor(p, layer_cache=False)) as comp:
+        assert comp.frame(0)[0].getpixel((58, 58)) == pytest.approx((64, 32, 0), abs=1)
+        assert comp.frame(60)[0].tobytes() == comp.frame(0)[0].tobytes()
+
+
 def test_helper_chain_and_amplified_loop_calls_are_bounded():
     chain = ["float f0(float x) { return x; }"]
     for i in range(1, 7):

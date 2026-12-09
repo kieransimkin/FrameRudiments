@@ -137,7 +137,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-lexical-helpers-v10",
+        policy="trusted-isf-checked-prototypes-v11",
         varyings=varyings,
         vertex_profile=vertex,
         **compatibility,

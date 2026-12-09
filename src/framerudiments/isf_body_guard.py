@@ -359,8 +359,15 @@ class ISFBodyChecker(_Checker):
         )
 
 
+def _parameter_signature(args):
+    return ", ".join(
+        f"{'const in ' if const else ''}{ty}" + (f" {token.value}" if token is not None else "")
+        for ty, token, const in args
+    )
+
+
 def split_functions(source, uniforms, host_helpers):
-    """Parse only complete typed functions; never forward raw global declarations."""
+    """Check complete helpers and matching prototypes without forwarding raw declarations."""
     parser = _Checker(
         _tokens(source, max_tokens=MAX_ISF_SOURCE_TOKENS),
         host_uniforms=uniforms,
@@ -373,7 +380,7 @@ def split_functions(source, uniforms, host_helpers):
     )
     names, declarations = set(), []
     constants, loop_constants = {}, {}
-    helper_count = 0
+    prototypes, definitions = {}, {}
     main = None
     while parser.peek() is not None:
         kind = parser.take().value
@@ -413,7 +420,7 @@ def split_functions(source, uniforms, host_helpers):
             kind not in VALUE_TYPES
             or symbol.category != "id"
             or name in blocked
-            or name in names
+            or name in definitions
             or name.startswith("gl_")
             or "__" in name
         ):
@@ -422,7 +429,7 @@ def split_functions(source, uniforms, host_helpers):
             )
         parser.take("(")
         args = []
-        if name == "main" and parser.peek() == "void":
+        if parser.peek() == "void":
             parser.take("void")
         if name != "main" and parser.peek() != ")":
             while True:
@@ -434,11 +441,36 @@ def split_functions(source, uniforms, host_helpers):
                 argument_type = parser.take().value
                 if argument_type not in VALUE_TYPES | {"sampler2D"} or len(args) == MAX_PARAMETERS:
                     raise ValueError("ISF helper parameters must be typed values or sampler2D (up to eight)")
-                args.append((argument_type, parser.take(), const))
+                token = None if parser.peek() in {",", ")"} else parser.take()
+                args.append((argument_type, token, const))
                 if parser.peek() != ",":
                     break
                 parser.take(",")
         parser.take(")")
+        if name != "main":
+            if name not in names and len(names) == MAX_HELPERS:
+                raise ValueError("ISF supports at most sixteen helper functions")
+            signature = (kind, tuple((ty, const) for ty, _, const in args))
+            if parser.peek() == ";":
+                parser.take(";")
+                labels = [token for _, token, _ in args if token is not None]
+                if (
+                    any(token.category != "id" or "__" in token.value for token in labels)
+                    or len(labels) != len({token.value for token in labels})
+                ):
+                    raise ValueError("ISF helper prototype parameter labels must be unique identifiers")
+                if name in prototypes:
+                    raise ValueError("ISF accepts only one prototype for each helper")
+                prototypes[name] = signature
+                names.add(name)
+                # Prototype names have no binding; emit only the checked types.
+                args = [(ty, None, const) for ty, _, const in args]
+                declarations.append(f"{kind} {name}({_parameter_signature(args)});")
+                continue
+            if name in prototypes and prototypes[name] != signature:
+                raise ValueError("ISF helper definition must match its prototype")
+            if any(token is None for _, token, _ in args):
+                raise ValueError("ISF helper definitions require named parameters")
         opening = parser.take("{")
         depth = 1
         while depth:
@@ -448,23 +480,34 @@ def split_functions(source, uniforms, host_helpers):
         if name == "main":
             main = body
         else:
-            if helper_count == MAX_HELPERS:
-                raise ValueError("ISF supports at most sixteen helper functions")
+            # Keep both lexical visibility and source order; forward calls need
+            # a prototype already in scope at this definition.
+            definitions[name] = (args, body, dict(constants), dict(loop_constants), frozenset(names))
             names.add(name)
-            helper_count += 1
-            declarations.append((kind, name, args, body, dict(constants), dict(loop_constants)))
+            declarations.append(f"{kind} {name}({_parameter_signature(args)}) {{ {body} }}")
     if main is None:
         raise ValueError("ISF accepts exactly one void main() entry point")
+    if prototypes.keys() - definitions.keys():
+        raise ValueError("ISF helper prototype has no definition")
 
-    functions, checked = {}, []
-    for declaration in declarations:
-        if isinstance(declaration, str):
-            checked.append(declaration)
-            continue
-        kind, name, args, body, earlier_constants, earlier_loop_constants = declaration
+    functions, visiting = {}, set()
+
+    def check(name):
+        if name in visiting:
+            raise ValueError("ISF recursive helper call is unsupported")
+        if name in functions:
+            return functions[name]
+        visiting.add(name)
+        args, body, earlier_constants, earlier_loop_constants, available = definitions[name]
+        tokens = _tokens(body, max_tokens=MAX_ISF_BODY_TOKENS)
+        calls = {
+            token.value for token, after in zip(tokens, tokens[1:])
+            if after.value == "(" and token.value in available
+        }
+        dependencies = {callee: check(callee) for callee in sorted(calls)}
         visible = dict(uniforms, **earlier_constants)
         guard = ISFBodyChecker(
-            body, visible, host_helpers, functions=functions, reserved=names,
+            body, visible, host_helpers, functions=dependencies, reserved=names,
             loop_constants=earlier_loop_constants,
         )
         parameters, readonly = {}, set()
@@ -473,7 +516,11 @@ def split_functions(source, uniforms, host_helpers):
             parameters[parameter] = ty
             if const or ty == "sampler2D":
                 readonly.add(parameter)
-        functions[name] = guard.inspect_helper(parameters, readonly)
-        signature = ", ".join(f"{'const in ' if const else ''}{ty} {token.value}" for ty, token, const in args)
-        checked.append(f"{kind} {name}({signature}) {{ {body} }}")
-    return main, "\n".join(checked), functions, constants, loop_constants, len(parser.tokens)
+        report = guard.inspect_helper(parameters, readonly)
+        visiting.remove(name)
+        functions[name] = report
+        return report
+
+    for name in definitions:
+        check(name)
+    return main, "\n".join(declarations), functions, constants, loop_constants, len(parser.tokens)
