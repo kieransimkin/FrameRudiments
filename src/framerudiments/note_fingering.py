@@ -9,7 +9,8 @@ from .note_generated import infer_positions, STANDARD_TUNING
 
 class FingeringView:
     def __init__(self, layer, settings):
-        self.inferred = layer.view == "midi-tab" and "positions" not in settings
+        generated = layer.view in ("midi-tab", "guitar-3d")
+        self.inferred = generated and isinstance(settings, dict) and "positions" not in settings
         fields(
             settings,
             {
@@ -32,7 +33,7 @@ class FingeringView:
             settings.get("notes_sha256") != layer.timeline.evidence["sha256"]
         ):
             raise ValueError("Fingering must name the exact admitted note-file SHA-256")
-        tuning = settings.get("tuning", STANDARD_TUNING if layer.view == "midi-tab" else None)
+        tuning = settings.get("tuning", STANDARD_TUNING if generated else None)
         if not isinstance(tuning, list) or not 1 <= len(tuning) <= 12:
             raise ValueError("Fingering needs 1..12 declared string pitches, string1 first")
         self.tuning = tuple(integer(k, "Open string pitch", maximum=127) for k in tuning)

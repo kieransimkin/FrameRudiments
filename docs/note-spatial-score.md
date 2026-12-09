@@ -48,6 +48,8 @@ per-pixel depth testing. It does not tilt a composited 2D image. Reading and
 orbit cameras both show the same underlying performance. No fingering,
 transcription or key/chord inference is introduced by this view.
 
+See also [3D MIDI instruments](note-instruments-3d.md), which show the playing position rather than the arrangement.
+
 ## Reproduce the CI gallery
 
 Install the normal development extras and set `FRAMERUDIMENTS_TEST_FONT` to the

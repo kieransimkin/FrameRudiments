@@ -60,6 +60,7 @@ REQUIRED_SOURCE = (
     "tests/test_note_practice.py", "docs/note-practice.md",
     "tests/test_note_generated.py", "docs/midi-generated-score.md",
     "integration/qualify_spatial_score.py", "tests/test_note_spatial.py", "docs/note-spatial-score.md",
+    "integration/qualify_instrument_views.py", "tests/test_note_instrument.py", "docs/note-instruments-3d.md",
     "docs/media/arrangement-overview-native.png", "docs/media/score-native.png",
     "integration/qualify_note_visualisers.py", "tests/test_note_visualisers.py", "tests/test_note_preview.py",
     "tests/test_preview_adaptive_stream.py",

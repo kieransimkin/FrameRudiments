@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[3D MIDI instruments](docs/note-instruments-3d.md): a perspective piano keyboard and guitar fretboard that follow the same timed MIDI.
+[Watch both instrument demos](https://kieransimkin.github.io/FrameRudiments/midi-instruments/).
+
 [Walk through a 3D MIDI score](docs/note-spatial-score.md) with solid note bars,
 one depth plane per part, and fixed or orbiting cameras.
 [Watch the native camera demos](https://kieransimkin.github.io/FrameRudiments/spatial-score/).

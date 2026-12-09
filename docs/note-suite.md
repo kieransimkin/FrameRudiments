@@ -24,6 +24,8 @@ without replacing the manually reviewed staff or fret mappings described below.
 [Walk-through spatial score](note-spatial-score.md) uses the same note timeline
 for real-depth track planes, a fixed reading camera and a slow orbit.
 
+[3D MIDI instruments](note-instruments-3d.md) show the exact keyboard keys and authored or suggested guitar string/fret positions.
+
 ## Shared input and composition
 
 All views are ordinary `type: "notes"` layers with a pinned finite

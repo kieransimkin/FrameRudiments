@@ -221,6 +221,15 @@ jobs:
             mkdir -p "_site/spatial-score/$view"
             cp "_spatial_note_proof/$view/video.mp4" "_site/spatial-score/$view/video.mp4"
           done
+      - name: Publish native 3D MIDI instrument demos
+        run: |
+          python integration/qualify_instrument_views.py --output _instrument_proof
+          mkdir -p _site/midi-instruments
+          cp _instrument_proof/{index.html,evidence.json,piano.png,guitar.png} _site/midi-instruments/
+          for view in piano guitar; do
+            mkdir -p "_site/midi-instruments/$view"
+            cp "_instrument_proof/$view/video.mp4" "_site/midi-instruments/$view/video.mp4"
+          done
       - name: Validate generated site and image count
         run: |
           python - <<'PY'

@@ -124,7 +124,8 @@ class NoteLayer:
 
         self.tracks = ids(config.get("tracks", list(range(128))), "Note tracks")
         interval = config.get(
-            "note_range", [21, 108] if self.view in ("piano-roll", "keyboard-practice") else [0, 127]
+            "note_range",
+            [21, 108] if self.view in ("piano-roll", "keyboard-practice", "keyboard-3d") else [0, 127],
         )
         if not isinstance(interval, list) or len(interval) != 2:
             raise ValueError("Note range needs two MIDI keys")
