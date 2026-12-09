@@ -85,7 +85,9 @@ jobs:
           "FRAMERUDIMENTS_FFMPEG=$ffmpeg" >> $env:GITHUB_ENV
           "FRAMERUDIMENTS_FFPROBE=$ffprobe" >> $env:GITHUB_ENV
           (Split-Path $ffmpeg -Parent) >> $env:GITHUB_PATH
-      - run: python -m pip install -e '.[dev,colour_aov,timeline_otio,vision,scope]' 'onnx>=1.17,<2'
+      - run: python -m pip install -e '.[dev,colour_aov,timeline_otio,vision,scope,echo_analysis,motion_flow]' 'onnx>=1.17,<2'
+      - name: Verify CPU analysis dependencies before render tests
+        run: python -c "import cv2, librosa, soundfile; print(cv2.__version__, librosa.__version__, soundfile.__version__)"
       - run: ruff check .
       - name: Test Ubuntu mirror fallback without touching apt
         if: runner.os == 'Linux' && matrix.python == '3.13'
