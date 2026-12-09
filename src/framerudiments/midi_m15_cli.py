@@ -27,6 +27,21 @@ def main(argv=None):
     notes.add_argument('midi')
     notes.add_argument('--output', required=True)
     notes.add_argument('--offset-seconds', type=float, required=True)
+    score = commands.add_parser('generate-score', help='Generate a stave and suggested guitar tab from timed MIDI')
+    score.add_argument('project')
+    score.add_argument('midi', help='StemLab transcription.mid or another synchronized SMF 0/1')
+    score.add_argument('--output', required=True)
+    score.add_argument('--view', choices=('both', 'stave', 'tab'), default='both')
+    score.add_argument('--offset-seconds', type=float)
+    score.add_argument('--stemlab-report', help='Optional StemLab report.json; verifies the source master and export')
+    score.add_argument('--track', type=int, action='append', help='Filter both views by original SMF track index')
+    score.add_argument('--tab-track', type=int, action='append', help='Override the track selection for guitar tab')
+    score.add_argument('--tuning', type=int, nargs='+', metavar='MIDI_KEY', help='Open strings, string 1 first')
+    score.add_argument('--capo', type=int, default=0)
+    score.add_argument('--fret-count', type=int, default=24)
+    score.add_argument('--max-fret-span', type=int, default=5)
+    score.add_argument('--clef', choices=('grand', 'treble', 'bass'), default='grand')
+    score.add_argument('--spelling', choices=('sharps', 'flats'), default='sharps')
     note_check = commands.add_parser('validate-notes')
     note_check.add_argument('project')
     args = parser.parse_args(argv)
@@ -39,6 +54,15 @@ def main(argv=None):
                                  offset_seconds=args.offset_seconds)
         result = {'status': 'imported', 'file': take.write(args.output), 'notes': take.evidence,
                   'replay_device_activity': False}
+    elif args.command == 'generate-score':
+        from .note_project_import import generate_midi_views
+
+        result = generate_midi_views(
+            args.project, args.midi, args.output, view=args.view, offset_seconds=args.offset_seconds,
+            tracks=args.track, tab_tracks=args.tab_track, tuning=args.tuning, capo=args.capo,
+            fret_count=args.fret_count, max_fret_span=args.max_fret_span, clef=args.clef,
+            spelling=args.spelling, stemlab_report=args.stemlab_report,
+        )
     elif args.command == 'validate-notes':
         from .compositor import Compositor
         project = Project.load(args.project)

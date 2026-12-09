@@ -18,6 +18,9 @@ The same CI gallery also includes three lesson- and game-inspired
 [MIDI practice views](note-practice.md): a vocal pitch guide, directional rhythm
 receptors and a two-hand keyboard with authored fingering.
 
+[Generate a paired stave and suggested tab from StemLab MIDI](midi-generated-score.md),
+without replacing the manually reviewed staff or fret mappings described below.
+
 ## Shared input and composition
 
 All views are ordinary `type: "notes"` layers with a pinned finite

@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Generate a stave and guitar tab directly from StemLab MIDI](docs/midi-generated-score.md),
+or use reviewed notation and manually assigned frets.
+
 [MIDI practice visualisations](docs/note-practice.md): follow a sung melody with
 pitch bars and syllables, read directional rhythm lanes, or practise piano
 hands separately with authored finger prompts.

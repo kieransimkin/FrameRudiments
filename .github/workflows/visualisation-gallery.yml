@@ -208,7 +208,7 @@ jobs:
           mkdir -p _site/note-suite
           cp _note_suite_proof/index.html _note_suite_proof/comparison.png _note_suite_proof/qualification.json _site/note-suite/
           cp _note_suite_proof/*-poster.png _site/note-suite/
-          for view in arrangement-scroll arrangement-overview drum-lanes pad-grid pitch-wheel fretboard tablature score note-impacts piano-roll rising-notes note-highway vocal-guide rhythm-receptors keyboard-practice; do
+          for view in arrangement-scroll arrangement-overview drum-lanes pad-grid pitch-wheel fretboard tablature score note-impacts piano-roll rising-notes note-highway vocal-guide rhythm-receptors keyboard-practice midi-stave-and-tab; do
             mkdir -p "_site/note-suite/$view"
             cp "_note_suite_proof/$view/video.mp4" "_site/note-suite/$view/video.mp4"
           done

@@ -16,6 +16,9 @@ score is represented.*
 · [Research and next-view shortlist](note-visualiser-research.md)
 · [Reproducible generator](../integration/qualify_note_visualisers.py)
 
+[Generate staff and tab layers from a StemLab `transcription.mid`](midi-generated-score.md)
+with the project audio clock retained.
+
 ## Import a performance
 
 Use your DAW's MIDI export, an authorised recorded performance, or a reviewed

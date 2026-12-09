@@ -35,14 +35,15 @@ def decode_note_message(message):
 class NoteEvents:
     """Pair repeated pitches FIFO; distinguish key release from pedal sound."""
 
-    def __init__(self, project):
+    def __init__(self, project, *, allow_preroll=False):
         self.project = project
+        self.allow_preroll = allow_preroll
         self.notes = []
         self.active = defaultdict(deque)
         self.sustained = defaultdict(list)
         self.pedals = defaultdict(bool)
         self.statistics = Counter()
-        self.last_seconds = 0.0
+        self.last_seconds = None if allow_preroll else 0.0
 
     def add(self, seconds, message, *, track=0):
         seconds = number(
@@ -99,6 +100,8 @@ class NoteEvents:
         end = float(self.project.duration)
         notes = deepcopy(self.notes)
         held = sustained = 0
+        retained = []
+        before_programme = 0
         for row in notes:
             if row["release_seconds"] is None:
                 row["release_seconds"] = end
@@ -106,15 +109,23 @@ class NoteEvents:
             if row["end_seconds"] is None:
                 row["end_seconds"] = end
                 sustained += 1
+            if self.allow_preroll and row["start_seconds"] < 0:
+                if row["end_seconds"] <= 0:
+                    before_programme += 1
+                    continue
+                row["start_seconds"] = 0.0
+                row["release_seconds"] = max(0.0, row["release_seconds"])
+            retained.append(row)
         return NoteTimeline.from_notes(
             self.project,
-            notes,
+            retained,
             provenance={
                 **provenance,
                 "pairing": "FIFO per track/channel/key; note-on velocity zero is note-off",
                 "statistics": dict(self.statistics),
                 "held_keys_closed_at_programme_end": held,
                 "sounding_notes_clipped_at_programme_end": sustained,
+                **({"notes_ended_before_programme": before_programme} if self.allow_preroll else {}),
             },
         )
 
@@ -233,7 +244,7 @@ def import_midi_notes(project, reference, *, offset_seconds):
             if len(events) > MAX_EVENTS:
                 raise ValueError("MIDI message budget exceeded")
     events.sort(key=lambda row: row[:3])
-    builder = NoteEvents(project)
+    builder = NoteEvents(project, allow_preroll=offset < 0)
     tempo, previous, elapsed = 500000, 0, Fraction(0)
     tempo_at_tick = {}
     clipped = ignored = 0
@@ -260,7 +271,7 @@ def import_midi_notes(project, reference, *, offset_seconds):
             continue
         if seconds < 0:
             clipped += 1
-        builder.add(max(0.0, seconds), raw, track=track)
+        builder.add(seconds, raw, track=track)
     if sha256(ref["path"]) != ref["sha256"]:
         raise ValueError("MIDI input changed during import")
     project.verify_inputs()

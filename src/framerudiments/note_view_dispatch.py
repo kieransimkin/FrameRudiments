@@ -6,6 +6,7 @@ from .note_pitch_wheel import PitchWheelView
 from .note_fingering import FingeringView
 from .note_score import ScoreView
 from .note_impacts import NoteImpactsView
+from .note_generated import MidiStaveView
 from .note_practice import KeyboardPracticeView, RhythmReceptorsView, VocalGuideView
 
 SETTINGS = {
@@ -20,6 +21,8 @@ SETTINGS = {
     "vocal-guide": "vocal",
     "rhythm-receptors": "rhythm",
     "keyboard-practice": "practice",
+    "midi-stave": "stave",
+    "midi-tab": "fretboard",
 }
 LABELLED = frozenset(set(SETTINGS) - {"score", "note-impacts"})
 
@@ -31,7 +34,7 @@ def make_view(layer):
         return PercussionView(layer, layer.cfg.get("drums", {}))
     if layer.view == "pitch-wheel":
         return PitchWheelView(layer, layer.cfg.get("wheel", {}))
-    if layer.view in ("fretboard", "tablature"):
+    if layer.view in ("fretboard", "tablature", "midi-tab"):
         return FingeringView(layer, layer.cfg.get("fretboard", {}))
     if layer.view == "score":
         return ScoreView(layer, layer.cfg.get("score", {}))
@@ -41,6 +44,8 @@ def make_view(layer):
         return VocalGuideView(layer, layer.cfg.get("vocal", {}))
     if layer.view == "rhythm-receptors":
         return RhythmReceptorsView(layer, layer.cfg.get("rhythm", {}))
+    if layer.view == "midi-stave":
+        return MidiStaveView(layer, layer.cfg.get("stave", {}))
     if layer.view == "keyboard-practice":
         return KeyboardPracticeView(layer, layer.cfg.get("practice", {}))
     return None

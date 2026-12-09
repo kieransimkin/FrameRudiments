@@ -4,10 +4,12 @@ from PIL import ImageDraw
 from .io import fields, integer, number
 from .note_view_support import axis, font, label, text, validate_axis
 from .note_pitch_wheel import PITCH_NAMES
+from .note_generated import infer_positions, STANDARD_TUNING
 
 
 class FingeringView:
     def __init__(self, layer, settings):
+        self.inferred = layer.view == "midi-tab" and "positions" not in settings
         fields(
             settings,
             {
@@ -21,13 +23,16 @@ class FingeringView:
                 "grid_seconds",
                 "label_fraction",
                 "decay_seconds",
+                *({"max_fret_span"} if self.inferred else set()),
             },
             "authored fingering",
         )
         self.layer, self.settings = layer, settings
-        if settings.get("notes_sha256") != layer.timeline.evidence["sha256"]:
+        if (not self.inferred or "notes_sha256" in settings) and (
+            settings.get("notes_sha256") != layer.timeline.evidence["sha256"]
+        ):
             raise ValueError("Fingering must name the exact admitted note-file SHA-256")
-        tuning = settings.get("tuning")
+        tuning = settings.get("tuning", STANDARD_TUNING if layer.view == "midi-tab" else None)
         if not isinstance(tuning, list) or not 1 <= len(tuning) <= 12:
             raise ValueError("Fingering needs 1..12 declared string pitches, string1 first")
         self.tuning = tuple(integer(k, "Open string pitch", maximum=127) for k in tuning)
@@ -39,7 +44,7 @@ class FingeringView:
         if not isinstance(self.names, list) or len(self.names) != len(tuning):
             raise ValueError("String labels must match the tuning")
         self.names = tuple(text(v, "String label", maximum=16) for v in self.names)
-        rows = settings.get("positions")
+        rows = settings.get("positions", [] if self.inferred else None)
         if not isinstance(rows, list) or len(rows) > len(layer.timeline.notes):
             raise ValueError("Fingering needs a bounded explicit note-position list")
         self.positions = {}
@@ -62,6 +67,11 @@ class FingeringView:
                 raise ValueError("Unsupported authored technique label")
             self.positions[index] = dict(string=string, fret=fret, finger=finger, technique=technique)
         selected = [i for i, n in enumerate(layer.timeline.notes) if layer._selected(n)]
+        if self.inferred:
+            span = integer(settings.get("max_fret_span", 5), "MIDI tab max fret span", minimum=1, maximum=12)
+            self.positions = infer_positions(
+                [(i, layer.timeline.notes[i]) for i in selected], self.tuning, self.capo, self.frets, span
+            )
         if any(i not in self.positions for i in selected):
             raise ValueError("Every selected guitar note needs an authored fingering")
         self.lookup = {id(n): i for i, n in enumerate(layer.timeline.notes)}
@@ -72,16 +82,20 @@ class FingeringView:
         self.decay = number(settings.get("decay_seconds", 0.65), "Fret attack decay", minimum=0.05, maximum=8)
         self.frame_report = {}
         self.evidence = dict(
-            notes_sha256=settings["notes_sha256"],
+            notes_sha256=layer.timeline.evidence["sha256"],
             tuning=self.tuning,
             capo=self.capo,
             fret_count=self.frets,
             mapped_notes=len(self.positions),
-            mapping="authored occurrence/string/fret; no fingering inference",
+            mapping=(
+                "suggested occurrence/string/fret; bounded overlap and hand-span search"
+                if self.inferred
+                else "authored occurrence/string/fret; no fingering inference"
+            ),
         )
 
     def query_window(self, now):
-        if self.layer.view == "tablature":
+        if self.layer.view in ("tablature", "midi-tab"):
             return (
                 (0, float(self.layer.project.duration))
                 if self.mode == "overview"
@@ -94,13 +108,17 @@ class FingeringView:
         unique = sorted({(self.positions[i]["string"], self.positions[i]["fret"]) for i, _n in playing})
         self.frame_report = dict(
             sounding_positions=[dict(string=s, fret=f) for s, f in unique],
-            authored_note_occurrences=[i for i, _ in playing][:256],
+            **{
+                ("inferred_note_occurrences" if self.inferred else "authored_note_occurrences"): [
+                    i for i, _ in playing
+                ][:256]
+            },
             sounding_occurrence_count=len(playing),
-            fingering_inferred=False,
+            fingering_inferred=self.inferred,
         )
         if min(canvas.size) < 12:
             return
-        if self.layer.view == "tablature":
+        if self.layer.view in ("tablature", "midi-tab"):
             self._tab(canvas, now, notes, sounding)
             return
         w, h = canvas.size
@@ -208,3 +226,13 @@ class FingeringView:
             else:
                 draw.ellipse((px - 2, cy - 2, px + 2, cy + 2), fill=tint)
         draw.line((x(now), top, x(now), bottom), fill="#f1ffff", width=max(1, round(w / 480)))
+        if self.inferred:
+            label(
+                draw,
+                (left, h * 0.956),
+                "SUGGESTED STRING / FRET",
+                self.layer,
+                h * 0.028,
+                fill="#bbcfe1",
+                max_width=right - left,
+            )
