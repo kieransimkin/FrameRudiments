@@ -15,14 +15,14 @@ from qualify_note_suite import fixture
 from qualify_spatial_score import decode, pin, write
 from framerudiments import Project
 from framerudiments.compositor import Compositor
-from framerudiments.encoding import binaries
+from framerudiments.encoding import binaries, probe
 from framerudiments.note_timeline import NoteTimeline
 from framerudiments.preview_stream_profile import temporary_preflight
 from framerudiments.render import render
 
 
 def demo_profile(inputs):
-    # Public CI uses this generated calibration target, not personal media.
+    # Keep a self-contained synthetic control beside the public reference photo.
     from framerudiments.note_photo_fretboard import Perspective, scale_distance
 
     target = inputs / "synthetic-board.png"
@@ -56,7 +56,7 @@ def demo_profile(inputs):
     )
 
 
-def qualify(output, profile_path=None):
+def qualify(output, profile_path=None, *, public_reference=False):
     temporary_preflight(output.parent)
     output.mkdir()
     inputs = output / "inputs"
@@ -70,6 +70,10 @@ def qualify(output, profile_path=None):
         shutil.copyfile(original, copied)
     else:
         copied = original
+    photo = pin(copied)
+    expected_sha = profile.get("photo_sha256")
+    if (public_reference or expected_sha is not None) and photo["sha256"] != expected_sha:
+        raise ValueError("Demo photograph hash does not match the pinned calibration")
     tuning = profile["tuning"]
     capo = profile.get("capo", 0)
     notes, positions = [], []
@@ -107,7 +111,7 @@ def qualify(output, profile_path=None):
         provenance={"kind": "authored calibration demonstration; not a transcription"},
     ).write(note_path)
     fret = dict(
-        photo=pin(copied),
+        photo=photo,
         landmarks=profile["landmarks"],
         fingering=dict(
             notes_sha256=pin(note_path)["sha256"],
@@ -153,32 +157,73 @@ def qualify(output, profile_path=None):
     render(p, output / "example", ffmpeg=ffmpeg, ffprobe=ffprobe, preset="veryfast", crf=16)
     _, proof = decode(output / "example" / "video.mp4", ffmpeg, ffprobe)
     assert proof["frames"] == 240
+    assert any(
+        s["codec_type"] == "audio" for s in probe(output / "example" / "video.mp4", ffprobe)["streams"]
+    )
     evidence = dict(
         schema="framerudiments.photo-fretboard-demo.v1",
         status="passed",
-        photo_type="supplied private image" if profile_path else "synthetic calibration target",
+        photo_type=(
+            "supplied public-gallery reference image"
+            if public_reference
+            else "supplied private image"
+            if profile_path
+            else "synthetic calibration target"
+        ),
+        photo_sha256=photo["sha256"],
         audio="original synthesized demonstration notes; not a song transcription",
         marks=checks,
         video=proof,
     )
     write(output / "evidence.json", evidence)
     if not profile_path:
-        (output / "index.html").write_text(
-            '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-            "<title>Photo fretboard | FrameRudiments</title><style>body{background:#0c1929;color:#e8f4ff;"
-            "font:17px system-ui;max-width:1040px;margin:3em auto;padding:0 1em}video{width:100%}a{color:#86e1d1}"
-            "</style><h1>Calibrated photo fretboard</h1><p>This public fixture uses an original synthetic board. "
-            "Personal instrument photos are not included. The labels are string:fret.</p>"
-            '<video controls playsinline poster="poster.png" src="example/video.mp4"></video>'
-            '<p><a href="evidence.json">Timing and projection checks</a></p></html>\n',
-            encoding="utf-8",
-        )
+        write_index(output)
     print(json.dumps(evidence), flush=True)
+
+
+def write_index(output, *, include_squier=False):
+    squier = (
+        '<section id="purple-squier"><h2>Purple Squier Stratocaster</h2>'
+        "<p>Kieran’s supplied guitar photo, shown horizontally. Watch the markers travel "
+        "from the open low E to fret 17 on the high E.</p>"
+        '<video controls playsinline preload="metadata" poster="squier/poster.png" '
+        'src="squier/example/video.mp4"></video>'
+        '<p><a href="squier/evidence.json">Squier timing and projection checks</a></p></section>'
+        if include_squier
+        else ""
+    )
+    (output / "index.html").write_text(
+        '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+        "<title>Photo fretboard | FrameRudiments</title><style>body{background:#0c1929;color:#e8f4ff;"
+        "font:17px system-ui;max-width:1040px;margin:3em auto;padding:0 1em}video{width:100%}a{color:#86e1d1}"
+        "section{margin:2em 0}</style><h1>Calibrated photo fretboard</h1>"
+        "<p>The labels are string:fret. The audio uses original synthesized demo notes.</p>"
+        '<section id="synthetic"><h2>Synthetic calibration board</h2>'
+        '<video controls playsinline preload="metadata" poster="poster.png" src="example/video.mp4"></video>'
+        '<p><a href="evidence.json">Synthetic timing and projection checks</a></p></section>'
+        + squier
+        + "</html>\n",
+        encoding="utf-8",
+    )
+
+
+def qualify_public_gallery(output):
+    profile = (
+        Path(__file__).resolve().parent / "gallery-fixtures/photo-fretboard/purple-squier-stratocaster.json"
+    )
+    qualify(output)
+    qualify(output / "squier", profile, public_reference=True)
+    write_index(output, include_squier=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--profile", type=Path)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--profile", type=Path, help="private profile; no public index is generated")
+    source.add_argument("--public-gallery", action="store_true", help="qualify both public gallery clips")
     args = parser.parse_args()
-    qualify(args.output.resolve(), args.profile.resolve() if args.profile else None)
+    if args.public_gallery:
+        qualify_public_gallery(args.output.resolve())
+    else:
+        qualify(args.output.resolve(), args.profile.resolve() if args.profile else None)

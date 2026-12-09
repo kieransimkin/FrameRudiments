@@ -46,14 +46,17 @@ size of the highlight; labels: false removes the string:fret labels.
 
 ## Examples
 
-Run the public fixture with the usual pinned FRAMERUDIMENTS_TEST_FONT:
+Run both public gallery demos with the usual pinned FRAMERUDIMENTS_TEST_FONT:
 
 ```sh
-python integration/qualify_photo_fretboard.py --output photo-fretboard-proof
+python integration/qualify_photo_fretboard.py --public-gallery --output photo-fretboard-proof
 ```
 
-Only a generated calibration target goes to GitHub Pages. To make a private
-clip from a supplied image, add --profile profile.json. A profile contains
+GitHub Pages contains the generated calibration board and the supplied Purple
+Squier Stratocaster reference. Their clips, posters and timing reports are
+published; no other instrument images are part of the gallery. The Squier’s
+pinned gallery-resolution image is kept out of PyPI artifacts. To make a
+private clip, replace --public-gallery with --profile profile.json. A profile contains
 photo (relative to the profile), title, tuning, fret_count, landmarks and
 cues as [[string,fret],...]. Optional fields are capo, crop, fit,
 string_offsets and marker_size. The qualifier synthesizes a short example

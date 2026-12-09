@@ -16,6 +16,7 @@ recursive-include authoring/src *.ts *.tsx *.css
 recursive-include authoring/tests *.ts
 recursive-include authoring/integration *.ts
 
+prune integration/gallery-fixtures
 prune models
 prune visualiser-analysis
 
