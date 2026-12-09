@@ -49,7 +49,8 @@ Both sources retain their native texture dimensions and orientation. In the
 [ISF sampling convention](https://docs.isf.video/ref_functions.html),
 `IMG_NORM_PIXEL` and `IMG_THIS_NORM_PIXEL` work across differing dimensions.
 `IMG_PIXEL` and `IMG_THIS_PIXEL` use pixel coordinates; they do not implicitly
-rescale between source and layer. The filter controls whether input alpha
+rescale between source and layer. The afterimage example uses read-only `gl_FragCoord` at each pass’s actual resolution.
+The filter controls whether input alpha
 is preserved in its output. The ordinary compositor places the returned RGBA
 layer over the project background.
 

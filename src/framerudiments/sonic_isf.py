@@ -32,6 +32,7 @@ HOST = {
     "FRAMEINDEX": "int",
     "PASSINDEX": "int",
     "isf_FragNormCoord": "vec2",
+    "gl_FragCoord": "vec4",
 }
 HELPERS = {"IMG_NORM_PIXEL", "IMG_PIXEL", "IMG_THIS_PIXEL", "IMG_THIS_NORM_PIXEL", "IMG_SIZE"}
 MAX_BYTES = 64 * 1024
@@ -76,8 +77,13 @@ def compile_fragment(raw, controls, targets=()):
         raise ValueError("ISF audio requires complete gl_FragColor assignments")
     checker = ISFBodyChecker(translated, dict(scopes, **constants), HELPERS, functions=functions)
     report = checker.inspect()
+    report["deferred_locals"] += sum(row["deferred_locals"] for row in functions.values())
     source = f"vec4 {WRAPPER}(vec2 isf_arg) {{vec4 {OUTPUT} = vec4(0); {translated} return {OUTPUT};}}"
-    uniforms = "\n".join(f"uniform {ty} {key};" for key, ty in scopes.items() if key != "isf_FragNormCoord")
+    uniforms = "\n".join(
+        f"uniform {ty} {key};"
+        for key, ty in scopes.items()
+        if key not in {"isf_FragNormCoord", "gl_FragCoord"}
+    )
     fragment = (
         "#version 330\nin vec2 isf_FragNormCoord;\nout vec4 out_color;\n"
         + uniforms
@@ -93,7 +99,7 @@ def compile_fragment(raw, controls, targets=()):
         helpers=len(functions),
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-bounded-helpers-v4",
+        policy="trusted-isf-definite-assignment-v5",
     )
 
 

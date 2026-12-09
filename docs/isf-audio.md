@@ -90,8 +90,15 @@ an `else` present pass. Braces are required for `if`, `else if`, `else` and
 A counted `for` uses a local integer counter, literal lower and upper
 bounds, `<` or `<=`, and `i++` or `++i`. It can run 1–16 times; nested loops
 are limited and charged for their combined worst-case work. Loop counters
-and inputs cannot be assigned. Initialized locals support bounded
-compound operations, including single-component writes. Dynamic loops,
+and inputs cannot be assigned. A mutable local may be declared without an
+initializer, but must receive a complete value on every path before any read
+or partial/compound write. Constant locals still need an initializer. A
+counted loop may establish a value because it runs at least once; a branch
+without a corresponding assignment on every outcome may not. Initialized
+locals support bounded compound operations, including single-component writes.
+`gl_FragCoord` is read-only and has OpenGL’s bottom-left pixel origin and
+half-pixel centres in the current pass. Use `gl_FragCoord.xy / RENDERSIZE`
+for pass-normalised coordinates. Dynamic loops,
 `break`, `continue`, early returns, imported image assets, arbitrary
 preprocessor directives and wall-clock variables remain outside this subset.
 
@@ -108,11 +115,14 @@ texture lookups or helpers. No mutable global state is admitted.
 
 Against the [pinned VIDVOX ISF-Files collection](https://github.com/Vidvox/ISF-Files/tree/395072d48b3ce7351ccb20a5fda54470591324df/ISF),
 the same static catalogue at its default 512 × 512 pass-sizing probe went
-from **29 to 68 of 327** matches: 41 filters, 22 transitions and five
-generators, with four persistent filters. Run
+from 29 to 68 of 327 matches with typed helpers. Checked deferred assignments
+and native pixel coordinates then raised the count to **81 of 327**:
+52 filters (seven persistent), 23 transitions and six generators. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Reviewed local copies of Color Test Grid, RGBtoHSV and Wipe Right also
-passed known-pixel checks on Mesa. The collection is not bundled; static
+passed known-pixel checks on Mesa. The same goes for Deinterlace, Graph Paper
+and Long Exposure; the latter also passed a cold seek and repeat check.
+The collection is not bundled; static
 admission does not verify every shader's driver behaviour or output size.
 Shader files are
 limited to 64 KiB; the screen target is capped at a 2048-pixel side and 2,097,152

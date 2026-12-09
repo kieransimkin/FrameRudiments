@@ -67,7 +67,7 @@ REQUIRED_SOURCE = (
     "integration/qualify_voice_ribbons.py", "tests/test_note_voice_ribbons.py", "docs/note-voice-ribbons.md",
     "integration/qualify_groove_microscope.py", "tests/test_note_groove.py", "docs/note-groove-microscope.md",
     "integration/qualify_stage_surfaces.py", "tests/test_stage_surfaces.py", "docs/stage-surfaces.md",
-    "tests/test_isf_helpers.py",
+    "tests/test_isf_helpers.py", "tests/test_isf_definite_assignment.py",
     "integration/qualify_isf_transitions.py", "tests/test_isf_transitions.py", "docs/isf-transitions.md",
     "examples/isf-transitions/crossfade.fs", "examples/isf-transitions/diagonal-shutter.fs",
     "examples/isf-transitions/prism-iris.fs", "examples/isf-transitions/echo-ribbons.fs",
