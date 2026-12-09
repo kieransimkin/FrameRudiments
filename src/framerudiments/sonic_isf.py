@@ -141,10 +141,13 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     report = checker.inspect(complete_output=partial_output)
     for key in (
         "deferred_locals", "short_arms", "return_sites", "component_initializers", "literal_indices",
-        "counted_indices",
+        "counted_indices", "array_elements", "clamped_indices",
     ):
         report[key] += sum(row[key] for row in functions.values())
-    source = f"vec4 {WRAPPER}(vec2 isf_arg) {{vec4 {OUTPUT} = vec4(0); {translated} return {OUTPUT};}}"
+    source = (
+        f"vec4 {WRAPPER}(vec2 isf_arg) {{vec4 {OUTPUT} = vec4(0); "
+        f"{checker.rendered_source()} return {OUTPUT};}}"
+    )
     uniforms = "\n".join(
         f"uniform {ty} {key};"
         for key, ty in scopes.items()
@@ -169,7 +172,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-proven-index-v14",
+        policy="trusted-isf-local-array-v15",
         varyings=varyings,
         vertex_profile=vertex,
         **compatibility,

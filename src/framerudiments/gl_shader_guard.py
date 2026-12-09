@@ -159,8 +159,7 @@ class _Checker:
             if val in endings and depth == 0 and (val != "," or ternaries == 0):
                 break
             if val == "[" and vector_index is not None:
-                vector_index(self.tokens, self.index, start)
-                self.index += 3
+                self.index = vector_index(self.tokens, self.index, start)
                 continue
             if val in {";", "{", "}", "[", "]", "=", "++", "--", "+=", "-=", "*=", "/=", "%"}:
                 raise ValueError(f"GL shader unsupported expression operation: {val}")

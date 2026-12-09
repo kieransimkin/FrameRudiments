@@ -48,7 +48,7 @@ def test_components_merge_by_alias_and_support_literals():
         ("vec2 v=vec2(0); gl_FragColor=vec4(v[FRAMEINDEX]);", "literal component"),
         ("vec2 v=vec2(0); gl_FragColor=vec4(v[1+0]);", "single literal"),
         ("vec2 v=vec2(0); gl_FragColor=vec4(v.xy[0]);", "single literal"),
-        ("float v[2]; gl_FragColor=vec4(1);", "expected '='"),
+        ("float v[]; gl_FragColor=vec4(1);", "explicit length"),
     ],
 )
 def test_partial_state_and_vector_indexing_fail_closed(text, error):
@@ -149,3 +149,67 @@ def test_descending_and_nested_counted_vector_indices_render_exactly(tmp_path):
     with closing(Compositor(p, layer_cache=False)) as c:
         assert c.frame(0)[0].getpixel((58, 58)) == pytest.approx((64, 128, 191), abs=1)
         assert c.frame(60)[0].tobytes() == c.frame(0)[0].tobytes()
+
+
+
+def test_local_array_element_flow_and_generated_clamp():
+    source, report = compile_code("""
+        vec4 palette(int i) {
+            vec4 colours[2];
+            if (TIME > 0.5) { colours[0] = vec4(0.1); }
+            else { colours[0] = vec4(0.2); }
+            colours[1] = vec4(0.4);
+            return colours[i + 1];
+        }
+        void main() { gl_FragColor = palette(FRAMEINDEX); }
+    """)
+    assert "colours[(clamp(i, -1, 0) + 1)]" in source
+    assert report["array_elements"] == 2 and report["clamped_indices"] == 1
+    assert report["expanded_calls"] == 5
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        ("float t[2]; t[0]=0.25; gl_FragColor=vec4(t[1]);", "uninitialized"),
+        ("float t[2]; t[0]=0.25; int i=0; gl_FragColor=vec4(t[i]);", "uninitialized"),
+        ("float t[2]; t[0]=0.25; t[1]=0.5; int i; gl_FragColor=vec4(t[i]);", "uninitialized"),
+        ("float t[2]; t[2]=0.25;", "outside the fixed array"),
+        ("float t[2]; int i=0; t[i]=0.5;", "literal or a fixed loop counter"),
+        ("float t[2]; t = 0.5;", "written one element at a time"),
+        ("float t[2]; t[0]=0.25; t[1]=0.5; gl_FragColor=vec4(t);", "read one element at a time"),
+        ("float t[17];", "explicit length"),
+        ("const float t[2];", "mutable scalar or vector"),
+        ("mat2 t[2];", "mutable scalar or vector"),
+        ("float t[2] = float[2](0.,1.);", "element-wise initialization"),
+        ("float a[16], b[16], c[16], d[16], e[1];", "storage exceeds"),
+        ("float t[2]; int i=0; float x=t[i+100000];", "small offset"),
+        ("float t[2]; for(int i=0;i<3;++i){t[i]=0.5;}", "outside the fixed array"),
+    ],
+)
+def test_local_array_access_fails_closed(body, error):
+    with pytest.raises(ValueError, match=error):
+        main(body + "gl_FragColor=vec4(1.0);")
+
+
+@pytest.mark.isf_gl
+def test_array_reads_clamp_edges_and_retain_defined_values(tmp_path):
+    need_context()
+    p, _ = fixture(
+        tmp_path,
+        body="""
+        vec4 palette(int i) {
+            vec4 colours[2];
+            colours[0] = vec4(0.125, 0.25, 0.375, 1.0);
+            colours[1] = vec4(0.625, 0.75, 0.875, 1.0);
+            return vec4(colours[i].r, colours[i + 1].g, colours[i - 1].b, 1.0);
+        }
+        void main() {
+            gl_FragColor = palette(int(TIME * 6.0) - 2);
+        }
+        """,
+    )
+    with closing(Compositor(p, layer_cache=False)) as c:
+        for frame, expected in [(0, (32, 64, 96)), (21, (32, 191, 96)), (31, (159, 191, 96)),
+                                (41, (159, 191, 223)), (60, (32, 64, 96))]:
+            assert c.frame(frame)[0].getpixel((58, 58)) == pytest.approx(expected, abs=1)

@@ -105,8 +105,8 @@ of an enclosing counted loop and every value it can take lies within the
 vector. This also works for reads of a vector-valued global alias.
 Every possible component has to be initialized before a read or compound
 write. A variable-index assignment establishes a new initialized component
-only if the counter can take exactly one value. Index expressions, arbitrary
-variables and shader arrays remain outside this subset. Constant locals
+only if the counter can take exactly one value. Vectors still reject
+arbitrary indices and index arithmetic. Constant locals
 still need an initializer. A counted loop may establish a value because it
 runs at least once; a branch
 without a corresponding assignment on every outcome may not. Initialized
@@ -164,6 +164,24 @@ helper calls, so they use the current pass's uniforms and count towards
 the same transitive work and nesting limits. Reassigning, shadowing or
 calling an alias as a function is not supported. No mutable global state
 is admitted.
+
+### Local palette tables
+
+A helper or `main` can declare a one-dimensional local array of 1–16
+scalar or vector values, with at most 64 declared elements per function.
+Write complete elements one at a time. An index must be a decimal literal
+or a proved in-range counter of an enclosing fixed loop. Literal and
+loop-counter access reject out-of-range indices; each possible element
+must be initialized before a read or compound write.
+
+A read can also use a named integer or that name plus or minus a literal
+offset of up to 16, such as `colours[ix + 1]`. If the value is not a
+proved loop counter, all elements must be initialized first. FrameRudiments
+adds an integer clamp that keeps in-range lookups unchanged and selects the
+nearest edge for indices that would otherwise be out of bounds. The offset
+is applied after clamping to avoid arithmetic overflow. Arbitrary indexed
+writes, whole-array copies, global arrays, array parameters and nested arrays
+are not supported. Inserted bounds checks count toward the shader work limit.
 
 ### Schedule momentary events
 
@@ -255,8 +273,8 @@ and fixed integer loop bounds brought it to 174. Checked forward
 declarations brought it to 178 and event inputs to 184. Read-only global
 aliases brought it to 193. Fixed-size matrices, scoped blocks and
 grouped locals brought it to 201. Proven vector indexing in fixed loops
-brings it to **203 of 327**, including 26 persistent shaders. At
-1920 × 1080, 194 also match. Run
+brought it to 203. Bounded local palette tables bring it to **205 of 327**,
+including 27 persistent shaders. At 1920 × 1080, 195 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

@@ -29,6 +29,8 @@ DECIMAL_INTEGER = re.compile(r"(?:0|[1-9][0-9]{0,4})")
 WRAPPER = "isf_run_fragment"
 MAX_PARAMETERS = 12
 MAX_DECLARATORS = 12
+MAX_ARRAY_LENGTH = 16
+MAX_ARRAY_ELEMENTS = 64
 MATRIX_TYPES = frozenset({"mat2", "mat3", "mat4"})
 VALUE_TYPES = COMMON_VALUE_TYPES | MATRIX_TYPES
 ISF_PURE_CALLS = (PURE_CALLS - {"getFromColor", "getToColor"}) | MATRIX_TYPES | {
@@ -41,13 +43,19 @@ ISF_PRIVATE = (HOST_PRIVATE - {"out_color"}) | {FRAGMENT_RESULT}
 SWIZZLE_FAMILIES = ("xyzw", "rgba", "stpq")
 
 
+def _array_length(kind):
+    return int(kind.rsplit("[", 1)[1][:-1]) if kind.endswith("]") else 0
+
+
 def _all_components(kind):
+    if length := _array_length(kind):
+        return (1 << length) - 1
     return (1 << int(kind[-1])) - 1 if kind.endswith(("2", "3", "4")) and "vec" in kind else 1
 
 
 def _component_mask(kind, swizzle, *, write=False):
     family = next((f for f in SWIZZLE_FAMILIES if all(ch in f for ch in swizzle)), "")
-    if "vec" not in kind or not 1 <= len(swizzle) <= 4 or not family:
+    if _array_length(kind) or "vec" not in kind or not 1 <= len(swizzle) <= 4 or not family:
         raise ValueError("ISF swizzle needs vector components from one naming family")
     indices = {family.index(ch) for ch in swizzle}
     mask = sum(1 << i for i in indices)
@@ -90,6 +98,9 @@ class ISFBodyChecker(_Checker):
         self.literal_indices = 0
         self.counted_indices = 0
         self.counter_ranges = {}
+        self.array_elements = 0
+        self.clamped_indices = []
+        self.source = source
 
     def _variable(self, token, current):
         return super()._variable(token, set(current) | self.reserved)
@@ -108,6 +119,27 @@ class ISFBodyChecker(_Checker):
             raise ValueError("ISF loop index range is outside the vector")
         return ((1 << (hi - lo + 1)) - 1) << lo
 
+    def _array_access(self, length, index, *, delta=0, clamp=False):
+        if index in self.counter_ranges:
+            lo, hi = self.counter_ranges[index]
+            lo, hi = lo + delta, hi + delta
+        elif DECIMAL_INTEGER.fullmatch(index) and not delta:
+            lo = hi = int(index)
+        elif clamp:
+            return (1 << length) - 1
+        else:
+            raise ValueError("ISF array index must be a literal or a fixed loop counter")
+        if not 0 <= lo <= hi < length:
+            raise ValueError("ISF array index is outside the fixed array")
+        return ((1 << (hi - lo + 1)) - 1) << lo
+
+    def rendered_source(self):
+        parts, end = [], 0
+        for lo, hi, value in self.clamped_indices:
+            parts.extend((self.source[end:lo], value))
+            end = hi
+        return "".join(parts) + self.source[end:]
+
     def _record_index(self, index):
         if index in self.counter_ranges:
             self.counted_indices += 1
@@ -118,46 +150,87 @@ class ISFBodyChecker(_Checker):
         before = self.calls
         start = self.index
 
+        array_masks = {}
+        clamps_before = len(self.clamped_indices)
+
         def validate_index(tokens, pos, start):
             if (
                 pos <= start
                 or pos + 2 >= len(tokens)
-                or tokens[pos + 2].value != "]"
                 or (pos - 2 >= start and tokens[pos - 2].value == ".")
             ):
-                raise ValueError("ISF vector indexing requires a single literal component")
+                raise ValueError("ISF indexing requires a single literal component or a checked index on a declared value")
             kind = names.get(tokens[pos - 1].value, "")
+            if length := _array_length(kind):
+                i = tokens[pos + 1].value
+                end = pos + 2
+                delta = 0
+                if (
+                    end + 2 < len(tokens)
+                    and tokens[end].value in {"+", "-"}
+                    and DECIMAL_INTEGER.fullmatch(tokens[end + 1].value)
+                    and int(tokens[end + 1].value) <= MAX_ARRAY_LENGTH
+                    and names.get(i) == "int"
+                ):
+                    delta = int(tokens[end + 1].value) * (-1 if tokens[end].value == "-" else 1)
+                    end += 2
+                if tokens[end].value != "]":
+                    raise ValueError("ISF array reads require a literal or an integer name with a small offset")
+                clamp = names.get(i) == "int" and i not in self.counter_ranges
+                array_masks[pos - 1] = self._array_access(length, i, delta=delta, clamp=clamp)
+                if clamp:
+                    # Clamp before adding the offset so no integer overflow is
+                    # introduced. All originally in-range addresses are unchanged.
+                    expr = f"clamp({i}, {-delta}, {length - 1 - delta})"
+                    if delta:
+                        expr = f"({expr} {'+' if delta > 0 else '-'} {abs(delta)})"
+                    self.clamped_indices.append((tokens[pos + 1].start, tokens[end].start, expr))
+                else:
+                    self._record_index(i)
+                return end + 1
+            if tokens[pos + 2].value != "]":
+                raise ValueError("ISF vector indexing requires a single literal component")
             if pos - 3 >= start and tokens[pos - 2].value == "(" and tokens[pos - 1].value == ")":
                 # Lowered global aliases are checked zero-argument getters.
                 kind = self.functions.get(tokens[pos - 3].value, {}).get("global_alias_type", "")
             index = tokens[pos + 1].value
             if kind in MATRIX_TYPES:
-                if index not in "0123" or len(index) != 1 or int(index) >= int(kind[-1]):
+                if index not in {"0", "1", "2", "3"} or int(index) >= int(kind[-1]):
                     raise ValueError("ISF matrix indexing requires an in-range literal column")
             else:
                 self._vector_access_mask(kind, index)
             self._record_index(index)
+            return pos + 3
 
         self.expression(names, stop=stop, vector_index=validate_index)
+        new_clamps = len(self.clamped_indices) - clamps_before
+        if self.calls + len(self.clamped_indices) > MAX_DIRECT_CALLS:
+            raise ValueError("ISF function call budget exceeded by array bounds checks")
         tokens = self.tokens[start : self.index]
-        if pending:
-            for i, token in enumerate(tokens):
-                name = token.value
-                if name not in pending or (i > 0 and tokens[i - 1].value == "."):
-                    continue
-                read_mask = _all_components(names[name])
-                if i + 2 < len(tokens):
-                    accessor = tokens[i + 1].value
-                    if accessor == ".":
-                        read_mask = _component_mask(names[name], tokens[i + 2].value)
-                    elif accessor == "[" and names[name] not in MATRIX_TYPES:
-                        read_mask = self._vector_access_mask(names[name], tokens[i + 2].value)
-                if pending[name] & read_mask:
-                    raise ValueError(
-                        f"GL shader unknown or inaccessible identifier: {name} (uninitialized components)"
-                    )
-        steps, calls = 1, self.calls - before
-        work = len(tokens)
+        for i, token in enumerate(tokens):
+            name = token.value
+            if i > 0 and tokens[i - 1].value == ".":
+                continue
+            kind = names.get(name, "")
+            if _array_length(kind) and i + start not in array_masks:
+                raise ValueError("ISF local arrays may only be read one element at a time")
+            if not pending or name not in pending:
+                continue
+            read_mask = _all_components(kind)
+            if i + start in array_masks:
+                read_mask = array_masks[i + start]
+            elif i + 2 < len(tokens):
+                accessor = tokens[i + 1].value
+                if accessor == ".":
+                    read_mask = _component_mask(kind, tokens[i + 2].value)
+                elif accessor == "[" and kind not in MATRIX_TYPES:
+                    read_mask = self._vector_access_mask(kind, tokens[i + 2].value)
+            if pending[name] & read_mask:
+                raise ValueError(
+                    f"GL shader unknown or inaccessible identifier: {name} (uninitialized components)"
+                )
+        steps, calls = 1, self.calls - before + new_clamps
+        work = len(tokens) + 12 * new_clamps
         for token, next_token in zip(tokens, tokens[1:]):
             if next_token.value == "(" and token.value in self.functions:
                 helper = self.functions[token.value]
@@ -318,15 +391,32 @@ class ISFBodyChecker(_Checker):
             kind = self.take().value
             for _ in range(MAX_DECLARATORS):
                 name = self._variable(self.take(), local)
+                local_kind = kind
+                length = 0
+                if self.peek() == "[":
+                    if constant or kind in MATRIX_TYPES:
+                        raise ValueError("ISF local arrays need mutable scalar or vector elements")
+                    self.take("[")
+                    size = self.take().value
+                    if not DECIMAL_INTEGER.fullmatch(size) or not 1 <= int(size) <= MAX_ARRAY_LENGTH:
+                        raise ValueError("ISF local arrays need an explicit length of 1..16")
+                    length = int(size)
+                    self.take("]")
+                    local_kind = f"{kind}[{length}]"
+                    self.array_elements += length
+                    if self.array_elements > MAX_ARRAY_ELEMENTS:
+                        raise ValueError("ISF array storage exceeds 64 elements per function")
+                    if self.peek() not in {",", ";"}:
+                        raise ValueError("ISF local arrays require element-wise initialization")
                 if self.peek() in {",", ";"} and not constant:
                     ending = self.take().value
-                    self._charge(scale)
+                    self._charge(scale, steps=max(1, length))
                     self.deferred_locals += 1
-                    pending[name] = _all_components(kind)
+                    pending[name] = _all_components(local_kind)
                 else:
                     self.take("=")
                     ending = self._expr(local, scale, frozenset({",", ";"}), pending=pending)
-                local[name] = kind
+                local[name] = local_kind
                 if constant:
                     immutable.add(name)
                 if ending == ";":
@@ -339,6 +429,9 @@ class ISFBodyChecker(_Checker):
         name = token.value
         write_mask = _all_components(local[name])
         accessor = self.peek()
+        length = _array_length(local[name])
+        if length and accessor != "[":
+            raise ValueError("ISF local arrays may only be written one element at a time")
         partial = accessor in {".", "["}
         definite_write = True
         if accessor == ".":
@@ -347,7 +440,7 @@ class ISFBodyChecker(_Checker):
         elif accessor == "[":
             self.take("[")
             index = self.take().value
-            write_mask = self._vector_access_mask(local[name], index)
+            write_mask = self._array_access(length, index) if length else self._vector_access_mask(local[name], index)
             self.take("]")
             self._record_index(index)
             definite_write = write_mask.bit_count() == 1
@@ -413,6 +506,8 @@ class ISFBodyChecker(_Checker):
             component_initializers=self.component_initializers,
             literal_indices=self.literal_indices,
             counted_indices=self.counted_indices,
+            array_elements=self.array_elements,
+            clamped_indices=len(self.clamped_indices),
             return_sites=self.return_sites,
         )
 
@@ -521,7 +616,7 @@ def split_functions(source, uniforms, host_helpers):
             definitions[name] = ([], body, dict(constants), {}, frozenset(aliases))
             aliases[name] = kind
             names.add(name)
-            declarations.append(f"{kind} {name}() {{ {body} }}")
+            declarations.append((kind, name, []))
             continue
         parser.take("(")
         args = []
@@ -580,13 +675,13 @@ def split_functions(source, uniforms, host_helpers):
             # a prototype already in scope at this definition.
             definitions[name] = (args, body, dict(constants), dict(loop_constants), frozenset(names))
             names.add(name)
-            declarations.append(f"{kind} {name}({_parameter_signature(args)}) {{ {body} }}")
+            declarations.append((kind, name, args))
     if main is None:
         raise ValueError("ISF accepts exactly one void main() entry point")
     if prototypes.keys() - definitions.keys():
         raise ValueError("ISF helper prototype has no definition")
 
-    functions, visiting = {}, set()
+    functions, rendered, visiting = {}, {}, set()
 
     def check(name):
         if name in visiting:
@@ -617,8 +712,15 @@ def split_functions(source, uniforms, host_helpers):
             report["global_alias_type"] = aliases[name]
         visiting.remove(name)
         functions[name] = report
+        rendered[name] = guard.rendered_source()
         return report
 
     for name in definitions:
         check(name)
-    return main, "\n".join(declarations), functions, constants, loop_constants, len(parser.tokens), len(aliases)
+    def emit(declaration):
+        if isinstance(declaration, str):
+            return declaration
+        kind, name, args = declaration
+        return f"{kind} {name}({_parameter_signature(args)}) {{ {rendered[name]} }}"
+
+    return main, "\n".join(map(emit, declarations)), functions, constants, loop_constants, len(parser.tokens), len(aliases)
