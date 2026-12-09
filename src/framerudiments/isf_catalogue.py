@@ -43,7 +43,7 @@ def inspect_bank(root):
                 )
             if any(c["type"] == "audioFFT" and c.get("maximum_samples", 512) > 1024 for c in audio):
                 raise ValueError("audioFFT textures cannot exceed 1024 bins")
-            compile_fragment(raw, inputs, [p["target"] for p in metadata["pass_plan"] if p])
+            _, control_flow = compile_fragment(raw, inputs, [p["target"] for p in metadata["pass_plan"] if p])
             plans(metadata, (512, 512))
             row.update(
                 status="static-subset-match",
@@ -51,6 +51,9 @@ def inspect_bank(root):
                 credit=metadata.get("credit", ""),
                 passes=metadata["passes"],
                 persistent=any(p.get("persistent") for p in metadata["pass_plan"]),
+                control_flow={
+                    key: control_flow[key] for key in ("branches", "loops", "expanded_steps", "policy")
+                },
                 requires_controls=[c["name"] for c in inputs if c not in audio and "default" not in c],
             )
         except (ValueError, OSError) as exc:

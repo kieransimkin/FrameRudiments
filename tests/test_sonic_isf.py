@@ -71,9 +71,9 @@ def test_fft_peak_waveform_channels_and_causal_padding():
     [
         ({"trusted": False}, "trusted_shader"),
         ({"extras": {"controls": {"response": 2}}}, "outside"),
-        ({"body": "void main(){for(int i=0; i<2; i++){ } gl_FragColor=vec4(1.0);}"}, "control flow"),
+        ({"body": "void main(){for(int i=0; i<17; i++){ } gl_FragColor=vec4(1.0);}"}, "fixed iterations"),
         ({"body": "void main(){gl_FragColor=texture(wave, vec2(0.3));}"}, "unsupported function"),
-        ({"body": "void main(){gl_FragColor=vec4(1.0); gl_FragColor=vec4(0.0);}"}, "one final"),
+        ({"body": "void main(){float value = 0.0;}"}, "complete gl_FragColor"),
     ],
 )
 def test_rejects_unsupported_source_and_controls_without_gl(tmp_path, opt, match):

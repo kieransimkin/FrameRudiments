@@ -259,8 +259,8 @@ jobs:
           FRAMERUDIMENTS_REQUIRE_ISF_GL: '1'
           NUMBA_CACHE_DIR: ${{ runner.temp }}/stemlab-numba
         run: |
-          ruff check src/framerudiments/sonic_isf.py src/framerudiments/isf_catalogue.py integration/qualify_isf_bank.py tests/test_isf_feedback_bank.py
-          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_isf_feedback_bank.py
+          ruff check src/framerudiments/sonic_isf.py src/framerudiments/isf_body_guard.py src/framerudiments/isf_catalogue.py integration/qualify_isf_bank.py tests/test_isf_feedback_bank.py tests/test_isf_bounded_controls.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_isf_feedback_bank.py tests/test_isf_bounded_controls.py
           python integration/qualify_isf_bank.py --output "$RUNNER_TEMP/isf-bank"
           mkdir -p _site/isf-bank/show
           cp "$RUNNER_TEMP/isf-bank/"{index.html,poster.png,catalogue.json,evidence.json} _site/isf-bank/

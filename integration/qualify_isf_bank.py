@@ -20,7 +20,8 @@ SOURCES = [
     *sorted((ROOT / "examples/isf-bank").glob("*.fs")),
     *sorted((ROOT / "examples/isf-feedback").glob("*.fs")),
 ]
-W, H = 1120, 830
+COLS = 5
+W, H = 1392, 92 + ((len(SOURCES) + 2 + COLS - 1) // COLS) * 183
 
 
 def qualification(output, local_master):
@@ -33,7 +34,7 @@ def qualification(output, local_master):
     for src in SOURCES:
         shutil.copyfile(src, shaders / src.name)
     catalogue = inspect_bank(shaders)
-    assert catalogue["matches"] == catalogue["total"] == len(SOURCES) >= 13
+    assert catalogue["matches"] == catalogue["total"] == len(SOURCES) >= 17
     write(output / "catalogue.json", catalogue)
     rows = [(path, path.stem, {}) for path in SOURCES if path.parent.name != "isf-feedback"]
     orbit = ROOT / "examples/isf-feedback/afterglow-orbit.fs"
@@ -43,6 +44,7 @@ def qualification(output, local_master):
             (orbit, "afterglow-orbit", {}),
             (orbit, "afterglow-no-memory", {"memory": 0}),
             (ROOT / "examples/isf-feedback/echo-iris.fs", "echo-iris", {}),
+            (ROOT / "examples/isf-feedback/constellation-memory.fs", "constellation-memory", {}),
         ]
     )
     board = Image.new("RGB", (W, H), "#0c1426")
@@ -50,13 +52,13 @@ def qualification(output, local_master):
     art.text((20, 14), "ISF AUDIO BANK", fill="#eef4ff", font=ImageFont.load_default(size=29))
     art.text(
         (21, 51),
-        "STAR LIGHTS GLOW  /  13 SHADERS + A FEEDBACK-OFF CONTROL",
+        f"STAR LIGHTS GLOW  /  {len(SOURCES)} SHADERS + A FEEDBACK-OFF CONTROL",
         fill="#99c0da",
         font=ImageFont.load_default(size=14),
     )
     layers = []
     for i, (path, key, controls) in enumerate(rows):
-        xx, yy = 18 + i % 4 * 275, 84 + i // 4 * 183
+        xx, yy = 18 + i % COLS * 275, 84 + i // COLS * 183
         art.rounded_rectangle((xx, yy, xx + 260, yy + 173), radius=10, fill="#15213a", outline="#31486c")
         title = key.replace("-", " ").upper()
         art.text((xx + 12, yy + 5), title, font=ImageFont.load_default(size=14), fill="#dbe7f8")
@@ -138,7 +140,7 @@ def qualification(output, local_master):
             status="passed",
             source=source,
             shader_count=len(SOURCES),
-            persistent_shaders=2,
+            persistent_shaders=sum(x["persistent"] for x in catalogue["files"]),
             all_tiles_animated=True,
             gl_renderer=renderer,
             feedback_ab=True,

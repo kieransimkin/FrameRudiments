@@ -9,7 +9,8 @@ import re
 import numpy as np
 from PIL import Image
 
-from .gl_shader_guard import PURE_CALLS, _Checker, _strip_comments, _tokens
+from .gl_shader_guard import PURE_CALLS, _strip_comments
+from .isf_body_guard import ISFBodyChecker, OUTPUT
 from .io import fields
 from .isf_metadata import AUDIO_TYPES, _check_bounds, _metadata, _typed_value
 from .sonic_scope import source_pcm
@@ -61,21 +62,20 @@ def compile_fragment(raw, controls, targets=()):
     if entry is None:
         raise ValueError("ISF audio accepts exactly one void main() entry point")
     body = entry[1]
-    if len(re.findall(r"\bgl_FragColor\b", body)) != 1 or re.search(r"\breturn\b", body):
-        raise ValueError("ISF audio requires one final gl_FragColor assignment")
-    translated = re.sub(r"\bgl_FragColor\s*=(?!=)", "return ", body)
+    if re.search(rf"\b(?:return|{OUTPUT})\b", body):
+        raise ValueError("ISF audio has a reserved result name or an early return")
+    # Each ISF output write is an ordinary assignment to our private accumulator.
+    translated, assignments = re.subn(r"\bgl_FragColor(?=\s*=(?!=))", OUTPUT, body)
+    if not assignments or re.search(r"\bgl_FragColor\b", translated):
+        raise ValueError("ISF audio requires complete gl_FragColor assignments")
     names = [c["name"] for c in controls] + list(targets)
     scopes = dict(HOST, **{c["name"]: GLSL_TYPES[c["type"]] for c in controls})
     scopes.update({name: "sampler2D" for name in targets})
-    if any(name in PURE_CALLS or name in {"transition", "isf_arg", "out_color"} for name in names):
+    if any(name in PURE_CALLS or name in {"transition", "isf_arg", "out_color", OUTPUT} for name in names):
         raise ValueError("ISF audio input shadows a host function or reserved name")
-    source = f"vec4 transition(vec2 isf_arg) {{{translated}}}"
-    checker = _Checker(
-        _tokens(source),
-        host_uniforms=scopes,
-        pure_calls=(PURE_CALLS - {"getFromColor", "getToColor"}) | HELPERS,
-    )
-    checker.parse()
+    checker = ISFBodyChecker(translated, scopes, HELPERS)
+    report = checker.inspect()
+    source = f"vec4 transition(vec2 isf_arg) {{vec4 {OUTPUT} = vec4(0); {translated} return {OUTPUT};}}"
     uniforms = "\n".join(f"uniform {ty} {key};" for key, ty in scopes.items() if key != "isf_FragNormCoord")
     fragment = (
         "#version 330\nin vec2 isf_FragNormCoord;\nout vec4 out_color;\n"
@@ -85,9 +85,7 @@ def compile_fragment(raw, controls, targets=()):
         + source
         + "\nvoid main() { out_color = transition(isf_FragNormCoord); }"
     )
-    return fragment, dict(
-        tokens=len(checker.tokens), uniforms=sorted(scopes), policy="trusted-isf-straight-line-v2"
-    )
+    return fragment, dict(report, uniforms=sorted(scopes), policy="trusted-isf-bounded-controls-v3")
 
 
 def window(pcm, end, count):

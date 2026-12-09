@@ -1,7 +1,7 @@
 # Trusted ISF audio generators and feedback
 
 Render a **reviewed local** [ISF 2 audio generator](https://docs.isf.video/primer_chapter_8.html)
-as a compositable layer. The [13-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
+as a compositable layer. The [17-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
 renders the bundled shader with audio response on and off using the same
 *Star Lights Glow (Mystery Liquid Kick)* excerpt. Install
 `framerudiments[gpu,scope]` and use a working OpenGL 3.3 context.
@@ -75,17 +75,26 @@ python -m framerudiments.isf_catalogue path/to/local-shader-collection
 
 The catalogue inspects up to 512 local `.fs`, `.isf`, or `.frag` files
 at a time. It returns compatible-subset candidates, exact file hashes,
-persistent use, missing defaults and rejection reasons. Static admission does
+persistent use, detected control flow, missing defaults and rejection reasons. Static admission does
 not prove that GLSL compiles on your driver. It neither opens GL nor approves
 any asset for execution.
 
 **Trust boundary:** review every shader and pin the exact byte hash before
-enabling it. The straight-line source validator is **not** a driver sandbox.
+enabling it. The bounded source validator is **not** a driver sandbox.
 No downloaded or untrusted asset should be marked trusted. The shader body
-still needs one `void main()`, a final `gl_FragColor` assignment, initialized
-local values, and bounded expressions. Use a conditional expression with
-`PASSINDEX` to choose a pass output. Loops, imports, image inputs, extra user
-functions and wall-clock variables are outside this subset. Shader files are
+needs one `void main()` and full `gl_FragColor` assignments. A branch may write
+the output directly, including an `if (PASSINDEX == 0)` feedback pass with
+an `else` present pass. Braces are required for `if`, `else if`, `else` and
+`for` bodies.
+
+A counted `for` uses a local integer counter, literal lower and upper
+bounds, `<` or `<=`, and `i++` or `++i`. It can run 1–16 times; nested loops
+are limited and charged for their combined worst-case work. Loop counters
+and inputs cannot be assigned. Initialized locals support bounded
+compound operations, including single-component writes. Dynamic loops,
+`break`, `continue`, early returns, imports, image inputs, extra user
+functions and wall-clock variables remain outside this subset.
+Shader files are
 limited to 64 KiB; the screen target is capped at a 2048-pixel side and 2,097,152
 pixels. Output colour and alpha read back from GL to the ordinary compositor.
 Use separate renders for other GL effects; this feature does not qualify
