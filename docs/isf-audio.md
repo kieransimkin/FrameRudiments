@@ -132,8 +132,11 @@ macros and wall-clock variables remain outside this subset.
 Reviewed shaders can define up to 16 typed helper functions. Helpers take up
 to twelve value or `sampler2D` parameters. Value parameters are local copies:
 an unqualified or explicit `in` parameter can change inside the helper
-without changing the caller. `const` (or `const in`) parameters and all
-samplers are read-only. `out` and `inout` remain unsupported. A helper can return from
+without changing the caller. A helper can reuse the name of a declared
+scalar or vector input for a value parameter, as Dreamy does with
+`progress`. That parameter hides the uniform only inside the helper;
+built-in host names and sampler names still cannot be shadowed.
+`const` (or `const in`) parameters and all samplers are read-only. `out` and `inout` remain unsupported. A helper can return from
 a branch, but every reachable path must return a value. Only paths that
 continue contribute to the definite-assignment check. Helpers may reference
 host inputs and call an earlier helper or one with a typed prototype
@@ -259,12 +262,16 @@ Four more pinned profiles cover feedback and geometry:
 | Optical Flow Distort | Clamped four-pixel neighbours in normalized coordinates for the feedback mask. |
 | 3d Rotate | A perspective-projected quad controlled by `xrot`, `yrot`, `zrot` and `zoom`. Rotation values are in half-turns, as in the companion. |
 | Vertex Manipulator | A quad positioned by `topleft`, `topright`, `bottomleft` and `bottomright` in pass pixels, measured from the lower left. |
+| v002 Light Leak | A read-only 2 × 2 rotation matrix driven by the declared `angle` in degrees. |
 
 The geometry profiles move the draw area; the fragment still chooses how
 to sample the image. For Vertex Manipulator, a full-frame 1920 × 1080 quad
 uses `[0,1080]`, `[1920,1080]`, `[0,0]` and `[1920,0]` respectively.
 These profiles validate their declared control types even when the fragment
-does not declare additional varyings.
+does not declare additional varyings. For Light Leak, the legacy float
+control named `length` stays `length` in project JSON. The adapter
+gives its reads a private uniform name, so GLSL calls to `length(...)`
+still mean the built-in. Other built-in names remain reserved.
 
 Other vertex files remain unsupported. The catalogue pairs a same-name
 `.vs` if present and reports its SHA-256 and profile; it never grants trust.
@@ -309,8 +316,9 @@ grouped locals brought it to 201. Proven vector indexing in fixed loops
 brought it to 203. Bounded local palette tables brought it to 205.
 Constant global palettes brought it to 206. The fixed blur and glow
 companions brought it to 214. The feedback-neighbour and geometry profiles
-bring it to **218 of 327**, including 30 persistent shaders. At
-1920 × 1080, 208 also match. Run
+brought it to 218. The Light Leak companion and checked helper parameter
+shadowing bring it to **225 of 327**, including 30 persistent shaders.
+At 1920 × 1080, 215 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

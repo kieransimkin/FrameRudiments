@@ -53,6 +53,9 @@ FFT_SIZE = 2048
 MAX_TARGET_BYTES = 64 * 1024 * 1024
 MAX_CHECKPOINT_BYTES = 32 * 1024 * 1024
 MAX_EVENT_PULSES = 4096
+# A reviewed legacy control collides with the GLSL length() builtin.
+LEGACY_VALUE_NAMES = {"length": "float"}
+UNIFORM_ALIAS_PREFIX = "isf_host_input_"
 VERTEX = """#version 330
 out vec2 isf_FragNormCoord;
 void main() {
@@ -96,11 +99,19 @@ def _event_schedule(project, config, names):
 def compile_fragment(raw, controls, targets=(), *, vertex=None):
     """Translate the one ISF output assignment into the existing guarded grammar."""
     text = raw.decode("utf-8-sig").lstrip()
-    names = [c["name"] for c in controls] + list(targets)
-    scopes = dict(HOST, **{c["name"]: GLSL_TYPES[c["type"]] for c in controls})
+    input_types = {c["name"]: GLSL_TYPES[c["type"]] for c in controls}
+    names = list(input_types) + list(targets)
+    uniform_aliases = {
+        name: UNIFORM_ALIAS_PREFIX + name
+        for name, kind in LEGACY_VALUE_NAMES.items()
+        if input_types.get(name) == kind
+    }
+    scopes = dict(HOST, **{uniform_aliases.get(name, name): kind for name, kind in input_types.items()})
     scopes.update({name: "sampler2D" for name in targets})
     if any(
-        name in PURE_CALLS or name in {"transition", "isf_arg", FRAGMENT_RESULT, OUTPUT, WRAPPER}
+        name.startswith(UNIFORM_ALIAS_PREFIX)
+        or (name in PURE_CALLS and (name not in uniform_aliases or name in targets))
+        or name in {"transition", "isf_arg", FRAGMENT_RESULT, OUTPUT, WRAPPER}
         for name in names
     ):
         raise ValueError("ISF audio input shadows a host function or reserved name")
@@ -122,10 +133,22 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         }
     )
     clean, compatibility = desktop_fragment(text[text.index("*/") + 2 :], reserved=reserved)
+    if re.search(rf"\b{UNIFORM_ALIAS_PREFIX}[A-Za-z_0-9]*", clean):
+        raise ValueError("ISF shader uses a reserved uniform alias")
+    # Do not rename actual builtin calls. No admitted swizzle can be
+    # named length, but excluding dotted identifiers keeps the split clear.
+    for name, alias in uniform_aliases.items():
+        clean = re.sub(rf"(?<![.\w]){name}\b(?!\s*\()", alias, clean)
     clean, varyings = extract_varyings(clean, vertex, reserved, scopes)
     scopes.update(varying_types(vertex, varyings))
     body, helpers, functions, constants, loop_constants, source_tokens, aliases, constant_array_elements = (
-        split_functions(clean, scopes, HELPERS)
+        split_functions(
+            clean, scopes, HELPERS,
+            shadowable=(
+                {name for name, kind in input_types.items() if kind != "sampler2D"}
+                - uniform_aliases.keys() - HOST.keys()
+            ),
+        )
     )
     if re.search(rf"\b(?:return|{OUTPUT})\b", body):
         raise ValueError("ISF audio has a reserved result name or an early return")
@@ -173,7 +196,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-constant-tables-v16",
+        policy="trusted-isf-legacy-names-v17",
+        uniform_aliases=uniform_aliases,
         varyings=varyings,
         vertex_profile=vertex,
         **compatibility,
@@ -380,6 +404,7 @@ class TrustedISFAudio:
             [p["target"] for p in self.passes if p["target"]],
             vertex=companion["profile"] if companion else None,
         )
+        self.uniform_aliases = report["uniform_aliases"]
         self.vertex = vertex_source(companion["profile"], report["varyings"]) if companion else VERTEX
         self.vertices = 6 if companion else 3
         self.pcm, pcm_hash = None, None
@@ -545,6 +570,7 @@ class TrustedISFAudio:
             if self.timing is not None:
                 settings["progress"] = self._progress(elapsed)
             for key, value in settings.items():
+                key = self.uniform_aliases.get(key, key)
                 if key in self.program:
                     self.program[key].value = value
             self.vao.render(vertices=self.vertices)

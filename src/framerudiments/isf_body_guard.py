@@ -509,7 +509,7 @@ class ISFBodyChecker(_Checker):
 
     def inspect_helper(self, parameters, readonly_parameters):
         names = self.host_uniforms | parameters
-        readonly = set(self.host_uniforms) | readonly_parameters
+        readonly = (self.host_uniforms.keys() - parameters.keys()) | readonly_parameters
         if self._block(names, readonly, 1, 0, 0, helper=True) is not None:
             raise ValueError("ISF helper must return a value on every path")
         return self._report()
@@ -559,7 +559,7 @@ def _alias_reads(source, aliases):
     return "".join(parts) + source[previous_end:]
 
 
-def split_functions(source, uniforms, host_helpers):
+def split_functions(source, uniforms, host_helpers, *, shadowable=()):
     """Check complete helpers and matching prototypes without forwarding raw declarations."""
     parser = _Checker(
         _tokens(source, max_tokens=MAX_ISF_SOURCE_TOKENS),
@@ -749,7 +749,13 @@ def split_functions(source, uniforms, host_helpers):
         )
         parameters, readonly = {}, set()
         for ty, token, const in args:
-            parameter = guard._variable(token, parameters)
+            if (
+                token.category == "id" and token.value in shadowable
+                and token.value not in parameters and token.value not in guard.reserved and ty in VALUE_TYPES
+            ):
+                parameter = token.value
+            else:
+                parameter = guard._variable(token, parameters)
             parameters[parameter] = ty
             if const or ty == "sampler2D":
                 readonly.add(parameter)

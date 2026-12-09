@@ -30,6 +30,7 @@ PINS = {
     "1117174b74b897ae100f8325b4542e215564ff92e2aa814d0fa790faf3ce2ef0": "flow-neighbours-v1",
     "0463ddb0ada014c251c4233c2f2ea90cc2e7409b241d3b08bfb49f8a927b4332": "perspective-quad-v1",
     "3efd9466cc3a7b51568f04c6068f8104be70f6b47d78abd9b3511a59a94b44c8": "pixel-corner-quad-v1",
+    "2f9a340359fc6421343e9bd28479449c92ade14a105a52c9e69cc9e20986f295": "light-leak-matrix-v1",
 }
 NEIGHBOURS = {
     "left_coord": "-d.x, 0.0",
@@ -70,6 +71,7 @@ PROFILES = {
     "flow-neighbours-v1": (NEIGHBOURS, None),
     "perspective-quad-v1": ({}, None),
     "pixel-corner-quad-v1": ({}, None),
+    "light-leak-matrix-v1": ({"rotmat": ""}, "angle"),
 }
 GEOMETRY_CONTROLS = {
     "perspective-quad-v1": dict.fromkeys(("xrot", "yrot", "zrot", "zoom"), "float"),
@@ -79,19 +81,25 @@ TAP_COUNTS = {
     "fast-blur-taps-v1": 5, "edge-blur-taps-v1": 5,
     "multiscale-blur-taps-v1": 5, "fixed-glow-taps-v1": 3,
 }
-DECLARATION = re.compile(r"\s*(?:in|varying)\s+vec2\s+([A-Za-z][A-Za-z0-9_]*)\s*(?:\[\s*(\d{1,2})\s*\])?\s*;")
+DECLARATION = re.compile(
+    r"\s*(?:in|varying)\s+(vec2|mat2)\s+([A-Za-z][A-Za-z0-9_]*)\s*(?:\[\s*(\d{1,2})\s*\])?\s*;"
+)
 
 
 def varying_types(profile, names):
-    count = TAP_COUNTS.get(profile)
-    return {name: f"vec2[{count}]" if name == "texOffsets" and count else "vec2" for name in names}
+    types = dict.fromkeys(names, "vec2")
+    if profile == "light-leak-matrix-v1" and "rotmat" in types:
+        types["rotmat"] = "mat2"
+    if profile in TAP_COUNTS and "texOffsets" in types:
+        types["texOffsets"] = f"vec2[{TAP_COUNTS[profile]}]"
+    return types
 
 
 def varying_declarations(profile, names, qualifier):
     fields = []
     for name, kind in varying_types(profile, names).items():
-        size = kind.removeprefix("vec2")
-        fields.append(f"{qualifier} vec2 {name}{size};")
+        base, bracket, size = kind.partition("[")
+        fields.append(f"{qualifier} {base} {name}{bracket}{size};")
     return "\n".join(fields)
 
 
@@ -118,11 +126,13 @@ def extract_varyings(source, profile, reserved, uniforms):
             raise ValueError(f"ISF geometry profile needs the declared {kind} input {name}")
     names = []
     while (match := DECLARATION.match(source)) is not None:
-        name = match[1]
+        kind, name, extent = match.groups()
         if name not in allowed or name in reserved or name in names:
             raise ValueError("ISF fragment varying needs a matching pinned vertex profile")
-        extent = str(TAP_COUNTS[profile]) if name == "texOffsets" else None
-        if match[2] != extent:
+        expected = varying_types(profile, [name])[name]
+        if kind != expected.partition("[")[0]:
+            raise ValueError("ISF varying type must match its pinned vertex profile")
+        if (f"{kind}[{extent}]" if extent else kind) != expected:
             raise ValueError("ISF varying array size must match its pinned vertex profile")
         names.append(name)
         source = source[match.end() :]
@@ -221,6 +231,10 @@ def vertex_source(profile, names):
     translated_coord = (radius * vec2(cos(phase), sin(phase)) + vec2(0.5)) / RENDERSIZE + vec2(0.5);"""
     elif profile == "morphology-neighbours-v1":
         assignments = "\n".join(f"    {name} = isf_FragNormCoord + vec2({offsets[name]});" for name in names)
+    elif profile == "light-leak-matrix-v1":
+        assignments = """    float turn = radians(clamp(angle, 0.0, 360.0));
+    float c = cos(turn), s = sin(turn);
+    rotmat = mat2(c, s, -s, c);"""
     elif profile == "pixel-neighbours-v1":
         assignments = "    vec2 pixel = isf_FragNormCoord * RENDERSIZE, d = vec2(1.0);\n" + "\n".join(
             f"    {name} = pixel + vec2({offsets[name]});" for name in names

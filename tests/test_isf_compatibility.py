@@ -251,3 +251,64 @@ def test_native_geometry_profiles_clip_and_restore_the_same_quad(fixture, monkey
             assert frame.getpixel((12, 12)) == pytest.approx(outer, abs=1)
             assert frame.getpixel((42, 34)) == pytest.approx((64, 128, 191), abs=1)
             assert c.frame(30)[0].tobytes() == frame.tobytes()
+
+
+def test_legacy_length_value_keeps_the_builtin_callable_and_reserved_names():
+    inputs = [{"name": "length", "type": "float"}]
+    raw = (HEADER + "void main(){gl_FragColor=vec4(length+length(vec2(0,1)));}").encode()
+    source, report = compile_fragment(raw, inputs)
+    assert report["uniform_aliases"] == {"length": "isf_host_input_length"}
+    assert "isf_host_input_length+length(vec2" in source
+    with pytest.raises(ValueError, match="reserved uniform alias"):
+        compile_fragment(raw.replace(b"vec2(0,1)", b"vec2(isf_host_input_length,1)"), inputs)
+    with pytest.raises(ValueError, match="shadows a host function"):
+        compile_fragment(raw, [{"name": "length", "type": "image"}])
+    with pytest.raises(ValueError, match="mutable local"):
+        compile_fragment(raw.replace(b"gl_FragColor=", b"length=0.0;gl_FragColor="), inputs)
+
+
+@pytest.mark.parametrize("signature", [
+    "float f(const in float size) { size += 1.0; return size; }",
+    "float f(float TIME) { TIME += 1.0; return TIME; }",
+    "float f(float inputImage) { return inputImage; }",
+])
+def test_helper_cannot_modify_const_parameters_or_shadow_host_or_sampler(signature):
+    inputs = [{"name": "size", "type": "float"}, {"name": "inputImage", "type": "image"}]
+    raw = (HEADER + signature + "void main(){gl_FragColor=vec4(1.0);}").encode()
+    with pytest.raises(ValueError, match="mutable local|reserved local"):
+        compile_fragment(raw, inputs)
+
+
+@pytest.mark.isf_gl
+def test_native_legacy_value_and_matrix_varying_and_parameter_copy(fixture, monkeypatch):
+    need_context()
+    root = fixture[3]
+    raw = b"test-only matrix profile description, never executable"
+    vertex = root / "light.vs"
+    vertex.write_bytes(raw)
+    monkeypatch.setitem(PINS, sha256(raw).hexdigest(), "light-leak-matrix-v1")
+    shader = root / "light.fs"
+    shader.write_text(
+        """/*{"ISFVSN":"2","INPUTS":[{"NAME":"length","TYPE":"float","DEFAULT":0.25},
+          {"NAME":"angle","TYPE":"float","DEFAULT":90},{"NAME":"size","TYPE":"float","DEFAULT":0.1}]}*/
+        in mat2 rotmat;
+        float adjust(float size) { size *= 2.0; return size; }
+        void main() {
+            vec2 twist = rotmat * vec2(0.25, 0.0);
+            gl_FragColor = vec4(length + length(vec2(0.25, 0.0)), abs(twist.x) + size,
+                                abs(twist.y) + adjust(size), 1.0);
+        }
+        """,
+        encoding="utf-8",
+    )
+    p = scene(fixture, None, changes=lambda opts: opts.update(shader=pin(root, shader), vertex=pin(root, vertex)))
+    with closing(Compositor(p, layer_cache=False)) as c:
+        frame = c.frame(0)[0]
+        assert frame.getpixel((42, 34)) == pytest.approx((128, 26, 115), abs=1)
+        assert c.frame(30)[0].tobytes() == frame.tobytes()
+    with pytest.raises(ValueError, match="varying type must match"):
+        compile_fragment(
+            shader.read_bytes().replace(b"in mat2", b"in vec2"),
+            [{"name": "length", "type": "float"}, {"name": "angle", "type": "float"}],
+            vertex="light-leak-matrix-v1",
+        )
