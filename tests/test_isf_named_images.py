@@ -1,6 +1,7 @@
 """Verify pinned extra images, exact texture slots, and independent source clocks."""
 
 from contextlib import closing
+from PIL import Image
 import json
 
 import pytest
@@ -8,7 +9,7 @@ import pytest
 from framerudiments import Compositor
 from framerudiments.isf_catalogue import inspect_bank
 from framerudiments.isf_metadata import _metadata, check_input_count
-from framerudiments.sonic_isf import plans
+from framerudiments.sonic_isf import compile_fragment, plans
 from test_isf_feedback_bank import need_context
 from test_isf_image_filters import fixture as shared, footage, pin, scene, still
 from test_isf_transitions import project as transition_scene
@@ -117,3 +118,63 @@ def test_transition_accepts_a_third_pinned_image(fixture):
             "endImage": 0,
             "matte": 0,
         }
+
+
+@pytest.mark.parametrize(
+    ("inputs", "targets", "body", "message"),
+    [
+        ([], (), "gl_FragColor = _missing_imgRect;", "requires a declared image"),
+        ([("wave", "audio")], (), "gl_FragColor = _wave_imgRect;", "requires a declared image"),
+        ([], ("history",), "gl_FragColor = _history_imgRect;", "requires a declared image"),
+        ([("_mask_imgRect", "color")], (), "gl_FragColor = _mask_imgRect;", "reserved name"),
+        ([("mask", "image")], ("_mask_imgRect",), "gl_FragColor = _mask_imgRect;", "reserved name"),
+        ([("mask", "image")], (), "_mask_imgRect.z = 1.; gl_FragColor = vec4(1.);", "mutable local"),
+        ([("mask", "image")], (), "vec4 _mask_imgRect = vec4(1.); gl_FragColor = _mask_imgRect;", "reserved"),
+    ],
+)
+def test_image_rectangle_is_read_only_and_cannot_create_resources(inputs, targets, body, message):
+    raw = shader(inputs, body)
+    with pytest.raises(ValueError, match=message):
+        compile_fragment(raw, _metadata(raw)["inputs"], targets)
+
+
+def test_rectangle_detection_ignores_comments_and_inactive_paths(tmp_path):
+    raw = shader(
+        [("mask", "image")],
+        """
+        // gl_FragColor = _notBound_imgRect;
+        #ifdef GL_ES
+        gl_FragColor = _different_imgRect;
+        #else
+        gl_FragColor = _mask_imgRect * 0.01;
+        #endif
+        """,
+    )
+    (tmp_path / "rect.fs").write_bytes(raw)
+    row = inspect_bank(tmp_path)["files"][0]
+    assert row["status"] == "static-subset-match"
+    assert row["legacy_image_rects"] == {"_mask_imgRect": "mask"}
+
+
+@pytest.mark.isf_gl
+def test_rectangle_uses_native_image_sizes_without_active_samplers(fixture):
+    need_context()
+    root = fixture[3]
+    plate = still(root)
+    mask = root / "narrow.png"
+    Image.new("RGB", (17, 29)).save(mask)
+    path = root / "size-only.fs"
+    path.write_bytes(shader(
+        [("inputImage", "image"), ("mask", "image")],
+        "vec4 source = _inputImage_imgRect; vec4 rect = _mask_imgRect;"
+        "gl_FragColor = vec4((rect.x + rect.y + source.z) / 255., rect.zw / 255., 1.);",
+    ))
+
+    def change(opts):
+        opts.update(shader=pin(root, path), images={"mask": {"file": pin(root, mask)}})
+
+    p = scene(fixture, {"file": plate}, changes=change, bounds=(10, 10, 81, 50))
+    with closing(Compositor(p, layer_cache=False)) as c:
+        im = c.frame(0)[0]
+        assert im.getpixel((16, 16)) == (64, 17, 29)
+        assert c.layers[0].isf.image_textures == {}

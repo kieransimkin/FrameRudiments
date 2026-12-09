@@ -323,8 +323,9 @@ Constant global palettes brought it to 206. The fixed blur and glow
 companions brought it to 214. The feedback-neighbour and geometry profiles
 brought it to 218. The Light Leak companion and checked helper parameter
 shadowing brought it to 225. Checked early exits from fixed loops
-bring it to **230 of 327**, including 30 persistent shaders.
-At 1920 × 1080, 220 also match. Run
+brought it to 230. Read-only legacy pixel rectangles for declared image
+bindings bring it to **232 of 327**, including 31 persistent shaders.
+At 1920 × 1080, 222 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

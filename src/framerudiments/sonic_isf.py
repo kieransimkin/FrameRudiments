@@ -56,6 +56,7 @@ MAX_EVENT_PULSES = 4096
 # A reviewed legacy control collides with the GLSL length() builtin.
 LEGACY_VALUE_NAMES = {"length": "float"}
 UNIFORM_ALIAS_PREFIX = "isf_host_input_"
+LEGACY_IMAGE_RECT = re.compile(r"\b_[A-Za-z_][A-Za-z_0-9]*_imgRect\b")
 VERTEX = """#version 330
 out vec2 isf_FragNormCoord;
 void main() {
@@ -110,6 +111,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     scopes.update({name: "sampler2D" for name in targets})
     if any(
         name.startswith(UNIFORM_ALIAS_PREFIX)
+        or LEGACY_IMAGE_RECT.fullmatch(name)
         or (name in PURE_CALLS and (name not in uniform_aliases or name in targets))
         or name in {"transition", "isf_arg", FRAGMENT_RESULT, OUTPUT, WRAPPER}
         for name in names
@@ -139,6 +141,17 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     # named length, but excluding dotted identifiers keeps the split clear.
     for name, alias in uniform_aliases.items():
         clean = re.sub(rf"(?<![.\w]){name}\b(?!\s*\()", alias, clean)
+    # VIDVOX's legacy pixel rectangle is host data, not an extra image
+    # binding. Admit it only for an existing pinned image (including imports).
+    image_rects = {
+        f"_{item['name']}_imgRect": item["name"] for item in controls if item["type"] == "image"
+    }
+    requested_rects = set(LEGACY_IMAGE_RECT.findall(clean))
+    if unknown := requested_rects - image_rects.keys():
+        raise ValueError(f"ISF legacy image rectangle requires a declared image: {min(unknown)}")
+    image_rects = {name: image_rects[name] for name in sorted(requested_rects)}
+    scopes.update(dict.fromkeys(image_rects, "vec4"))
+    reserved.update(image_rects)
     clean, varyings = extract_varyings(clean, vertex, reserved, scopes)
     scopes.update(varying_types(vertex, varyings))
     body, helpers, functions, constants, loop_constants, source_tokens, aliases, constant_array_elements = (
@@ -196,7 +209,8 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-loop-exits-v18",
+        policy="trusted-isf-image-rects-v19",
+        image_rects=image_rects,
         uniform_aliases=uniform_aliases,
         varyings=varyings,
         vertex_profile=vertex,
@@ -405,6 +419,7 @@ class TrustedISFAudio:
             vertex=companion["profile"] if companion else None,
         )
         self.uniform_aliases = report["uniform_aliases"]
+        self.image_rects = report["image_rects"]
         self.vertex = vertex_source(companion["profile"], report["varyings"]) if companion else VERTEX
         self.vertices = 6 if companion else 3
         self.pcm, pcm_hash = None, None
@@ -486,6 +501,11 @@ class TrustedISFAudio:
                 tex.repeat_x = tex.repeat_y = False
                 tex.swizzle = "RRR1"
                 self.textures[name] = tex
+            # Set dimensions even when only the rectangle survives GLSL
+            # optimisation and the corresponding sampler is not active.
+            for alias, name in self.image_rects.items():
+                if alias in self.program:
+                    self.program[alias].value = (0.0, 0.0, *self.images[name].size)
             self.image_textures = {}
             for unit, (name, source) in enumerate(self.images.items(), len(self.samplers)):
                 if name not in self.program:

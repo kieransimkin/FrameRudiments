@@ -70,6 +70,7 @@ def inspect_bank(root, *, size=(512, 512)):
                 vertex_companion=companion,
                 needs_input_image=metadata["kind"] == "filter",
                 named_image_inputs=extra_image_names(inputs),
+                legacy_image_rects=control_flow["image_rects"],
                 event_inputs=event_names(inputs),
                 imported_texture_hints=metadata["imports"],
                 needs_transition=metadata["kind"] == "transition",

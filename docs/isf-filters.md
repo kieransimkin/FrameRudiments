@@ -90,6 +90,17 @@ rejected. Each image has its own clock, dimensions and pin; all share the
 four-image and 64 MiB texture limits. The catalogue reports
 `named_image_inputs` separately from scalar controls.
 
+### Legacy image rectangles
+
+Reviewed older shaders such as Radial Replicate and Trail Mask can read
+`_<imageName>_imgRect` for a declared, pinned image or import. The read-only
+`vec4` contains `(0, 0, source width, source height)` in pixels, independent
+of the current pass resolution. It adds no texture slot or project control.
+This alias is not exposed for audio textures or pass buffers. Prefer
+[`IMG_SIZE(name)`](https://docs.isf.video/primer_chapter_4.html) in new
+shaders that only need the dimensions. Mask Afterglow demonstrates the
+legacy form in the filter gallery.
+
 ## Pin standard ISF imports
 
 For a shader with

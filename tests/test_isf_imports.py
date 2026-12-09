@@ -134,3 +134,19 @@ def test_gl_uses_only_the_pinned_texture_not_the_path_in_metadata(fixture):
         assert c.frame_reports()["visible"]["isf_audio"]["image_frames"] == {"ink": 0}
         report = c.layers[0].isf.evidence["imported_textures"][0]
         assert report["path_hint"] == "texture.png" and report["sha256"] == pin(root, approved)["sha256"]
+
+
+@pytest.mark.isf_gl
+def test_legacy_rectangle_uses_the_explicit_import_pin(fixture):
+    need_context()
+    root = fixture[3]
+    approved = root / "pinned.png"
+    Image.new("RGB", (23, 37)).save(approved)
+    raw = root / "rect.fs"
+    raw.write_bytes(imported_shader(body="gl_FragColor = vec4(_ink_imgRect.zw / 255., 0., 1.);"))
+
+    def change(opts):
+        opts.update(shader=pin(root, raw), imports={"ink": pin(root, approved)})
+
+    with closing(Compositor(scene(fixture, None, changes=change), layer_cache=False)) as c:
+        assert c.frame(0)[0].getpixel((16, 16)) == (23, 37, 0)

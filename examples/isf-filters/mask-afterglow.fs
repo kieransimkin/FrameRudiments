@@ -4,7 +4,8 @@
 "PASSES":[{"TARGET":"maskHistory","PERSISTENT":true,"FLOAT":true,"WIDTH":"$WIDTH/2","HEIGHT":"$HEIGHT/2"},{}]}*/
 void main() {
     vec2 uv = isf_FragNormCoord;
-    float mask = IMG_NORM_PIXEL(maskImage, uv).r;
+    vec4 maskRect = _maskImage_imgRect;
+    float mask = IMG_PIXEL(maskImage, maskRect.xy + uv * maskRect.zw).r;
     if (PASSINDEX == 0) {
         vec2 drift = uv + vec2(-0.002, -0.004);
         float older = IMG_NORM_PIXEL(maskHistory, drift).r;
