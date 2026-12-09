@@ -1,9 +1,9 @@
 # ISF image and footage filters
 
 Trusted ISF generators can still draw from audio, and a reviewed ISF filter can
-now sample a pinned `inputImage` texture. [Compare four footage treatments](https://kieransimkin.github.io/FrameRudiments/isf-filters/):
-untreated footage, a stereo FFT-driven colour split, halftone, and a ten-pass
-feedback prism. The original two-pass afterimage is still available. The halftone example builds its ink colour component by component. The four panels use the same prepared original animation and
+now sample a pinned `inputImage` texture. [Compare five footage treatments](https://kieransimkin.github.io/FrameRudiments/isf-filters/):
+untreated footage, a stereo FFT-driven colour split, halftone, a ten-pass
+feedback prism, and an independently timed mask with persistent afterglow. The original two-pass afterimage is still available. The halftone example builds its ink colour component by component. The five panels use the same prepared original animation and
 an unchanged excerpt of *Star Lights Glow (Mystery Liquid Kick)*.
 
 ## Configure a still or a clip
@@ -60,6 +60,33 @@ export frame rate. `edge` supports `error` (coverage required), `hold`
 at each historical step, including a cold seek. Excerpt repeats restart
 both footage time and feedback. The input texture is limited to 2048 pixels
 per side and 2,097,152 pixels total; it counts against the pass texture budget.
+
+## Bind additional declared images
+
+Declare extra `TYPE: "image"` names in the shader, then supply each by name
+under `isf_audio.images`. For example, a filter with `inputImage` and
+`maskImage` can use a separate mask clip:
+
+```json
+"images": {
+  "maskImage": {
+    "footage": {
+      "manifest": {"path": "stencils/frames.json", "sha256": "<manifest SHA-256>"},
+      "offset_seconds": 0.2,
+      "edge": "loop"
+    }
+  }
+}
+```
+
+The primary `inputImage` still uses `input_image`; a transition still binds
+`startImage` and `endImage` via its own settings. A generator can also have
+named image controls and no primary plate, for example a lookup texture.
+Every additional declared image must be supplied even if the GL compiler
+optimises away its sampler. Unknown keys and duplicate primary bindings are
+rejected. Each image has its own clock, dimensions and pin; all share the
+four-image and 64 MiB texture limits. The catalogue reports
+`named_image_inputs` separately from scalar controls.
 
 Install `framerudiments[gpu]` for a shader with no audio texture, or
 `framerudiments[gpu,scope]` for waveform or FFT inputs. No live camera,

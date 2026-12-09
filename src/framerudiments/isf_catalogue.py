@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from .isf_metadata import AUDIO_TYPES, _metadata
+from .isf_metadata import AUDIO_TYPES, _metadata, check_input_count, extra_image_names
 from .isf_vertex import vertex_profile
 
 LIMIT = 512
@@ -41,8 +41,7 @@ def inspect_bank(root, *, size=(512, 512)):
             metadata = _metadata(raw)
             inputs = metadata["inputs"]
             audio = [c for c in inputs if c["type"] in AUDIO_TYPES]
-            if len(audio) > 4 or len(inputs) > 16:
-                raise ValueError("Use up to four audio textures and 16 total inputs")
+            check_input_count(inputs)
             if any(c["type"] == "audioFFT" and c.get("maximum_samples", 512) > 1024 for c in audio):
                 raise ValueError("audioFFT textures cannot exceed 1024 bins")
             targets = [p["target"] for p in metadata["pass_plan"] if "target" in p]
@@ -70,6 +69,7 @@ def inspect_bank(root, *, size=(512, 512)):
                 kind=metadata["kind"],
                 vertex_companion=companion,
                 needs_input_image=metadata["kind"] == "filter",
+                named_image_inputs=extra_image_names(inputs),
                 needs_transition=metadata["kind"] == "transition",
                 persistent=any(p.get("persistent") for p in metadata["pass_plan"]),
                 control_flow={

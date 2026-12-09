@@ -3,6 +3,7 @@
 import argparse
 from contextlib import closing
 from pathlib import Path
+import math
 import shutil
 
 from PIL import Image, ImageDraw, ImageFont
@@ -22,33 +23,49 @@ ROWS = (
     ("signal-split", "AUDIO-REACTIVE SPLIT"),
     ("print-halftone", "BLUE PRINT / HALFTONE"),
     ("feedback-prism", "TEN-PASS FEEDBACK PRISM"),
+    ("mask-afterglow", "MASK AFTERGLOW"),
 )
 
 
-def project(inputs, name, size, audio, frame_pin, clock, source):
+MASK_FPS = 30
+
+
+def mask_frame(index):
+    t = index / MASK_FPS
+    mask = Image.new("RGB", (224, 224), "black")
+    ink = ImageDraw.Draw(mask)
+    cx = 112 + 58 * math.cos(t * 2.1)
+    cy = 112 + 58 * math.sin(t * 1.5)
+    r = 35 + 10 * math.sin(t * 2.7)
+    ink.ellipse((cx - r, cy - r, cx + r, cy + r), fill="white")
+    ink.ellipse((cx - r + 10, cy - r + 10, cx + r - 10, cy + r - 10), fill="#787878")
+    return mask
+
+
+def project(inputs, name, size, audio, frame_pin, mask_pin, clock, source):
     w, h = size
     bg = Image.new("RGB", size, "#0e1528")
     ink = ImageDraw.Draw(bg)
     ink.text((22, 20), "ISF FOOTAGE FILTERS", fill="#f1f7ff", font=ImageFont.load_default(size=31))
     ink.text(
         (24, 62),
-        "STAR LIGHTS GLOW  /  ORIGINAL FOOTAGE, FOUR TREATMENTS",
+        "STAR LIGHTS GLOW  /  ORIGINAL FOOTAGE, FIVE TREATMENTS",
         fill="#9eb8d5",
         font=ImageFont.load_default(size=13),
     )
-    side = 192 if h > w else 260
-    step = side + 34
+    side = 150 if h > w else 256
+    step = side + (29 if h > w else 48)
     positions = (
-        [(w // 2 - side // 2, 123 + step * i) for i in range(4)]
+        [(w // 2 - side // 2, 115 + step * i) for i in range(5)]
         if h > w
-        else [(160 + 455 * (i % 2), 119 + step * (i // 2)) for i in range(4)]
+        else [(96 + step * i, 117) for i in range(3)] + [(248 + step * i, 421) for i in range(2)]
     )
     layers = []
     for (key, label), (x, y) in zip(ROWS, positions, strict=True):
         ink.rounded_rectangle(
             (x - 12, y - 26, x + side + 12, y + side + 7), radius=12, fill="#19213a", outline="#3a4d6a"
         )
-        ink.text((x, y - 22), label, font=ImageFont.load_default(size=15), fill="#c6eaff")
+        ink.text((x, y - 22), label, font=ImageFont.load_default(size=12 if h > w else 15), fill="#c6eaff")
         shader = inputs.parent / "shaders" / f"{key}.fs"
         layers.append(
             dict(
@@ -63,6 +80,10 @@ def project(inputs, name, size, audio, frame_pin, clock, source):
                 ),
             )
         )
+        if key == "mask-afterglow":
+            layers[-1]["isf_audio"]["images"] = {
+                "maskImage": {"footage": {"manifest": mask_pin, "offset_seconds": 0.2, "edge": "loop"}}
+            }
     poster = inputs / f"{name}-board.png"
     bg.save(poster)
     rate = source["sample_rate"]
@@ -105,6 +126,12 @@ def qualify(output, local_master):
         dancer(index).save(frames / f"{index:08d}.png")
     ref = write_footage_manifest(frames, PLATE_FPS)
     frame_pin = dict(path="footage/frames.json", sha256=ref["sha256"])
+    masks = inputs / "masks"
+    masks.mkdir()
+    for index in range(round((END - START) * MASK_FPS)):
+        mask_frame(index).save(masks / f"{index:08d}.png")
+    mask_manifest = write_footage_manifest(masks, MASK_FPS)
+    mask_pin = dict(path="masks/frames.json", sha256=mask_manifest["sha256"])
     shaders = output / "shaders"
     shaders.mkdir()
     for key, _ in ROWS:
@@ -117,7 +144,7 @@ def qualify(output, local_master):
     shapes = {}
     ffmpeg, ffprobe = binaries()
     for name, size in (("widescreen", (1056, 708)), ("portrait", (504, 1024))):
-        p = project(inputs, name, size, audio, frame_pin, clock, source)
+        p = project(inputs, name, size, audio, frame_pin, mask_pin, clock, source)
         with closing(Compositor(p, layer_cache=False)) as comp:
             for index in (0, 6, 46, 125, 228, 294, 375, 419):
                 image = comp.frame(index)[0]
@@ -128,6 +155,10 @@ def qualify(output, local_master):
                     index * PLATE_FPS // FPS
                 }
                 assert comp.frame_reports()["feedback-prism"]["isf_audio"]["passes"] == 10
+                assert comp.frame_reports()["mask-afterglow"]["isf_audio"]["image_frames"] == {
+                    "inputImage": index * PLATE_FPS // FPS,
+                    "maskImage": (index * MASK_FPS // FPS + 6) % 210,
+                }
             i = 294
             expected = comp.frame(i)[0]
             comp.frame(2)
@@ -144,7 +175,7 @@ def qualify(output, local_master):
         shapes[name] = dict(row, pcm_sha256=audio_digest(ffmpeg, video), gl_renderer=backend)
     assert shapes["widescreen"]["pcm_sha256"] == shapes["portrait"]["pcm_sha256"]
     catalogue = inspect_bank(shaders)
-    assert catalogue["matches"] == catalogue["total"] == 6
+    assert catalogue["matches"] == catalogue["total"] == 7
     write(output / "catalogue.json", catalogue)
     write(
         output / "evidence.json",
@@ -156,6 +187,7 @@ def qualify(output, local_master):
             footage_fps=PLATE_FPS,
             filters=len(ROWS),
             feedback_prism_passes=10,
+            additional_image=dict(name="maskImage", fps=MASK_FPS, manifest_sha256=mask_pin["sha256"]),
             exact_cold_seek=True,
             videos=shapes,
         ),
@@ -169,7 +201,7 @@ body{{background:#0e1528;color:#edf7ff;font:1rem/1.55 system-ui;max-width:62rem;
 a{{color:#8fedde}}video{{display:block;width:100%}}.tall{{max-width:32rem}}
 </style><main><h1>ISF Footage Filters</h1>
 <p>The same prepared animation drives each filter: unmodified footage, an audio-reactive colour split,
-a halftone print, and a ten-pass feedback prism. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
+a halftone print, a ten-pass feedback prism, and a persistent glow driven by a separately timed mask. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
 soundtrack plays unchanged. In the filter graph, the footage moves at its own 24 fps while the project
 and feedback use 60 fps.</p>
 <video controls playsinline preload="none" poster="widescreen.png" src="widescreen/video.mp4"></video>

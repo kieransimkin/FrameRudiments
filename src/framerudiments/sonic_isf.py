@@ -14,7 +14,14 @@ from .isf_compat import desktop_fragment
 from .isf_vertex import extract_varyings, vertex_profile, vertex_source
 from .isf_body_guard import ISFBodyChecker, OUTPUT, WRAPPER, split_functions
 from .io import fields
-from .isf_metadata import AUDIO_TYPES, _check_bounds, _metadata, _typed_value
+from .isf_metadata import (
+    AUDIO_TYPES,
+    _check_bounds,
+    _metadata,
+    _typed_value,
+    check_input_count,
+    extra_image_names,
+)
 from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
 from .isf_image_input import ISFImageInput
 
@@ -201,7 +208,11 @@ void main() { out_color = texture(final_surface, isf_FragNormCoord); }
 
 class TrustedISFAudio:
     def __init__(self, project, config, size):
-        fields(config, {"shader", "trusted_shader", "controls", "input_image", "transition", "vertex"}, "ISF")
+        fields(
+            config,
+            {"shader", "trusted_shader", "controls", "input_image", "transition", "vertex", "images"},
+            "ISF",
+        )
         if config.get("trusted_shader") is not True or "shader" not in config:
             raise ValueError("ISF audio requires an exact shader pin and trusted_shader: true")
         if size[0] * size[1] > MAX_LAYER_PIXELS or max(size) > MAX_PASS_SIDE:
@@ -213,9 +224,14 @@ class TrustedISFAudio:
             raise ValueError("ISF audio shader exceeds 64 KiB or changed after pinning")
         meta = _metadata(raw)
         inputs = meta["inputs"]
+        check_input_count(inputs)
         self.samplers = [c for c in inputs if c["type"] in AUDIO_TYPES]
-        if len(self.samplers) > 4 or len(inputs) > 16:
-            raise ValueError("ISF accepts up to four audio textures and 16 inputs")
+        extra = extra_image_names(inputs)
+        supplied = config.get("images", {})
+        fields(supplied, set(extra), "ISF images")
+        missing = [name for name in extra if name not in supplied]
+        if missing:
+            raise ValueError(f"ISF missing pinned image inputs: {missing}")
         if ("input_image" in config) != (meta["kind"] == "filter"):
             raise ValueError(
                 "ISF inputImage filters require input_image; other shader kinds must not supply it"
@@ -255,6 +271,7 @@ class TrustedISFAudio:
                 "startImage": ISFImageInput(project, timing["start_image"]),
                 "endImage": ISFImageInput(project, timing["end_image"]),
             }
+        self.images.update({name: ISFImageInput(project, supplied[name]) for name in extra})
         driven = {"image", *AUDIO_TYPES}
         manual = {c["name"] for c in inputs if c["type"] not in driven}
         if is_transition:
@@ -329,6 +346,7 @@ class TrustedISFAudio:
             textures=self.samplers,
             isf_kind=meta["kind"],
             input_image=self.images["inputImage"].evidence if "inputImage" in self.images else None,
+            image_bindings={name: image.evidence for name, image in self.images.items()},
             passes=self.passes,
             history="source-frame replay with bounded in-memory checkpoints" if self.persistent else "none",
             source_pcm_sha256=pcm_hash,
@@ -531,6 +549,7 @@ class TrustedISFAudio:
             feedback_index=index if self.persistent else None,
             passes=len(self.passes),
             input_image_frame=frames.get("inputImage"),
+            image_frames=frames,
         )
         if self.timing is not None:
             report.update(progress=self._progress(elapsed), transition_image_frames=frames)

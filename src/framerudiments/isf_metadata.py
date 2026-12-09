@@ -15,6 +15,7 @@ AUDIO_TYPES = {"audio", "audioFFT"}
 FILTER_IMAGE = "inputImage"
 TRANSITION_IMAGES = {"startImage", "endImage"}
 IMAGE_NAMES = {FILTER_IMAGE, *TRANSITION_IMAGES}
+MAX_BOUND_IMAGES = 4
 HOST_NAMES = {
     "main",
     "TIME",
@@ -151,12 +152,12 @@ def _kind(inputs):
     if len(by_name) != len(inputs):
         raise ValueError("Duplicate ISF input NAME")
     images = {name for name, control in by_name.items() if control["type"] == "image"}
-    if not images:
-        return "generator"
-    if images == {FILTER_IMAGE}:
-        return "filter"
-    if images != TRANSITION_IMAGES:
-        raise ValueError("ISF image inputs must declare inputImage or the startImage/endImage pair")
+    if not images & TRANSITION_IMAGES:
+        return "filter" if FILTER_IMAGE in images else "generator"
+    if not TRANSITION_IMAGES <= images or FILTER_IMAGE in images:
+        raise ValueError(
+            "ISF image inputs must declare the complete startImage/endImage pair without inputImage"
+        )
     progress = by_name.get("progress", {})
     if progress.get("type") != "float" or progress.get("minimum", 0) != 0 or progress.get("maximum", 1) != 1:
         raise ValueError("ISF transition requires float progress with a 0 to 1 range")
@@ -164,6 +165,19 @@ def _kind(inputs):
         if key in progress:
             _check_bounds(progress[key], {"minimum": 0, "maximum": 1}, f"ISF transition progress {key}")
     return "transition"
+
+
+def extra_image_names(inputs):
+    return [c["name"] for c in inputs if c["type"] == "image" and c["name"] not in IMAGE_NAMES]
+
+
+def check_input_count(inputs):
+    if (
+        len(inputs) > 16
+        or sum(c["type"] in AUDIO_TYPES for c in inputs) > 4
+        or sum(c["type"] == "image" for c in inputs) > MAX_BOUND_IMAGES
+    ):
+        raise ValueError("ISF accepts up to four image, four audio and 16 total inputs")
 
 
 MAX_PASSES = 12

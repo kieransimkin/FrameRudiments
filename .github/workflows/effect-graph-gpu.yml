@@ -114,7 +114,7 @@ jobs:
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q -rs -m isf_gl \
             tests/test_sonic_isf.py tests/test_isf_feedback_bank.py tests/test_isf_bounded_controls.py \
             tests/test_isf_image_filters.py tests/test_isf_transitions.py tests/test_isf_helpers.py \
-            tests/test_isf_definite_assignment.py tests/test_isf_compatibility.py tests/test_isf_pass_sizes.py tests/test_isf_branch_flow.py tests/test_isf_vector_flow.py \
+            tests/test_isf_definite_assignment.py tests/test_isf_compatibility.py tests/test_isf_pass_sizes.py tests/test_isf_branch_flow.py tests/test_isf_vector_flow.py tests/test_isf_named_images.py \
             --junitxml=isf-native-results.xml
           python -c "import xml.etree.ElementTree as E; r=E.parse('isf-native-results.xml'); assert r.findall('.//testcase') and not r.findall('.//skipped')"
       - uses: actions/upload-artifact@v4

@@ -43,7 +43,9 @@ it cannot be overridden under `controls`. All passes see the same progress
 for a given source time. Shader authors should explicitly output their intended
 endpoint images at 0 and 1; the runtime does not bypass a shader at the ends.
 
-Either binding can be a still or a clip. Each clip uses its own native clock,
+Either binding can be a still or a clip. Declare an extra image and bind it
+via [named image inputs](isf-filters.md#bind-additional-declared-images) for a
+matte, luma map or displacement map. Each clip uses its own native clock,
 offset and edge policy. Both clocks start with the excerpt; the incoming clip
 does not start playing only at the cut. Both bindings are evaluated throughout
 the excerpt, so `edge: "error"` requires full coverage even while a plate is

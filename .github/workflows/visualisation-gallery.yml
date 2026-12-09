@@ -274,7 +274,7 @@ jobs:
           NUMBA_CACHE_DIR: ${{ runner.temp }}/stemlab-numba
         run: |
           ruff check src/framerudiments/isf_image_input.py src/framerudiments/sonic_isf.py integration/qualify_isf_filters.py tests/test_isf_image_filters.py
-          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_isf_image_filters.py tests/test_isf_definite_assignment.py tests/test_isf_pass_sizes.py tests/test_isf_vector_flow.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_isf_image_filters.py tests/test_isf_definite_assignment.py tests/test_isf_pass_sizes.py tests/test_isf_vector_flow.py tests/test_isf_named_images.py
           python integration/qualify_isf_filters.py --output "$RUNNER_TEMP/isf-filters"
           mkdir -p _site/isf-filters/{widescreen,portrait}
           cp "$RUNNER_TEMP/isf-filters/"{index.html,evidence.json,catalogue.json,widescreen.png,portrait.png} _site/isf-filters/

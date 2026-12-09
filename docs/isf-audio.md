@@ -172,7 +172,8 @@ and fixed vertex profiles raised the count to 93 of 327, after correcting
 two unsupported companions the original scan ignored. The extended pass
 layouts brought that to 99. Single-statement branches and checked helper
 returns brought that to 116. Component-by-component assignment and literal
-vector indexing now match **131 of 327**, including 14 persistent shaders. Run
+vector indexing brought that to 131. Additional named image inputs now
+match **138 of 327**, including 14 persistent shaders. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound
