@@ -250,7 +250,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         "deferred_locals", "short_arms", "return_sites", "component_initializers", "literal_indices",
         "counted_indices", "array_elements", "clamped_indices", "break_sites", "continue_sites",
         "empty_statements", "local_precision_qualifiers", "scoped_value_bindings", "control_loops",
-        "exhaustive_choice_chains", "inlined_image_reads", "bounded_float_loops", "zero_witnesses",
+        "exhaustive_choice_chains", "inlined_image_reads", "bounded_float_loops", "zero_witnesses", "counted_witnesses",
         "unevaluated_initializers", "palette_cells",
     ):
         report[key] += sum(row[key] for row in functions.values())
@@ -285,7 +285,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-literal-palette-v39",
+        policy="trusted-isf-counted-choice-v40",
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,
         whole_source_steps=total_steps,

@@ -168,6 +168,8 @@ class ISFBodyChecker(_Checker):
         self.float_loop_aliases = {}
         self.zero_witness = None
         self.zero_witnesses = 0
+        self.counted_witness = None
+        self.counted_witnesses = 0
         self.bounded_float_loops = 0
         self.control_choices = control_choices or {}
         self.exhaustive_choice_chains = 0
@@ -542,7 +544,9 @@ class ISFBodyChecker(_Checker):
         # Parameter contracts are only inferred for a whole helper dispatch:
         # no preamble can mutate the argument before its first comparison.
         parameters = self.choice_parameters if helper and depth == 0 and self.index == 0 else {}
-        selectors = parameters.keys() if helper else self.control_choices.keys() & readonly
+        counted = self.counter_ranges.keys() & readonly
+        controls = self.control_choices.keys() & readonly if not helper else set()
+        selectors = parameters.keys() | counted | controls
         simple_choices = bool(selectors)
         pass_chain = (
             not helper and depth == 0 and self.pass_targets and "PASSINDEX" in readonly
@@ -563,6 +567,8 @@ class ISFBodyChecker(_Checker):
             return flow
 
         first_seed = None
+        witnessed = []
+        unique_choices = True
         while True:
             if len(outcomes) >= MAX_IF_ARMS:
                 raise ValueError("ISF flat branch chain exceeds its static arm limit")
@@ -571,17 +577,20 @@ class ISFBodyChecker(_Checker):
             start = self.index
             self._expr(visible, scale, ")", pending=pending, readonly=readonly)
             condition_end = self.tokens[self.index - 1].end
+            case = None
             if simple_choices:
                 case = self._choice_equality(start, visible, selectors)
                 if case is None or (selector is not None and case[0] != selector):
                     simple_choices = False
                 else:
                     selector, value = case
+                    unique_choices &= value not in seen
                     seen.add(value)
             witness = self._zero_test(start, depth) if not outcomes else None
             self.branches += 1
             hit = arm(pass_index=int(self.tokens[start + 2].value) if pass_chain else None)
             outcomes.append(hit)
+            witnessed.append((case, hit))
             if witness is not None and hit is not None:
                 _, _, starts_at_zero, outside, assigned = witness
                 fresh = {name: missing & ~hit.get(name, 0) for name, missing in pending.items() if name in outside}
@@ -600,7 +609,12 @@ class ISFBodyChecker(_Checker):
                     # The driver sees a syntactically total helper. Calls with
                     # a value outside these cases cannot reach compilation.
                     self.compatibility_edits.append((condition_start, condition_end, " "))
-                elif simple_choices and selector in self.control_choices and self.control_choices[selector] <= seen:
+                elif simple_choices and (
+                    (selector in controls and self.control_choices[selector] <= seen)
+                    or (selector in counted and set(range(
+                        self.counter_ranges[selector][0], self.counter_ranges[selector][1] + 1
+                    )) <= seen)
+                ):
                     self.exhaustive_choice_chains += 1
                 else:
                     outcomes.append(pending)
@@ -609,6 +623,20 @@ class ISFBodyChecker(_Checker):
             if self.peek() != "if":
                 outcomes.append(arm(first_seed if len(outcomes) == 1 and first_seed is not None else pending))
                 break
+        counted_witness = self.counted_witness
+        if (
+            simple_choices and unique_choices and counted_witness is not None
+            and (selector, depth) == counted_witness[:2]
+        ):
+            # The loop visits these exact cases, on every path, at this block
+            # depth. Remember their writes only at loop exit, not during an
+            # arbitrary iteration where one or more cases may not have fired.
+            _, _, guaranteed, outside, assigned = counted_witness
+            for (_, value), hit in witnessed:
+                if value in guaranteed and hit is not None:
+                    for name in outside & pending.keys():
+                        missing = pending[name]
+                        assigned[name] = assigned.get(name, 0) | (missing & ~hit.get(name, 0))
         if pass_chain:
             # All tests cost work; only one body can run in a draw, even
             # across lanes. Every body still passes full flow/syntax checks.
@@ -774,8 +802,19 @@ class ISFBodyChecker(_Checker):
         exits = []
         assigned = {}
         outer_witness = self.zero_witness
+        outer_counted_witness = self.counted_witness
+        counted_assigned = {}
+        no_exits = self._loop_reaches_every_step()
+        if not whole_float and no_exits:
+            # A runtime bound controls total coverage; only the minimum
+            # span is guaranteed when inferring cumulative assignments.
+            stride = 1 if up else -1
+            guaranteed = range(first, first + minimum_trips * stride, stride)
+            self.counted_witness = (name, depth + 1, guaranteed, frozenset(visible) - {name}, counted_assigned)
+        else:
+            self.counted_witness = None
         starts_at_zero = radius is None and first == 0
-        if whole_float and (starts_at_zero or radius is not None) and self._loop_reaches_every_step():
+        if whole_float and (starts_at_zero or radius is not None) and no_exits:
             self.zero_witness = (name, depth + 1, starts_at_zero, frozenset(visible), assigned)
         else:
             self.zero_witness = None
@@ -798,6 +837,7 @@ class ISFBodyChecker(_Checker):
                 )
         finally:
             self.zero_witness = outer_witness
+            self.counted_witness = outer_counted_witness
             self.loop_exits.pop()
             if not whole_float:
                 del self.counter_ranges[name]
@@ -807,6 +847,9 @@ class ISFBodyChecker(_Checker):
         if natural is not None and any(assigned.values()):
             self.zero_witnesses += 1
             natural = self._apply_witness(natural, assigned)
+        if natural is not None and any(counted_assigned.values()):
+            self.counted_witnesses += 1
+            natural = self._apply_witness(natural, counted_assigned)
         return self._join_flow([natural, *exits], visible)
 
     def _pass_snapshot(self, name, local, pending, scale, immutable):
@@ -1082,6 +1125,7 @@ class ISFBodyChecker(_Checker):
             control_loops=self.control_loops,
             bounded_float_loops=self.bounded_float_loops,
             zero_witnesses=self.zero_witnesses,
+            counted_witnesses=self.counted_witnesses,
             exhaustive_choice_chains=self.exhaustive_choice_chains,
             inlined_image_reads=self.inlined_image_reads,
             unevaluated_initializers=self.unevaluated_initializers,

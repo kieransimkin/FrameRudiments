@@ -89,7 +89,7 @@ def inspect_bank(root, *, size=(512, 512)):
                         "loops",
                         "control_loops",
                         "bounded_float_loops",
-                        "zero_witnesses",
+                        "zero_witnesses", "counted_witnesses",
                         "exhaustive_choice_chains",
                         "choice_dispatch_helpers",
                         "inlined_image_reads",
