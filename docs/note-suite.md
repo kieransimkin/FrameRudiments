@@ -30,6 +30,8 @@ The [kinetic MIDI sculpture](note-kinetic-instrument.md) turns timed attacks int
 
 The [3D harmonic lattice](note-harmonic-lattice.md) compares pitch-class sets at successive note boundaries.
 
+The [photo fretboard](note-photo-fretboard.md) projects the same string/fret mappings onto a calibrated still photograph.
+
 ## Shared input and composition
 
 All views are ordinary `type: "notes"` layers with a pinned finite

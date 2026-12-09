@@ -11,6 +11,7 @@ from .note_spatial import SpatialScoreView
 from .note_instrument import InstrumentView
 from .note_kinetic import KineticInstrumentView
 from .note_harmony import HarmonicLatticeView
+from .note_photo_fretboard import PhotoFretboardView
 from .note_practice import KeyboardPracticeView, RhythmReceptorsView, VocalGuideView
 
 SETTINGS = {
@@ -32,6 +33,7 @@ SETTINGS = {
     "guitar-3d": "instrument",
     "kinetic-instrument": "kinetic",
     "harmonic-lattice": "harmony",
+    "photo-fretboard": "photo_fretboard",
 }
 LABELLED = frozenset(set(SETTINGS) - {"score", "note-impacts"})
 
@@ -55,6 +57,8 @@ def make_view(layer):
         return RhythmReceptorsView(layer, layer.cfg.get("rhythm", {}))
     if layer.view in ("keyboard-3d", "guitar-3d"):
         return InstrumentView(layer, layer.cfg.get("instrument", {}))
+    if layer.view == "photo-fretboard":
+        return PhotoFretboardView(layer, layer.cfg.get("photo_fretboard", {}))
     if layer.view == "harmonic-lattice":
         return HarmonicLatticeView(layer, layer.cfg.get("harmony", {}))
     if layer.view == "kinetic-instrument":

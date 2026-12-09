@@ -1,5 +1,7 @@
 # FrameRudiments
 
+[Calibrated photo fretboard](docs/note-photo-fretboard.md): render source-timed MIDI markers directly on a photograph of a guitar or bass.
+
 [3D harmonic lattice](docs/note-harmonic-lattice.md): see common tones, note arrivals and releases on a triangular interval map.
 [Watch the harmony demo](https://kieransimkin.github.io/FrameRudiments/midi-harmony/).
 

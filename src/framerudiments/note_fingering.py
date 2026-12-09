@@ -9,7 +9,7 @@ from .note_generated import infer_positions, STANDARD_TUNING
 
 class FingeringView:
     def __init__(self, layer, settings):
-        generated = layer.view in ("midi-tab", "guitar-3d")
+        generated = layer.view in ("midi-tab", "guitar-3d", "photo-fretboard")
         self.inferred = generated and isinstance(settings, dict) and "positions" not in settings
         fields(
             settings,

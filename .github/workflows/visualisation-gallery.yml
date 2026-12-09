@@ -242,6 +242,12 @@ jobs:
           mkdir -p _site/midi-harmony/lattice
           cp _harmonic_lattice_proof/{index.html,evidence.json,poster.png} _site/midi-harmony/
           cp _harmonic_lattice_proof/lattice/video.mp4 _site/midi-harmony/lattice/
+      - name: Publish the synthetic photo-fretboard calibration demo
+        run: |
+          python integration/qualify_photo_fretboard.py --output _photo_fretboard_proof
+          mkdir -p _site/photo-fretboard/example
+          cp _photo_fretboard_proof/{index.html,evidence.json,poster.png} _site/photo-fretboard/
+          cp _photo_fretboard_proof/example/video.mp4 _site/photo-fretboard/example/
       - name: Validate generated site and image count
         run: |
           python - <<'PY'
