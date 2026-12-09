@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Spectral Fingerprints](docs/spectral-fingerprints.md) compare calibrated frequency-band profiles between cue-defined sections.
+[Watch the Arcadians comparison](https://kieransimkin.github.io/FrameRudiments/spectral-fingerprints/).
+
 [Peak Phase Compass](docs/peak-phase-compass.md) shows audio hits around the source beat dial, in signed milliseconds.
 [Compare straight and swung references](https://kieransimkin.github.io/FrameRudiments/peak-phase-compass/).
 

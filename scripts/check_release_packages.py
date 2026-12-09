@@ -66,6 +66,7 @@ REQUIRED_SOURCE = (
     "integration/qualify_photo_fretboard.py", "tests/test_note_photo_fretboard.py", "docs/note-photo-fretboard.md",
     "integration/qualify_voice_ribbons.py", "tests/test_note_voice_ribbons.py", "docs/note-voice-ribbons.md",
     "integration/qualify_groove_microscope.py", "tests/test_note_groove.py", "docs/note-groove-microscope.md",
+    "integration/qualify_spectral_fingerprints.py", "tests/test_sonic_fingerprint.py", "docs/spectral-fingerprints.md",
     "integration/qualify_peak_phase_compass.py", "tests/test_sonic_peak_phase.py", "docs/peak-phase-compass.md",
     "integration/qualify_energy_map.py", "tests/test_sonic_energy_map.py", "docs/section-energy-map.md",
     "integration/qualify_stem_conversation.py", "tests/test_sonic_conversation.py", "docs/stem-conversation.md",

@@ -1,5 +1,7 @@
 # Peak- and spectrum-driven visualisers
 
+To compare calibrated frequency profiles across sections, see [Spectral Fingerprints](spectral-fingerprints.md).
+
 To compare actual audio onset timing with the beat grid, see [Peak Phase Compass](peak-phase-compass.md).
 
 For an entire-song overview with exact cue boundaries, see [Section Energy Map](section-energy-map.md).

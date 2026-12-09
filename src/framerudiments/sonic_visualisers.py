@@ -26,7 +26,7 @@ SONIC_MODES = (
     + TRANSIENT_MODES
     + FLUID_MODES
     + MIX_MODES
-    + ("stem-conversation", "section-energy-map", "peak-phase-compass")
+    + ("stem-conversation", "section-energy-map", "peak-phase-compass", "spectral-fingerprint")
 )
 FLUID_CONTROLS = {
     "speed": (1.0, 0.25, 3.0),
@@ -102,6 +102,7 @@ class SonicVisualiserLayer:
                 "conversation",
                 "energy_map",
                 "phase_compass",
+                "fingerprint",
                 *MIX_FIELDS,
             },
             "sonic visualiser",
@@ -275,6 +276,16 @@ class SonicVisualiserLayer:
             self.evidence["phase_compass"] = self.phase_compass.evidence
         elif "phase_compass" in config:
             raise ValueError("Phase compass settings apply only to peak-phase-compass")
+        self.fingerprint = None
+        if self.mode == "spectral-fingerprint":
+            if "fingerprint" not in config:
+                raise ValueError("Spectral Fingerprints needs pinned Fourier settings")
+            from .sonic_fingerprint import SpectralFingerprint
+
+            self.fingerprint = SpectralFingerprint(project, config["fingerprint"])
+            self.evidence["fingerprint"] = self.fingerprint.evidence
+        elif "fingerprint" in config:
+            raise ValueError("Fingerprint settings apply only to spectral-fingerprint")
         self.frame_report = None
 
     def _spectrum(self, project, cfg):
@@ -416,7 +427,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.phase_compass is not None:
+        if self.fingerprint is not None:
+            self.frame_report["fingerprint"] = self.fingerprint.draw(canvas, now, self.palette)
+        elif self.phase_compass is not None:
             self.frame_report["phase_compass"] = self.phase_compass.draw(canvas, now, self.palette)
         elif self.energy_map is not None:
             self.frame_report["energy_map"] = self.energy_map.draw(canvas, now, bands, self.palette)
