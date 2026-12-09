@@ -41,7 +41,7 @@ def inspect_bank(root, *, size=(512, 512)):
             metadata = _metadata(raw, report_invalid_defaults=True)
             inputs = metadata["inputs"]
             audio = [c for c in inputs if c["type"] in AUDIO_TYPES]
-            check_input_count(inputs, metadata["imports"])
+            counts = check_input_count(inputs, metadata["imports"])
             if any(c["type"] == "audioFFT" and c.get("maximum_samples", 512) > 1024 for c in audio):
                 raise ValueError("audioFFT textures cannot exceed 1024 bins")
             targets = [p["target"] for p in metadata["pass_plan"] if "target" in p]
@@ -69,6 +69,7 @@ def inspect_bank(root, *, size=(512, 512)):
                 isf_version_declared=metadata["isf_version_declared"],
                 keywords=metadata.get("keywords", []),
                 passes=metadata["passes"],
+                input_counts=dict(counts, sampler_slots=counts["input_samplers"] + len(targets)),
                 pass_layout=layout,
                 working_texture_bytes=_working_texture_bytes(layout, size, 0),
                 proved_pass_reads=control_flow["pass_reads"],

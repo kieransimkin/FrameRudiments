@@ -33,9 +33,11 @@ is needed by the shader.
 The host exposes `TIME` (source seconds relative to the excerpt),
 `FRAMEINDEX` (source elapsed time at project FPS), `TIMEDELTA`, `PASSINDEX`, `RENDERSIZE` and
 `isf_FragNormCoord`. Excerpt repeats reset the source clock and PCM history.
-It supports up to four `audio`/`audioFFT` inputs and up to 16 total declared
-inputs, including fixed typed controls. Supply values for controls without
-defaults. ISF `IMG_NORM_PIXEL`, `IMG_PIXEL`, `IMG_SIZE` and their two
+It supports up to 64 declared inputs, including up to four
+`audio`/`audioFFT` inputs and four image inputs. Numeric, colour and event
+uniforms do not consume sampler slots. Bound images, audio textures,
+imported stills and named pass targets still share the portable 16-slot
+limit. [OpenGL 3.3 lists texture units and uniform components separately](https://registry.khronos.org/OpenGL/specs/gl/glspec33.core.pdf#page=335). Supply values for controls without defaults. ISF `IMG_NORM_PIXEL`, `IMG_PIXEL`, `IMG_SIZE` and their two
 current-coordinate helpers use only the declared audio textures.
 
 ## Named passes and persistent feedback
@@ -442,7 +444,7 @@ integers from a declared `long` `VALUES` set) brought it to 277. Checked choice-
 280. Checked per-draw budgeting for braced top-level `PASSINDEX`
 chains brings it to 281. Inlining exact normalised-coordinate forwarding helpers brings it to
 282. Checked small float-radius loops bring it to 283. Checked non-running initializers bring it to 284. Literal RGB palettes and checked lookup lowering bring it to
-285. Counted integer choice proofs bring it to 287. Explicit bindings for unusable float defaults bring it to 289. Checked repeated products bring it to 290. Checked scalar and sampling overloads bring it to 291. Checked float records bring it to **292 of 327**, including 44 persistent shaders. Color Scales stores its
+285. Counted integer choice proofs bring it to 287. Explicit bindings for unusable float defaults bring it to 289. Checked repeated products bring it to 290. Checked scalar and sampling overloads bring it to 291. Checked float records bring it to 292. Accounting for uniforms separately from texture slots brings it to **294 of 327**, including 44 persistent shaders. Color Scales stores its
 13 groups of 12 swatches in a generated immutable table. The conversion
 requires an exact rectangular sequence of integer equality branches, one
 literal RGB swatch per cell and a zero fallback; indices are checked and
@@ -523,7 +525,14 @@ shared record storage, nested types and field subscripts remain unsupported.
 Hexagonalize uses this feature for its hexagon coordinates; Honeycomb Glass
 shows it in the transition gallery.
 
-At 1920 × 1080, 292 match the checked subset. The catalogue reports planned sizes and estimated
+Chroma Mask and Multi Gradient use more than 16 inputs, but most are
+ordinary uniforms. The catalogue and render evidence expose their
+`input_counts` and the total `sampler_slots` so the distinction is visible.
+Prism Foundry shows 20 value controls and one sampled image. The existing
+pin checks, texture dimensions, per-draw work budgets and pass slot limits
+are unchanged.
+
+At 1920 × 1080, 294 match the checked subset. The catalogue reports planned sizes and estimated
 working texture bytes, not a memory cutoff. Drivers can still fail to
 allocate large pass layouts. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.

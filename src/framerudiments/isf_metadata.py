@@ -190,13 +190,31 @@ def event_names(inputs):
     return [c["name"] for c in inputs if c["type"] == "event"]
 
 
+def input_counts(inputs, imports=()):
+    """Account for uniform values separately from sampled texture bindings."""
+    images = sum(c["type"] == "image" for c in inputs)
+    audio = sum(c["type"] in AUDIO_TYPES for c in inputs)
+    return dict(
+        declared_inputs=len(inputs),
+        value_inputs=len(inputs) - images - audio,
+        image_inputs=images,
+        audio_inputs=audio,
+        imported_images=len(imports),
+        input_samplers=images + audio + len(imports),
+    )
+
+
 def check_input_count(inputs, imports=()):
-    if (
-        len(inputs) + len(imports) > 16
-        or sum(c["type"] in AUDIO_TYPES for c in inputs) > 4
-        or sum(c["type"] == "image" for c in inputs) > MAX_BOUND_IMAGES
-    ):
-        raise ValueError("ISF accepts up to four image, four audio and 16 total inputs/resources")
+    counts = input_counts(inputs, imports)
+    # The metadata ceiling already bounds scalar/vector declarations. A
+    # float, colour or event is not a texture unit and must not spend one.
+    if counts["declared_inputs"] > MAX_INPUTS:
+        raise ValueError(f"ISF accepts up to {MAX_INPUTS} declared inputs")
+    if counts["image_inputs"] > MAX_BOUND_IMAGES or counts["audio_inputs"] > 4:
+        raise ValueError("ISF accepts up to four image inputs and four audio inputs")
+    if counts["imported_images"] > MAX_IMPORTED_IMAGES:
+        raise ValueError("ISF accepts up to four imported still textures")
+    return counts
 
 
 def _imports(entries, inputs):

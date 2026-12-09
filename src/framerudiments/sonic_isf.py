@@ -25,6 +25,7 @@ from .isf_metadata import (
     check_input_count,
     event_names,
     extra_image_names,
+    input_counts,
     shader_inputs,
 )
 from .isf_palette import PALETTE_PREFIX
@@ -398,9 +399,7 @@ def plans(meta, size, *, controls=None, pass_reads=None):
             if key in row:
                 result[-1][key] = row[key]
     named = [p for p in result if p["target"]]
-    samplers = sum(c["type"] in {"image", *AUDIO_TYPES} for c in meta.get("inputs", ())) + len(
-        meta.get("imports", ())
-    )
+    samplers = input_counts(meta.get("inputs", ()), meta.get("imports", ()))["input_samplers"]
     if len(named) + samplers > MAX_SAMPLER_SLOTS:
         raise ValueError("ISF pass plan exceeds the portable 16 sampler slots")
     _pool_transients(result, pass_reads)
@@ -445,7 +444,7 @@ class TrustedISFAudio:
         meta = _metadata(raw, report_invalid_defaults=True)
         inputs = meta["inputs"]
         imports = meta["imports"]
-        check_input_count(inputs, imports)
+        counts = check_input_count(inputs, imports)
         imported_names = [row["name"] for row in imports]
         pinned_imports = config.get("imports", {})
         fields(pinned_imports, set(imported_names), "ISF imports")
@@ -586,6 +585,9 @@ class TrustedISFAudio:
             vertex_companion=companion,
             guard=report,
             controls=self.controls,
+            input_counts=dict(counts, sampler_slots=counts["input_samplers"] + sum(
+                row["target"] is not None for row in self.passes
+            )),
             textures=self.samplers,
             isf_kind=meta["kind"],
             isf_version=meta["isf_version"],

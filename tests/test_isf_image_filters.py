@@ -125,6 +125,6 @@ def test_inadmissible_image_inputs(fixture, case):
 
 def test_catalogue_marks_image_bindings_distinct_from_controls():
     report = inspect_bank(ROOT / "examples" / "isf-filters")
-    assert report["matches"] == report["total"] == 15
+    assert report["matches"] == report["total"] == 16
     assert all(row["kind"] == "filter" and row["needs_input_image"] for row in report["files"])
     assert all("inputImage" not in row["requires_controls"] for row in report["files"])
