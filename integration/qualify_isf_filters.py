@@ -91,6 +91,8 @@ def project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, sour
                 ),
             )
         )
+        if key == "feedback-prism":
+            layers[-1]["isf_audio"]["events"] = {"resetPrism": [125, 294]}
         if key == "mask-afterglow":
             layers[-1]["isf_audio"]["images"] = {
                 "maskImage": {"footage": {"manifest": mask_pin, "offset_seconds": 0.2, "edge": "loop"}}
@@ -163,7 +165,7 @@ def qualify(output, local_master):
     for name, size in (("widescreen", (1056, 708)), ("portrait", (504, 896))):
         p = project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, source)
         with closing(Compositor(p, layer_cache=False)) as comp:
-            for index in (0, 6, 46, 125, 228, 294, 375, 419):
+            for index in (0, 6, 46, 125, 126, 228, 294, 295, 375, 419):
                 image = comp.frame(index)[0]
                 coords = [layer.bounds for layer in comp.layers]
                 crops = [image.crop(region).tobytes() for region in coords]
@@ -171,7 +173,9 @@ def qualify(output, local_master):
                 assert {row["isf_audio"]["input_image_frame"] for row in comp.frame_reports().values()} == {
                     index * PLATE_FPS // FPS
                 }
-                assert comp.frame_reports()["feedback-prism"]["isf_audio"]["passes"] == 10
+                prism = comp.frame_reports()["feedback-prism"]["isf_audio"]
+                assert prism["passes"] == 10
+                assert prism["active_events"] == (["resetPrism"] if index in (125, 294) else [])
                 assert comp.frame_reports()["texture-ink"]["isf_audio"]["image_frames"]["inkTexture"] == 0
                 assert comp.frame_reports()["mask-afterglow"]["isf_audio"]["image_frames"] == {
                     "inputImage": index * PLATE_FPS // FPS,
@@ -205,6 +209,7 @@ def qualify(output, local_master):
             footage_fps=PLATE_FPS,
             filters=len(ROWS),
             feedback_prism_passes=10,
+            feedback_prism_reset_frames=[125, 294],
             imported_texture=ink_pin,
             additional_image=dict(name="maskImage", fps=MASK_FPS, manifest_sha256=mask_pin["sha256"]),
             exact_cold_seek=True,
@@ -220,7 +225,7 @@ body{{background:#0e1528;color:#edf7ff;font:1rem/1.55 system-ui;max-width:62rem;
 a{{color:#8fedde}}video{{display:block;width:100%}}.tall{{max-width:32rem}}
 </style><main><h1>ISF Footage Filters</h1>
 <p>The same prepared animation drives each filter: unmodified footage, an audio-reactive colour split,
-a halftone print, a ten-pass feedback prism, and a persistent glow driven by a separately timed mask, and ink from a pinned still texture. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
+a halftone print, a ten-pass feedback prism with two scheduled pulse resets, a persistent glow driven by a separately timed mask, and ink from a pinned still texture. The original <i>Star Lights Glow (Mystery Liquid Kick)</i>
 soundtrack plays unchanged. In the filter graph, the footage moves at its own 24 fps while the project
 and feedback use 60 fps.</p>
 <video controls playsinline preload="none" poster="widescreen.png" src="widescreen/video.mp4"></video>

@@ -10,7 +10,7 @@ from .io import fields, integer, number, parse_json
 MAX_SHADER_BYTES = 256 * 1024
 MAX_INPUTS = 64
 GLSL_FLOAT_MAX = 3.4028234663852886e38
-INPUT_TYPES = {"image", "bool", "long", "float", "point2D", "color", "audio", "audioFFT"}
+INPUT_TYPES = {"image", "bool", "event", "long", "float", "point2D", "color", "audio", "audioFFT"}
 AUDIO_TYPES = {"audio", "audioFFT"}
 FILTER_IMAGE = "inputImage"
 TRANSITION_IMAGES = {"startImage", "endImage"}
@@ -101,9 +101,9 @@ def _input(entry, index):
     allowed = {"NAME", "TYPE", "LABEL"}
     if kind in AUDIO_TYPES:
         allowed.add("MAX")
-    if kind != "image" and kind not in AUDIO_TYPES:
+    if kind not in {"image", "event", *AUDIO_TYPES}:
         allowed |= {"DEFAULT", "IDENTITY"}
-    if kind not in {"image", "bool", *AUDIO_TYPES}:
+    if kind not in {"image", "bool", "event", *AUDIO_TYPES}:
         allowed |= {"MIN", "MAX"}
     if kind == "long":
         allowed |= {"VALUES", "LABELS"}
@@ -170,6 +170,10 @@ def _kind(inputs):
 
 def extra_image_names(inputs):
     return [c["name"] for c in inputs if c["type"] == "image" and c["name"] not in IMAGE_NAMES]
+
+
+def event_names(inputs):
+    return [c["name"] for c in inputs if c["type"] == "event"]
 
 
 def check_input_count(inputs, imports=()):

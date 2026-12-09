@@ -13,13 +13,14 @@ from .gl_shader_guard import FORBIDDEN_STATEMENTS, PURE_CALLS
 from .isf_compat import desktop_fragment
 from .isf_vertex import extract_varyings, vertex_profile, vertex_source
 from .isf_body_guard import FRAGMENT_RESULT, ISF_PRIVATE, ISFBodyChecker, OUTPUT, WRAPPER, split_functions
-from .io import fields
+from .io import fields, integer
 from .isf_metadata import (
     AUDIO_TYPES,
     _check_bounds,
     _metadata,
     _typed_value,
     check_input_count,
+    event_names,
     extra_image_names,
     shader_inputs,
 )
@@ -29,6 +30,7 @@ from .isf_image_input import ISFImageInput
 GLSL_TYPES = {
     "float": "float",
     "bool": "bool",
+    "event": "bool",
     "long": "int",
     "point2D": "vec2",
     "color": "vec4",
@@ -50,6 +52,7 @@ MAX_BYTES = 64 * 1024
 FFT_SIZE = 2048
 MAX_TARGET_BYTES = 64 * 1024 * 1024
 MAX_CHECKPOINT_BYTES = 32 * 1024 * 1024
+MAX_EVENT_PULSES = 4096
 VERTEX = """#version 330
 out vec2 isf_FragNormCoord;
 void main() {
@@ -65,6 +68,29 @@ vec4 IMG_PIXEL(sampler2D tex, vec2 pixel) { return IMG_NORM_PIXEL(tex, pixel / I
 vec4 IMG_THIS_PIXEL(sampler2D tex) { return IMG_PIXEL(tex, gl_FragCoord.xy); }
 vec4 IMG_THIS_NORM_PIXEL(sampler2D tex) { return IMG_NORM_PIXEL(tex, isf_FragNormCoord); }
 """
+
+
+def _event_schedule(project, config, names):
+    """Bind momentary uniforms to an immutable schedule on the existing ISF clock."""
+    fields(config, set(names), "ISF events")
+    last_frame = math.ceil(project.slice_duration * project.fps) - 1
+    schedule, total = {}, 0
+    for name in names:
+        frames = config.get(name, [])
+        label = f"ISF event {name}"
+        if not isinstance(frames, list):
+            raise ValueError(f"{label} must be a list of source frame indices")
+        total += len(frames)
+        if total > MAX_EVENT_PULSES:
+            raise ValueError("ISF events accept at most 4096 pulses per layer")
+        previous = -1
+        for frame in frames:
+            integer(frame, f"{label} frame", maximum=last_frame)
+            if frame <= previous:
+                raise ValueError(f"{label} frames must be strictly increasing")
+            previous = frame
+        schedule[name] = frozenset(frames)
+    return schedule
 
 
 def compile_fragment(raw, controls, targets=(), *, vertex=None):
@@ -222,6 +248,7 @@ class TrustedISFAudio:
                 "shader",
                 "trusted_shader",
                 "controls",
+                "events",
                 "input_image",
                 "transition",
                 "vertex",
@@ -300,7 +327,8 @@ class TrustedISFAudio:
         self.images.update(
             {name: ISFImageInput(project, {"file": pinned_imports[name]}) for name in imported_names}
         )
-        driven = {"image", *AUDIO_TYPES}
+        self.events = _event_schedule(project, config.get("events", {}), event_names(inputs))
+        driven = {"image", "event", *AUDIO_TYPES}
         manual = {c["name"] for c in inputs if c["type"] not in driven}
         if is_transition:
             manual.remove("progress")
@@ -383,6 +411,8 @@ class TrustedISFAudio:
             fft="Hann amplitude, linear bins, DC through below Nyquist, peak pooling",
         )
 
+        if self.events:
+            self.evidence["event_frames"] = {name: sorted(frames) for name, frames in self.events.items()}
         if self.timing is not None:
             self.evidence["transition"] = dict(
                 start_seconds=self.timing[0],
@@ -455,6 +485,7 @@ class TrustedISFAudio:
         return thing
 
     def _step(self, elapsed, end, index, *, capture):
+        pulses = {name: index in frames for name, frames in self.events.items()}
         for unit, item in enumerate(self.samplers):
             name = item["name"]
             if name in self.textures:
@@ -494,6 +525,7 @@ class TrustedISFAudio:
                     self.program[key].value = unit
             settings = dict(
                 self.controls,
+                **pulses,
                 TIME=elapsed,
                 TIMEDELTA=0 if index == 0 else 1 / self.fps,
                 RENDERSIZE=size,
@@ -580,6 +612,8 @@ class TrustedISFAudio:
             input_image_frame=frames.get("inputImage"),
             image_frames=frames,
         )
+        if self.events:
+            report["active_events"] = [name for name, frames in self.events.items() if index in frames]
         if self.timing is not None:
             report.update(progress=self._progress(elapsed), transition_image_frames=frames)
         return report

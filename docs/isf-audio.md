@@ -134,6 +134,32 @@ its definition. Constant initializers can use literals, value constructors
 and earlier constants, not uniforms, texture lookups or helpers. No mutable
 global state is admitted.
 
+### Schedule momentary events
+
+An ISF `event` input is a momentary trigger, not a toggle. In offline
+renders, list exactly when it fires under the layer's `isf_audio.events`.
+For example, this excerpt of project JSON triggers the
+[Feedback Prism](../examples/isf-filters/feedback-prism.fs) shader twice:
+
+```json
+"events": {
+  "resetPrism": [125, 294]
+}
+```
+
+These are zero-based source frame indices measured from the start of the
+selected audio excerpt using the project's FPS, not absolute media frames
+or seconds. The corresponding bool uniform is true for every pass of each
+scheduled source frame and false on all other frames. An omitted or empty
+schedule stays false. Events re-fire on excerpt repeats and at their
+original indices when persistent history is rebuilt after a seek. An event
+does not clear history automatically: the shader decides how to respond.
+Only declared event names are accepted, with strictly increasing integer
+indices inside the excerpt and at most 4,096 pulses per layer. Name them
+under `events`, not `controls`; they do not take a default or a range.
+The catalogue reports their names under `event_inputs`. Frame reports
+show which fired under `active_events`.
+
 ### Desktop directives and fixed vertex profiles
 
 The ISF adapter recognises numeric `#define NAME 0.5` aliases and the
@@ -195,8 +221,8 @@ brought the count to 138. Pinned imports and checked output channels now
 brought the count to 151. Larger checked shader bodies and flat dispatch
 took it to 158. Interleaved constants, local copies of helper parameters,
 and fixed integer loop bounds brought it to 174. Checked forward
-declarations bring it to **178 of 327**, including 18 persistent shaders.
-Of those, 172 also match at 1920 × 1080. Run
+declarations brought it to 178. Event inputs bring it to **184 of 327**,
+including 23 persistent shaders. At 1920 × 1080, 177 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

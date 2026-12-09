@@ -269,7 +269,9 @@ Use [ISF metadata inspection](isf-metadata.md) to examine a local Interactive
 Shader Format fragment and retain its typed controls and SHA-256. The project
 format also supports explicit, pinned [ISF audio generators](isf-audio.md),
 [image filters](isf-filters.md), and [timed transitions](isf-transitions.md)
-as sonic visualiser layers.
+as sonic visualiser layers. For shaders declaring momentary event inputs,
+`isf_audio.events` accepts a [source-frame schedule](isf-audio.md#schedule-momentary-events)
+that repeats with the excerpt.
 
 The top-level `effects` list is additive to v1. See [visualisers.md](visualisers.md)
 for the `id`, `engine`, `preset`, `input_mix`, `seed`, `trusted_preset` and

@@ -20,21 +20,22 @@ from framerudiments.isf_catalogue import inspect_bank  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def project(tmp_path, passes, body, *, seconds=1):
+def project(tmp_path, passes, body, *, seconds=1, event_inputs=(), extras=None):
     import numpy as np
 
     raw = scope.make_project(
         tmp_path, np.tile(scope.periodic(), (2, 1)), end=2000 + 8000 * seconds, repeats=2
     )
     path = tmp_path / "feedback.fs"
-    meta = dict(ISFVSN="2.0", INPUTS=[dict(NAME="wave", TYPE="audio")], PASSES=passes)
+    inputs = [dict(NAME="wave", TYPE="audio"), *(dict(NAME=name, TYPE="event") for name in event_inputs)]
+    meta = dict(ISFVSN="2.0", INPUTS=inputs, PASSES=passes)
     path.write_text("/*" + json.dumps(meta) + "*/\nvoid main() {" + body + "}", encoding="utf-8")
     layer = dict(
         id="effect",
         type="sonic-visualiser",
         mode="isf-audio",
         bounds=[0, 0, 128, 96],
-        isf_audio=dict(trusted_shader=True, shader=dict(path=path.name, sha256=sha256(path))),
+        isf_audio=dict(trusted_shader=True, shader=dict(path=path.name, sha256=sha256(path)), **(extras or {})),
     )
     return Project(dict(raw.data, layers=[layer]), tmp_path), path
 
@@ -160,3 +161,77 @@ def test_restores_actual_feedback_checkpoint(tmp_path):
         assert c.frame(180)[0].tobytes() == c.frame(0)[0].tobytes()
     with closing(Compositor(p, layer_cache=False)) as fresh:
         assert fresh.frame(123)[0].tobytes() == target
+
+
+@pytest.mark.parametrize(
+    ("extras", "match"),
+    [
+        ({"events": {"notDeclared": [1]}}, "Unknown ISF events"),
+        ({"controls": {"hit": True}}, "Unknown ISF controls"),
+        ({"events": {"hit": True}}, "list of source frame indices"),
+        ({"events": {"hit": [True]}}, "must be an integer"),
+        ({"events": {"hit": [1.0]}}, "must be an integer"),
+        ({"events": {"hit": [-1]}}, "must be an integer"),
+        ({"events": {"hit": [60]}}, "must be an integer"),
+        ({"events": {"hit": [3, 3]}}, "strictly increasing"),
+        ({"events": {"hit": [4, 3]}}, "strictly increasing"),
+        ({"events": {"hit": [1] * 4097}}, "at most 4096 pulses"),
+    ],
+)
+def test_isf_event_schedule_is_bounded_before_gl(tmp_path, extras, match):
+    p, _ = project(tmp_path, [{}], "gl_FragColor = vec4(1.0);", event_inputs=("hit",), extras=extras)
+    with pytest.raises(ValueError, match=match):
+        Compositor(p)
+
+
+@pytest.mark.isf_gl
+def test_source_frame_events_are_one_frame_on_all_passes_and_replay(tmp_path):
+    need_context()
+    p, path = project(
+        tmp_path,
+        [dict(TARGET="remember", PERSISTENT=True, FLOAT=True), {}],
+        """
+        float oldValue = IMG_THIS_NORM_PIXEL(remember).r;
+        if (PASSINDEX == 0) {
+            gl_FragColor = vec4(restart ? 0.25 : min(1.0, oldValue + 0.125), 0, 0, 1);
+        } else {
+            gl_FragColor = vec4(oldValue, mark ? 1.0 : 0.0, restart ? 1.0 : 0.0, 1.0);
+        }
+        """,
+        event_inputs=("restart", "mark", "unscheduled"),
+        extras={"events": {"restart": [0, 121], "mark": [121, 123]}},
+        seconds=3,
+    )
+    static = inspect_bank(path.parent)["files"][0]
+    assert static["event_inputs"] == ["restart", "mark", "unscheduled"]
+    assert static["requires_controls"] == []
+    with closing(Compositor(p, layer_cache=False)) as c:
+        assert pixel(c, 0) == (64, 0, 255)
+        assert pixel(c, 1) == (96, 0, 0)
+        assert pixel(c, 120) == (255, 0, 0)
+        assert pixel(c, 121) == (64, 255, 255)
+        assert c.frame_reports()["effect"]["isf_audio"]["active_events"] == ["restart", "mark"]
+        assert pixel(c, 122) == (96, 0, 0)
+        assert pixel(c, 123) == (128, 255, 0)
+        assert pixel(c, 145) == (255, 0, 0)
+        assert 120 in c.layers[0].isf.saved
+        assert pixel(c, 121) == (64, 255, 255)
+        assert pixel(c, 301) == (64, 255, 255)
+        assert c.layers[0].isf.evidence["event_frames"] == {"restart": [0, 121], "mark": [121, 123], "unscheduled": []}
+    with closing(Compositor(p, layer_cache=False)) as c:
+        assert pixel(c, 123) == (128, 255, 0)
+
+
+@pytest.mark.isf_gl
+def test_stateless_event_order_and_unmapped_event_defaults_false(tmp_path):
+    need_context()
+    p, _ = project(
+        tmp_path,
+        [{}],
+        "gl_FragColor = vec4(hit ? 1.0 : 0.0, idle ? 1.0 : 0.0, 0.0, 1.0);",
+        event_inputs=("hit", "idle"),
+        extras={"events": {"hit": [6, 59]}},
+    )
+    with closing(Compositor(p, layer_cache=False)) as c:
+        for frame, value in ((59, 255), (5, 0), (6, 255), (7, 0), (60, 0), (66, 255)):
+            assert pixel(c, frame) == (value, 0, 0)

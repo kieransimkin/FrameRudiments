@@ -1,7 +1,7 @@
 # Inspect Interactive Shader Format metadata
 
 Interactive Shader Format (ISF) places a JSON description at the start of a
-GLSL fragment. FrameRudiments 0.4.33 reads that description to identify the
+GLSL fragment. FrameRudiments reads that description to identify the
 declared image inputs and present typed controls. Use the inspection when
 evaluating a new fragment or documenting a pinned source for a later adapter.
 [ISF JSON reference](https://docs.isf.video/ref_json.html).
@@ -25,7 +25,7 @@ identifies the RGBA control and toggle. This feature produces a static receipt.
 
 ## Accepted metadata
 
-| Part | FrameRudiments 0.4.33 subset |
+| Part | FrameRudiments subset |
 | --- | --- |
 | Source | UTF-8, optional BOM and leading whitespace. Up to 256 KiB. One leading JSON block comment followed by a nonempty fragment body. |
 | Version and labels | Explicit `ISFVSN` string `"2"` or `"2.0"`. Optional string `DESCRIPTION`, `CREDIT` and `VSN`, and a string array for `CATEGORIES`. |
@@ -34,7 +34,8 @@ identifies the RGBA control and toggle. This feature produces a static receipt.
 | Controls | At most 64 in declared order. `float`, `long` (signed 32-bit integer), `bool` (JSON boolean or numeric 0/1), `point2D` (two finite numbers) and `color` (four RGBA components from 0 to 1). Optional labels are display text. |
 | Values and ranges | Explicit `MIN` and `MAX` for numbers, points and colours. Optional `DEFAULT` and `IDENTITY` for controls. The receipt keeps missing fields absent. Checks compare vector bounds component by component. `long` can pair `VALUES` and `LABELS` in order. |
 | Audio metadata | `audio` and `audioFFT` record an optional integer `MAX` sample/bin count. Inspection still does not create textures or execute the fragment. |
-| Exclusions | Momentary events, extra fields, duplicate keys and input names, non-finite numbers and reserved host names. |
+| Momentary events | `event` names and optional labels are recorded without a default or range. To trigger them, use the [source-frame schedule](isf-audio.md#schedule-momentary-events) in the project. |
+| Exclusions | Extra fields, duplicate keys and input names, non-finite numbers and reserved host names. |
 
 The versioned `framerudiments.isf-metadata.v1` receipt contains the full-file
 digest and byte count, classification, pass count the typed input list, and imported texture hints.

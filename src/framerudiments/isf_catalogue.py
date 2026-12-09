@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from .isf_metadata import AUDIO_TYPES, _metadata, check_input_count, extra_image_names, shader_inputs
+from .isf_metadata import AUDIO_TYPES, _metadata, check_input_count, event_names, extra_image_names, shader_inputs
 from .isf_vertex import vertex_profile
 
 LIMIT = 512
@@ -70,6 +70,7 @@ def inspect_bank(root, *, size=(512, 512)):
                 vertex_companion=companion,
                 needs_input_image=metadata["kind"] == "filter",
                 named_image_inputs=extra_image_names(inputs),
+                event_inputs=event_names(inputs),
                 imported_texture_hints=metadata["imports"],
                 needs_transition=metadata["kind"] == "transition",
                 persistent=any(p.get("persistent") for p in metadata["pass_plan"]),
@@ -96,7 +97,7 @@ def inspect_bank(root, *, size=(512, 512)):
                 requires_controls=[
                     c["name"]
                     for c in inputs
-                    if c["type"] not in {"image", *AUDIO_TYPES}
+                    if c["type"] not in {"image", "event", *AUDIO_TYPES}
                     and "default" not in c
                     and not (metadata["kind"] == "transition" and c["name"] == "progress")
                 ],

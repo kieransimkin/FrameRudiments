@@ -7,6 +7,11 @@
     {
       "NAME": "inputImage",
       "TYPE": "image"
+    },
+    {
+      "NAME": "resetPrism",
+      "TYPE": "event",
+      "LABEL": "Restart tint pulse"
     }
   ],
   "PASSES": [
@@ -84,7 +89,7 @@ void main() {
     vec2 uv = isf_FragNormCoord;
     if (PASSINDEX == 0) {
         float phase = IMG_NORM_PIXEL(pulse, vec2(0.5)).r;
-        gl_FragColor = vec4(fract(phase + 0.017), 0.0, 0.0, 1.0);
+        gl_FragColor = vec4(resetPrism ? 0.0 : fract(phase + 0.017), 0.0, 0.0, 1.0);
     }
     else if (PASSINDEX == 1) { gl_FragColor = IMG_NORM_PIXEL(lag7, uv); }
     else if (PASSINDEX == 2) { gl_FragColor = IMG_NORM_PIXEL(lag6, uv); }
