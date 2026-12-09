@@ -22,6 +22,9 @@ MAX_LOOP_DEPTH = 2
 MAX_TRIPS = 16
 MAX_HELPERS = 16
 MAX_CONSTANTS = 8
+MAX_LOOP_BOUND = 32767
+# A leading zero can make a GLSL integer octal; trip counting uses decimal only.
+DECIMAL_INTEGER = re.compile(r"(?:0|[1-9][0-9]{0,4})")
 WRAPPER = "isf_run_fragment"
 MAX_PARAMETERS = 8
 MAX_HELPER_DEPTH = 6
@@ -56,10 +59,11 @@ def _index_mask(kind, index):
 
 
 class ISFBodyChecker(_Checker):
-    def __init__(self, source, uniforms, helpers, *, functions=None, reserved=()):
+    def __init__(self, source, uniforms, helpers, *, functions=None, reserved=(), loop_constants=None):
         self.functions = {} if functions is None else functions
         self.reserved = {OUTPUT, WRAPPER, "isf_arg", *reserved}
         self.helper_depth = 0
+        self.loop_constants = {} if loop_constants is None else loop_constants
         super().__init__(
             _tokens(source, max_tokens=MAX_ISF_BODY_TOKENS),
             host_uniforms=uniforms,
@@ -138,10 +142,19 @@ class ISFBodyChecker(_Checker):
         self.take(stop)
 
     def _literal(self):
+        negative = self.peek() == "-"
+        if negative:
+            self.take("-")
         token = self.take()
-        if token.category != "number" or re.fullmatch(r"[0-9]{1,2}", token.value) is None:
-            raise ValueError("ISF for loop requires fixed decimal integer bounds")
-        return int(token.value)
+        if DECIMAL_INTEGER.fullmatch(token.value):
+            value = int(token.value)
+        elif not negative and token.value in self.loop_constants:
+            value = self.loop_constants[token.value]
+        else:
+            raise ValueError("ISF for loop requires fixed decimal integer bounds or literal integer constants")
+        if abs(value) > MAX_LOOP_BOUND:
+            raise ValueError("ISF for loop bound is outside the supported integer range")
+        return -value if negative else value
 
     def _arm(self, visible, readonly, pending, scale, depth, loop_depth, helper):
         if depth > MAX_BLOCK_DEPTH:
@@ -320,9 +333,10 @@ class ISFBodyChecker(_Checker):
             raise ValueError("ISF partial output writes must assign all four channels on every path")
         return self._report()
 
-    def inspect_helper(self, parameters):
+    def inspect_helper(self, parameters, readonly_parameters):
         names = self.host_uniforms | parameters
-        if self._block(names, names, 1, 0, 0, helper=True) is not None:
+        readonly = set(self.host_uniforms) | readonly_parameters
+        if self._block(names, readonly, 1, 0, 0, helper=True) is not None:
             raise ValueError("ISF helper must return a value on every path")
         return self._report()
 
@@ -358,26 +372,37 @@ def split_functions(source, uniforms, host_helpers):
         set(uniforms) | host_helpers | (PURE_CALLS - {"getFromColor", "getToColor"}) | VALUE_TYPES | private
     )
     names, declarations = set(), []
-    constants, checked = {}, []
+    constants, loop_constants = {}, {}
+    helper_count = 0
     main = None
     while parser.peek() is not None:
         kind = parser.take().value
         if kind == "const":
-            if declarations or main is not None or len(constants) == MAX_CONSTANTS:
-                raise ValueError("ISF permits at most eight typed constants before all functions")
+            if main is not None or len(constants) == MAX_CONSTANTS:
+                raise ValueError("ISF permits at most eight typed constants before main")
             type_name = parser.take().value
             symbol = parser.take()
             name = symbol.value
-            if type_name not in VALUE_TYPES or name in blocked or "__" in name:
+            if type_name not in VALUE_TYPES or name in blocked or name in names or "__" in name:
                 raise ValueError("ISF needs a typed, non-reserved global constant")
             parser._variable(symbol, set(constants))
             parser.take("=")
             start = parser.tokens[parser.index - 1].end
+            first = parser.index
             parser.expression(set(constants))
+            literal = [token.value for token in parser.tokens[first : parser.index]]
+            value = None
+            if type_name == "int" and literal:
+                if len(literal) == 1 and DECIMAL_INTEGER.fullmatch(literal[0]):
+                    value = int(literal[0])
+                elif len(literal) == 2 and literal[0] == "-" and DECIMAL_INTEGER.fullmatch(literal[1]):
+                    value = -int(literal[1])
             end = parser.take(";").start
             constants[name] = type_name
             blocked.add(name)
-            checked.append(f"const {type_name} {name} = {source[start:end]};")
+            declarations.append(f"const {type_name} {name} = {source[start:end]};")
+            if value is not None and abs(value) <= MAX_LOOP_BOUND:
+                loop_constants[name] = value
             continue
         symbol = parser.take()
         name = symbol.value
@@ -401,10 +426,15 @@ def split_functions(source, uniforms, host_helpers):
             parser.take("void")
         if name != "main" and parser.peek() != ")":
             while True:
+                const = parser.peek() == "const"
+                if const:
+                    parser.take("const")
+                if parser.peek() == "in":
+                    parser.take("in")
                 argument_type = parser.take().value
                 if argument_type not in VALUE_TYPES | {"sampler2D"} or len(args) == MAX_PARAMETERS:
                     raise ValueError("ISF helper parameters must be typed values or sampler2D (up to eight)")
-                args.append((argument_type, parser.take()))
+                args.append((argument_type, parser.take(), const))
                 if parser.peek() != ",":
                     break
                 parser.take(",")
@@ -418,23 +448,32 @@ def split_functions(source, uniforms, host_helpers):
         if name == "main":
             main = body
         else:
-            if len(declarations) == MAX_HELPERS:
+            if helper_count == MAX_HELPERS:
                 raise ValueError("ISF supports at most sixteen helper functions")
             names.add(name)
-            declarations.append((kind, name, args, body))
+            helper_count += 1
+            declarations.append((kind, name, args, body, dict(constants), dict(loop_constants)))
     if main is None:
         raise ValueError("ISF accepts exactly one void main() entry point")
 
-    functions = {}
-    visible = dict(uniforms, **constants)
-    for kind, name, args, body in declarations:
-        guard = ISFBodyChecker(body, visible, host_helpers, functions=functions, reserved=names)
-        parameters = {}
-        for ty, token in args:
+    functions, checked = {}, []
+    for declaration in declarations:
+        if isinstance(declaration, str):
+            checked.append(declaration)
+            continue
+        kind, name, args, body, earlier_constants, earlier_loop_constants = declaration
+        visible = dict(uniforms, **earlier_constants)
+        guard = ISFBodyChecker(
+            body, visible, host_helpers, functions=functions, reserved=names,
+            loop_constants=earlier_loop_constants,
+        )
+        parameters, readonly = {}, set()
+        for ty, token, const in args:
             parameter = guard._variable(token, parameters)
             parameters[parameter] = ty
-        report = guard.inspect_helper(parameters)
-        functions[name] = report
-        signature = ", ".join(f"{ty} {token.value}" for ty, token in args)
+            if const or ty == "sampler2D":
+                readonly.add(parameter)
+        functions[name] = guard.inspect_helper(parameters, readonly)
+        signature = ", ".join(f"{'const in ' if const else ''}{ty} {token.value}" for ty, token, const in args)
         checked.append(f"{kind} {name}({signature}) {{ {body} }}")
-    return main, "\n".join(checked), functions, constants, len(parser.tokens)
+    return main, "\n".join(checked), functions, constants, loop_constants, len(parser.tokens)

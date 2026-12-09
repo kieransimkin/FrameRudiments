@@ -1,6 +1,6 @@
 # FrameRudiments
 
-[Checked desktop syntax and fixed vertex profiles](docs/isf-audio.md#desktop-directives-and-fixed-vertex-profiles) expand the checked upstream ISF subset.
+[Checked helper functions, desktop syntax and fixed vertex profiles](docs/isf-audio.md#upstream-compatibility) expand the checked upstream ISF subset.
 
 [Timed ISF transitions](docs/isf-transitions.md) cut between two pinned stills or clips.
 [Watch four cuts from dissolve to persistent echo ribbons](https://kieransimkin.github.io/FrameRudiments/isf-transitions/).

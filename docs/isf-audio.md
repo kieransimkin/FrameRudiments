@@ -89,9 +89,11 @@ unmatched `if` as in GLSL. Flat `else if` chains can have up to 20
 conditions, plus an optional final `else`. Genuinely nested blocks are still
 depth-limited. Counted loop bodies still require braces.
 
-A counted `for` uses a local integer counter, literal lower and upper
-bounds, `<` or `<=`, and `i++` or `++i`. It can run 1–16 times; nested loops
-are limited and charged for their combined worst-case work. Loop counters
+A counted `for` uses a local integer counter, `<` or `<=`, and `i++` or
+`++i`. Its bounds can be signed decimal literals or previously declared
+global `const int` values initialized by a single signed decimal literal.
+Bounds must be between −32,767 and 32,767, and the loop must run exactly
+1–16 times. Nested loops still pay their combined worst-case work. Loop counters
 and inputs cannot be assigned. A mutable local may be declared without an
 initializer. A vector may be filled one component at a time. Reading a
 component, or applying a compound operation to it, requires assignment on every
@@ -108,7 +110,10 @@ for pass-normalised coordinates. Dynamic loops,
 macros and wall-clock variables remain outside this subset.
 
 Reviewed shaders can define up to 16 typed helper functions. Helpers take up
-to eight read-only value or `sampler2D` parameters. A helper can return from
+to eight value or `sampler2D` parameters. Value parameters are local copies:
+an unqualified or explicit `in` parameter can change inside the helper
+without changing the caller. `const` (or `const in`) parameters and all
+samplers are read-only. `out` and `inout` remain unsupported. A helper can return from
 a branch, but every reachable path must return a value. Only paths that
 continue contribute to the definite-assignment check. Helpers may reference
 host inputs and call only earlier helpers; recursion, overloads and prototypes
@@ -118,9 +123,11 @@ ISF also caps source at 4,096 tokens, each function body at 3,072 tokens,
 and expanded expression work at 8,192 tokens after charging loop iterations
 and called helpers. The existing expanded statement and call limits still
 apply; the separate GL Transitions validator retains its original limits.
-Up to eight typed constants may precede all functions. Their initializers
-can use literals, value constructors and earlier constants, not uniforms,
-texture lookups or helpers. No mutable global state is admitted.
+Up to eight typed global constants may be declared before `main`,
+including between helpers. A helper can see only the constants preceding
+its definition. Constant initializers can use literals, value constructors
+and earlier constants, not uniforms, texture lookups or helpers. No mutable
+global state is admitted.
 
 ### Desktop directives and fixed vertex profiles
 
@@ -181,7 +188,9 @@ returns brought that to 116. Component-by-component assignment and literal
 vector indexing brought that to 131. Additional named image inputs now
 brought the count to 138. Pinned imports and checked output channels now
 brought the count to 151. Larger checked shader bodies and flat dispatch
-take it to **158 of 327**, including 18 persistent shaders. Run
+took it to 158. Interleaved constants, local copies of helper parameters,
+and fixed integer loop bounds bring it to **174 of 327**, including 18
+persistent shaders. Of those, 168 also match at 1920 × 1080. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

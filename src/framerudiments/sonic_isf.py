@@ -98,7 +98,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     clean, compatibility = desktop_fragment(text[text.index("*/") + 2 :], reserved=reserved)
     clean, varyings = extract_varyings(clean, vertex, reserved, scopes)
     scopes.update(dict.fromkeys(varyings, "vec2"))
-    body, helpers, functions, constants, source_tokens = split_functions(clean, scopes, HELPERS)
+    body, helpers, functions, constants, loop_constants, source_tokens = split_functions(clean, scopes, HELPERS)
     if re.search(rf"\b(?:return|{OUTPUT})\b", body):
         raise ValueError("ISF audio has a reserved result name or an early return")
     # Each ISF output write is an ordinary assignment to our private accumulator.
@@ -107,7 +107,9 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     if not assignments or re.search(r"\bgl_FragColor\b", translated):
         raise ValueError("ISF requires explicit gl_FragColor assignments")
     partial_output = re.search(rf"\b{OUTPUT}\s*\.", translated) is not None
-    checker = ISFBodyChecker(translated, dict(scopes, **constants), HELPERS, functions=functions)
+    checker = ISFBodyChecker(
+        translated, dict(scopes, **constants), HELPERS, functions=functions, loop_constants=loop_constants
+    )
     report = checker.inspect(complete_output=partial_output)
     for key in ("deferred_locals", "short_arms", "return_sites", "component_initializers", "literal_indices"):
         report[key] += sum(row[key] for row in functions.values())
@@ -135,7 +137,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-expanded-budget-v9",
+        policy="trusted-isf-lexical-helpers-v10",
         varyings=varyings,
         vertex_profile=vertex,
         **compatibility,

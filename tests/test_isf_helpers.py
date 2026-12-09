@@ -42,8 +42,14 @@ def test_helpers_count_transitive_calls_and_static_constants():
             "float helper(float x) { return other(x); } float other(float x) { return helper(x); }",
             "unsupported",
         ),
-        ("float helper(float x) { x = 0.0; return x; }", "mutable local"),
+        ("float helper(const in float x) { x = 0.0; return x; }", "mutable local"),
+        ("float helper(sampler2D x) { x = x; return 0.1; }", "mutable local"),
         ("float helper(out float x) { return x; }", "typed values"),
+        ("float helper(inout float x) { return x; }", "typed values"),
+        ("float helper(float x) { return later; } const float later = 0.4;", "inaccessible identifier"),
+        ("float helper(float x) { return x; } const float helper = 0.3;", "non-reserved"),
+        ("float helper(float x) { return x; } const float gain = helper(0.1);", "unsupported function"),
+        ("float helper(float x) { return x; } const int gain = 2; const int gain = 3;", "non-reserved"),
         ("float helper(float TIME) { return TIME; }", "reserved"),
         ("float helper(float x) { gl_FragColor = vec4(x); return x; }", "mutable local"),
         ("float helper(float x) { return isf_host_colour.r; }", "identifier"),
@@ -61,6 +67,63 @@ def test_helpers_count_transitive_calls_and_static_constants():
 def test_bad_helpers_are_rejected_before_native_compilation(helper, match):
     with pytest.raises(ValueError, match=match):
         compile_code(helper + "\n" + MAIN)
+
+
+def test_qualified_inputs_and_interleaved_constants_preserve_shader_order():
+    fragment, report = compile_code("""
+        float gain(in float x) { x += 0.25; return x; }
+        const float scale = 0.5;
+        vec2 shift(in vec2 v, const in vec2 offset) { v.xy += offset; return v * scale; }
+        const float red = scale * 0.75;
+        void main() {
+            float x = 0.25;
+            gl_FragColor = vec4(gain(x), shift(vec2(x), vec2(0.5)), red);
+        }
+    """)
+    names = ["float gain(", "const float scale", "vec2 shift(", "const float red"]
+    positions = [fragment.index(name) for name in names]
+    assert positions == sorted(positions)
+    assert report["helpers"] == report["constants"] == 2
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "const int limit = 3 + 2; void main(){for(int i=0;i<limit;i++){} gl_FragColor=vec4(1);}",
+        "float count(){for(int i=0;i<limit;i++){}return 0.0;}"
+        " const int limit=3; void main(){gl_FragColor=vec4(count());}",
+        "void main(){for(int i=010;i<15;i++){} gl_FragColor=vec4(1);}",
+        "void main(){for(int i=32768;i<32769;i++){} gl_FragColor=vec4(1);}",
+        "const int limit=16; void main(){for(int i=-1;i<limit;i++){} gl_FragColor=vec4(1);}",
+    ],
+)
+def test_named_signed_loop_bounds_still_require_proven_fixed_trips(source):
+    with pytest.raises(ValueError, match="decimal integer|integer range|fixed iterations"):
+        compile_code(source)
+
+
+@pytest.mark.isf_gl
+def test_native_helper_mutates_its_copy_and_signed_constant_loop_matches_pixel(tmp_path):
+    need_context()
+    p, _ = fixture(
+        tmp_path,
+        body="""
+        float twice(in float x) { x *= 2.0; return x; }
+        const int first = -2;
+        const int last = 1;
+        vec2 values(in float x, const in float stepSize) {
+            for(int i=first; i<=last; ++i) { x += stepSize; }
+            return vec2(twice(x), x);
+        }
+        void main(){
+            float x = 0.125;
+            gl_FragColor = vec4(values(x, 0.0625), x, 1.0);
+        }
+        """,
+    )
+    with closing(Compositor(p, layer_cache=False)) as comp:
+        assert comp.frame(0)[0].getpixel((58, 58)) == pytest.approx((191, 96, 32), abs=1)
+        assert comp.frame(60)[0].tobytes() == comp.frame(0)[0].tobytes()
 
 
 def test_helper_chain_and_amplified_loop_calls_are_bounded():
