@@ -1,5 +1,7 @@
 # Peak- and spectrum-driven visualisers
 
+For a true sample-by-sample stereo trace rather than saved band or motion summaries, see [Phosphor Scope](phosphor-scope.md).
+
 For a footage pass with beat-timed light and protected regions, see [Club Lens](club-lens.md).
 
 For authored patchbay routes and peak-driven signal pulses, see [Circuit Atlas](circuit-atlas.md).

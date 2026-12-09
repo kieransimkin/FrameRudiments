@@ -35,6 +35,7 @@ SONIC_MODES = (
         "infinity-shutters",
         "circuit-atlas",
         "club-lens",
+        "phosphor-scope",
     )
 )
 FLUID_CONTROLS = {
@@ -116,6 +117,7 @@ class SonicVisualiserLayer:
                 "shutters",
                 "circuit",
                 "club_lens",
+                "scope",
                 "stage_track",
                 *MIX_FIELDS,
             },
@@ -339,6 +341,20 @@ class SonicVisualiserLayer:
             self.evidence["circuit"] = self.circuit.evidence
         elif "circuit" in config:
             raise ValueError("Circuit settings apply only to circuit-atlas")
+        self.scope = None
+        if self.mode == "phosphor-scope":
+            if "spectrum" in config or "peaks" in config:
+                raise ValueError("Phosphor Scope uses source PCM, not saved spectrum or peak tracks")
+            try:
+                from .sonic_scope import PhosphorScope
+            except ImportError as exc:
+                raise ValueError("Install framerudiments[scope] to render Phosphor Scope") from exc
+
+            self.scope = PhosphorScope(project, config.get("scope", {}))
+            self.evidence["scope"] = self.scope.evidence
+            self.evidence["signal_clock"] = self.scope.evidence["clock"]
+        elif "scope" in config:
+            raise ValueError("Scope settings apply only to phosphor-scope")
         self.club_lens = None
         if self.mode == "club-lens":
             from .sonic_club_lens import ClubLens
@@ -502,7 +518,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.club_lens is not None:
+        if self.scope is not None:
+            self.frame_report["scope"] = self.scope.draw(canvas, ctx, self.palette)
+        elif self.club_lens is not None:
             self.frame_report["club_lens"] = self.club_lens.draw(canvas, ctx, bands, self.palette)
         elif self.circuit is not None:
             self.frame_report["circuit"] = self.circuit.draw(canvas, ctx, bands, self.palette)

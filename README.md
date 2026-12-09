@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Phosphor Scope](docs/phosphor-scope.md) draws a glowing XY trace from the original stereo samples.
+[Compare stereo, mono fold-down and known phase relationships](https://kieransimkin.github.io/FrameRudiments/phosphor-scope/).
+
 [Release Visuals Show Pack](docs/release-visuals.md) compares four music-reactive looks against one soundtrack.
 [Watch the four-way comparison](https://kieransimkin.github.io/FrameRudiments/release-visuals/).
 

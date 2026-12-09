@@ -30,7 +30,7 @@ jobs:
           bash scripts/install_ci_render_dependencies.sh
           echo 'FRAMERUDIMENTS_TEST_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf' >> "$GITHUB_ENV"
       - name: Install distribution and test tooling
-        run: python -m pip install -e '.[dev,timeline_otio]'
+        run: python -m pip install -e '.[dev,timeline_otio,scope]'
       - name: Validate all visualisation modes and deterministic output
         run: python -m pytest -q tests/test_advanced_renderers.py tests/test_visualisation_modulation.py tests/test_effect_batch.py tests/test_scoped_effects.py tests/test_sprite_renderers.py tests/test_quality_effects.py tests/test_particle_engine.py tests/test_variable_bpm_words.py tests/test_rich_subtitles.py tests/test_default_antialias.py tests/test_supersampling.py tests/test_visualiser_routing.py
       - name: Validate renderer cross-quality and stateful scene contracts
@@ -193,6 +193,16 @@ jobs:
           ruff check integration/qualify_release_visuals.py tests/test_release_visuals_gallery.py
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_release_visuals_gallery.py
           python integration/qualify_release_visuals.py --site _site --output _site/release-visuals
+      - name: Verify and publish Phosphor Scope
+        run: |
+          ruff check src/framerudiments/sonic_scope.py integration/qualify_phosphor_scope.py tests/test_sonic_scope.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_scope.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_phosphor_scope.py --output "$RUNNER_TEMP/phosphor-scope"
+          mkdir -p _site/phosphor-scope/{widescreen,portrait,phase}
+          cp "$RUNNER_TEMP/phosphor-scope/"{index.html,evidence.json,widescreen.png,portrait.png,phase.png} _site/phosphor-scope/
+          for name in widescreen portrait phase; do
+            cp "$RUNNER_TEMP/phosphor-scope/$name/video.mp4" "_site/phosphor-scope/$name/video.mp4"
+          done
       - name: Test, render and verify beat-synced sprite sheets
         run: |
           ruff check src/framerudiments/sprite_animation.py scripts/demo_sprite_animation.py tests/test_sprite_animation.py
