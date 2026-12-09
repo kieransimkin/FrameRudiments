@@ -1,5 +1,9 @@
 # FrameRudiments
 
+[Walk through a 3D MIDI score](docs/note-spatial-score.md) with solid note bars,
+one depth plane per part, and fixed or orbiting cameras.
+[Watch the native camera demos](https://kieransimkin.github.io/FrameRudiments/spatial-score/).
+
 [Generate a stave and guitar tab directly from StemLab MIDI](docs/midi-generated-score.md),
 or use reviewed notation and manually assigned frets.
 

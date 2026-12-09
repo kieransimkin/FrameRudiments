@@ -212,6 +212,15 @@ jobs:
             mkdir -p "_site/note-suite/$view"
             cp "_note_suite_proof/$view/video.mp4" "_site/note-suite/$view/video.mp4"
           done
+      - name: Publish native spatial MIDI score camera demos
+        run: |
+          python integration/qualify_spatial_score.py --output _spatial_note_proof
+          mkdir -p _site/spatial-score
+          cp _spatial_note_proof/{index.html,evidence.json,reading.png,orbit.png} _site/spatial-score/
+          for view in reading orbit; do
+            mkdir -p "_site/spatial-score/$view"
+            cp "_spatial_note_proof/$view/video.mp4" "_site/spatial-score/$view/video.mp4"
+          done
       - name: Validate generated site and image count
         run: |
           python - <<'PY'

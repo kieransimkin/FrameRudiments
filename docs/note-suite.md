@@ -21,6 +21,9 @@ receptors and a two-hand keyboard with authored fingering.
 [Generate a paired stave and suggested tab from StemLab MIDI](midi-generated-score.md),
 without replacing the manually reviewed staff or fret mappings described below.
 
+[Walk-through spatial score](note-spatial-score.md) uses the same note timeline
+for real-depth track planes, a fixed reading camera and a slow orbit.
+
 ## Shared input and composition
 
 All views are ordinary `type: "notes"` layers with a pinned finite
