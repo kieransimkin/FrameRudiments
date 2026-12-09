@@ -52,6 +52,15 @@ class GrooveReference:
         cycle = max(0, min(self.repeats - 1, cycle))
         clip_offset = cycle * self.span
         source = min(self.end, max(self.start, self.start + output_seconds - clip_offset))
+        reference = self.nearest_source(source)
+        return (
+            Reference(reference.beat, clip_offset + reference.seconds - self.start)
+            if reference is not None
+            else None
+        )
+
+    def nearest_source(self, source):
+        """Closest grid reference in true source seconds, regardless of excerpt repeats."""
         beat = self.clock.beat_at(source)
         n = math.floor((beat - self.cells.phase) / self.cells.step)
         candidates = [(t, i) for i in range(n - 2, n + 4) if (t := self.seconds(i)) is not None]
@@ -59,7 +68,7 @@ class GrooveReference:
             return None
         distance = min(abs(t - source) for t, _ in candidates)
         elapsed, index = min((t, i) for t, i in candidates if abs(t - source) <= distance + 1e-10)
-        return Reference(self.cells.cell(index), clip_offset + elapsed - self.start)
+        return Reference(self.cells.cell(index), elapsed)
 
 
 @dataclass(frozen=True)

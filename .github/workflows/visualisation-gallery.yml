@@ -132,6 +132,14 @@ jobs:
           mkdir -p _site/section-energy-map/example
           cp "$RUNNER_TEMP/section-energy-map/"{index.html,poster.png,evidence.json} _site/section-energy-map/
           cp "$RUNNER_TEMP/section-energy-map/example/video.mp4" _site/section-energy-map/example/
+      - name: Verify and publish the Peak Phase Compass
+        run: |
+          ruff check src/framerudiments/sonic_peak_phase.py integration/qualify_peak_phase_compass.py tests/test_sonic_peak_phase.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_peak_phase.py tests/test_note_groove.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_peak_phase_compass.py --output "$RUNNER_TEMP/peak-phase-compass"
+          mkdir -p _site/peak-phase-compass/example
+          cp "$RUNNER_TEMP/peak-phase-compass/"{index.html,poster.png,evidence.json} _site/peak-phase-compass/
+          cp "$RUNNER_TEMP/peak-phase-compass/example/video.mp4" _site/peak-phase-compass/example/
       - name: Test, render and verify beat-synced sprite sheets
         run: |
           ruff check src/framerudiments/sprite_animation.py scripts/demo_sprite_animation.py tests/test_sprite_animation.py

@@ -1,5 +1,8 @@
 # FrameRudiments
 
+[Peak Phase Compass](docs/peak-phase-compass.md) shows audio hits around the source beat dial, in signed milliseconds.
+[Compare straight and swung references](https://kieransimkin.github.io/FrameRudiments/peak-phase-compass/).
+
 [Section Energy Map](docs/section-energy-map.md) compares low, mid and high activity across source-timed song sections.
 [Watch the Arcadians overview](https://kieransimkin.github.io/FrameRudiments/section-energy-map/).
 

@@ -22,7 +22,11 @@ DROPLET_MODES = ("droplet-crowns",) + DROPLET_ART
 FLUID_FLOW = ("ink-eddies", "laminar-currents")
 FLUID_MODES = FLUID_IMPACTS + FLUID_FLOW + DROPLET_ART
 SONIC_MODES = (
-    SPECTRAL_MODES + TRANSIENT_MODES + FLUID_MODES + MIX_MODES + ("stem-conversation", "section-energy-map")
+    SPECTRAL_MODES
+    + TRANSIENT_MODES
+    + FLUID_MODES
+    + MIX_MODES
+    + ("stem-conversation", "section-energy-map", "peak-phase-compass")
 )
 FLUID_CONTROLS = {
     "speed": (1.0, 0.25, 3.0),
@@ -97,6 +101,7 @@ class SonicVisualiserLayer:
                 "drop_timing",
                 "conversation",
                 "energy_map",
+                "phase_compass",
                 *MIX_FIELDS,
             },
             "sonic visualiser",
@@ -260,6 +265,16 @@ class SonicVisualiserLayer:
             self.evidence["energy_map"] = self.energy_map.evidence
         elif "energy_map" in config:
             raise ValueError("Energy map settings apply only to section-energy-map")
+        self.phase_compass = None
+        if self.mode == "peak-phase-compass":
+            from .sonic_peak_phase import PeakPhaseCompass
+
+            self.phase_compass = PeakPhaseCompass(
+                project, config.get("phase_compass", {}), self.events, self.names
+            )
+            self.evidence["phase_compass"] = self.phase_compass.evidence
+        elif "phase_compass" in config:
+            raise ValueError("Phase compass settings apply only to peak-phase-compass")
         self.frame_report = None
 
     def _spectrum(self, project, cfg):
@@ -401,7 +416,9 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.energy_map is not None:
+        if self.phase_compass is not None:
+            self.frame_report["phase_compass"] = self.phase_compass.draw(canvas, now, self.palette)
+        elif self.energy_map is not None:
             self.frame_report["energy_map"] = self.energy_map.draw(canvas, now, bands, self.palette)
         elif self.conversation is not None:
             self.frame_report["conversation"] = self.conversation.draw(canvas, now, self.palette)
