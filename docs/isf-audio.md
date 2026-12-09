@@ -241,10 +241,18 @@ companion explicitly under the same `isf_audio` settings, beside `shader`:
 
 Only exact reviewed companion digests are recognised. FrameRudiments generates
 its own fixed vertex program for that profile instead of compiling the companion
-bytes. The four profiles cover clamped pixel neighbours, a variable pixel
-spread, morphology offsets, and rotated coordinates. All other vertex files
-remain unsupported. The catalogue pairs a same-name `.vs` if present, and
-reports its SHA-256 and profile for candidate projects; it never grants trust.
+bytes. Profiles cover clamped pixel neighbours, variable pixel spread,
+morphology offsets, rotated coordinates, and the separable sampling taps
+used by Fast Blur, Bloom, Edge Blur, Gloom, Glow, Glow-Fast and Multi Pass
+Gaussian Blur. The host supplies their read-only `texOffsets[3]` or
+`texOffsets[5]` varying at the declared size. Tap direction, radius and
+pixel scale follow the current pass. Where the reviewed companion left
+an offset unwritten, the fixed profile supplies the centre coordinate
+rather than an undefined value. Sorting Smear uses the pixel-neighbour
+profile, not a blur recipe.
+
+Other vertex files remain unsupported. The catalogue pairs a same-name
+`.vs` if present and reports its SHA-256 and profile; it never grants trust.
 Changing the file or line endings changes its pin.
 
 ### Static pass dimensions
@@ -284,8 +292,9 @@ declarations brought it to 178 and event inputs to 184. Read-only global
 aliases brought it to 193. Fixed-size matrices, scoped blocks and
 grouped locals brought it to 201. Proven vector indexing in fixed loops
 brought it to 203. Bounded local palette tables brought it to 205.
-Constant global palettes bring it to **206 of 327**, including 27
-persistent shaders. At 1920 × 1080, 196 also match. Run
+Constant global palettes brought it to 206. The fixed blur and glow
+companions bring it to **214 of 327**, including 28 persistent shaders.
+At 1920 × 1080, 204 also match. Run
 `python -m framerudiments.isf_catalogue /path/to/ISF-Files/ISF` to reproduce.
 Add `--size 1920 1080` to check pass sizes and the colour-buffer budget at
 another output size. The static check cannot know the dimensions of bound

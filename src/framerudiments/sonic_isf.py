@@ -11,7 +11,7 @@ from PIL import Image
 
 from .gl_shader_guard import FORBIDDEN_STATEMENTS, PURE_CALLS
 from .isf_compat import desktop_fragment
-from .isf_vertex import extract_varyings, vertex_profile, vertex_source
+from .isf_vertex import extract_varyings, varying_declarations, varying_types, vertex_profile, vertex_source
 from .isf_body_guard import FRAGMENT_RESULT, ISF_PRIVATE, ISFBodyChecker, OUTPUT, WRAPPER, split_functions
 from .io import fields, integer
 from .isf_metadata import (
@@ -123,7 +123,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     )
     clean, compatibility = desktop_fragment(text[text.index("*/") + 2 :], reserved=reserved)
     clean, varyings = extract_varyings(clean, vertex, reserved, scopes)
-    scopes.update(dict.fromkeys(varyings, "vec2"))
+    scopes.update(varying_types(vertex, varyings))
     body, helpers, functions, constants, loop_constants, source_tokens, aliases, constant_array_elements = (
         split_functions(clean, scopes, HELPERS)
     )
@@ -155,7 +155,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None):
     )
     fragment = (
         f"#version 330\nin vec2 isf_FragNormCoord;\nout vec4 {FRAGMENT_RESULT};\n"
-        + "\n".join(f"in vec2 {name};" for name in varyings)
+        + varying_declarations(vertex, varyings, "in")
         + "\n"
         + uniforms
         + "\n"

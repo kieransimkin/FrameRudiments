@@ -8,7 +8,7 @@ import pytest
 from framerudiments import Compositor
 from framerudiments.isf_catalogue import inspect_bank
 from framerudiments.isf_compat import desktop_fragment
-from framerudiments.isf_vertex import PINS
+from framerudiments.isf_vertex import PINS, vertex_source
 from framerudiments.sonic_isf import compile_fragment
 from test_isf_feedback_bank import need_context
 from test_isf_image_filters import fixture as sprite_fixture, pin, scene
@@ -128,3 +128,63 @@ def test_native_vertex_adapter_never_compiles_companion_bytes(fixture, monkeypat
         # The clamped left coordinate interpolates from 0 to 63/64 across a width of 64.
         assert image.getpixel((73, 30)) == pytest.approx((249, 128, 0), abs=1)
         assert c.layers[0].isf.evidence["vertex_companion"]["profile"] == "clamped-neighbours-v1"
+
+
+
+@pytest.mark.parametrize("profile, extent", [
+    ("fast-blur-taps-v1", 5), ("edge-blur-taps-v1", 5),
+    ("multiscale-blur-taps-v1", 5), ("fixed-glow-taps-v1", 3),
+])
+def test_tap_arrays_require_the_exact_pinned_extent_and_are_read_only(profile, extent):
+    raw = (
+        '/*{"ISFVSN":"2"}*/\n'
+        f'in vec2 texOffsets[{extent}]; void main() {{ gl_FragColor = vec4(texOffsets[2], 0.0, 1.0); }}'
+    ).encode()
+    params = [{"name": "blurAmount", "type": "float"}]
+    source, report = compile_fragment(raw, params, vertex=profile)
+    assert f"in vec2 texOffsets[{extent}];" in source
+    vertex = vertex_source(profile, report["varyings"])
+    assert "uniform int PASSINDEX;" in vertex
+    assert f"out vec2 texOffsets[{extent}];" in vertex
+    with pytest.raises(ValueError, match="size must match"):
+        compile_fragment(raw.replace(f"[{extent}]".encode(), b"[4]"), params, vertex=profile)
+    with pytest.raises(ValueError, match="outside the fixed array"):
+        compile_fragment(raw.replace(b"texOffsets[2]", b"texOffsets[8]"), params, vertex=profile)
+    with pytest.raises(ValueError, match="mutable local"):
+        compile_fragment(raw.replace(b"gl_FragColor =", b"texOffsets[0]=vec2(0); gl_FragColor ="), params, vertex=profile)
+    if profile != "fixed-glow-taps-v1":
+        with pytest.raises(ValueError, match="declared float input blurAmount"):
+            compile_fragment(raw, [], vertex=profile)
+
+
+@pytest.mark.isf_gl
+def test_native_blur_taps_follow_each_pass_axis_and_fill_unavailable_taps(fixture, monkeypatch):
+    need_context()
+    root = fixture[3]
+    vertex = root / "tap-probe.vs"
+    raw = b"test-only pinned description, never compiled"
+    vertex.write_bytes(raw)
+    monkeypatch.setitem(PINS, sha256(raw).hexdigest(), "fast-blur-taps-v1")
+    shader = root / "tap-probe.fs"
+    shader.write_text(
+        """/*{"ISFVSN":"2","INPUTS":[{"NAME":"blurAmount","TYPE":"float","DEFAULT":4.0}],
+        "PASSES":[{"TARGET":"p0"},{"TARGET":"p1"},{"TARGET":"p2"},{"TARGET":"p3"},
+        {"TARGET":"p4"},{"TARGET":"p5"},{}]}*/
+        in vec2 texOffsets[5];
+        void main() {
+            if (PASSINDEX == 5) gl_FragColor = vec4(texOffsets[1].x, 0.0, 0.0, 1.0);
+            else if (PASSINDEX == 6) {
+                float x = IMG_THIS_NORM_PIXEL(p5).r;
+                gl_FragColor = vec4(x, texOffsets[1].y, texOffsets[3].x, 1.0);
+            } else gl_FragColor = vec4(0.0);
+        }""",
+        encoding="utf-8",
+    )
+    for amount, expected in [(4, (121,114,129)), (0, (129,125,129))]:
+        p = scene(fixture, None, changes=lambda opts: opts.update(
+            shader=pin(root, shader), vertex=pin(root, vertex), controls={"blurAmount": amount}
+        ))
+        with closing(Compositor(p, layer_cache=False)) as c:
+            frame = c.frame(0)[0]
+            assert frame.getpixel((42, 34)) == pytest.approx(expected, abs=1)
+            assert c.frame(30)[0].tobytes() == frame.tobytes()
