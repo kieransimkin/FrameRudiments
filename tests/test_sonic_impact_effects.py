@@ -74,6 +74,13 @@ def test_snare_keeps_its_native_time_and_moves_effect_start_not_audio(fixture):
         assert impact.project.source_time(16) == trigger.project.source_time(16)
 
 
+def test_artwork_impact_renderer_names_are_unique():
+    from framerudiments.sonic_pack_impact import IMPACT_MODES, PULSE_IMPACT_MODES
+
+    assert len(IMPACT_MODES) == len(set(IMPACT_MODES))
+    assert PULSE_IMPACT_MODES <= set(IMPACT_MODES)
+
+
 def test_iris_reveals_clean_plate_on_named_cue_and_respects_final_pipeline(fixture):
     path = fixture[3] / "cues.lrc"
     path.write_text("[00:00.30]Build\n[00:01.01]Drop\n", encoding="utf-8")
@@ -395,7 +402,7 @@ def paired_timing(**extra):
 @pytest.mark.parametrize("mode", ["chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass",
                                   "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints",
                                   "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
-                                  "signal-stitches", "aurora-cutout"])
+                                  "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack"])
 def test_paired_cues_keep_three_anchors_and_choose_the_clock_between_them(fixture, clock, fraction, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.600]Release\n[00:02.100]Clean\n")
     with (
@@ -454,7 +461,7 @@ def test_paired_endpoints_reject_competing_durations_and_ambiguous_labels(fixtur
 
 @pytest.mark.parametrize("mode", ["mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom",
                                   "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
-                                  "signal-stitches", "aurora-cutout"])
+                                  "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack"])
 def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     from PIL import Image
 
@@ -478,7 +485,7 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     assert still.tobytes() != plate.tobytes()
     assert still.tobytes() == render().tobytes()
     assert still.tobytes() != render(bands=(1, .4, 1)).tobytes()
-    if mode in ("signal-stitches", "aurora-cutout"):
+    if mode in ("signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack"):
         # Each band must have its own visible effect, not just the all-band mix.
         bass, mids, highs = (render(bands=tuple(1. if k == i else 0. for k in range(3))).tobytes()
                              for i in range(3))
@@ -490,7 +497,8 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
 
 
 @pytest.mark.parametrize("lead", [{"lead_beats": .5}, {"lead_seconds": .2}])
-@pytest.mark.parametrize("mode", ["turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout"])
+@pytest.mark.parametrize("mode", ["turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
+                                  "gobo-orbit", "paper-shadow-stack"])
 def test_kinetic_artwork_cycles_on_variable_beats_without_carry_into_repeat(fixture, lead, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:02.700]Release\n[00:03.300]Clean\n")
     timing = paired_timing()

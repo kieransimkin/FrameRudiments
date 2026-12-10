@@ -10,13 +10,13 @@ IMPACT_MODES = (
     "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass", "contour-ink",
     "mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
     "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
-    "signal-stitches", "aurora-cutout",
-    "signal-stitches", "aurora-cutout",
+    "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
 )
 
 
 PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprints", "louver-flip",
-                                 "pendulum-lens", "holographic-foil", "aurora-cutout"})
+                                 "pendulum-lens", "holographic-foil", "aurora-cutout",
+                                 "gobo-orbit", "paper-shadow-stack"})
 
 
 def _ease(x):
@@ -1046,6 +1046,84 @@ def _aurora_cutout(plate, palette, seed, bands, controls, depth, pulse):
     return Image.fromarray(result)
 
 
+def _gobo_orbit(plate, palette, seed, bands, controls, depth, pulse):
+    """Project a revolving cut-metal rosette over a live plate."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w,h)
+    angle = tau*(pulse+controls["phase"])
+    drift = .07+.16*controls["speed"]
+    cx, cy = (w-1)/2 + unit*drift*cos(angle), (h-1)/2 + unit*drift*.78*sin(angle)
+    x = (np.arange(w,dtype=np.float32)[None,:]-cx)/unit
+    blades = 4+round(8*controls["density"])
+    keyed = (seed % 239)/239
+    inner = np.asarray(palette[0][:3],dtype=np.float32)/255
+    outer = np.asarray(palette[2][:3],dtype=np.float32)/255
+    result = np.array(plate)
+    for top in range(0,h,64):
+        end = min(top+64,h)
+        y = (np.arange(top,end,dtype=np.float32)[:,None]-cy)/unit
+        radius = np.hypot(x,y)
+        theta = np.arctan2(y,x)-angle
+        petals = np.cos(blades*theta + tau*keyed + radius*(5.7+5*controls["speed"]))
+        radius_rows = 3.3+5.7*controls["density"]
+        rings = np.cos(tau*(radius*radius_rows + .21*petals))
+        aperture = np.maximum(petals*.60+rings*.40, .76-radius*3.8)
+        cutoff = .38-.43*bands[0]
+        softness = .075+.25*bands[1]+1.2/unit
+        lit = np.clip((aperture-cutoff)/softness+.5,0,1)
+        bloom = np.exp(-np.square((aperture-cutoff)/(2.8*softness))) * (.10 + .43*bands[2])
+        falloff = 1/(1+5.2*radius**2)
+        blend = np.minimum(1,radius*2.1)[...,None]
+        hue = inner*(1-blend)+outer*blend
+        rgb = result[top:end, :, :3]
+        shadow = rgb*(.27+.73*lit[...,None])
+        energy = ((.28+.61*falloff)*lit + bloom*falloff)[...,None]
+        treated = shadow + (255-shadow)*hue*np.minimum(1,energy)
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb),0,255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
+def _paper_shadow_stack(plate, palette, seed, bands, controls, depth, pulse):
+    """Build offset cut-paper relief from the plate's luma, not a depth model."""
+    import numpy as np
+
+    w,h = plate.size
+    unit = min(w,h)
+    rgba = np.array(plate)
+    shape = ImageChops.multiply(plate.convert("L"), plate.getchannel("A"))
+    raw = np.asarray(shape,dtype=np.float32)/255
+    soft = np.asarray(shape.filter(ImageFilter.GaussianBlur(.45+unit*(.003+.004*bands[1]))),dtype=np.float32)/255
+    x = np.arange(w,dtype=np.float32)[None,:]
+    inks = np.asarray(palette,dtype=np.float32)[:,:3]
+    angle = tau*(pulse+controls["phase"]+(seed%181)/181)
+    reach = unit*depth*(.020+.056*controls["speed"]+.071*bands[0])
+    relief = 3+round(5*controls["density"])
+    for top in range(0,h,64):
+        end = min(top+64,h)
+        y = np.arange(top,end,dtype=np.float32)[:,None]
+        here = raw[top:end]
+        plate_height = np.minimum(1., np.floor(here*relief)/relief)
+        sx = np.clip(np.rint(x-reach*cos(angle)),0,w-1).astype(np.intp)
+        sy = np.clip(np.rint(y-reach*sin(angle)),0,h-1).astype(np.intp)
+        cast = np.clip((soft[sy,sx]-here)*(2.2+.55*controls["speed"]),0,.89)
+        nx = np.clip(np.rint(x-.14*reach*cos(angle)),0,w-1).astype(np.intp)
+        ny = np.clip(np.rint(y-.14*reach*sin(angle)),0,h-1).astype(np.intp)
+        bevel = np.clip((here-soft[ny,nx])*3.2,0,1) * (.17+.61*bands[2])
+        t = plate_height*(len(inks)-1)
+        i = t.astype(np.intp)
+        fraction = (t-i)[...,None]
+        paper = inks[i]*(1-fraction)+inks[np.minimum(i+1,len(inks)-1)]*fraction
+        fibre = .94+.042*np.cos((x+y*.71)*2.87+(seed%103)) + .017*np.sin(y*2.11)
+        rgb = rgba[top:end, :, :3]
+        laid = (paper*.78+rgb*.22)*fibre[...,None]
+        shaded = laid*(1-cast[...,None])
+        treated = shaded + (255-shaded)*bevel[...,None]
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb),0,255)).astype(np.uint8)
+    return Image.fromarray(rgba)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -1094,6 +1172,10 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _signal_stitches(plate, palette, seed, bands, controls, depth)
         if mode == "aurora-cutout":
             return _aurora_cutout(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "gobo-orbit":
+            return _gobo_orbit(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "paper-shadow-stack":
+            return _paper_shadow_stack(plate, palette, seed, bands, controls, depth, pulse)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,

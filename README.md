@@ -3,7 +3,7 @@
 [Artwork impacts on the music](docs/impact-effects.md) adds Spectral Caustics Artwork,
 Chromatic Shatter, Drop Iris, Light Relay, Accordion Fold, Orbital Squeeze,
 Relief Stamp, Darkroom Sweep, Prismatic Outline, Chromatic Refocus, Stained Glass, Contour Ink, Mirror Cascade,
-Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles, Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil, Signal Stitches and Aurora Cutout. Land the payoff on a peak, beat or cue, cue both ends of recovery, and change the palette
+Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles, Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil, Signal Stitches, Aurora Cutout, Gobo Orbit and Paper Shadow Stack. Land the payoff on a peak, beat or cue, cue both ends of recovery, and change the palette
 or effect controls mid-hold, with their own optional finish cues. Shape the lead, recovery and beat-cycle motion independently, with optional swing and cue-driven rate changes, without moving any cues. Compare planned cue frames with exported video timestamps and extract review stills by cue name.
 [Compare trigger and impact timing](https://kieransimkin.github.io/FrameRudiments/impact-effects/) or
 [jump to cue frames in the artwork comparison gallery](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).

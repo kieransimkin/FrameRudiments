@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Twenty-five treatments for footage, cover artwork or the output of earlier layers:
+Twenty-seven treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -29,6 +29,8 @@ Twenty-five treatments for footage, cover artwork or the output of earlier layer
 | `holographic-foil` | A rotating rainbow sweeps a grooved, embossed print. Bass shifts its hue and highs raise the specular highlights. |
 | `signal-stitches` | Satin stitches sample the colours of the live image. Bass thickens the thread, mids lengthen stitches, and highs bring out the sheen. |
 | `aurora-cutout` | Drifting, tinted light curtains reveal the artwork. Bass widens and bends the curtains, mids open the glowing mask, and highs trace bright edges. |
+| `gobo-orbit` | A rotating patterned spotlight projects a rosette over the artwork. Bass opens the stencil, mids feather the cutouts, and highs brighten their edges. |
+| `paper-shadow-stack` | The artwork becomes stacked paper cutouts. Bass lengthens their directional shadows, mids soften them, and highs light the bevels. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -48,7 +50,7 @@ places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze,
 Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
 Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
 Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
-Signal Stitches and Aurora Cutout require
+Signal Stitches, Aurora Cutout, Gobo Orbit and Paper Shadow Stack require
 `pip install 'framerudiments[materials]'`.
 
 Mirror Cascade and Photon Weave act on the current composite, not a frozen
@@ -98,6 +100,13 @@ spacing, `speed` for thread weight or curtain bend, and `phase` for orientation.
 Aurora Cutout can also drift on the source beat using `pulse_period_beats`.
 These are live-plate effects: neither freezes the image or changes its alpha.
 
+Gobo Orbit uses `density` to set the stencil detail and `speed` to widen
+its orbit. Paper Shadow Stack uses `density` to choose the number of depth
+bands and `speed` to lengthen the cast shadows. The relief is inferred from
+image brightness, not a depth map. In both looks, `phase` sets the starting
+angle, and `pulse_period_beats` turns either the pattern or the light source.
+Both retain the source alpha and clear to the original artwork.
+
 ### Swing or shape the beat cycle
 
 Set `impact_timing.pulse_swing` to delay every other reset by that fraction of
@@ -113,7 +122,7 @@ recovery curves below. It shapes each pulse independently; for example,
 `[[0,0],[0.5,0.15],[1,1]]` moves late without delaying the pulse reset.
 Frame reports give the scheduled `pulse_phase` and the shaped
 `render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
-Pendulum Lens, Holographic Foil and Aurora Cutout use this
+Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit and Paper Shadow Stack use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).
