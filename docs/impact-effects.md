@@ -291,6 +291,25 @@ pixels or opening a video encoder. It does not validate motion blur, shutter
 averaging or an already encoded file. The handoffs gallery supplies
 both layout-specific cue reports and jump links into the comparison videos.
 
+### Check an exported video
+
+```shell
+framerudiments inspect-artwork-cues project.json --video export.mp4 --output cue-frames.json
+```
+
+With `--video`, the report compares decoded presentation timestamps from the
+file's first video frame, not the advertised frame rate. For each planned
+cue it includes the actual presentation time at the planned frame number,
+the signed difference, and the first decoded frame at or after the planned
+time. It also checks the full relative timestamp grid and frame count.
+Use `--require-video-match` for a nonzero exit code on a mismatch; you still
+get the report. Supply `--video-sha256` to require specific bytes, or read the
+fingerprint from the report afterward.
+
+This checks timing, not whether the file contains the expected artwork or
+unchanged audio. For a visual check, use `framerudiments extract-video-frame`
+with the reported video SHA-256 and frame index to decode a still.
+
 The payoff is drawn on the first native frame at or after its source target.
 If enabled, temporal shutter blending can mix that sample with its neighbours.
 Seeking does not need earlier frames. Schedule timing resets on each source

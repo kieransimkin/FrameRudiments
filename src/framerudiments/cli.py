@@ -117,6 +117,11 @@ def main(argv=None):
     artwork.add_argument("--cycle", type=int, default=1, help="One-based excerpt repeat; defaults to 1")
     artwork.add_argument("--layer", help="Exact artwork layer id; defaults to all timed artwork layers")
     artwork.add_argument("--output", help="New JSON report; defaults to standard output")
+    artwork.add_argument("--video", help="Compare the planned cue frames against a local exported video")
+    artwork.add_argument("--video-sha256", help="Require this SHA-256 for the video")
+    artwork.add_argument("--ffprobe", help="Use this ffprobe binary to index the video")
+    artwork.add_argument("--require-video-match", action="store_true",
+                         help="Exit nonzero after reporting if any video timestamp or the frame count differs")
     temporal = commands.add_parser(
         "inspect-temporal", help="Inspect exact native frame dependencies without rendering pixels"
     )
@@ -308,7 +313,10 @@ def main(argv=None):
         elif args.command == "inspect-artwork-cues":
             from .sonic_cue_inspection import inspect_artwork_cues, write_artwork_cues
 
-            result = inspect_artwork_cues(args.project, cycle=args.cycle, layer_id=args.layer)
+            if args.require_video_match and not args.video:
+                raise ValueError("--require-video-match requires --video")
+            result = inspect_artwork_cues(args.project, cycle=args.cycle, layer_id=args.layer, video=args.video,
+                                          video_sha256=args.video_sha256, ffprobe=args.ffprobe)
             if args.output:
                 from pathlib import Path
                 from .preview_stream_profile import temporary_preflight
@@ -318,6 +326,8 @@ def main(argv=None):
                 print(args.output)
             else:
                 print(json.dumps(result, indent=2, allow_nan=False))
+            if args.require_video_match and not result["exported_video"]["exact_frame_grid"]:
+                raise ValueError("Exported video does not match the native frame grid; see the cue report")
         elif args.command == "plan":
             output = __import__("pathlib").Path(args.output)
             if output.exists():

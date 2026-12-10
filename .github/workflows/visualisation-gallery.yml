@@ -609,8 +609,10 @@ jobs:
               assert all((handoffs / 'choreography' / (aspect + suffix)).stat().st_size > 0
                          for suffix in ('.mp4', '.png'))
               audit = json.loads((handoffs / 'choreography' / (aspect + '-cues.json')).read_text())
+              assert audit['exported_video']['exact_frame_grid']
               assert any(m['kind'] == 'style_end' and m['status'] == 'landed'
-                         and m['frame'] == clip['style_lock_frame'] for m in audit['layers'][0]['marks'])
+                         and m['frame'] == clip['style_lock_frame'] and m['exported_video']['status'] == 'exact'
+                         for m in audit['layers'][0]['marks'])
           assert (p / 'scopes/index.html').is_file()
           assert (p / 'scopes/examples.json').is_file()
           assert len(list((p / 'scopes').glob('*/*.png'))) == 24

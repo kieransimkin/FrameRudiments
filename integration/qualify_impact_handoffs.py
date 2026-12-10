@@ -222,16 +222,17 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
         actual = sha256(blend.frame(frame)[0].convert("RGB").tobytes()).hexdigest()
         require(actual == expected, "Backward seek changed the overlap frame")
 
+    clip = output / f"{aspect}.mp4"
     if scripted:
-        audit = inspect_artwork_cues(paths[1])
+        audit = inspect_artwork_cues(paths[1], video=clip, video_sha256=pin(clip)["sha256"], ffprobe=ffprobe)
+        require(audit["exported_video"]["exact_frame_grid"], "Rendered clip disagrees with the planned frame grid")
         landed = [r for r in audit["layers"][0]["marks"] if r["status"] == "landed"]
         require(any(r["kind"] == "style_end" and r["cue"] == STYLE_LOCK[1] and r["frame"] == lock_frame
-                    for r in landed), "Cue inspection disagrees with the rendered finish frame")
+                    and r["exported_video"]["status"] == "exact" for r in landed), "Cue inspection disagrees with the rendered finish frame")
         require(all(any(r["cue"] == name and r["frame"] == frame for r in landed)
                     for name, frame in hits.items()), "Cue inspection disagrees with the rendered landmarks")
         write(output / f"{aspect}-cues.json", audit)
 
-    clip = output / f"{aspect}.mp4"
     return dict(frames=FRAMES, fps=FPS, at_cues=hits, handoff=observed, midpoint_frame=sampled["centre"][0],
                 cue_styles=cue_styles, style_samples=style_samples, style_lock_frame=lock_frame if scripted else None,
                 decoded_pcm_sha256=check_video(ffmpeg, ffprobe, clip, screen, rate, duration=END - START))
@@ -284,7 +285,7 @@ def run(output, local_master):
                 f'{escape(label)} (F{frame:03d})</a>'
                 for label, frame in sorted(marks.items(), key=lambda pair: pair[1])
             )
-            audit = (f' · <a href="{path}{key}-cues.json">Cue frame report</a>'
+            audit = (f' · <a href="{path}{key}-cues.json">Cue and exported-frame report</a>'
                      if clip["style_lock_frame"] is not None else "")
             sections.append(f'<h3>{key.title()}</h3><video id="{player}" controls playsinline preload="none" '
                             f'poster="{path}{key}.png" src="{video}"></video>'

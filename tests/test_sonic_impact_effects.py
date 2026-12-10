@@ -763,3 +763,56 @@ def test_artwork_inspection_marks_paired_style_target_outside_activation(fixture
     style = [r for r in inspect_artwork_cues(path)["layers"][0]["marks"] if r["kind"].startswith("style_")]
     assert len(style) == 2
     assert all(r["status"] == "outside_activation" and r["frame"] is None for r in style)
+
+
+def test_exported_cues_compare_decoded_pts_and_report_rate_mismatch(fixture, capsys):
+    import json
+    import shutil
+    import subprocess
+    from framerudiments.cli import main
+    from framerudiments.io import sha256
+
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not (ffmpeg and ffprobe):
+        pytest.skip("FFmpeg and ffprobe are required for the export-clock integration")
+    p = choreography(fixture, {"Wash": {"amount": .9, "end_cue": "Release"}})
+    root = fixture[3]
+    project_file = root / "export-cue.json"
+    project_file.write_text(json.dumps(p.data), encoding="utf-8")
+    paths = {}
+    for rate, count in ((30, 240), (24, 192), (12, 12)):
+        video = root / f"test-{rate}.mp4"
+        subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", f"color=s=80x64:r={rate}",
+                        "-frames:v", str(count), "-threads", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        "-output_ts_offset", "1", str(video)], check=True, timeout=30)
+        paths[rate] = video
+
+    command = ["inspect-artwork-cues", str(project_file), "--layer", "sonic", "--cycle", "2",
+               "--require-video-match", "--ffprobe", ffprobe]
+
+    def run(rate, exit_code):
+        video = paths[rate]
+        assert main([*command, "--video", str(video), "--video-sha256", sha256(video)]) == exit_code
+        output = capsys.readouterr()
+        document = json.loads(output.out)
+        assert document["exported_video"]["first_pts"] > 0
+        lock = next(r for r in document["layers"][0]["marks"] if r["kind"] == "style_end")
+        assert lock["frame"] == 171 and lock["exported_video"]["expected_time"] == "57/10"
+        return document["exported_video"], lock["exported_video"], output.err
+
+    exact, lock, _ = run(30, 0)
+    assert exact["exact_frame_grid"] is True
+    assert lock["status"] == "exact" and lock["delta_ms"] == 0 and lock["at_or_after"]["frame"] == 171
+    assert lock["at_planned_index"]["exact_time"] == "57/10"
+
+    different, lock, error = run(24, 2)
+    assert not different["exact_frame_grid"] and different["first_timestamp_difference"]["frame"] == 1
+    assert lock["status"] == "late" and lock["delta_ms"] == 1425
+    assert lock["at_or_after"]["frame"] == 137 and "native frame grid" in error
+
+    _, lock, _ = run(12, 2)
+    assert lock["status"] == "missing" and lock["at_or_after"] is None and lock["at_planned_index"] is None
+
+    assert main([*command, "--video", str(paths[30]), "--video-sha256", "0" * 64]) == 2
+    assert "SHA-256 differs" in capsys.readouterr().err

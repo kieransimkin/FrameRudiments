@@ -1,5 +1,7 @@
-"""Inspect source-clock artwork cue landing without rendering video or pixels."""
+"""Inspect source-clock artwork cues and optionally compare exported video PTS."""
 
+from bisect import bisect_left
+from fractions import Fraction
 from types import SimpleNamespace
 
 from .particle_timing import EPSILON
@@ -82,7 +84,55 @@ def _inspect_layer(project, layer, cycle):
     return dict(id=layer.id, mode=layer.mode, marks=rows)
 
 
-def inspect_artwork_cues(path, *, cycle=1, layer_id=None):
+def _attach_video_clock(report, video, video_sha256, ffprobe):
+    from .io import sha256
+    from .video_adapters import VideoInput
+
+    # Reuse the adapter that indexes decoded presentation order, rather than
+    # multiplying one nominal container frame rate by the frame number.
+    spec = VideoInput.open(video, sha256=video_sha256 or sha256(video), ffprobe=ffprobe)
+    times = spec.timestamps
+    fps = report["fps"]
+    shared = min(len(times), report["frame_count"])
+    first_difference = None
+    for i in range(shared):
+        delta = times[i] - Fraction(i, fps)
+        if delta:
+            first_difference = dict(frame=i, delta_seconds=str(delta))
+            break
+    exact = len(times) == report["frame_count"] and first_difference is None
+    report["exported_video"] = dict(
+        sha256=spec.sha256, frames=len(times), expected_frames=report["frame_count"],
+        time_base=str(spec.time_base), first_pts=spec.pts[0], stream_index=spec.stream_index,
+        size=[spec.width, spec.height], nominal_rate=str(spec.nominal_rate), is_vfr=spec.is_vfr,
+        exact_frame_grid=exact, first_timestamp_difference=first_difference,
+        comparison="relative presentation times from first decoded PTS; no artwork or audio identity check",
+    )
+
+    def sample(index):
+        return dict(frame=index, pts=spec.pts[index], time_seconds=float(times[index]), exact_time=str(times[index]))
+
+    for layer in report["layers"]:
+        for row in layer["marks"]:
+            i = row["frame"]
+            if i is None:
+                continue
+            expected = Fraction(i, fps)
+            ceil_index = bisect_left(times, expected)
+            result = dict(expected_time=str(expected),
+                          at_or_after=sample(ceil_index) if ceil_index < len(times) else None,
+                          at_planned_index=None, delta_ms=None, exact_delta_seconds=None, status="missing")
+            if i < len(times):
+                delta = times[i] - expected
+                result.update(at_planned_index=sample(i), delta_ms=round(float(1000*delta), 6),
+                              exact_delta_seconds=str(delta),
+                              status="late" if delta > 0 else "early" if delta < 0 else "exact")
+            row["exported_video"] = result
+
+
+def inspect_artwork_cues(path, *, cycle=1, layer_id=None, video=None, video_sha256=None, ffprobe=None):
+    if video is None and (video_sha256 is not None or ffprobe is not None):
+        raise ValueError("Video SHA-256 and ffprobe overrides require --video")
     project = Project.load(path)
     if type(cycle) is not int or not 1 <= cycle <= project.repeats:
         raise ValueError(f"Artwork cue cycle must be in 1..{project.repeats}")
@@ -100,9 +150,12 @@ def inspect_artwork_cues(path, *, cycle=1, layer_id=None):
     if not results:
         raise ValueError("No artwork layer with impact_timing matches this inspection")
     project.verify_inputs()
-    return dict(schema="framerudiments.artwork-cue-inspection.v1", cycle=cycle, repeats=project.repeats,
-                fps=project.fps, frame_count=project.frame_count, layers=results,
-                scope="native output-frame sampling; no pixel rendering or shutter averaging")
+    report = dict(schema="framerudiments.artwork-cue-inspection.v1", cycle=cycle, repeats=project.repeats,
+                  fps=project.fps, frame_count=project.frame_count, layers=results,
+                  scope="native output-frame sampling; no pixel rendering or shutter averaging")
+    if video is not None:
+        _attach_video_clock(report, video, video_sha256, ffprobe)
+    return report
 
 
 def write_artwork_cues(path, document):
