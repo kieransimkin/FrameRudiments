@@ -39,6 +39,8 @@ Thirty-three treatments for footage, cover artwork or the output of earlier laye
 | `facet-mosaic` | Alternating triangular facets sample the current image and catch a travelling light. Bass shifts the colour cast, mids darken the seams, and highs lift the glints. |
 | `spiral-tunnel` | The current image wraps around the walls of a spiral tunnel. Bass deepens the warp, mids widen the lit ridges, and highs brighten them. |
 | `halo-eclipse` | Broken concentric bands reveal the image through rotating gaps. Adjacent bands turn in opposite directions; bass opens the arcs, mids thicken them, and highs light their rims. |
+| `gravity-melt` | Short liquid runs stretch the current image and travel along a gravity axis. Bass lengthens them, mids widen them, and highs light the rounded tips. |
+| `comet-bloom` | Bright detail throws light tails across the current image. Bass extends the fan, mids widen it, and highs strengthen the glow. |
 | `radial-punch` | The image surges inward on the impact, leaving streaks around the focus. Bass deepens the zoom, mids lengthen the streaks, and highs light the rays. |
 | `tape-splice` | A hit offsets short scan bands around a visible seam. Bass pushes them sideways, mids spread the tear, and highs brighten the seam. |
 
@@ -61,7 +63,7 @@ Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
 Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
 Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
 Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel,
-Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Radial Punch
+Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Radial Punch
 and Tape Splice require
 `pip install 'framerudiments[materials]'`.
 
@@ -159,6 +161,14 @@ initial alignment. Both cycle on the source beat clock while holding a cue,
 use the existing palette and spectrum inputs, and preserve source alpha.
 Nothing is sampled from earlier frames.
 
+Gravity Melt uses `phase` to rotate gravity, `density` to space the drips,
+and `speed` to set how far they can fall. Each tip runs on its own offset in
+the shared pulse. Comet Bloom uses `phase` for the centre direction of the
+light fan, `speed` for its reach and sweep, and `density` to select how
+bright a detail must be to cast a tail. The trails come from bright areas in
+the **current** image, not from previous frames or motion vectors. Both use
+`pulse_period_beats` and keep the original alpha coverage.
+
 ### Swing or shape the beat cycle
 
 Set `impact_timing.pulse_swing` to delay every other reset by that fraction of
@@ -175,7 +185,7 @@ recovery curves below. It shapes each pulse independently; for example,
 Frame reports give the scheduled `pulse_phase` and the shaped
 `render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
 Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack,
-Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel and Halo Eclipse use this
+Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt and Comet Bloom use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).

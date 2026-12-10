@@ -349,7 +349,7 @@ cue, combine cues and recorded peaks with `source: "cue+peak"`, omit visual
 peaks near selected cues using `cue_peak_guards`, use later cues
 for the start and end of recovery, crossfade anchor-selected looks,
 and animate settings with style cues inside a held look. Turbine Glass, Elastic
-Tiles, Orbit Imprints, Louver Flip, Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel and Halo Eclipse use `pulse_period_beats` for motion on the source tempo map;
+Tiles, Orbit Imprints, Louver Flip, Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt and Comet Bloom use `pulse_period_beats` for motion on the source tempo map;
 `pulse_swing` and `pulse_curve` add swing or shape movement within each pulse.
 `pulse_rate_cues` can pause or change the ongoing rate without resetting phase,
 either instantly or over beats or up to another named cue. `pulse_pose_cues`

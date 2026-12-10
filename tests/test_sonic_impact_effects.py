@@ -468,7 +468,7 @@ def test_paired_endpoints_reject_competing_durations_and_ambiguous_labels(fixtur
 @pytest.mark.parametrize("mode", ["mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom",
                                   "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
                                   "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
-                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse"])
+                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom"])
 def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     from PIL import Image
 
@@ -493,7 +493,7 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     assert still.tobytes() == render().tobytes()
     assert still.tobytes() != render(bands=(1, .4, 1)).tobytes()
     if mode in ("signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
-                "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse"):
+                "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom"):
         # Each band must have its own visible effect, not just the all-band mix.
         bass, mids, highs = (render(bands=tuple(1. if k == i else 0. for k in range(3))).tobytes()
                              for i in range(3))
@@ -506,7 +506,7 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
 
 @pytest.mark.parametrize("lead", [{"lead_beats": .5}, {"lead_seconds": .2}])
 @pytest.mark.parametrize("mode", ["turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
-                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse"])
+                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom"])
 def test_kinetic_artwork_cycles_on_variable_beats_without_carry_into_repeat(fixture, lead, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:02.700]Release\n[00:03.300]Clean\n")
     timing = paired_timing()
@@ -1558,3 +1558,26 @@ def test_guard_uses_resolved_impacts_not_raw_cues_or_peak_times(fixture):
 def test_guard_settings_fail_early(fixture, change, error):
     with pytest.raises(ValueError, match=error):
         Compositor(mixed_project(fixture, **change))
+
+
+def test_comet_bloom_only_projects_bright_visible_donors_and_turns_with_phase():
+    from PIL import Image
+
+    size = (129, 91)
+    dark = Image.new("RGBA", size, (18, 20, 25, 255))
+    plate = dark.copy()
+    plate.paste((255, 255, 255, 255), (57, 40, 72, 52))
+    palette = [(84, 62, 121), (133, 223, 255), (237, 159, 227), (255, 243, 193)]
+    timing = dict(phase="impact", progress=1, strength=1)
+
+    def draw(frame, phase):
+        return render_impact("comet-bloom", size, frame, 0, 0, (.4, .4, .4), palette, 0,
+                             dict(amount=1, phase=phase, density=.6, speed=.65), timing)
+
+    assert draw(dark, 0).tobytes() == dark.tobytes()
+    right, left = draw(plate, 0), draw(plate, .5)
+    assert right.getpixel((84, 45)) != dark.getpixel((84, 45)) == left.getpixel((84, 45))
+    assert left.getpixel((45, 45)) != dark.getpixel((45, 45)) == right.getpixel((45, 45))
+    hidden = dark.copy()
+    hidden.paste((255, 255, 255, 0), (57, 40, 72, 52))
+    assert draw(hidden, 0).tobytes() == hidden.tobytes()

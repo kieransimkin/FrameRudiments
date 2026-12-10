@@ -60,6 +60,8 @@ MODES = {
     "facet-mosaic": ("Facet Mosaic", "cue", "Triangular glass facets take their colour from the live artwork as light sweeps across."),
     "spiral-tunnel": ("Spiral Tunnel", "cue", "The live image wraps inward around a spiralling tunnel wall."),
     "halo-eclipse": ("Halo Eclipse", "cue", "Broken rings reveal the image in bands that counter-rotate on the beat."),
+    "gravity-melt": ("Gravity Melt", "cue", "The picture stretches into looping rivulets with rounded tips."),
+    "comet-bloom": ("Comet Bloom", "cue", "Bright details in the live artwork cast a fan of sweeping light tails."),
     "radial-punch": ("Radial Punch", "cue", "A close zoom and live-frame streaks land on the Drop cue."),
     "tape-splice": ("Tape Splice", "peak", "A recorded snare-band peak kicks the image into offset strips; they snap clean on the beat."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
@@ -72,9 +74,9 @@ PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-
                 "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing",
                 "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route",
                 "frost-bloom", "holographic-foil", "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
-                "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse"}
+                "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom"}
 PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
-               "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse"}
+               "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom"}
 POSE_COMPARISONS = {"pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route"}
 COMPARISONS = {
     "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),
@@ -144,6 +146,8 @@ def projects_for(base, size, recording, mode, source_type):
         "facet-mosaic": ["#152134", "#ffac7d", "#6dc7e1", "#f4e1ab"],
         "spiral-tunnel": ["#08132f", "#ad668d", "#49c7df", "#fbe0aa"],
         "halo-eclipse": ["#142346", "#ffb474", "#36a8a8", "#f4eaa7"],
+        "gravity-melt": ["#142b47", "#f78f71", "#60e7d6", "#f7e5ae"],
+        "comet-bloom": ["#543e79", "#85dfff", "#ed9fe3", "#fff3c1"],
         "prism-current": ["#68fff6", "#ea72ab", "#c4a5ff", "#e8e0a9"],
     }.get(mode, ["#63d6ff", "#e97dff", "#fff1a9", "#77f8d4"])
     timing = dict(source=source_type, lead_seconds=LEAD, tail_seconds=TAIL)

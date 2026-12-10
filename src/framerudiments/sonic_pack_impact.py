@@ -12,7 +12,7 @@ IMPACT_MODES = (
     "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
     "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
     "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic",
-    "spiral-tunnel", "halo-eclipse",
+    "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom",
 )
 
 
@@ -21,7 +21,8 @@ GRID_REJOIN_IMPACT_MODES = frozenset({"chromatic-shatter", "tape-splice"})
 PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprints", "louver-flip",
                                  "pendulum-lens", "holographic-foil", "aurora-cutout",
                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
-                                 "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse"})
+                                 "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse",
+                                 "gravity-melt", "comet-bloom"})
 
 
 def _ease(x):
@@ -1465,6 +1466,104 @@ def _polar_artwork(mode, plate, palette, seed, bands, controls, depth, pulse):
     return Image.fromarray(out)
 
 
+def _gravity_melt(plate, palette, seed, bands, controls, depth, pulse):
+    """Stretch the live plate into staggered, gravity-aligned liquid runs."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    cx, cy = (w-1)/2, (h-1)/2
+    x = (np.arange(w, dtype=np.float32)[None, :] - cx) / unit
+    tilt = tau*controls["phase"]
+    ca, sa = cos(tilt), sin(tilt)
+    pitch = 1/(8+15*controls["density"])
+    drop_span = pitch*(3.1+controls["speed"]*1.4)
+    source = np.asarray(plate.convert("RGBa"))
+    out = np.array(plate)
+    ink, toast, cool, light = np.asarray([_colour(palette, i) for i in range(4)], dtype=np.float32)
+    seed_phase = (seed%509)/509
+    for top in range(0, h, 64):
+        end = min(top+64, h)
+        y = (np.arange(top, end, dtype=np.float32)[:, None] - cy) / unit
+        u, v = ca*x+sa*y, -sa*x+ca*y
+        lane = np.floor(u/pitch + .5)
+        lateral = u/pitch-lane
+        fall = v/drop_span + .39*np.sin(lane*2.4+tau*seed_phase)
+        row = np.floor(fall)
+        local = fall-row
+        age = (pulse + .618*lane + .347*row + seed_phase) % 1
+        # Individual tips move in the gravity direction and fade before
+        # wrapping. The sampling field has no dependence on frame order.
+        head = .19 + (.50+.25*bands[0])*age**1.7
+        width = .19+.19*bands[1]
+        channel = np.clip(1-(lateral/width)**2, 0, 1)
+        round_tip = head-.19*(1-channel)
+        strength = np.sin(np.pi*age)**2
+        mouth = np.clip((local-.008)*12, 0, 1)
+        body = np.clip((round_tip-local)*20, 0, 1)
+        wet = channel*mouth*body*strength
+        displaced_v = v-depth*wet*drop_span*(.55+.52*bands[0])*local
+        donor_u = u-depth*wet*lateral*pitch*.42
+        sample = _sample_artwork(source, cx+unit*(ca*donor_u-sa*displaced_v),
+                                 cy+unit*(sa*donor_u+ca*displaced_v))
+        rgb = out[top:end, :, :3]
+        opacity = sample[..., 3:4]/255
+        donor = sample[..., :3]+rgb*(1-opacity)
+        stain = toast*(1-channel[..., None])+cool*channel[..., None]
+        runoff = donor + (stain-donor)*(.48*wet[..., None])*opacity
+        # A light meniscus and narrower shadow follow the same rounded tip.
+        rim = np.exp(-np.square((local-round_tip+.011)*48))*wet
+        shadow = np.exp(-np.square((local-round_tip-.028)*40))*channel*mouth*strength
+        runoff += (ink-runoff)*(.30*shadow[..., None])*opacity
+        runoff += (light-runoff)*((.19+.64*bands[2])*rim[..., None])*opacity
+        rgb[:] = np.rint(np.clip(rgb + depth*(runoff-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
+def _comet_bloom(plate, palette, seed, bands, controls, depth, pulse):
+    """Fan bright details into tapered light tails within the current frame."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    # One sweep per musical cycle; speed changes its reach rather than
+    # changing the clock or introducing a discontinuity at the cycle boundary.
+    turn = tau*(pulse+(seed%281)/281)
+    tilt = tau*controls["phase"] + (.36 + .74*controls["speed"])*sin(turn)
+    ca, sa = cos(tilt), sin(tilt)
+    x = np.arange(w, dtype=np.float32)[None, :]
+    source = np.asarray(plate.convert("RGBa"))
+    out = np.array(plate)
+    shadow, near, far, white = np.asarray([_colour(palette, i) for i in range(4)], dtype=np.float32)
+    reach = unit*(.083+.14*controls["speed"]+.22*bands[0])*(.88+.12*cos(turn))
+    spread = .095+.30*bands[1]
+    threshold = .67-.31*controls["density"]
+    for top in range(0, h, 64):
+        end = min(top+64, h)
+        y = np.arange(top, end, dtype=np.float32)[:, None]
+        accumulated = np.zeros((end-top, w, 3), dtype=np.float32)
+        energy = np.zeros((end-top, w), dtype=np.float32)
+        for forward, sideways, weight in ((0, 0, .94), (.12, 0, .85), (.32, -.56, .62), (.32, .56, .62),
+                                          (.54, 0, .66), (.74, -.82, .44), (.74, .82, .44), (1, 0, .35)):
+            dx = reach*(ca*forward-sa*sideways*spread)
+            dy = reach*(sa*forward+ca*sideways*spread)
+            sample = _sample_artwork(source, x-dx, y-dy)[..., :3]/255
+            visible = (sample[..., 0]*.2126+sample[..., 1]*.7152+sample[..., 2]*.0722)
+            glow = weight*np.clip((visible-threshold)/(1-threshold), 0, 1)**1.2
+            tint = near*(1-forward)+far*forward
+            accumulated += glow[..., None]*(sample*.52+tint*.48/255)
+            energy += glow
+        rgb = out[top:end, :, :3]
+        hot = np.clip(energy*.53, 0, 1)[..., None]
+        glow = np.clip(accumulated*(.84+1.45*bands[2]) + white*(hot**3)*.39/255, 0, 1)
+        # Screen the light into the same frame, tinting only pixels touched
+        # by a bright donor. The destination alpha is unchanged.
+        lifted = rgb + (255-rgb)*glow
+        treated = lifted + (shadow-lifted)*(.15*hot*(1-glow))
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
 def _radial_punch(plate, palette, seed, bands, controls, depth):
     """Drive the image into a close focus with outward live-frame streaks."""
     import numpy as np
@@ -1606,6 +1705,10 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _facet_mosaic(plate, palette, seed, bands, controls, depth, pulse)
         if mode in ("spiral-tunnel", "halo-eclipse"):
             return _polar_artwork(mode, plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "gravity-melt":
+            return _gravity_melt(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "comet-bloom":
+            return _comet_bloom(plate, palette, seed, bands, controls, depth, pulse)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
