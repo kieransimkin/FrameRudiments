@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Fifteen treatments for footage, cover artwork or the output of earlier layers:
+Seventeen treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -19,6 +19,8 @@ Fifteen treatments for footage, cover artwork or the output of earlier layers:
 | `mirror-cascade` | Repeating strips fold into alternating mirrors. Bass tilts the fold field, mids broaden the reflected slice, and highs light its hinges. |
 | `photon-weave` | Crossing ribbons alternate over and under one another. Bass bends the fabric and highs light the exposed strands. |
 | `turbine-glass` | Curved glass blades rotate over the live plate. Bass deepens the twist, mids spread the refraction, and highs catch the edges. |
+| `rain-glass` | A seeded field of water droplets refracts the plate. Bass deepens the lenses, mids expand them, and highs catch the rims. |
+| `risograph-bloom` | Three angled dot screens print the live image onto coloured paper. Bass shifts the ink registration, mids spread the dots, and highs sharpen their edges. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -36,7 +38,7 @@ original plate. The four [Show Effects controls](show-effects.md) and the
 existing saved spectrum, peaks and stage tracks are configured in the normal
 places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze,
 Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
-Photon Weave and Turbine Glass require
+Photon Weave, Turbine Glass, Rain Glass and Risograph Bloom require
 `pip install 'framerudiments[materials]'`.
 
 Mirror Cascade and Photon Weave act on the current composite, not a frozen
@@ -56,6 +58,13 @@ restarts on excerpt repeats. This does not change any cue, render timestamp,
 or soundtrack. The other impact looks do not use the pulse. `phase` sets the
 initial blade angle, `speed` controls refraction and curl, and `density` sets
 the number of blades. Spectrum and modulation remain active on the live plate.
+
+Rain Glass uses `density` to choose the number of droplets across the shorter
+edge, `speed` for lens strength, and `phase` for the light angle. Its first palette
+colour tints the rim light. Risograph Bloom uses `density` for the dot spacing,
+`speed` to spread the colour plates, and `phase` to rotate the screens. The first
+three palette colours are inks and the fourth is the paper. Both looks retain
+the original alpha coverage and return to the untouched plate at Clean.
 
 ### Shape the motion without moving the cues
 

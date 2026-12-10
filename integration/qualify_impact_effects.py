@@ -34,13 +34,16 @@ MODES = {
     "photon-weave": ("Photon Weave", "cue", "Crossing ribbons weave the live plate together. Highs light the strands."),
     "turbine-glass": ("Turbine Glass", "cue", "Curved glass blades advance one position per half beat, then clear."),
     "cue-curves": ("Shaped Cue Motion", "cue", "Same Turbine Glass cues; the right panel delays the wind-up and holds longer before clearing."),
+    "rain-glass": ("Rain Glass", "cue", "Dozens of small water lenses refract the live artwork; highs light the edges."),
+    "risograph-bloom": ("Risograph Bloom", "cue", "Three ink screens misregister on bass, then clear back to the live artwork."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
 }
 HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
 CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
-PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass", "cue-curves"}
+PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass", "cue-curves",
+                "rain-glass", "risograph-bloom"}
 ALIGNMENTS = ("trigger", "impact")
 EFFECT = "timed-art"
 COLORS = {"anchor": "#fce5aa", "lead": "#66dcff", "impact": "#ff9bee", "release": "#a9f4bb", "clear": "#ffa96f"}
@@ -83,6 +86,8 @@ def demo_plate(root, aspect, size):
 
 def projects_for(base, size, recording, mode, source_type):
     peaks = []
+    palette = (["#126d91", "#db3f87", "#e19e20", "#ffe8c6"] if mode == "risograph-bloom"
+               else ["#63d6ff", "#e97dff", "#fff1a9", "#77f8d4"])
     timing = dict(source=source_type, lead_seconds=LEAD, tail_seconds=TAIL)
     if mode in ("light-relay", "accordion-fold"):
         timing = dict(source=source_type, lead_beats=.55, tail_beats=.48)
@@ -114,7 +119,7 @@ def projects_for(base, size, recording, mode, source_type):
             layers=[
                 dict(
                     id=EFFECT, type="sonic-visualiser", mode="turbine-glass" if comparison else mode, bounds=[0, 0, *size],
-                    palette=["#63d6ff", "#e97dff", "#fff1a9", "#77f8d4"], seed=24,
+                    palette=palette, seed=24,
                     spectrum=dict(file=pin(recording), bands=[[35, 180], [180, 1500], [1500, 9000]], gain=1.4),
                     peaks=peaks,
                     show_effect=dict(amount=.96, density=.59, beat_clock="source",

@@ -8,7 +8,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 IMPACT_MODES = (
     "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
     "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass", "contour-ink",
-    "mirror-cascade", "photon-weave", "turbine-glass",
+    "mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
 )
 
 
@@ -604,6 +604,94 @@ def _turbine_glass(plate, palette, seed, bands, controls, depth, pulse_phase):
     return Image.fromarray(result)
 
 
+def _rain_glass(plate, palette, seed, bands, controls, depth):
+    """A seeded array of discrete water lenses over the current picture."""
+    import numpy as np
+
+    w, h = plate.size
+    cell = min(w, h) / (6 + 17 * controls["density"])
+    rng = Random(seed)
+    # A guard column/row provides fixed, complete cells at the crop edges.
+    shape = (ceil(h/cell)+1, ceil(w/cell)+1)
+    jitter_x, jitter_y, radius = (
+        np.asarray([rng.uniform(lo, hi) for _ in range(shape[0]*shape[1])],
+                   dtype=np.float32).reshape(shape)
+        for lo, hi in ((-.11, .11), (-.11, .11), (.24, .36))
+    )
+    source = np.asarray(plate.convert("RGBa"))
+    result = np.array(plate)
+    x = np.arange(w, dtype=np.float32)[None, :]
+    col = (x / cell).astype(np.intp)
+    angle = tau * controls["phase"] + .87
+    hx, hy = cos(angle), sin(angle)
+    tint = np.asarray(palette[0][:3], dtype=np.float32)
+    for start in range(0, h, 64):
+        end = min(start+64, h)
+        y = np.arange(start, end, dtype=np.float32)[:, None]
+        row = (y / cell).astype(np.intp)
+        dx = x/cell - col - .5 - jitter_x[row, col]
+        dy = y/cell - row - .5 - jitter_y[row, col]
+        radii = radius[row, col] * (.91 + .13 * bands[1])
+        q = np.hypot(dx, dy) / radii
+        lip = np.clip((1-q) * 14, 0, 1)
+        bend = lip * np.maximum(0, 1-q*q) * (1.2 + 2.8 * controls["speed"] + .82 * bands[0])
+        sample = _sample_artwork(source, x-dx*cell*bend, y-dy*cell*bend)
+        opacity = sample[..., 3:4] / 255
+        rgb = result[start:end, :, :3]
+        donor = sample[..., :3] + rgb * (1-opacity)
+        rim = np.exp(-((q-.82)/.12)**2) * lip
+        gleam = np.clip((hx*dx + hy*dy)/radii, 0, 1)**2
+        light = (rim * gleam * (.32 + .56 * bands[2]))[..., None] * opacity
+        shade = (rim * (1-gleam) * .24)[..., None] * opacity
+        wet = donor * (1-shade)
+        treated = wet + (tint-wet)*light
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
+def _risograph_bloom(plate, palette, seed, bands, controls, depth):
+    """Print separate tilted dot screens, allowing local colour misregistration."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    cell = max(2., unit / (14 + 45 * controls["density"]))
+    mx, my = (w-1)/2, (h-1)/2
+    angle = tau * controls["phase"]
+    rng = Random(seed)
+    offsets = tuple((rng.random(), rng.random()) for _ in range(3))
+    source = np.asarray(plate.convert("RGBa"))
+    result = np.array(plate)
+    colours = np.asarray(palette[:4], dtype=np.float32)[:, :3] / 255
+    x = (np.arange(w, dtype=np.float32)[None, :]-mx) / cell
+    travel = depth * (.25 + 2.8 * controls["speed"] + 1.2 * bands[0])
+    for start in range(0, h, 64):
+        end = min(start+64, h)
+        y = (np.arange(start, end, dtype=np.float32)[:, None]-my) / cell
+        rgb = result[start:end, :, :3]
+        luma = (rgb @ np.array([.2126, .7152, .0722], dtype=np.float32)) / 255
+        paper = (.89 + .11*luma[..., None]) * colours[3]
+        for index, rotation in enumerate((.24, -.46, .8)):
+            ca, sa = cos(angle+rotation), sin(angle+rotation)
+            ax, ay = offsets[index]
+            shift = (index-1) * travel
+            u, v = (x-shift)*ca+y*sa+ax, -(x-shift)*sa+y*ca+ay
+            du, dv = u % 1 - .5, v % 1 - .5
+            # A dot's coverage is constant across its cell, sampled at its centre.
+            dot_x, dot_y = u-du-ax, v-dv-ay
+            sample = _sample_artwork(source, (dot_x*ca-dot_y*sa)*cell+mx,
+                                     (dot_x*sa+dot_y*ca)*cell+my)
+            opacity = sample[..., 3] / 255
+            ink = np.clip(sample[..., index] * (1.18/255), 0, 1)
+            radius = (.52 + .15*bands[1]) * np.sqrt(ink)
+            edge = (1.05 - .38*bands[2]) / cell
+            mask = np.minimum(1., np.clip((radius - np.hypot(du, dv))/edge + .5, 0, 1)
+                              * np.minimum(1., 9*ink)) * opacity
+            paper *= 1 - (.84 * mask[..., None]) * (1-colours[index])
+        rgb[:] = np.rint(np.clip(rgb + depth*(255*paper-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -623,7 +711,7 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
     if phase == "hold":
         # Hold the geometry/pose, not the source image underneath it.
         phase = "impact"
-    if mode in ("mirror-cascade", "photon-weave", "turbine-glass"):
+    if mode in ("mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom"):
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
                     "tail": 1 - _ease(p), "rejoin": 0.}[phase]
         depth = envelope * amount * strength
@@ -631,6 +719,10 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return plate
         if mode == "turbine-glass":
             return _turbine_glass(plate, palette, seed, bands, controls, depth, timing.get("pulse_phase", 0.))
+        if mode == "rain-glass":
+            return _rain_glass(plate, palette, seed, bands, controls, depth)
+        if mode == "risograph-bloom":
+            return _risograph_bloom(plate, palette, seed, bands, controls, depth)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
