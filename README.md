@@ -6,7 +6,7 @@
 [Watch eleven cuts, including Amber Zoom, Honeycomb Glass and magnetic tape](https://kieransimkin.github.io/FrameRudiments/isf-transitions/).
 
 [ISF image filters](docs/isf-filters.md) treat pinned PNG artwork and source-timed footage.
-[See Amber Repeater, Duotone Ember and Histogram Lantern and ten-pass persistence with scheduled event resets](https://kieransimkin.github.io/FrameRudiments/isf-filters/).
+[See Ink Register, Amber Repeater and Duotone Ember and ten-pass persistence with scheduled event resets](https://kieransimkin.github.io/FrameRudiments/isf-filters/).
 
 [ISF Audio Bank](docs/isf-audio.md) includes 21 ready-to-render shaders (including Spectral Beacon and Tile Current), bounded control flow, and deterministic persistent feedback.
 [Watch them together with a feedback-off comparison](https://kieransimkin.github.io/FrameRudiments/isf-bank/).

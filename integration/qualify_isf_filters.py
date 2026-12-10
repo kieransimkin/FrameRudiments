@@ -42,6 +42,7 @@ ROWS = (
     ("histogram-lantern", "HISTOGRAM LANTERN"),
     ("duotone-ember", "DUOTONE EMBER"),
     ("amber-repeater", "AMBER REPEATER"),
+    ("ink-register-lookaround", "INK REGISTER"),
 )
 
 
@@ -229,6 +230,8 @@ def qualify(output, local_master):
             assert comp.frame(i)[0].tobytes() == expected.tobytes()
             expected.save(output / f"{name}.png")
             backend = comp.layers[0].isf.evidence["gl_renderer"]
+            register4 = next(layer.isf for layer in comp.layers if layer.id == "ink-register-lookaround")
+            assert register4.evidence["guard"]["cmyk_vectorized_inks"]
             repeater = next(layer.isf for layer in comp.layers if layer.id == "amber-repeater")
             assert repeater.evidence["guard"]["vector_lattice_helpers"] == 1
             assert repeater.evidence["guard"]["folded_lattice_opacity"] == 1
