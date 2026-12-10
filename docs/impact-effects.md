@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Nine treatments for footage, cover artwork or the output of earlier layers:
+Ten treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -13,6 +13,7 @@ Nine treatments for footage, cover artwork or the output of earlier layers:
 | `relief-stamp` | The artwork becomes a directional metal emboss, keeping the underlying action live. |
 | `darkroom-sweep` | A wet-edge colour negative develops across the plate, then rolls away. |
 | `prismatic-outline` | Three coloured outlines split away from the live artwork's edges and converge as the effect clears. |
+| `chromatic-refocus` | The full picture separates into warm and cool focal planes; the channels align and sharpen as recovery completes. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -104,7 +105,7 @@ audio inputs continue to advance; this is not a footage freeze.
 
 Recovery starts at the release cue and still uses `tail_beats` or
 `tail_seconds`; a zero-length tail cuts straight to the neutral pose.
-`release_cue_names` and `rejoin_grid` are alternative controls. The newest
+`rejoin_grid` cannot be combined with release or clear cues. The newest
 impact supersedes a held pose on the same layer; until then, the hold wins
 over anticipation from another event. Use separate layers for simultaneous
 independent holds. Frame reports expose the hold, first release frame and
@@ -112,8 +113,7 @@ recovery separately.
 
 ### Finish recovery on a later cue
 
-Use `"clear_cue_names": ["Clean"]` instead of `release_cue_names` or
-`rejoin_grid` to make the first matching cue **after the impact** the end
+Use `"clear_cue_names": ["Clean"]` on its own to make the first matching cue **after the impact** the end
 of recovery. The layer counts back by `tail_beats` or `tail_seconds`, holding
 the full pose until then. If the time between impact and the cue is shorter
 than the requested tail, recovery starts immediately after impact and uses the
@@ -126,6 +126,34 @@ mode's idle look (the untreated plate for the two reveal effects, and the
 continuous base refraction for Spectral Caustics Artwork). Frame reports
 record `clear_cue`, `clear_source_seconds` and the first sampled `clear_frame`,
 separately from the scheduled start of recovery.
+
+### Cue both ends of recovery
+
+Set both cue lists to give the effect a three-part phrase:
+
+```json
+"impact_timing": {
+  "source": "cue",
+  "cue_names": ["Drop"],
+  "lead_beats": 0.55,
+  "release_cue_names": ["Release"],
+  "clear_cue_names": ["Clean"],
+  "recovery_clock": "beats"
+}
+```
+
+It lands on Drop, holds until Release, then recovers through Clean. Named
+endpoints replace `tail_seconds` and `tail_beats`. `recovery_clock: "beats"`
+(default) measures progress through the beat map, including tempo changes;
+use `"seconds"` for uniform wall-clock progress between the same endpoints.
+
+The first Clean after the impact bounds the phrase. The first Release strictly
+between impact and Clean starts recovery. If there is no Release in that
+interval, the effect holds then cuts clean at Clean; if there is no later
+Clean in the excerpt, it holds to the cut. This never borrows a Release from
+after Clean. Release and Clean labels must be distinct. A new impact on the
+same layer can supersede the current phrase, and no part carries into the next
+source repeat.
 
 The payoff is drawn on the first native frame at or after its source target.
 If enabled, temporal shutter blending can mix that sample with its neighbours.

@@ -7,7 +7,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 IMPACT_MODES = (
     "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
-    "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline",
+    "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus",
 )
 
 
@@ -355,6 +355,57 @@ def _prismatic_outline(plate, palette, controls, bands, strength):
     return Image.fromarray(result)
 
 
+def _border_extended_plane(plane, scale, ox, oy):
+    """Avoid hard rectangles where independently shifted lens planes meet the frame edge."""
+    w, h = plane.size
+    left, top = max(0, ceil(-ox) + 3), max(0, ceil(-oy) + 3)
+    right = max(0, ceil(scale*w + ox - w) + 3)
+    bottom = max(0, ceil(scale*h + oy - h) + 3)
+    padded = Image.new("L", (left+w+right, top+h+bottom))
+    padded.paste(plane, (left, top))
+    if left:
+        padded.paste(plane.crop((0, 0, 1, h)).resize((left, h)), (0, top))
+    if right:
+        padded.paste(plane.crop((w-1, 0, w, h)).resize((right, h)), (left+w, top))
+    if top:
+        padded.paste(padded.crop((0, top, padded.width, top+1)).resize((padded.width, top)), (0, 0))
+    if bottom:
+        end = top+h
+        padded.paste(padded.crop((0, end-1, padded.width, end)).resize((padded.width, bottom)), (0, end))
+    return padded.transform((w, h), Image.Transform.AFFINE,
+                            (scale, 0, ox+left, 0, scale, oy+top), Image.Resampling.BICUBIC)
+
+
+def _chromatic_refocus(plate, controls, bands, depth):
+    w, h = plate.size
+    unit = min(w, h)
+    angle = tau * controls["phase"]
+    nx, ny = cos(angle), sin(angle)
+    cx, cy = (w - 1) / 2 + .13 * unit * nx, (h - 1) / 2 + .13 * unit * ny
+    travel = unit * depth * (.036 + .085 * controls["speed"] + .04 * bands[0])
+    radial = depth * (.075 + .26 * controls["density"])
+    radius = unit * depth * (.004 + .022 * controls["density"] + .004 * bands[2])
+    # A separate focal plane for each full colour channel. Luma bleed makes
+    # the split readable even when the original art is mostly monochromatic.
+    alpha = plate.getchannel("A")
+    luma = plate.convert("L")
+    channels = plate.convert("RGB").split()
+    shifted = []
+    for sign, channel in zip((-1, 0, 1), channels, strict=True):
+        scale = 1 + sign * radial
+        coated = Image.blend(channel, luma, (.25 if sign else .12) * depth)
+        premul = ImageChops.multiply(coated, alpha)
+        if sign:
+            premul = _border_extended_plane(premul, scale, (1-scale)*cx - sign*travel*nx,
+                                           (1-scale)*cy - sign*travel*ny)
+        glow = premul.filter(ImageFilter.GaussianBlur(radius * (1 if sign else .3)))
+        # The soft fringe keeps all three planes legible while the centre
+        # channel retains a sharp registration reference.
+        projected = Image.blend(premul, glow, .61 if sign else .22)
+        shifted.append(Image.blend(channel, projected, min(1., depth * 1.25)))
+    return Image.merge("RGBA", (*shifted, alpha))
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -374,6 +425,11 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
     if phase == "hold":
         # Hold the geometry/pose, not the source image underneath it.
         phase = "impact"
+    if mode == "chromatic-refocus":
+        envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
+                    "tail": 1 - _ease(p), "rejoin": 0.}[phase]
+        depth = envelope * amount * strength
+        return _chromatic_refocus(plate, controls, bands, depth) if depth else plate
     if mode in ("darkroom-sweep", "prismatic-outline"):
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
                     "tail": 1 - _ease(p), "rejoin": 0.}[phase]

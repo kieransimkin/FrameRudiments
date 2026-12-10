@@ -29,12 +29,14 @@ MODES = {
     "relief-stamp": ("Relief Stamp", "cue", "Drop stamps the art into metal; Release lets the colour return."),
     "darkroom-sweep": ("Darkroom Sweep", "cue", "A colour negative rolls in, then clears exactly at Clean."),
     "prismatic-outline": ("Prismatic Outline", "cue", "Coloured edges split apart, then reunite exactly at Clean."),
+    "chromatic-refocus": ("Chromatic Refocus", "cue", "Colour planes split at Drop, begin converging at Release, and resolve at Clean."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
 }
 HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
 CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
+PAIRED_MODES = {"chromatic-refocus"}
 ALIGNMENTS = ("trigger", "impact")
 EFFECT = "timed-art"
 COLORS = {"anchor": "#fce5aa", "lead": "#66dcff", "impact": "#ff9bee", "release": "#a9f4bb", "clear": "#ffa96f"}
@@ -84,6 +86,9 @@ def projects_for(base, size, recording, mode, source_type):
         timing = dict(source=source_type, lead_beats=.55, tail_beats=.6, release_cue_names=["Release"])
     if mode in CLEAR_MODES:
         timing = dict(source=source_type, lead_beats=.55, tail_beats=.74, clear_cue_names=["Clean"])
+    if mode in PAIRED_MODES:
+        timing = dict(source=source_type, lead_beats=.55, release_cue_names=["Release"],
+                      clear_cue_names=["Clean"], recovery_clock="beats")
     if source_type == "beat":
         timing.update(grid=dict(every_beats=2))
     elif source_type == "peak":
@@ -224,7 +229,7 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                 f = b["impact_frame"]
                 early = rows[f - 1][1]
                 late = rows[f + 1][1]
-                next_phase = "hold" if path.parent.name in HOLD_MODES | CLEAR_MODES else "tail"
+                next_phase = "hold" if path.parent.name in HOLD_MODES | CLEAR_MODES | PAIRED_MODES else "tail"
                 require(early and early["phase"] == "lead" and late and late["phase"] == next_phase,
                         "Impact did not occupy the single expected frame")
                 # The untouched source can appear on BOTH panels at the hit:
@@ -266,7 +271,7 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                             "The hold or clean return is not visible")
                     pair["release_verified_frame"] = release
                     pair["clean_return_frame"] = end
-        if path.parent.name in CLEAR_MODES:
+        if path.parent.name in CLEAR_MODES | PAIRED_MODES:
             reference = root / f"{path.stem}-clear-baseline.json"
             write(reference, dict(projects[1], layers=[]))
             with closing(Compositor(Project.load(reference), layer_cache=False)) as untreated:
@@ -278,6 +283,12 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                             "The pose started clearing early")
                     require(rows[release][1]["phase"] == "release" and rows[end][1]["phase"] == "clear",
                             "The recovery window failed to land on its clear cue")
+                    if path.parent.name in PAIRED_MODES:
+                        require(rows[release][1]["release_cue"] == "Release"
+                                and rows[release][1]["release_source_seconds"] == 21.3
+                                and rows[end][1]["clear_cue"] == "Clean"
+                                and rows[end][1]["clear_source_seconds"] == 21.9,
+                                "The paired endpoint times do not match the authored cues")
                     midtail = (release + end) // 2
                     clean = untreated.frame(end)[0].tobytes()
                     require(rows[midtail][1]["phase"] == "tail"

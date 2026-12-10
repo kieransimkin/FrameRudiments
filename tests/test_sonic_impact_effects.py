@@ -379,9 +379,80 @@ def test_clear_can_cut_to_neutral_without_recovery(fixture, tail):
 
 def test_clear_requires_a_pinned_cue_and_excludes_other_recovery_anchors(fixture):
     pins = tempo_fixture(fixture)
-    for option in ({"release_cue_names": ["Drop"]}, {"rejoin_grid": {}}):
-        with pytest.raises(ValueError, match="Choose clear_cue_names"):
-            Compositor(configured(fixture, "chromatic-shatter",
-                                  timing=dict(clear_cue_names=["Drop"], **option), **pins))
+    with pytest.raises(ValueError, match="Choose clear_cue_names"):
+        Compositor(configured(fixture, "chromatic-shatter",
+                              timing=dict(clear_cue_names=["Drop"], rejoin_grid={}), **pins))
     with pytest.raises(ValueError, match="must exist in the pinned cue file"):
         Compositor(configured(fixture, "prismatic-outline", timing={"clear_cue_names": ["Clean"]}, **pins))
+
+
+def paired_timing(**extra):
+    return dict(source="cue", cue_names=["Drop"], release_cue_names=["Release"], clear_cue_names=["Clean"],
+                lead_beats=.5, **extra)
+
+
+@pytest.mark.parametrize(("clock", "fraction"), [("beats", .4), ("seconds", .2)])
+def test_paired_cues_keep_three_anchors_and_choose_the_clock_between_them(fixture, clock, fraction):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.600]Release\n[00:02.100]Clean\n")
+    with (
+        closing(Compositor(configured(fixture, "chromatic-refocus",
+                                      timing=paired_timing(recovery_clock=clock), **pins),
+                            scene=drawing)) as comp,
+        closing(Compositor(clean(fixture, **pins), scene=drawing)) as untouched,
+    ):
+        pixels, hit = report(comp, 42)
+        assert hit["phase"] == "impact" and hit["clear_frame"] == 63
+        assert pixels.tobytes() != untouched.frame(42)[0].tobytes()
+        assert report(comp, 47)[1]["phase"] == "hold"
+        _, release = report(comp, 48)
+        assert release["phase"] == "release" and release["release_cue"] == "Release"
+        assert release["release_source_seconds"] == 1.6 and release["progress"] == 0
+        _, tail = report(comp, 51)
+        assert tail["phase"] == "tail" and tail["progress"] == pytest.approx(fraction)
+        restored, row = report(comp, 63)
+        assert row["phase"] == "clear" and row["clear_cue"] == "Clean"
+        assert restored.tobytes() == untouched.frame(63)[0].tobytes()
+        assert report(comp, 42)[0].tobytes() == pixels.tobytes()
+        assert comp.layers[0].show_effect.timing.evidence["recovery_clock"] == clock
+
+
+def test_paired_timing_does_not_borrow_release_from_after_the_first_clean(fixture):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.500]Clean\n[00:01.700]Release\n[00:02.000]Clean\n")
+    with closing(Compositor(configured(fixture, "chromatic-refocus", timing=paired_timing(), **pins),
+                            scene=drawing)) as treatment:
+        _, before = report(treatment, 44)
+        assert before["phase"] == "hold" and before["release_cue"] is None
+        _, cleared = report(treatment, 45)
+        assert cleared["phase"] == "clear" and cleared["clear_source_seconds"] == 1.5
+        assert report(treatment, 51)[1] is None
+
+
+def test_paired_timing_without_later_clean_holds_to_cut(fixture):
+    pins = tempo_fixture(fixture, "[00:00.800]Clean\n[00:01.400]Drop\n[00:01.700]Release\n")
+    with closing(Compositor(configured(fixture, "chromatic-refocus", timing=paired_timing(), repeats=2,
+                                      **pins), scene=drawing)) as treatment:
+        _, held = report(treatment, 119)
+        assert held["phase"] == "hold" and held["release_frame"] is None and held["clear_frame"] is None
+        assert report(treatment, 120)[1] is None
+        assert report(treatment, 162)[1]["phase"] == "impact"
+
+
+@pytest.mark.parametrize(("settings", "error"), [
+    ({"tail_beats": 1.0}, "define the tail"),
+    ({"tail_seconds": .2}, "define the tail"),
+    ({"recovery_clock": "temporal"}, "beats or seconds"),
+    ({"clear_cue_names": ["Release"]}, "must be distinct"),
+])
+def test_paired_endpoints_reject_competing_durations_and_ambiguous_labels(fixture, settings, error):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.600]Release\n[00:02.100]Clean\n")
+    with pytest.raises(ValueError, match=error):
+        Compositor(configured(fixture, "chromatic-refocus", timing=dict(paired_timing(), **settings), **pins))
+
+
+def test_refocus_focal_planes_extend_edge_pixels_without_rectangular_borders():
+    from PIL import Image
+
+    tile = Image.new("L", (4, 7), 199)
+    from framerudiments.sonic_pack_impact import _border_extended_plane
+    for zoom, ox, oy in ((1.25, -3, 5), (.8, 4.2, -3.1)):
+        assert _border_extended_plane(tile, zoom, ox, oy).getextrema() == (199, 199)
