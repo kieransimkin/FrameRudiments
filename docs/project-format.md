@@ -349,7 +349,8 @@ cue, use later cues for the start and end of recovery, crossfade cue-selected lo
 and animate settings with style cues inside a held look. Turbine Glass, Elastic
 Tiles and Orbit Imprints use `pulse_period_beats` for motion on the source tempo map;
 `pulse_swing` and `pulse_curve` add swing or shape movement within each pulse.
-`pulse_rate_cues` can pause or change the ongoing rate without resetting phase. Optional
+`pulse_rate_cues` can pause or change the ongoing rate without resetting phase,
+either instantly or over beats or up to another named cue. Optional
 `lead_curve` and `recovery_curve` reshape motion inside those windows without
 changing any scheduled landmarks.
 All of this uses the source clock without changing audio timing.

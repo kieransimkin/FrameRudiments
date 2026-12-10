@@ -113,6 +113,27 @@ freeze does not freeze the source footage or other modulation inputs.
 
 [Compare steady motion with freeze and double time](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-rate-cues).
 
+To ease a speed change rather than step it, supply an object for the cue:
+
+```json
+{
+  "pulse_rate_cues": {
+    "Accelerate": {"rate": 2, "end_cue": "Speed Lock", "easing": "smoothstep"}
+  }
+}
+```
+
+Choose either a named `end_cue` or a `transition_beats` duration.
+`linear` (default) changes the rate evenly; `smoothstep` eases in and out.
+A named endpoint must be later than the start and inside the same impact,
+otherwise that ramp is skipped. A later rate cue takes over from the current
+rate and phase, so interrupting a ramp does not reset the motion. Zero-duration
+and numeric changes still take effect instantly. Travel is integrated on the
+tempo map, so seeking and rendering frames out of order produce the same pose as
+playing through it. Reports show the current and target rates and ramp progress.
+
+[Compare instant and eased speed changes](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-rate-ramp).
+
 ### Shape the motion without moving the cues
 
 Optional `impact_timing.lead_curve` and `impact_timing.recovery_curve` map the

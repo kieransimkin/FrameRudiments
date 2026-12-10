@@ -686,6 +686,72 @@ def test_bad_pulse_rate_tracks_are_rejected(fixture, extra, message):
                               **pins))
 
 
+@pytest.mark.parametrize(("easing", "mid_phase"), [("linear", .75), ("smoothstep", .6875)])
+def test_named_pulse_rate_ramp_integrates_the_tempo_map(fixture, easing, mid_phase):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Accelerate\n[00:02.500]Lock\n"
+                         "[00:02.700]Release\n[00:03.300]Clean\n")
+    timing = paired_timing(pulse_rate_cues={"Accelerate": dict(rate=3, end_cue="Lock", easing=easing)})
+    with closing(Compositor(configured(fixture, "orbit-imprints", timing=timing, repeats=2, **pins),
+                            scene=drawing)) as comp:
+        middle, state = report(comp, 63)
+        assert state["pulse_rate"] == 2 and state["pulse_rate_target"] == 3
+        assert state["pulse_rate_progress"] == .5 and state["pulse_phase"] == pytest.approx(mid_phase)
+        start = report(comp, 51)[1]
+        assert start["pulse_rate"] == 1 and start["pulse_phase"] == 0
+        assert start["pulse_rate_cue"] == "Accelerate" and start["pulse_rate_end_cue"] == "Lock"
+        assert start["pulse_rate_end_source_seconds"] == 2.5
+        lock = report(comp, 75)[1]
+        assert lock["pulse_rate"] == 3 and lock["pulse_rate_progress"] == 1 and lock["pulse_phase"] == 0
+        repeat, repeated = report(comp, 183)
+        assert repeat.tobytes() == middle.tobytes()
+        assert repeated["pulse_rate"] == state["pulse_rate"] and repeated["pulse_phase"] == state["pulse_phase"]
+        assert report(comp, 63)[0].tobytes() == middle.tobytes()
+
+
+def test_beat_duration_retargeting_inherits_instantaneous_rate_and_phase(fixture):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Accelerate\n[00:02.100]Brake\n"
+                         "[00:02.700]Release\n[00:03.300]Clean\n")
+    acceleration = {"Accelerate": dict(rate=3, transition_beats=1)}
+    brake = dict(rate=0, transition_beats=.5)
+    original = configured(fixture, "elastic-tiles", timing=paired_timing(pulse_rate_cues=acceleration), **pins)
+    changed = configured(fixture, "elastic-tiles",
+                         timing=paired_timing(pulse_rate_cues={**acceleration, "Brake": brake}), **pins)
+    with closing(Compositor(original, scene=drawing)) as baseline, closing(Compositor(changed, scene=drawing)) as comp:
+        a, before = report(baseline, 63)
+        b, redirected = report(comp, 63)
+        assert a.tobytes() == b.tobytes()
+        assert before["pulse_phase"] == redirected["pulse_phase"] == .75
+        assert before["pulse_rate"] == redirected["pulse_rate"] == 2
+        assert redirected["pulse_rate_progress"] == 0 and redirected["pulse_rate_target"] == 0
+        assert redirected["pulse_rate_cue"] == "Brake"
+        done = report(comp, 75)[1]
+        assert done["pulse_phase"] == .25 and done["pulse_rate"] == 0 and done["pulse_rate_progress"] == 1
+        assert report(comp, 80)[1]["pulse_phase"] == .25
+
+
+def test_named_rate_ramp_ignores_target_beyond_clean(fixture):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Accelerate\n[00:02.700]Release\n"
+                         "[00:03.300]Clean\n[00:03.500]Next Lock\n")
+    t = paired_timing(pulse_rate_cues={"Accelerate": {"rate": 3, "end_cue": "Next Lock"}})
+    with closing(Compositor(configured(fixture, "elastic-tiles", timing=t, **pins), scene=drawing)) as comp:
+        state = report(comp, 70)[1]
+        assert state["pulse_rate"] == 1 and state["pulse_rate_cue"] is None
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    ({"rate": 2, "end_cue": "Lock", "transition_beats": .5}, "choose transition_beats or end_cue"),
+    ({"rate": 2, "end_cue": "Missing"}, "must exist in the pinned cue file"),
+    ({"rate": 2, "end_cue": None}, "exact cue name"),
+    ({"rate": 2, "transition_beats": -1}, "outside"),
+    ({"rate": 2, "easing": "bounce"}, "easing must be"),
+])
+def test_invalid_rate_ramps_fail_validation(fixture, change, message):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Accelerate\n[00:02.300]Lock\n")
+    with pytest.raises(ValueError, match=message):
+        Compositor(configured(fixture, "elastic-tiles", timing={"source": "cue", "cue_names": ["Drop"],
+                                                               "pulse_rate_cues": {"Accelerate": change}}, **pins))
+
+
 def test_impact_pulse_rejects_negative_period(fixture):
     with pytest.raises(ValueError, match="Impact pulse period beats"):
         Compositor(configured(fixture, "turbine-glass", timing={"pulse_period_beats": -1}))

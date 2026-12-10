@@ -40,6 +40,7 @@ MODES = {
     "orbit-imprints": ("Orbit Imprints", "cue", "Coloured copies of the live frame orbit in a staggered arc."),
     "pulse-swing": ("Swung Artwork Pulses", "cue", "Straight half-beats versus a 2:1 swing on Elastic Tiles."),
     "pulse-rate-cues": ("Freeze and Double Time", "cue", "Orbit Imprints pauses mid-orbit, then resumes at double speed without snapping to a new pose."),
+    "pulse-rate-ramp": ("Ease to Double Time", "cue", "Compare an immediate speed change with a smooth acceleration that lands on a named cue."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
@@ -47,14 +48,17 @@ MODES = {
 HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
 CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
 PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass", "cue-curves",
-                "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing", "pulse-rate-cues"}
+                "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing",
+                "pulse-rate-cues", "pulse-rate-ramp"}
 PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints"}
 COMPARISONS = {
     "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),
     "pulse-swing": ("elastic-tiles", ("Straight", "2:1 swing")),
     "pulse-rate-cues": ("orbit-imprints", ("Steady motion", "Freeze + double")),
+    "pulse-rate-ramp": ("orbit-imprints", ("Instant double", "Eased double")),
 }
 RATE_CUES = ((20.8, "Freeze"), (21.0, "Double Time"))
+RAMP_CUES = ((20.8, "Accelerate"), (21.15, "Speed Lock"))
 ALIGNMENTS = ("trigger", "impact")
 EFFECT = "timed-art"
 COLORS = {"anchor": "#fce5aa", "lead": "#66dcff", "impact": "#ff9bee", "release": "#a9f4bb", "clear": "#ffa96f"}
@@ -118,6 +122,15 @@ def projects_for(base, size, recording, mode, source_type):
         shaped = dict(pulse_swing=1/3)
     if mode == "pulse-rate-cues":
         shaped = dict(pulse_rate_cues={"Freeze": 0, "Double Time": 2})
+    def settings(alignment):
+        if mode == "pulse-rate-ramp":
+            change = (2 if alignment == "trigger" else
+                      {"rate": 2, "end_cue": "Speed Lock", "easing": "smoothstep"})
+            return dict(timing, alignment="impact", pulse_rate_cues={"Accelerate": change})
+        if comparison:
+            return dict(timing, alignment="impact", **(shaped if alignment == "impact" else {}))
+        return dict(timing, alignment=alignment)
+
     renderer = COMPARISONS[mode][0] if comparison else mode
     if source_type == "beat":
         timing.update(grid=dict(every_beats=2))
@@ -138,9 +151,9 @@ def projects_for(base, size, recording, mode, source_type):
                     palette=palette, seed=24,
                     spectrum=dict(file=pin(recording), bands=[[35, 180], [180, 1500], [1500, 9000]], gain=1.4),
                     peaks=peaks,
-                    show_effect=dict(amount=.96, density=.59, beat_clock="source", reactive=mode != "pulse-rate-cues",
-                                     impact_timing=dict(timing, alignment=alignment) if not comparison else
-                                     dict(timing, alignment="impact", **(shaped if alignment == "impact" else {}))),
+                    show_effect=dict(amount=.96, density=.59, beat_clock="source",
+                                     reactive=mode not in {"pulse-rate-cues", "pulse-rate-ramp"},
+                                     impact_timing=settings(alignment)),
                 ),
             ],
         )
@@ -257,6 +270,25 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
         matched = []
         for anchor in sorted(observed[0].keys() & observed[1].keys()):
             a, b = (obs[anchor] for obs in observed)
+            if mode == "pulse-rate-ramp":
+                require(a == b, "A rate ramp changed an artwork landmark")
+                f, clear = (b[key] for key in ("impact_frame", "clear_frame"))
+                start = next(k for k, row in enumerate(rows) if row[1] and row[1]["pulse_rate_cue"] == "Accelerate")
+                lock = next(k for k in range(start, clear) if rows[k][1]["pulse_rate_progress"] == 1.)
+                require(rows[start][0]["pulse_rate"] == 2 and rows[start][1]["pulse_rate"] == 1
+                        and rows[start][1]["pulse_rate_progress"] == 0
+                        and rows[lock][1]["pulse_rate"] == 2
+                        and rows[lock][1]["pulse_rate_end_source_seconds"] == RAMP_CUES[1][0]
+                        and times[lock-1] < RAMP_CUES[1][0] <= times[lock] + 1e-9,
+                        "Acceleration did not start and finish at the authored rate cues")
+                middle = (start + lock)//2
+                require(1 < rows[middle][1]["pulse_rate"] < 2
+                        and sample_hashes[middle][0] != sample_hashes[middle][1]
+                        and all(sample_hashes[k][0] == sample_hashes[k][1] for k in (f, start, clear)),
+                        "The ramp must change the movement but not jump at the start cue")
+                matched.append(dict(trigger=a, impact=b, differing_frame=middle, ramp_start_frame=start,
+                                    speed_lock_frame=lock, middle_rate=rows[middle][1]["pulse_rate"]))
+                continue
             if mode == "pulse-rate-cues":
                 require(a == b, "A rate cue changed an artwork landmark")
                 f, clear = (b[key] for key in ("impact_frame", "clear_frame"))
@@ -437,8 +469,8 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                             draw.rectangle((off - 10, 0, off - 11 + panel_w, 2), fill=colors["impact"])
                         draw.text((off, 7), label, font=header, fill="#f0f6ff")
                         detail = f"F{frame:03d} · {now:06.3f}s · {phase.upper()}"
-                        if mode == "pulse-rate-cues" and row:
-                            detail = f'F{frame:03d} · {row["pulse_rate"]:g}x · {row["pulse_phase"]:.0%} cycle'
+                        if mode in {"pulse-rate-cues", "pulse-rate-ramp"} and row:
+                            detail = f'F{frame:03d} · {row["pulse_rate"]:.2f}x · {row["pulse_phase"]:.0%} cycle'
                         if mode == "pulse-swing" and phase in ("lead", "hold", "release", "tail"):
                             detail = f'F{frame:03d} · {phase.upper()} · {row["pulse_phase"]:.0%} cycle'
                         if mode == "cue-curves" and phase in ("lead", "tail"):
@@ -482,6 +514,9 @@ def gallery_html(source, clips):
                     f'and returns to the original artwork at Clean (frame {wide_proof["clean_return_frame"]}).'
                     if mode in PAIRED_MODES else "")
         if mode in COMPARISONS:
+            if mode == "pulse-rate-ramp":
+                recovery += (f' The right panel accelerates from F{wide_proof["ramp_start_frame"]:03d}'
+                             f' and reaches 2x at Speed Lock (F{wide_proof["speed_lock_frame"]:03d}).')
             if mode == "pulse-rate-cues":
                 recovery += (f' The right panel holds one pose from F{wide_proof["freeze_frame"]:03d}'
                              f' through F{wide_proof["resume_frame"]:03d}, then moves at twice the rate.')
@@ -522,7 +557,7 @@ def run(output, local_master):
     root = output / "inputs"
     audio, recording, _, _, clock, source = source_inputs(root, local_master, expanded_percussion=True)
     cues = root / "impact-cues.lrc"
-    authored = sorted(((20.5, "Drop"), (21.3, "Release"), (21.9, "Clean"), *RATE_CUES))
+    authored = sorted(((20.5, "Drop"), (21.3, "Release"), (21.9, "Clean"), *RATE_CUES, *RAMP_CUES))
     cues.write_text("".join(f"[00:{seconds:06.3f}]{name}\n" for seconds, name in authored), encoding="utf-8")
     source.update(source_seconds=[START, END], cue_sha256=pin(cues)["sha256"],
                   marker_policy="first sampled source video frame at or after event")
