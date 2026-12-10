@@ -5,6 +5,8 @@ from random import Random
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
+from .sonic_artwork_encores import ENCORE_MODES, render_encore
+
 IMPACT_MODES = (
     "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
     "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass", "contour-ink",
@@ -12,8 +14,8 @@ IMPACT_MODES = (
     "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
     "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
     "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic",
-    "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll",
-)
+    "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts",
+) + ENCORE_MODES
 
 
 GRID_REJOIN_IMPACT_MODES = frozenset({"chromatic-shatter", "tape-splice"})
@@ -23,7 +25,7 @@ PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprint
                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
                                  "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse",
                                  "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print",
-                                 "zipper-split", "cylinder-roll"})
+                                 "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts"}) | frozenset(ENCORE_MODES)
 
 
 def _ease(x):
@@ -1711,6 +1713,86 @@ def _axial_artwork(mode, plate, palette, seed, bands, controls, depth, pulse):
     return Image.fromarray(out)
 
 
+def _chroma_dial(plate, palette, seed, bands, controls, depth, pulse):
+    """Rotate a palette through existing colours without lifting neutral tones."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    x = (np.arange(w, dtype=np.float32)[None, :]-(w-1)/2)/unit
+    origin = (pulse+controls["phase"]+(seed%317)/317) % 1
+    weights = np.array((.2126, .7152, .0722), dtype=np.float32)
+    colours = np.asarray(palette, dtype=np.float32)[:, :3]
+    # Zero-luma palette vectors allow a gamut fit without per-channel
+    # clipping, which would otherwise brighten some source hues.
+    chroma = colours-(colours @ weights)[:, None]
+    n = len(colours)
+    out = np.array(plate)
+    for top in range(0, h, 64):
+        end = min(top+64, h)
+        y = (np.arange(top, end, dtype=np.float32)[:, None]-(h-1)/2)/unit
+        rgb = out[top:end, :, :3]
+        r, g, b = np.moveaxis(rgb.astype(np.float32), -1, 0)
+        luma = (r*weights[0]+g*weights[1]+b*weights[2])[..., None]
+        hue = np.arctan2(1.7320508*(g-b), 2*r-g-b)/tau
+        sweep = np.cos(tau*(x*(.72+2.6*controls["density"])+y*.42-origin))
+        phase = hue+origin+sweep*(.07+.18*controls["speed"]+.16*bands[0])
+        swatch = (phase % 1)*n
+        i = np.floor(swatch).astype(np.intp)
+        t = (swatch-i).astype(np.float32)[..., None]
+        vector = chroma[i%n]*(1-t)+chroma[(i+1)%n]*t
+        scale = np.minimum(luma / np.maximum(.01, -vector.min(axis=2, keepdims=True)),
+                           (255-luma) / np.maximum(.01, vector.max(axis=2, keepdims=True)))
+        result = luma+vector*np.minimum(scale, .85+.89*bands[2])
+        source_chroma = (np.maximum(np.maximum(r,g),b)-np.minimum(np.minimum(r,g),b))/255
+        saturated = np.clip(source_chroma*(2.7+1.6*bands[1]), 0, 1)
+        blend = depth*saturated[..., None]
+        rgb[:] = np.rint(np.clip(rgb+(result-rgb)*blend, 0, 255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
+def _lens_ghosts(plate, palette, seed, bands, controls, depth, pulse):
+    """Reflect bright parts of the live image as coloured internal lens ghosts."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    cx, cy = (w-1)/2, (h-1)/2
+    # Build one luminance mask from premultiplied pixels so invisible RGB
+    # cannot cast a ghost into an opaque part of the destination.
+    visible = Image.frombytes("RGBA", plate.size, plate.convert("RGBa").tobytes()).convert("L")
+    threshold = .61-.34*controls["density"]
+    emission = visible.point([round(255*max(0,(i/255-threshold)/(1-threshold))**1.18) for i in range(256)])
+    haze = emission.filter(ImageFilter.GaussianBlur(max(.5, unit*(.004+.015*bands[1]))))
+    source = np.stack((np.asarray(emission), np.asarray(haze)), axis=-1)
+    out = np.array(plate)
+    tints = np.asarray([_colour(palette, j) for j in range(4)], dtype=np.float32)/255
+    turn = tau*(pulse+(seed%307)/307)
+    angle = tau*controls["phase"]+.34*sin(turn)
+    ca, sa = cos(angle), sin(angle)
+    orbit = unit*(.105+.08*cos(turn))
+    throw = unit*(.11+.24*controls["speed"]+.14*bands[0])
+    x = np.arange(w, dtype=np.float32)[None, :]-cx
+    for top in range(0, h, 64):
+        end = min(top+64, h)
+        y = np.arange(top, end, dtype=np.float32)[:, None]-cy
+        u, v = ca*x+sa*y, -sa*x+ca*y
+        light = np.zeros((end-top, w, 3), dtype=np.float32)
+        for j, (shift, zoom, width, weight) in enumerate(((-.42, .86, 1.38, .45), (.55, 1.17, .87, .61),
+                                                           (1.23, 1.64, .71, .49), (-1.08, 2.16, .58, .43))):
+            p = orbit-zoom*(u-throw*shift)
+            q = -zoom*v/width
+            sx, sy = cx+ca*p-sa*q, cy+sa*p+ca*q
+            valid = (sx >= 0)&(sx <= w-1)&(sy >= 0)&(sy <= h-1)
+            tap = _sample_artwork(source, sx, sy)/255
+            glow = valid*(tap[...,0]*(.58-.22*bands[1])+tap[...,1]*(.65+.95*bands[1]))
+            light += glow[..., None]*tints[j]*weight
+        rgb = out[top:end, :, :3]
+        glow = np.clip(light*(1.20+1.75*bands[2]), 0, 1)
+        rgb[:] = np.rint(np.clip(rgb + depth*(255-rgb)*glow, 0, 255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
 def _radial_punch(plate, palette, seed, bands, controls, depth):
     """Drive the image into a close focus with outward live-frame streaks."""
     import numpy as np
@@ -1860,6 +1942,12 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _paper_impression(mode, plate, palette, seed, bands, controls, depth, pulse)
         if mode in ("zipper-split", "cylinder-roll"):
             return _axial_artwork(mode, plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "chroma-dial":
+            return _chroma_dial(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "lens-ghosts":
+            return _lens_ghosts(plate, palette, seed, bands, controls, depth, pulse)
+        if mode in ENCORE_MODES:
+            return render_encore(mode, plate, palette, seed, bands, controls, depth, pulse, _sample_artwork)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,

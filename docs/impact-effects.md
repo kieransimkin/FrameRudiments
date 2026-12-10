@@ -45,6 +45,14 @@ Thirty-three treatments for footage, cover artwork or the output of earlier laye
 | `salt-print` | The live image becomes a mottled photographic-style print. Bass changes tonal contrast, mids bring out the mottling, and highs brighten the fine grain. |
 | `zipper-split` | A travelling slider parts the image at a toothed seam. Bass opens the gap, mids widen the teeth, and highs catch the rails. |
 | `cylinder-roll` | The live image rolls around a curved cylinder. Bass widens its silhouette, mids spread the reflection, and highs brighten it. |
+| `chroma-dial` | A moving palette remaps the image's current hues without recolouring neutral tones. Bass bends the sweep, mids extend it to less saturated colours, and highs increase its colour intensity. |
+| `lens-ghosts` | Bright detail casts offset, tinted reflections within the frame. Bass separates the ghosts, mids soften their diffusion, and highs brighten them. |
+| `hex-portal` | A turning image appears inside a six-sided window. Bass expands the opening, mids spread the lens and frame, and highs light its rim. |
+| `ribbon-slalom` | Continuous waves bend the live frame across moving ribbon ridges. Bass bends the ridges, mids lift them, and highs light the crests. |
+| `thermal-wake` | A flowing false-colour map follows live brightness. Bass pushes heat into the upper colours, mids strengthen the wave, and highs light its contours. |
+| `contact-sheet-pulse` | Four same-frame exposures take turns moving and catching light. Bass deepens their zoom, mids widen the matte, and highs strengthen the spotlight. |
+| `moire-screen` | Two fine ink screens produce a rolling interference pattern. Bass changes colour spacing, mids tighten the screen, and highs lift the sheen. |
+| `diamond-split` | Four mirrors turn the image into a diamond-shaped composition. Bass spreads their view, mids shape the reflections, and highs outline the joins. |
 | `radial-punch` | The image surges inward on the impact, leaving streaks around the focus. Bass deepens the zoom, mids lengthen the streaks, and highs light the rays. |
 | `tape-splice` | A hit offsets short scan bands around a visible seam. Bass pushes them sideways, mids spread the tear, and highs brighten the seam. |
 
@@ -67,7 +75,8 @@ Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
 Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
 Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
 Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel,
-Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split, Cylinder Roll, Radial Punch
+Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split, Cylinder Roll, Chroma Dial, Lens Ghosts, Hex Portal, Ribbon Slalom, Thermal Wake,
+Contact Sheet Pulse, Moiré Screen, Diamond Split, Radial Punch
 and Tape Splice require
 `pip install 'framerudiments[materials]'`.
 
@@ -189,6 +198,30 @@ duration. The cylinder uses mirrored texture edges rather than cutting
 from one side of the plate to the other. Both use the current artwork,
 preserve its alpha, and move with `pulse_period_beats`.
 
+Chroma Dial uses the full palette as a cyclic set of hues. `phase` offsets
+the colour cycle, `density` varies the sweep spacing, and `speed` changes
+its amount of spatial variation. The mapping preserves weighted RGB luma
+up to rounding and leaves greys untouched. Lens Ghosts uses `phase` for the
+lens axis, `speed` for reflection spacing, and `density` for the brightness
+threshold. The four palette colours tint the four reflected views. It
+samples light only from the current image, not from earlier frames.
+Both keep source alpha and support `pulse_period_beats`.
+
+The six views below also respond to `pulse_period_beats`. They are all
+same-frame effects: the contact sheet does not hold, seek or mix past
+footage, and Thermal Wake is a colour map rather than a temperature reading.
+
+| Look | `phase` | `density` | `speed` |
+| --- | --- | --- | --- |
+| Hex Portal | Window angle | Zoom inside the window | Turn of the image |
+| Ribbon Slalom | Ribbon angle | Ridge spacing | Bend and spacing of the slalom |
+| Thermal Wake | Wake direction | Heat-band spacing | Drift distance |
+| Contact Sheet Pulse | Phase of the highlight sequence | Matte width | Zoom reach |
+| Moiré Screen | Screen angle | Line spacing | Angle between the two screens |
+| Diamond Split | Mirror axis | Width of the sampled view | Reflection spread |
+
+[Jump to the latest artwork effects](https://kieransimkin.github.io/FrameRudiments/impact-effects/#chroma-dial).
+
 ### Swing or shape the beat cycle
 
 Set `impact_timing.pulse_swing` to delay every other reset by that fraction of
@@ -205,7 +238,7 @@ recovery curves below. It shapes each pulse independently; for example,
 Frame reports give the scheduled `pulse_phase` and the shaped
 `render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
 Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack,
-Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split and Cylinder Roll use this
+Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split, Cylinder Roll, Chroma Dial, Lens Ghosts, Hex Portal, Ribbon Slalom, Thermal Wake, Contact Sheet Pulse, Moiré Screen and Diamond Split use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).

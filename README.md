@@ -1,12 +1,14 @@
 # FrameRudiments
 
-[Artwork impacts on the music](docs/impact-effects.md) adds Spectral Caustics Artwork,
-Chromatic Shatter, Drop Iris, Light Relay, Accordion Fold, Orbital Squeeze,
-Relief Stamp, Darkroom Sweep, Prismatic Outline, Chromatic Refocus, Stained Glass, Contour Ink, Mirror Cascade,
-Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles, Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil, Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Radial Punch, Tape Splice, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split and Cylinder Roll. Land the payoff on a peak, beat or cue, cue both ends of recovery, hand authored hits to recorded peaks on one layer, protect key cues from nearby peaks, and change the palette
-or effect controls mid-hold, with their own optional finish cues. Shape the lead, recovery and beat-cycle motion independently, with optional swing and cue-driven rate changes, without moving any cues. Compare planned cue frames with exported video timestamps and extract review stills by cue name.
-[Compare trigger and impact timing](https://kieransimkin.github.io/FrameRudiments/impact-effects/) or
-[jump to cue frames in the artwork comparison gallery](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).
+[Artwork impacts](docs/impact-effects.md) land a visual change on a recorded
+peak, beat or authored cue without moving the soundtrack. Shape the lead and
+recovery, steer the beat cycle, and hand off between looks on one artwork layer.
+
+[Watch the eight new looks](https://kieransimkin.github.io/FrameRudiments/impact-effects/#chroma-dial):
+Chroma Dial, Lens Ghosts, Hex Portal, Ribbon Slalom, Thermal Wake, Contact Sheet
+Pulse, Moiré Screen and Diamond Split. The gallery compares starting an effect
+on the hit with landing its strongest pose on the hit. For cue-by-cue review,
+see the [artwork handoffs and decoded cue stills](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).
 
 [Show Effects Pack](docs/show-effects.md) adds twelve original optical, material and kinetic renderers
 plus moving native depth masks in [Depth Echo](docs/depth-echo.md).

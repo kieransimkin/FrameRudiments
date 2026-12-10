@@ -66,6 +66,14 @@ MODES = {
     "salt-print": ("Salt Print", "cue", "A mottled monochrome exposure sweeps through the live image on paper."),
     "zipper-split": ("Zipper Split", "cue", "A moving slider parts the live image and lights the teeth of the seam."),
     "cylinder-roll": ("Cylinder Roll", "cue", "The live image winds around a rotating drum with a curved reflection."),
+    "chroma-dial": ("Chroma Dial", "cue", "A shifting palette recolours the live image while keeping neutral detail steady."),
+    "lens-ghosts": ("Lens Ghosts", "cue", "Bright features cast coloured reflections that orbit the lens axis."),
+    "hex-portal": ("Hex Portal", "cue", "A six-sided window opens onto a turning copy of the current artwork."),
+    "ribbon-slalom": ("Ribbon Slalom", "cue", "The live image bends around a field of travelling ribbon waves."),
+    "thermal-wake": ("Thermal Wake", "cue", "The artwork glows through a moving false-colour heat field."),
+    "contact-sheet-pulse": ("Contact Sheet Pulse", "cue", "Four same-frame exposures take turns catching the light."),
+    "moire-screen": ("Moiré Screen", "cue", "Two fine printed screens interfere as one of them moves on the beat."),
+    "diamond-split": ("Diamond Split", "cue", "Four mirrored views meet on the seams of a tilting diamond."),
     "radial-punch": ("Radial Punch", "cue", "A close zoom and live-frame streaks land on the Drop cue."),
     "tape-splice": ("Tape Splice", "peak", "A recorded snare-band peak kicks the image into offset strips; they snap clean on the beat."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
@@ -78,9 +86,12 @@ PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-
                 "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing",
                 "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route",
                 "frost-bloom", "holographic-foil", "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
-                "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll"}
+                "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts",
+                "hex-portal", "ribbon-slalom", "thermal-wake", "contact-sheet-pulse", "moire-screen", "diamond-split"}
+SPOTLIGHT = ("chroma-dial", "lens-ghosts", "hex-portal", "ribbon-slalom", "thermal-wake", "contact-sheet-pulse", "moire-screen", "diamond-split")
 PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
-               "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll"}
+               "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts",
+                "hex-portal", "ribbon-slalom", "thermal-wake", "contact-sheet-pulse", "moire-screen", "diamond-split"}
 POSE_COMPARISONS = {"pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route"}
 COMPARISONS = {
     "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),
@@ -156,6 +167,14 @@ def projects_for(base, size, recording, mode, source_type):
         "salt-print": ["#271c24", "#7e5649", "#cc9b79", "#f5dfae"],
         "zipper-split": ["#15203a", "#f4968c", "#71e5cb", "#fff5bd"],
         "cylinder-roll": ["#111e37", "#f4b280", "#398c9e", "#fff1b8"],
+        "chroma-dial": ["#ff455e", "#f6c63a", "#43e6bc", "#5176ef", "#d94dee"],
+        "lens-ghosts": ["#61ffce", "#ffa083", "#9eb9ff", "#f2b1eb"],
+        "hex-portal": ["#19213b", "#ffae82", "#4fcde8", "#f9e5b0"],
+        "ribbon-slalom": ["#181d3b", "#e69eac", "#56e3d1", "#ffdec5"],
+        "thermal-wake": ["#16113d", "#6836a9", "#f15e4c", "#fff4a2"],
+        "contact-sheet-pulse": ["#231e35", "#c59e85", "#6cbad8", "#fef5c5"],
+        "moire-screen": ["#232450", "#ae437a", "#8aeed9", "#e9c7a5"],
+        "diamond-split": ["#191733", "#bd91e5", "#41c9bb", "#f4e9bf"],
         "prism-current": ["#68fff6", "#ea72ab", "#c4a5ff", "#e8e0a9"],
     }.get(mode, ["#63d6ff", "#e97dff", "#fff1a9", "#77f8d4"])
     timing = dict(source=source_type, lead_seconds=LEAD, tail_seconds=TAIL)
@@ -659,6 +678,15 @@ def gallery_html(source, clips):
         sections.append(f'<section id="{mode}"><h2>{heading}</h2><p>{description}</p>'
                         f'<p>Example: the right panel lands on frame {wide_proof["impact"]["impact_frame"]}; '
                         f'the left panel lands on frame {wide_proof["trigger"]["impact_frame"]}.{recovery}</p>{players}</section>')
+    def links(modes):
+        return "".join(f'<li><a href="#{mode}">{escape(MODES[mode][0])}</a></li>' for mode in modes)
+
+    newest = links(mode for mode in SPOTLIGHT if mode in clips)
+    catalogue = links(mode for mode in clips if mode not in SPOTLIGHT)
+    navigation = ('<nav aria-label="Artwork effect index">'
+                  + (f'<h2>New effects</h2><ul>{newest}</ul>' if newest else "")
+                  + (f'<details><summary>More effects</summary><ul>{catalogue}</ul></details>' if catalogue else "")
+                  + '</nav>')
     return f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>On the Hit | FrameRudiments</title>
@@ -666,6 +694,9 @@ def gallery_html(source, clips):
 body{{margin:auto;max-width:73rem;padding:1.5rem;background:#0b1122;color:#eaf0fd;font:1rem/1.55 system-ui}}
 section{{margin:2rem 0}} figure{{margin:1.5rem 0}} video{{display:block;width:100%;background:#070b15}}
 .portrait{{max-width:34rem}} a{{color:#9de7fa}}
+nav{{padding:.75rem 1rem;background:#152137;border-radius:.4rem}} nav h2{{margin:0;font-size:1.1rem}}
+nav ul{{display:flex;flex-wrap:wrap;gap:.35rem 1.1rem;padding:0;list-style:none}}
+:target{{scroll-margin-top:1rem}}
 </style>
 <main><h1>On the Hit</h1>
 <p>Same effect and music. Left: start the animation when the cue or hit arrives.
@@ -673,6 +704,7 @@ Right: start early and place the payoff on it. Pink marks the impact, green mark
 <p>Excerpt: <em>{escape(source["title"])}</em> by {escape(source["artist"])}.
 Native renders at 60 fps. Analysis uses the estimated beat grid and filtered master bands, not isolated
 stems. The Drop, Release and Clean cues are authored for this comparison. Neither treatment shifts the audio.</p>
+{navigation}
 {"".join(sections)}
 <p><a href="evidence.json">Frame verification</a> · <a href="handoffs/">Artwork handoffs</a> · <a href="../">All visualisations</a></p></main></html>
 """

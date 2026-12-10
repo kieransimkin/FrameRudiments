@@ -7,6 +7,7 @@ from PIL import ImageDraw
 import pytest
 
 from framerudiments import Compositor, Project
+from framerudiments.sonic_artwork_encores import ENCORE_MODES
 from framerudiments.sonic_pack_impact import render_impact
 import test_sonic_visualisers as shared
 
@@ -468,7 +469,7 @@ def test_paired_endpoints_reject_competing_durations_and_ambiguous_labels(fixtur
 @pytest.mark.parametrize("mode", ["mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom",
                                   "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
                                   "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
-                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll"])
+                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts", *ENCORE_MODES])
 def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     from PIL import Image
 
@@ -493,7 +494,7 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     assert still.tobytes() == render().tobytes()
     assert still.tobytes() != render(bands=(1, .4, 1)).tobytes()
     if mode in ("signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
-                "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll"):
+                "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts", *ENCORE_MODES):
         # Each band must have its own visible effect, not just the all-band mix.
         bass, mids, highs = (render(bands=tuple(1. if k == i else 0. for k in range(3))).tobytes()
                              for i in range(3))
@@ -506,7 +507,7 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
 
 @pytest.mark.parametrize("lead", [{"lead_beats": .5}, {"lead_seconds": .2}])
 @pytest.mark.parametrize("mode", ["turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
-                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll"])
+                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts", *ENCORE_MODES])
 def test_kinetic_artwork_cycles_on_variable_beats_without_carry_into_repeat(fixture, lead, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:02.700]Release\n[00:03.300]Clean\n")
     timing = paired_timing()
@@ -1625,3 +1626,62 @@ def test_axial_artwork_wraps_on_its_cycle_and_keeps_transparent_pixels_invisible
     assert pose.getchannel("A").tobytes() == plate.getchannel("A").tobytes()
     assert pose.tobytes() == render(1.375).tobytes()
     assert pose.tobytes() != render(.875).tobytes()
+
+
+def test_chroma_dial_changes_hues_without_changing_neutral_pixels_or_luma():
+    from PIL import Image
+
+    size = (107, 81)
+    plate = Image.new("RGBA", size, (225, 225, 225, 255))
+    plate.paste((18, 121, 180, 255), (12, 7, 61, 69))
+    palette = [(255, 69, 94), (246, 198, 58), (67, 230, 188), (81, 118, 239), (217, 77, 238)]
+    options = dict(amount=1, phase=.1, density=.6, speed=.53)
+
+    def draw(pulse):
+        timing = dict(phase="hold", progress=1, strength=1, render_pulse_phase=pulse)
+        return render_impact("chroma-dial", size, plate, 0, 0, (.32, .5, .4), palette, 17, options, timing)
+
+    original, recoloured = plate.getpixel((43, 29)), draw(.5).getpixel((43, 29))
+    assert recoloured != original and recoloured != draw(0).getpixel((43, 29))
+    assert draw(.5).getpixel((100, 12)) == plate.getpixel((100, 12))
+    assert abs(sum(w*(a-b) for w, a, b in zip((.2126, .7152, .0722), recoloured[:3], original[:3]))) <= .5
+
+
+def test_lens_ghosts_reflect_visible_highlights_not_hidden_rgb():
+    from PIL import Image
+
+    size = (131, 107)
+    plate = Image.new("RGBA", size, (18, 20, 25, 255))
+    lit = plate.copy()
+    hidden = plate.copy()
+    lit.paste((255, 255, 255, 255), (9, 41, 32, 65))
+    hidden.paste((255, 255, 255, 0), (9, 41, 32, 65))
+    palette = [(97, 255, 206), (255, 160, 131), (158, 185, 255), (242, 177, 235)]
+    timing = dict(phase="impact", progress=1, strength=1)
+    options = dict(amount=1, phase=0, density=.59, speed=.50)
+
+    def draw(frame):
+        return render_impact("lens-ghosts", size, frame, 0, 0, (.3, .4, .2), palette, 0, options, timing)
+
+    untouched = plate.crop((74, 31, 131, 76)).tobytes()
+    assert draw(plate).tobytes() == plate.tobytes()
+    assert draw(hidden).tobytes() == hidden.tobytes()
+    assert draw(lit).crop((74, 31, 131, 76)).tobytes() != untouched
+
+
+def test_new_artwork_batch_uses_visibly_distinct_current_frame_treatments():
+    from PIL import Image
+
+    size = (109, 77)
+    plate = Image.new("RGBA", size, "#2e2045")
+    brush = ImageDraw.Draw(plate)
+    brush.ellipse((18, 10, 70, 54), fill="#fef3cc", outline="#3debcf", width=3)
+    brush.rectangle((61, 28, 97, 65), fill="#4ba7ea")
+    brush.line((11, 55, 91, 9), fill="#fe9e9e", width=3)
+    timing = dict(phase="hold", progress=1, strength=1, render_pulse_phase=.32)
+    palette = [(25, 32, 58), (255, 77, 101), (73, 207, 232), (246, 224, 160)]
+    options = dict(amount=1, phase=.095, density=.59, speed=.60)
+    modes = ("chroma-dial", "lens-ghosts", *ENCORE_MODES)
+    pixels = {render_impact(mode, size, plate, 2, 6, (.6, .4, .5), palette, 19, options, timing).tobytes()
+              for mode in modes}
+    assert len(pixels) == 8 and plate.tobytes() not in pixels
