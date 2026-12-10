@@ -5,6 +5,7 @@ from contextlib import ExitStack, closing
 from copy import deepcopy
 from hashlib import sha256
 from html import escape
+from itertools import combinations
 import json
 from math import ceil, sin, tau
 import os
@@ -170,7 +171,6 @@ def qualified_video(root, audio, path, projects, size, rate, ffmpeg, ffprobe, *,
     sample_frames = {0, *range(13, FRAMES, 24)}
     if drop is not None:
         sample_frames.update((drop - 1, drop, drop + 1))
-    pixel_pairs = {}
     sample_hashes = {}
     command = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "rawvideo", "-pixel_format",
@@ -200,7 +200,6 @@ def qualified_video(root, audio, path, projects, size, rate, ffmpeg, ffprobe, *,
                         present.save(poster)
                     if i in sample_frames:
                         hashes = [sha256(panel.tobytes()).hexdigest() for panel in panels]
-                        pixel_pairs[i] = list(dict.fromkeys(hashes))
                         sample_hashes[i] = hashes
             except BaseException:
                 encoder.kill()
@@ -216,7 +215,9 @@ def qualified_video(root, audio, path, projects, size, rate, ffmpeg, ffprobe, *,
             with closing(Compositor(project, layer_cache=False)) as cold:
                 actual = sha256(cold.frame(seek)[0].convert("RGB").tobytes()).hexdigest()
                 require(actual == sample_hashes[seek][j], f"Cold seek differs at frame {seek}")
-    require(any(len(a) == len(projects) for a in pixel_pairs.values()), "Treatments must visibly differ")
+    for left, right in combinations(range(len(projects)), 2):
+        require(any(row[left] != row[right] for row in sample_hashes.values()),
+                f"Treatments must visibly differ: {projects[left][0]} vs {projects[right][0]}")
     if drop is not None:
         require(sample_hashes[drop - 1][0] != sample_hashes[drop - 1][2], "Beat Prism must split before the drop")
         require(sample_hashes[drop][0] == sample_hashes[drop][2], "Beat Prism must rejoin at the drop")
@@ -234,7 +235,7 @@ def gallery_html(source, clips, drop):
         "beat-prism": ("Beat Prism", f"Half-beat trail and snare-band hold reunite at {drop / FPS:.3f}s on the estimated grid."),
         "relight": ("Relight the Set", "Geometry-aware lighting with and without musical response."),
         "type-choreography": ("Type Choreography", "The lead title stays put; its echo reacts around it."),
-        "performance-score": ("Performance Score", "The same motif and MIDI gesture, played to its file tempo or locked to the song's beat grid."),
+        "performance-score": ("Performance Score", "One motif; compare file tempo, the song beat grid, and named section markers."),
     }
     sections = []
     for slug, variants in clips.items():

@@ -6,6 +6,7 @@ from .control_take_m15 import MAX_EVENTS, source_identity
 from .effect_graph import EffectGraph
 from .io import integer, number
 from .midi_control_take_m15 import MIDIControlTake, bindings_for, control_key
+from .midi_cue_alignment import CueAlignment
 from .smf_timing import read_smf
 
 
@@ -22,7 +23,8 @@ def _beat_frame(project, target):
     return lo
 
 
-def import_midi_controls(project, reference, *, bindings, lease_frames, offset_seconds=None, offset_beats=None):
+def import_midi_controls(project, reference, *, bindings, lease_frames, offset_seconds=None,
+                         offset_beats=None, cue_markers=False):
     """Compile device-free CC/pitchbend into the same take hardware uses.
 
     Seconds alignment follows the SMF conductor tempo. Beat alignment uses the
@@ -34,10 +36,15 @@ def import_midi_controls(project, reference, *, bindings, lease_frames, offset_s
     if "effect_graph" not in project.data:
         raise ValueError("MIDI control import needs effect_graph")
     lease = integer(lease_frames, "MIDI source-frame lease", minimum=1, maximum=project.frame_count)
-    if (offset_seconds is None) == (offset_beats is None):
-        raise ValueError("Specify exactly one MIDI offset: seconds or beats")
+    if type(cue_markers) is not bool or sum((offset_seconds is not None, offset_beats is not None, cue_markers)) != 1:
+        raise ValueError("Specify exactly one MIDI offset or alignment: seconds, beats or cue markers")
     beat_mode = offset_beats is not None
-    if beat_mode:
+    midi = read_smf(project, reference)
+    cue_map = CueAlignment(project, midi) if cue_markers else None
+    if cue_map is not None:
+        first_beat = project.continuous_beat(0)
+        timing = cue_map.evidence
+    elif beat_mode:
         offset = Fraction(str(number(offset_beats, "MIDI beat offset")))
         first_beat = project.continuous_beat(0)
         timing = {
@@ -56,7 +63,6 @@ def import_midi_controls(project, reference, *, bindings, lease_frames, offset_s
     graph = EffectGraph(project.effect_graph_spec)
     admitted = bindings_for(project, graph, bindings)
     lookup = {binding.address: binding for binding in admitted}
-    midi = read_smf(project, reference)
     rows, mapped, outside, ignored = {}, 0, 0, 0
     for elapsed, tick, _track, message in midi.events:
         if message.type == "control_change" and message.control < 120:
@@ -72,7 +78,10 @@ def import_midi_controls(project, reference, *, bindings, lease_frames, offset_s
         if binding is None:
             ignored += 1
             continue
-        if beat_mode:
+        if cue_map is not None:
+            target = float(cue_map.at(tick))
+            frame = _beat_frame(project, target) if target + 1e-9 >= first_beat else -1
+        elif beat_mode:
             relative_beat = Fraction(tick, midi.ppqn) + offset
             frame = (_beat_frame(project, first_beat + float(relative_beat))
                      if relative_beat >= 0 else -1)
@@ -100,7 +109,7 @@ def import_midi_controls(project, reference, *, bindings, lease_frames, offset_s
         "lease_frames": lease,
         "events": [rows[pair] for pair in sorted(rows)],
         "capture": {
-            "kind": "standard_midi_file",
+            "kind": "standard_midi_cue_markers" if cue_markers else "standard_midi_file",
             "input_closed": True,
             "last_frame": project.frame_count - 1,
             "smf_sha256": midi.reference["sha256"],

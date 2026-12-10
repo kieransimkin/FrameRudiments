@@ -94,6 +94,14 @@ class MIDIControlTake(FiniteControlTake):
     extra_event_fields = {'raw'}
     make_bindings = staticmethod(bindings_for)
 
+    def __init__(self, document, project, graph):
+        super().__init__(document, project, graph)
+        capture = document["capture"]
+        if capture.get("kind") == "standard_midi_cue_markers":
+            cue_file = project.data.get("cues")
+            if not cue_file or project.ref(cue_file)["sha256"] != capture.get("cue_sha256"):
+                raise ValueError("Cue-aligned MIDI take needs its original cue pin; re-import after cue edits")
+
     def validate_event(self, row, binding):
         if binding.map_raw(row['raw']) != row['value']:
             raise ValueError('MIDI raw value does not reproduce the mapped native value')

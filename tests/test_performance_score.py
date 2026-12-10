@@ -217,3 +217,73 @@ def test_beat_import_validates_one_clock_and_rejects_outside_gesture(source):
             import_midi_controls(source, _pin(path), bindings=BINDINGS, lease_frames=1, **kwargs)
     with pytest.raises(ValueError, match="no bound controls"):
         import_midi_controls(source, _pin(path), bindings=BINDINGS, lease_frames=1, offset_beats=999)
+
+
+def _marked_smf(path, first="FR:Build", second="FR:Drop"):
+    import mido
+
+    track = mido.MidiTrack([
+        mido.MetaMessage("marker", text="unrelated DAW marker"),
+        mido.MetaMessage("set_tempo", tempo=555555),
+        mido.MetaMessage("marker", text=first, time=240),
+        mido.Message("control_change", control=16, value=127),
+        mido.Message("control_change", control=16, value=85, time=120),
+        mido.MetaMessage("marker", text=second, time=120),
+        mido.Message("control_change", control=16, value=0),
+    ])
+    mido.MidiFile(type=0, ticks_per_beat=480, tracks=[track]).save(path)
+
+
+def test_markers_anchor_controls_to_cue_beats_and_pin_authored_cues(source, capsys):
+    import json
+    from framerudiments.midi_m15_cli import main
+
+    score = _score(source, factor=4)
+    # Midpoint in beat space differs from midpoint in seconds on this
+    # hand-authored variable grid.
+    grid = score.base / "cue-grid.json"
+    grid.write_text(json.dumps({"beats": [.26, .36, .64]}), encoding="utf-8")
+    data = dict(score.data, clock={"beat_grid": _pin(grid), "authority": "test", "status": "synthetic"})
+    project = Project(data, score.base)
+    midi = score.base / "marked.mid"
+    _marked_smf(midi)
+    config, bindings, output = (score.base / n for n in ("project.json", "bindings.json", "marker-take.json"))
+    config.write_text(json.dumps(data), encoding="utf-8")
+    bindings.write_text(json.dumps(BINDINGS), encoding="utf-8")
+    assert main(["import-controls", str(config), str(midi), "--bindings", str(bindings), "--cue-markers",
+                 "--output", str(output), "--lease-frames", "1"]) == 0
+    outcome = json.loads(capsys.readouterr().out)
+    assert outcome["take"]["capture"]["kind"] == "standard_midi_cue_markers"
+    assert [r["label"] for r in outcome["take"]["capture"]["cue_anchors"]] == ["Build", "Drop"]
+    take = json.loads(output.read_text(encoding="utf-8"))
+    # Anchor .30 is beat .4, .50 is beat 1.5, and their beat midpoint
+    # is .355s (frame 7), not the seconds midpoint .40s (frame 9).
+    assert [x["frame"] for x in take["events"]] == [3, 7, 15]
+    replay = dict(data, midi_control_take=_pin(output))
+    midi.unlink()
+    with closing(Compositor(Project(replay, project.base), layer_cache=False)) as comp:
+        assert _opacity(comp, 3) == 1
+        assert _opacity(comp, 7) == pytest.approx(85 / 127)
+        assert _opacity(comp, 15) == 0
+        first = comp.frame(3)[0].tobytes()
+        comp.frame(15)
+        assert comp.frame(3)[0].tobytes() == first
+        assert _opacity(comp, 17) > 0
+    other = score.base / "moved.lrc"
+    other.write_text("[00:00.31]Build\n[00:00.51]Drop\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="original cue pin"):
+        Compositor(Project(dict(replay, cues=_pin(other)), score.base), layer_cache=False)
+
+
+@pytest.mark.parametrize(("first", "second", "message"), [
+    ("FR:Drop", "FR:Build", "must both increase"),
+    ("FR:Build", "FR:Build", "repeated MIDI cue marker"),
+    ("FR:Build", "FR:Missing", "one matching cue"),
+    ("FR:Build", "Drop", "at least two FR: markers"),
+])
+def test_marker_alignment_rejects_ambiguous_or_invalid_maps(source, first, second, message):
+    score = _score(source)
+    midi = score.base / "bad-marked.mid"
+    _marked_smf(midi, first, second)
+    with pytest.raises(ValueError, match=message):
+        import_midi_controls(score, _pin(midi), bindings=BINDINGS, cue_markers=True, lease_frames=1)

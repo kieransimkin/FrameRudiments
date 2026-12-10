@@ -49,7 +49,10 @@ def _smf(path):
 
     midi = MidiFile(type=1, ticks_per_beat=480, tracks=[
         MidiTrack([MetaMessage("set_tempo", tempo=500000, time=0),
-                   MetaMessage("set_tempo", tempo=400000, time=960)]),
+                   MetaMessage("marker", text="FR:Build", time=864),
+                   MetaMessage("set_tempo", tempo=400000, time=96),
+                   MetaMessage("marker", text="FR:Drop", time=2172),
+                   MetaMessage("marker", text="FR:Breakdown", time=1368)]),
         MidiTrack([Message("control_change", control=16, value=value, time=ticks)
                    for ticks, value in [(672, 92), (192, 123), (708, 15), (600, 53), (960, 114), (480, 27),
                                         (888, 18), (960, 115), (480, 72)]])
@@ -104,8 +107,20 @@ def performance_demo_projects(root, aspect, base, plate):
     bindings = [{"message": "cc", "channel": 1, "controller": 16, "node": "performance-colour",
                  "property": "progress", "minimum": 0, "maximum": 1}]
     result = [("Cue score only", cue_only)]
-    for label, mode in (("MIDI file tempo", "seconds"), ("StemLab beat grid", "beats")):
-        take = import_midi_controls(project, _pin(midi), bindings=bindings, lease_frames=20,
-                                    **{f"offset_{mode}": 0})
+    for label, mode, alignment in (
+        ("MIDI file tempo", "seconds", {"offset_seconds": 0}),
+        ("StemLab beat grid", "beats", {"offset_beats": 0}),
+        ("Cue markers", "markers", {"cue_markers": True}),
+    ):
+        take = import_midi_controls(project, _pin(midi), bindings=bindings, lease_frames=20, **alignment)
+        if mode == "markers":
+            events = {event["frame"] for event in take.document()["events"]}
+            start = project.start_sample / project.sample_rate
+            marked_frames = {
+                math.ceil((cue["source_seconds"] - start) * project.fps - 1e-9)
+                for cue in take.evidence["capture"]["cue_anchors"]
+            }
+            if len(marked_frames) != 3 or not marked_frames <= events:
+                raise ValueError("Every authored marker needs a control event on its matching cue frame")
         result.append((label, dict(deepcopy(cue_only), midi_control_take=take.write(root / f"take-{mode}.json"))))
     return result

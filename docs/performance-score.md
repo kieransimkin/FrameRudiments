@@ -117,7 +117,26 @@ its beat, and out-of-programme messages are counted and omitted. The
 `--lease-frames` expiry and ordinary replay semantics stay unchanged.
 Changing a tempo map requires re-importing the gesture with that map.
 
-The [three-way comparison](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/#performance-score)
+The [gallery comparison](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/#performance-score)
 uses the same cue score and authored MIDI file throughout: cues alone,
-original MIDI-file tempo, and beat-grid alignment. Audio is identical in all
-three panels.
+original MIDI-file tempo, beat-grid alignment, and section-marker alignment.
+Audio is identical in all four panels.
+
+
+## Tie gestures to named sections
+
+Use `--cue-markers` instead of either offset switch to align a saved MIDI take
+to a different arrangement. Add at least two Standard MIDI **marker** events
+named `FR:<cue name>`, for example `FR:Build`, `FR:Drop` and
+`FR:Breakdown`. Each name must match one case-sensitive cue within the
+selected source excerpt. Markers without the `FR:` prefix are ignored.
+Duplicate, missing or out-of-order matches fail rather than guess.
+
+A marker lands on the first encoded frame at or after its cue. Between markers,
+the MIDI control positions stretch or compress in **beats**, following the
+project's variable tempo along the way. Before the first marker and after the
+last, one MIDI quarter note equals one project beat; events outside the render
+are dropped. The anchors refer to the first source cycle. Tail events can
+continue through a repeat, but the importer does not duplicate a gesture.
+Audio and structural cues are never moved. Cue-aligned takes pin the cue file
+as well as the project clock. Re-import after editing cues or the beat map.
