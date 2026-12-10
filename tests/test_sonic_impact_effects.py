@@ -392,11 +392,11 @@ def paired_timing(**extra):
 
 
 @pytest.mark.parametrize(("clock", "fraction"), [("beats", .4), ("seconds", .2)])
-def test_paired_cues_keep_three_anchors_and_choose_the_clock_between_them(fixture, clock, fraction):
+@pytest.mark.parametrize("mode", ["chromatic-refocus", "mirror-cascade", "photon-weave"])
+def test_paired_cues_keep_three_anchors_and_choose_the_clock_between_them(fixture, clock, fraction, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.600]Release\n[00:02.100]Clean\n")
     with (
-        closing(Compositor(configured(fixture, "chromatic-refocus",
-                                      timing=paired_timing(recovery_clock=clock), **pins),
+        closing(Compositor(configured(fixture, mode, timing=paired_timing(recovery_clock=clock), **pins),
                             scene=drawing)) as comp,
         closing(Compositor(clean(fixture, **pins), scene=drawing)) as untouched,
     ):
@@ -447,6 +447,36 @@ def test_paired_endpoints_reject_competing_durations_and_ambiguous_labels(fixtur
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.600]Release\n[00:02.100]Clean\n")
     with pytest.raises(ValueError, match=error):
         Compositor(configured(fixture, "chromatic-refocus", timing=dict(paired_timing(), **settings), **pins))
+
+
+@pytest.mark.parametrize("mode", ["mirror-cascade", "photon-weave"])
+def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
+    from PIL import Image
+
+    from framerudiments.sonic_pack_impact import render_impact
+
+    size = (79, 109)  # Crosses a render stripe boundary, in portrait.
+    plate = Image.new("RGBA", size)
+    plate.putdata([((x*7) % 256, y*3 % 256, (x*y) % 256, 194 if x > 15 else 0)
+                   for y in range(size[1]) for x in range(size[0])])
+    hidden = plate.copy()
+    hidden.paste((255, 255, 255, 0), (0, 0, 16, size[1]))
+    palette = [(73, 36, 255, 255), (255, 87, 99, 255), (95, 245, 255, 255), (255, 245, 190, 255)]
+    controls = dict(amount=1, phase=.19, density=.48, speed=.65)
+    impact = dict(phase="impact", progress=0, strength=1)
+
+    def render(live=plate, bands=(0, 0, 0), seed=21, timing=impact):
+        return render_impact(mode, size, live, 4, 7, bands, palette, seed, controls, timing)
+
+    still = render()
+    assert still.getchannel("A").tobytes() == plate.getchannel("A").tobytes()
+    assert still.tobytes() != plate.tobytes()
+    assert still.tobytes() == render().tobytes()
+    assert still.tobytes() != render(bands=(1, .4, 1)).tobytes()
+    assert still.tobytes() != render(seed=22).tobytes()
+    assert still.tobytes() != render(live=plate.transpose(Image.Transpose.FLIP_TOP_BOTTOM)).tobytes()
+    assert still.convert("RGBa").tobytes() == render(live=hidden).convert("RGBa").tobytes()
+    assert render(timing=dict(impact, phase="clear")) is plate
 
 
 def test_refocus_focal_planes_extend_edge_pixels_without_rectangular_borders():

@@ -30,13 +30,15 @@ MODES = {
     "darkroom-sweep": ("Darkroom Sweep", "cue", "A colour negative rolls in, then clears exactly at Clean."),
     "prismatic-outline": ("Prismatic Outline", "cue", "Coloured edges split apart, then reunite exactly at Clean."),
     "chromatic-refocus": ("Chromatic Refocus", "cue", "Colour planes split at Drop, begin converging at Release, and resolve at Clean."),
+    "mirror-cascade": ("Mirror Cascade", "cue", "The live plate folds into repeating reflections. Bass tilts the folds."),
+    "photon-weave": ("Photon Weave", "cue", "Crossing ribbons weave the live plate together. Highs light the strands."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
 }
 HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
 CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
-PAIRED_MODES = {"chromatic-refocus"}
+PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave"}
 ALIGNMENTS = ("trigger", "impact")
 EFFECT = "timed-art"
 COLORS = {"anchor": "#fce5aa", "lead": "#66dcff", "impact": "#ff9bee", "release": "#a9f4bb", "clear": "#ffa96f"}
@@ -378,9 +380,12 @@ def gallery_html(source, clips):
             f'<a href="{mode}/{aspect}.mp4">Open MP4</a></figure>'
             for aspect in visits
         )
+        recovery = (f' The right panel holds until Release (frame {wide_proof["release_verified_frame"]}) '
+                    f'and returns to the original artwork at Clean (frame {wide_proof["clean_return_frame"]}).'
+                    if mode in PAIRED_MODES else "")
         sections.append(f'<section id="{mode}"><h2>{heading}</h2><p>{description}</p>'
                         f'<p>Example: the right panel lands on frame {wide_proof["impact"]["impact_frame"]}; '
-                        f'the left panel lands on frame {wide_proof["trigger"]["impact_frame"]}.</p>{players}</section>')
+                        f'the left panel lands on frame {wide_proof["trigger"]["impact_frame"]}.{recovery}</p>{players}</section>')
     return f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>On the Hit | FrameRudiments</title>

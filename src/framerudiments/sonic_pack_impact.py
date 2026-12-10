@@ -8,6 +8,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 IMPACT_MODES = (
     "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
     "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass", "contour-ink",
+    "mirror-cascade", "photon-weave",
 )
 
 
@@ -480,6 +481,91 @@ def _contour_ink(plate, palette, seed, controls, bands, depth):
     return Image.fromarray(result)
 
 
+def _sample_artwork(source, sx, sy):
+    """Bilinear sampling in premultiplied colour; no hidden transparent RGB."""
+    import numpy as np
+
+    h, w = source.shape[:2]
+    sx, sy = np.clip(sx, 0, w-1), np.clip(sy, 0, h-1)
+    ix, iy = sx.astype(np.intp), sy.astype(np.intp)
+    jx, jy = np.minimum(ix+1, w-1), np.minimum(iy+1, h-1)
+    fx, fy = (sx-ix).astype(np.float32)[..., None], (sy-iy).astype(np.float32)[..., None]
+    top = source[iy, ix] * (1-fx) + source[iy, jx] * fx
+    bottom = source[jy, ix] * (1-fx) + source[jy, jx] * fx
+    return top * (1-fy) + bottom * fy
+
+
+def _mirror_cascade(u, v, bands, controls, depth):
+    """Fold a tilted strip field back on itself, with a glint at its hinges."""
+    spacing = 1 / (3 + 12*controls["density"])
+    slide = depth * (.18 + .51*controls["speed"] + .22*bands[0])
+    q = (u + slide*v) / spacing
+    repeat = q % 2
+    folded = 1 - abs(repeat-1)
+    # Gather several repetitions from a single moving strip of the live plate.
+    mirrored = (folded-.5) * spacing * (2.4 + 2.2*bands[1])
+    su = u + (mirrored-u) * depth
+    sv = v + (folded-.5) * depth * spacing * (.65 + .8*bands[1])
+    seam = (1 - (1 - abs(2*folded-1)) ** .22) ** 3
+    return su, sv, seam * (.11 + .37*bands[2]), 0
+
+
+def _photon_weave(u, v, bands, controls, depth):
+    """Sample crossing artwork ribbons; alternate which strand is on top."""
+    import numpy as np
+
+    spacing = 1 / (7 + 18*controls["density"])
+    bend = spacing * (.2 + .60*controls["speed"] + .5*bands[0])
+    row = (v + bend*np.sin(tau*u*1.3)) / spacing
+    col = (u + bend*np.sin(tau*v*1.3)) / spacing
+    ry, cx = row % 1 - .5, col % 1 - .5
+    warp_upper = (np.floor(row) + np.floor(col)) % 2 == 0
+    # Soften the edges of each ribbon into the strand beneath instead of
+    # snapping the donor address at a cell boundary.
+    warp = np.clip((.5-abs(cx)) * 9, 0, 1)
+    weft = np.clip((.5-abs(ry)) * 9, 0, 1)
+    over = np.where(warp_upper, warp, 1-weft)
+    su = u + (ry * spacing * 1.9 * (1-over) - cx * spacing * over) * depth
+    sv = v + (cx * spacing * 1.9 * over - ry * spacing * (1-over)) * depth
+    shine = np.where(warp_upper, (1-2*abs(cx))**4, (1-2*abs(ry))**4)
+    return su, sv, (.09 + .33*bands[2]) * shine, np.where(warp_upper, 0, 2)
+
+
+def _woven_artwork(mode, plate, palette, seed, bands, controls, depth):
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    angle = tau * controls["phase"]
+    ca, sa = cos(angle), sin(angle)
+    # A keyed shift leaves the repeat stable under holds, seeks and reseeding.
+    rng = Random(seed)
+    du, dv = rng.uniform(-.12, .12), rng.uniform(-.12, .12)
+    mx, my = (w-1)/2, (h-1)/2
+    x = (np.arange(w, dtype=np.float32)[None, :]-mx) / unit
+    source = np.asarray(plate.convert("RGBa"))
+    result = np.array(plate)
+    accents = np.asarray(palette, dtype=np.float32)[:, :3]
+    field = _mirror_cascade if mode == "mirror-cascade" else _photon_weave
+    for top in range(0, h, 64):
+        bottom = min(top+64, h)
+        y = (np.arange(top, bottom, dtype=np.float32)[:, None]-my) / unit
+        u, v = x*ca+y*sa+du, -x*sa+y*ca+dv
+        su, sv, glint, tint = field(u, v, bands, controls, depth)
+        sx = ((su-du)*ca-(sv-dv)*sa)*unit+mx
+        sy = ((su-du)*sa+(sv-dv)*ca)*unit+my
+        sample = _sample_artwork(source, sx, sy)
+        rgb = result[top:bottom, :, :3]
+        opacity = sample[..., 3:4] / 255
+        # Where the displaced plate is transparent, keep the original pixel.
+        # The original footage's silhouette and straight alpha never move.
+        donor = sample[..., :3] + rgb * (1-opacity)
+        light = (glint * opacity[..., 0])[..., None]
+        treated = donor * (1-light) + accents[tint] * light
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -499,6 +585,11 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
     if phase == "hold":
         # Hold the geometry/pose, not the source image underneath it.
         phase = "impact"
+    if mode in ("mirror-cascade", "photon-weave"):
+        envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
+                    "tail": 1 - _ease(p), "rejoin": 0.}[phase]
+        depth = envelope * amount * strength
+        return _woven_artwork(mode, plate, palette, seed, bands, controls, depth) if depth else plate
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
                     "tail": 1 - _ease(p), "rejoin": 0.}[phase]

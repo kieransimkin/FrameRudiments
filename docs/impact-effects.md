@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Twelve treatments for footage, cover artwork or the output of earlier layers:
+Fourteen treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -16,6 +16,8 @@ Twelve treatments for footage, cover artwork or the output of earlier layers:
 | `chromatic-refocus` | The full picture separates into warm and cool focal planes; the channels align and sharpen as recovery completes. |
 | `stained-glass` | Seeded seams divide the live picture into translucent facets coloured from the underlying artwork. |
 | `contour-ink` | The live plate becomes layered topographic ink bands, coloured by the cue's palette. |
+| `mirror-cascade` | Repeating strips fold into alternating mirrors. Bass tilts the fold field, mids broaden the reflected slice, and highs light its hinges. |
+| `photon-weave` | Crossing ribbons alternate over and under one another. Bass bends the fabric and highs light the exposed strands. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -31,8 +33,18 @@ and before any elements that must remain untouched. `bounds` is its sampling
 and rendering rectangle, and `opacity` crossfades the treatment with the
 original plate. The four [Show Effects controls](show-effects.md) and the
 existing saved spectrum, peaks and stage tracks are configured in the normal
-places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze, Relief Stamp, Darkroom Sweep, Prismatic Outline and Contour Ink require
+places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze,
+Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade
+and Photon Weave require
 `pip install 'framerudiments[materials]'`.
+
+Mirror Cascade and Photon Weave act on the current composite, not a frozen
+impact frame. For both, `phase` rotates the pattern, `density` sets its spacing,
+`speed` controls tilt or bend, and `amount` controls how far the sampling and
+lighting depart from the original. Palette colours tint the hinge or ribbon
+highlights. Both keep the original alpha coverage and return the input pixels
+unchanged outside their cue envelope. In the comparison gallery the right
+panel lands on Drop, holds until Release and is clean at Clean.
 
 For instance, use the project's pinned cue file to close and open the iris:
 
