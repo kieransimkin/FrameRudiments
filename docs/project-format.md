@@ -345,7 +345,7 @@ time displacement behind a moving native mesh, see [Depth Echo](depth-echo.md).
 [Artwork impacts](impact-effects.md) add a `show_effect.impact_timing` track
 for the backdrop effects in that gallery. They treat the preceding composite
 within `bounds`, can count back from a recorded peak, beat subdivision or named
-cue, and can use later cues for the start and end of recovery. All of
+cue, use later cues for the start and end of recovery, and crossfade overlapping cue-selected looks. All of
 this uses the source clock without changing audio timing.
 
 ## Visual performance suite

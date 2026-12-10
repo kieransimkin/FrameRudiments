@@ -44,7 +44,7 @@ class ImpactTiming:
         fields(config, {
             "source", "alignment", "lead_seconds", "tail_seconds", "nudge_seconds",
             "cue_names", "grid", "snap_to_grid", "rejoin_grid", "lead_beats", "tail_beats",
-            "release_cue_names", "clear_cue_names", "recovery_clock",
+            "release_cue_names", "clear_cue_names", "recovery_clock", "handoff_seconds", "handoff_beats",
         }, "impact_timing")
         self.source = config.get("source", "peak")
         if self.source not in ("peak", "beat", "cue"):
@@ -64,6 +64,10 @@ class ImpactTiming:
             raise ValueError("Choose tail_beats or tail_seconds, not both")
         if "rejoin_grid" in config and ("tail_seconds" in config or self.tail_beats is not None):
             raise ValueError("Choose rejoin_grid, tail_beats or tail_seconds")
+        if "handoff_seconds" in config and "handoff_beats" in config:
+            raise ValueError("Choose handoff_beats or handoff_seconds, not both")
+        self.handoff_seconds = number(config.get("handoff_seconds", 0), "Impact handoff seconds", minimum=0)
+        self.handoff_beats = number(config.get("handoff_beats", 0), "Impact handoff beats", minimum=0)
         self.clear_at_cue = "clear_cue_names" in config
         release_at_cue = "release_cue_names" in config
         paired = self.clear_at_cue and release_at_cue
@@ -236,7 +240,10 @@ class ImpactTiming:
                 targets[impact] = candidate
         self.times = tuple(sorted(targets))
         self.impacts = tuple(targets[when] for when in self.times)
+        self.anchor_names = (frozenset(wanted) if self.source == "cue" else frozenset({"Beat grid"})
+                             if self.source == "beat" else frozenset(names[i] for i in lanes))
         self.evidence = dict(
+            handoff_seconds=self.handoff_seconds, handoff_beats=self.handoff_beats,
             source=self.source, alignment=self.alignment,
             lead_seconds=self.lead if self.lead_beats is None else None, lead_beats=self.lead_beats,
             tail_seconds=self.tail if self.tail_beats is None and not (self.locked_rejoin or paired) else None,
@@ -267,6 +274,31 @@ class ImpactTiming:
         def frame(seconds):
             return ceil((float(cycle_time) + (seconds - self.start)) * p.fps - EPSILON)
 
+        def lead_progress(event):
+            return (1 - (event.impact_beat - p.clock.beat_at(now)) / self.lead_beats
+                    if self.lead_beats else 1 - (event.seconds - now) / self.lead)
+
+        def tail_progress(event):
+            return ((p.clock.beat_at(now) - event.release_beat) / event.tail_span_beats
+                    if event.tail_span_beats else max(0., now - event.release) / (event.rejoin - event.release))
+
+        def report(active, phase, progress):
+            return dict(
+                phase=phase, progress=min(1., max(0., progress)), strength=active.strength, source=self.source,
+                anchor=active.anchor, source_anchor_seconds=active.anchor_seconds,
+                trigger_source_seconds=active.trigger, impact_source_seconds=active.seconds,
+                impact_source_beat=active.impact_beat,
+                impact_frame=frame(active.seconds), target_beat=active.target_beat,
+                rejoin_source_seconds=active.rejoin,
+                rejoin_frame=frame(active.rejoin) if active.rejoin < self.end else None,
+                locked_rejoin=self.locked_rejoin, release_cue=active.release_name,
+                release_source_seconds=active.release if self.hold else None,
+                release_frame=(frame(active.release) if active.release_name is not None
+                               or (active.clear_name is not None and active.release < active.rejoin) else None),
+                clear_cue=active.clear_name, clear_frame=frame(active.rejoin) if active.clear_name is not None else None,
+                clear_source_seconds=active.rejoin if active.clear_name is not None else None,
+            )
+
         i = bisect_right(self.times, now + EPSILON)
         before = self.impacts[i-1] if i else None
         after = self.impacts[i] if i < len(self.impacts) else None
@@ -286,29 +318,34 @@ class ImpactTiming:
             if before is not None and now + EPSILON < before.rejoin:
                 age = max(0., now - before.release)
                 distance = -1 if self.locked_rejoin or before.clear_name is not None else age
-                progress = ((p.clock.beat_at(now) - before.release_beat) / before.tail_span_beats
-                            if before.tail_span_beats else age / (before.rejoin - before.release))
-                options.append((distance, 0, before, "tail", progress))
+                options.append((distance, 0, before, "tail", tail_progress(before)))
             if after is not None and after.trigger < after.seconds and now + EPSILON >= after.trigger:
                 wait = after.seconds - now
-                progress = (1 - (after.impact_beat - p.clock.beat_at(now)) / self.lead_beats
-                            if self.lead_beats else 1 - wait / self.lead)
-                options.append((wait, 1, after, "lead", progress))
+                options.append((wait, 1, after, "lead", lead_progress(after)))
             if not options:
                 return None
             _, _, active, phase, progress = min(options)
-        return dict(
-            phase=phase, progress=min(1., max(0., progress)), strength=active.strength, source=self.source,
-            anchor=active.anchor, source_anchor_seconds=active.anchor_seconds,
-            trigger_source_seconds=active.trigger, impact_source_seconds=active.seconds,
-            impact_source_beat=active.impact_beat,
-            impact_frame=frame(active.seconds), target_beat=active.target_beat,
-            rejoin_source_seconds=active.rejoin,
-            rejoin_frame=frame(active.rejoin) if active.rejoin < self.end else None,
-            locked_rejoin=self.locked_rejoin, release_cue=active.release_name,
-            release_source_seconds=active.release if self.hold else None,
-            release_frame=(frame(active.release) if active.release_name is not None
-                           or (active.clear_name is not None and active.release < active.rejoin) else None),
-            clear_cue=active.clear_name, clear_frame=frame(active.rejoin) if active.clear_name is not None else None,
-            clear_source_seconds=active.rejoin if active.clear_name is not None else None,
-        )
+        ordinary = report(active, phase, progress)
+        if (not (self.handoff_seconds or self.handoff_beats) or phase not in ("hold", "tail", "lead")
+                or before is None or after is None or not before.seconds < now + EPSILON < before.rejoin
+                or not after.trigger < now < after.seconds):
+            return ordinary
+
+        # Blend only an extant outgoing pose and the next anticipation.
+        # Sampled impacts, releases, and explicitly clean frames always win.
+        if self.handoff_beats:
+            beat_at = p.clock.beat_at
+            target = beat_at(after.seconds)
+            start = max(beat_at(after.trigger), target - self.handoff_beats)
+            point = beat_at(now)
+        else:
+            target = after.seconds
+            start = max(after.trigger, target - self.handoff_seconds)
+            point = now
+        if point <= start or target <= start:
+            return ordinary
+        u = min(1., (point - start) / (target - start))
+        holding = now + EPSILON < before.release
+        outgoing = report(before, "hold" if holding else "tail", 1. if holding else tail_progress(before))
+        outgoing["handoff"] = dict(mix=u*u*(3 - 2*u), incoming=report(after, "lead", lead_progress(after)))
+        return outgoing

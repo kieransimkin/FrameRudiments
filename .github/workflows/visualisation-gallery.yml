@@ -232,6 +232,12 @@ jobs:
               cp "$RUNNER_TEMP/impact-effects/$name/$aspect."{mp4,png} "_site/impact-effects/$name/"
             done
           done
+      - name: Verify and publish artwork handoffs
+        run: |
+          ruff check integration/qualify_impact_handoffs.py src/framerudiments/sonic_show_pack.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_impact_handoffs.py --output "$RUNNER_TEMP/impact-handoffs"
+          mkdir -p _site/impact-effects/handoffs
+          cp "$RUNNER_TEMP/impact-handoffs/"{index.html,evidence.json,widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/
       - name: Verify and publish Phosphor Scope
         run: |
           ruff check src/framerudiments/sonic_scope.py integration/qualify_phosphor_scope.py tests/test_sonic_scope.py
@@ -578,6 +584,16 @@ jobs:
               for aspect, proof in versions.items():
                   assert proof['verified_matches'] and proof['cold_and_backward_seek_verified']
                   assert all((timing / name / (aspect + suffix)).stat().st_size > 0 for suffix in ('.mp4', '.png'))
+          handoffs = timing / 'handoffs'
+          assert 'handoffs/' in (timing / 'index.html').read_text(encoding='utf-8')
+          assert (handoffs / 'index.html').stat().st_size > 0
+          handoff_result = json.loads((handoffs / 'evidence.json').read_text())
+          assert handoff_result['status'] == 'passed'
+          assert set(handoff_result['clips']) == {'widescreen', 'portrait'}
+          for aspect, clip in handoff_result['clips'].items():
+              assert set(clip['at_cues']) == {'Wash', 'Glass', 'Release', 'Clean'}
+              assert len(clip['handoff']) >= 5
+              assert all((handoffs / (aspect + suffix)).stat().st_size > 0 for suffix in ('.mp4', '.png'))
           assert (p / 'scopes/index.html').is_file()
           assert (p / 'scopes/examples.json').is_file()
           assert len(list((p / 'scopes').glob('*/*.png'))) == 24

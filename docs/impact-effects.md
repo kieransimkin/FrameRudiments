@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Ten treatments for footage, cover artwork or the output of earlier layers:
+Eleven treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -14,6 +14,7 @@ Ten treatments for footage, cover artwork or the output of earlier layers:
 | `darkroom-sweep` | A wet-edge colour negative develops across the plate, then rolls away. |
 | `prismatic-outline` | Three coloured outlines split away from the live artwork's edges and converge as the effect clears. |
 | `chromatic-refocus` | The full picture separates into warm and cool focal planes; the channels align and sharpen as recovery completes. |
+| `stained-glass` | Seeded seams divide the live picture into translucent facets coloured from the underlying artwork. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -154,6 +155,40 @@ Clean in the excerpt, it holds to the cut. This never borrows a Release from
 after Clean. Release and Clean labels must be distinct. A new impact on the
 same layer can supersede the current phrase, and no part carries into the next
 source repeat.
+
+### Hand one look to the next
+
+Map impact anchor names to artwork modes in `show_effect.cue_looks`.
+For example, on a `mode: "stained-glass"` layer:
+
+```json
+"show_effect": {
+  "cue_looks": {"Wash": "darkroom-sweep", "Glass": "stained-glass"},
+  "impact_timing": {
+    "source": "cue",
+    "cue_names": ["Wash", "Glass"],
+    "lead_seconds": 0.36,
+    "handoff_beats": 0.6,
+    "release_cue_names": ["Release"],
+    "clear_cue_names": ["Clean"]
+  }
+}
+```
+
+Use `handoff_beats` or `handoff_seconds` to set a maximum overlap before
+the next impact. The fade is clipped to the incoming lead, and blends only
+while there is still an outgoing held or recovering pose. Both looks sample
+the same live plate. The incoming effect wins its own impact frame, and
+explicit release and clean frames are never painted over by the crossfade.
+If the old pose ends early, the next lead can play on its own.
+
+Name keys are exact: configured cue labels, configured peak lanes, or
+`"Beat grid"` for a periodic beat source. Unmapped anchors use the original
+layer mode, which also defines the idle look. Look changes use the same spectrum,
+palette and controls; timing is not affected. Frame reports include the active
+look, incoming look and crossfade weight when blending is active.
+
+[Watch a direct switch and beat-spaced handoff on the same music](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).
 
 The payoff is drawn on the first native frame at or after its source target.
 If enabled, temporal shutter blending can mix that sample with its neighbours.

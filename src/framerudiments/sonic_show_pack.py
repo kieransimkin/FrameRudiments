@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+from PIL import Image
+
 from .io import fields, number
 from .modulation import RudimentModulations
 from .sonic_impact_timing import ImpactTiming
@@ -31,7 +33,7 @@ class ShowEffect:
 
     def __init__(self, project, mode, config, stage, names, events=()):
         fields(config, {"reactive", "band_gains", "peak_lanes", "beat_clock", "modulations",
-                        "impact_timing", *PARAMETERS},
+                        "impact_timing", "cue_looks", *PARAMETERS},
                "show effect")
         self.mode = mode
         self.reads_backdrop = mode in IMPACT_MODES
@@ -63,6 +65,13 @@ class ShowEffect:
                 raise ValueError("rejoin_grid applies only to Chromatic Shatter")
         elif self.reads_backdrop and mode != "spectral-caustics-artwork":
             raise ValueError(f"{mode} requires show_effect.impact_timing")
+        self.cue_looks = config.get("cue_looks", {})
+        if "cue_looks" in config:
+            if not self.timing:
+                raise ValueError("show_effect.cue_looks requires impact_timing")
+            fields(self.cue_looks, self.timing.anchor_names, "show effect cue_looks")
+            if any(mode not in IMPACT_MODES for mode in self.cue_looks.values()):
+                raise ValueError("show_effect.cue_looks values must be artwork impact modes")
         self.project = project
         fields(stage, {"default", "cues"}, "show effect stage track")
         stage_defaults = stage.get("default", {})
@@ -84,7 +93,8 @@ class ShowEffect:
                              modulations=self.modulations.evidence)
 
         if self.reads_backdrop:
-            self.evidence.update(reads_backdrop=True, impact_timing=self.timing.evidence if self.timing else None)
+            self.evidence.update(reads_backdrop=True, impact_timing=self.timing.evidence if self.timing else None,
+                                 cue_looks=self.cue_looks)
 
     def draw(self, canvas, ctx, bands, active, palette, seed, *, plate=None):
         stage = self.track.at(ctx.source_seconds)
@@ -96,9 +106,25 @@ class ShowEffect:
         if self.reads_backdrop:
             timing = (self.timing.at(ctx) if self.timing and (self.reactive or self.timing.source != "peak")
                       else None)
+            handoff = timing.get("handoff") if timing is not None else None
+            look = self.cue_looks.get(timing["anchor"], self.mode) if timing is not None else self.mode
+            if timing is not None and timing["phase"] in ("clear", "rejoin"):
+                look = self.mode  # Return to the layer's actual idle look.
+            colours = tuple(c[:3] for c in palette)
             try:
-                tile = self.renderer(self.mode, canvas.size, plate, ctx.source_seconds, beat, driven,
-                                     tuple(c[:3] for c in palette), seed, controls, timing)
+                tile = self.renderer(look, canvas.size, plate, ctx.source_seconds, beat, driven,
+                                     colours, seed, controls, timing)
+                if handoff:
+                    incoming = handoff["incoming"]
+                    incoming_look = self.cue_looks.get(incoming["anchor"], self.mode)
+                    next_tile = self.renderer(incoming_look, canvas.size, plate, ctx.source_seconds, beat, driven,
+                                              colours, seed, controls, incoming)
+                    weight = handoff["mix"]
+                    if tile.getchannel("A").getextrema() == next_tile.getchannel("A").getextrema() == (255, 255):
+                        tile = Image.blend(tile, next_tile, weight)
+                    else:
+                        tile = Image.blend(tile.convert("RGBa"), next_tile.convert("RGBa"), weight).convert("RGBA")
+                    handoff["incoming_look"] = incoming_look
             except ModuleNotFoundError as exc:
                 if exc.name == "numpy":
                     raise ValueError("Install framerudiments[materials] to render this show effect") from exc
@@ -106,7 +132,7 @@ class ShowEffect:
             canvas.paste(tile)
             return dict(family=self.family, audio_response=self.reactive, beat=beat, bands=driven,
                         peak_count=len(peaks), controls=controls, stage=stage, modulation=modulation,
-                        timing=timing)
+                        timing=timing, look=look)
         try:
             tile = self.renderer(self.mode, canvas.size, ctx.source_seconds, beat, driven, peaks,
                                  tuple(c[:3] for c in palette), seed, controls)

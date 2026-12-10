@@ -396,7 +396,7 @@ Right: start early and place the payoff on it. Pink marks the impact, green mark
 Native renders at 60 fps. Analysis uses the estimated beat grid and filtered master bands, not isolated
 stems. The Drop, Release and Clean cues are authored for this comparison. Neither treatment shifts the audio.</p>
 {"".join(sections)}
-<p><a href="evidence.json">Frame verification</a> · <a href="../">All visualisations</a></p></main></html>
+<p><a href="evidence.json">Frame verification</a> · <a href="handoffs/">Artwork handoffs</a> · <a href="../">All visualisations</a></p></main></html>
 """
 
 

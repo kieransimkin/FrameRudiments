@@ -456,3 +456,75 @@ def test_refocus_focal_planes_extend_edge_pixels_without_rectangular_borders():
     from framerudiments.sonic_pack_impact import _border_extended_plane
     for zoom, ox, oy in ((1.25, -3, 5), (.8, 4.2, -3.1)):
         assert _border_extended_plane(tile, zoom, ox, oy).getextrema() == (199, 199)
+
+
+def handoff_project(fixture, *, blend, only_incoming=False, clear=2.1, use_beats=True):
+    pins = tempo_fixture(fixture, f"[00:00.800]Wash\n[00:01.400]Glass\n[00:01.600]Release\n[00:{clear:06.3f}]Clean\n")
+    timing = dict(source="cue", cue_names=["Glass"] if only_incoming else ["Wash", "Glass"],
+                  lead_seconds=.4, release_cue_names=["Release"], clear_cue_names=["Clean"])
+    if blend:
+        timing["handoff_beats" if use_beats else "handoff_seconds"] = .45 if use_beats else .3
+    p = configured(fixture, "stained-glass", timing=timing, **pins)
+    cfg = p.data["layers"][0]
+    cfg["show_effect"]["cue_looks"] = {"Glass": "stained-glass"}
+    if not only_incoming:
+        cfg["show_effect"]["cue_looks"]["Wash"] = "darkroom-sweep"
+    return Project(p.data, fixture[3])
+
+
+@pytest.mark.parametrize("use_beats", [True, False])
+def test_handoff_blends_exactly_the_two_renderers_but_does_not_move_cues(fixture, use_beats):
+    from PIL import Image
+
+    with (
+        closing(Compositor(handoff_project(fixture, blend=True, use_beats=use_beats), scene=drawing)) as fade,
+        closing(Compositor(handoff_project(fixture, blend=False), scene=drawing)) as cut,
+        closing(Compositor(handoff_project(fixture, blend=False, only_incoming=True), scene=drawing)) as lead,
+    ):
+        assert "handoff" not in report(fade, 30)[1]
+        _, early = report(fade, 35)
+        # Compare the actual composite before the default spatial AA pass,
+        # which rounds local pixels independently of blending.
+        tween = fade.frame(38, apply_quality=False)[0]
+        state = fade.frame_reports()["sonic"]["show_effect"]["timing"]
+        h = state["handoff"]
+        assert early["handoff"]["mix"] < h["mix"] < 1
+        assert state["anchor"] == "Wash"
+        assert h["incoming"]["anchor"] == "Glass" and h["incoming_look"] == "stained-glass"
+        a, b = cut.frame(38, apply_quality=False)[0], lead.frame(38, apply_quality=False)[0]
+        assert a.tobytes() != b.tobytes()
+        assert tween.tobytes() == Image.blend(a, b, h["mix"]).tobytes()
+        for f, phase in ((24, "impact"), (42, "impact"), (48, "release"), (63, "clear")):
+            picture, row = report(fade, f)
+            assert row["phase"] == phase and "handoff" not in row
+            assert picture.tobytes() == cut.frame(f)[0].tobytes()
+        assert fade.frame(38, apply_quality=False)[0].tobytes() == tween.tobytes()
+
+
+def test_handoff_does_not_paint_over_an_outgoing_clean_frame(fixture):
+    spec = handoff_project(fixture, blend=True, clear=1.3)
+    with (
+        closing(Compositor(spec, scene=drawing)) as comp,
+        closing(Compositor(clean(fixture), scene=drawing)) as untouched,
+    ):
+        assert "handoff" in report(comp, 38)[1]
+        pixels, row = report(comp, 39)
+        assert row["phase"] == "clear" and "handoff" not in row
+        assert pixels.tobytes() == untouched.frame(39)[0].tobytes()
+        assert report(comp, 40)[1]["anchor"] == "Glass"
+
+
+def test_handoff_options_and_cue_looks_validate(fixture):
+    pins = tempo_fixture(fixture)
+    with pytest.raises(ValueError, match="handoff_beats or handoff_seconds"):
+        Compositor(configured(fixture, "darkroom-sweep",
+                              timing=dict(source="cue", cue_names=["Drop"], handoff_beats=.5,
+                                          handoff_seconds=.2), **pins))
+    project = configured(fixture, "darkroom-sweep", timing=dict(source="cue", cue_names=["Drop"]), **pins)
+    cfg = project.data["layers"][0]["show_effect"]
+    cfg["cue_looks"] = {"Unknown": "stained-glass"}
+    with pytest.raises(ValueError, match="cue_looks"):
+        Compositor(Project(project.data, fixture[3]))
+    cfg["cue_looks"] = {"Drop": "mirror-choir"}
+    with pytest.raises(ValueError, match="artwork impact modes"):
+        Compositor(Project(project.data, fixture[3]))

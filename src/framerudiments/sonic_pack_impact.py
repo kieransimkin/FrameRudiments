@@ -7,7 +7,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 IMPACT_MODES = (
     "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
-    "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus",
+    "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass",
 )
 
 
@@ -406,6 +406,43 @@ def _chromatic_refocus(plate, controls, bands, depth):
     return Image.merge("RGBA", (*shifted, alpha))
 
 
+def _stained_glass(plate, palette, seed, controls, bands, depth):
+    w, h = plate.size
+    unit = min(w, h)
+    cell = unit / (6 + 14 * controls["density"])
+    cols, rows = max(1, round(w / cell)), max(1, round(h / cell))
+    rng = Random(seed)
+    vertices = [
+        [
+            (w * (x + (rng.uniform(-.27, .27) if 0 < x < cols else 0)) / cols,
+             h * (y + (rng.uniform(-.27, .27) if 0 < y < rows else 0)) / rows)
+            for x in range(cols + 1)
+        ]
+        for y in range(rows + 1)
+    ]
+    stained = Image.new("RGBA", plate.size)
+    pen = ImageDraw.Draw(stained)
+    source = plate.load()
+    grout = tuple(value // 10 for value in _colour(palette, 2))
+    accent = 0.28 + .19 * controls["speed"] + .12 * bands[2]
+    for y in range(rows):
+        for x in range(cols):
+            a, b = vertices[y][x:x+2]
+            d, c = vertices[y+1][x:x+2]
+            split = ((a, b, c), (a, c, d)) if rng.random() < .5 else ((a, b, d), (b, c, d))
+            for index, triangle in enumerate(split):
+                cx = sum(vertex[0] for vertex in triangle) / 3
+                cy = sum(vertex[1] for vertex in triangle) / 3
+                sx, sy = min(w-1, round(cx)), min(h-1, round(cy))
+                src = source[sx, sy]
+                hue = _colour(palette, x + 2*y + index + int(controls["phase"] * len(palette)))
+                light = .28 + .72 * (sum(src[:3]) / 765) ** .65
+                tint = tuple(round(s * (1-accent) + c * light * accent) for s, c in zip(src[:3], hue, strict=True))
+                pen.polygon(triangle, fill=(*tint, 255), outline=(*grout, 255), width=max(1, round(cell * .055)))
+    stained.putalpha(plate.getchannel("A"))
+    return Image.blend(plate, stained, depth)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -425,6 +462,11 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
     if phase == "hold":
         # Hold the geometry/pose, not the source image underneath it.
         phase = "impact"
+    if mode == "stained-glass":
+        envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
+                    "tail": 1 - _ease(p), "rejoin": 0.}[phase]
+        depth = envelope * amount * strength
+        return _stained_glass(plate, palette, seed, controls, bands, depth) if depth else plate
     if mode == "chromatic-refocus":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
                     "tail": 1 - _ease(p), "rejoin": 0.}[phase]
