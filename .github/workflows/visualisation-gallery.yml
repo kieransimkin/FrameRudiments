@@ -221,12 +221,12 @@ jobs:
           done
       - name: Verify and publish On the Hit timing comparisons
         run: |
-          ruff check integration/qualify_impact_effects.py src/framerudiments/sonic_impact_timing.py src/framerudiments/sonic_pack_impact.py src/framerudiments/sonic_artwork_encores.py src/framerudiments/sonic_artwork_studio.py tests/test_sonic_impact_effects.py
+          ruff check integration/qualify_impact_effects.py src/framerudiments/sonic_impact_timing.py src/framerudiments/sonic_pack_impact.py src/framerudiments/sonic_artwork_encores.py src/framerudiments/sonic_artwork_studio.py src/framerudiments/sonic_artwork_optical.py tests/test_sonic_impact_effects.py
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_impact_effects.py
           NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_impact_effects.py --output "$RUNNER_TEMP/impact-effects"
           mkdir -p _site/impact-effects
           cp "$RUNNER_TEMP/impact-effects/"{index.html,evidence.json} _site/impact-effects/
-          for name in spectral-caustics-artwork chromatic-shatter drop-iris light-relay accordion-fold orbital-squeeze relief-stamp darkroom-sweep prismatic-outline chromatic-refocus mirror-cascade photon-weave turbine-glass cue-curves rain-glass risograph-bloom elastic-tiles orbit-imprints pulse-swing pulse-rate-cues pulse-rate-ramp pulse-pose-lock louver-flip pendulum-lens pose-route frost-bloom holographic-foil signal-stitches aurora-cutout gobo-orbit paper-shadow-stack collage-peel ink-drift tidal-mirror prism-current radial-punch tape-splice wire-relief facet-mosaic spiral-tunnel halo-eclipse gravity-melt comet-bloom crosshatch-press salt-print zipper-split cylinder-roll chroma-dial lens-ghosts hex-portal ribbon-slalom thermal-wake contact-sheet-pulse moire-screen diamond-split interference-pool banner-wave split-exposure radar-sweep slit-stretch lens-array ember-wash silhouette-cast; do
+          for name in spectral-caustics-artwork chromatic-shatter drop-iris light-relay accordion-fold orbital-squeeze relief-stamp darkroom-sweep prismatic-outline chromatic-refocus mirror-cascade photon-weave turbine-glass cue-curves rain-glass risograph-bloom elastic-tiles orbit-imprints pulse-swing pulse-rate-cues pulse-rate-ramp pulse-pose-lock louver-flip pendulum-lens pose-route frost-bloom holographic-foil signal-stitches aurora-cutout gobo-orbit paper-shadow-stack collage-peel ink-drift tidal-mirror prism-current radial-punch tape-splice wire-relief facet-mosaic spiral-tunnel halo-eclipse gravity-melt comet-bloom crosshatch-press salt-print zipper-split cylinder-roll chroma-dial lens-ghosts hex-portal ribbon-slalom thermal-wake contact-sheet-pulse moire-screen diamond-split interference-pool banner-wave split-exposure radar-sweep slit-stretch lens-array ember-wash silhouette-cast twist-loop perspective-carpet folded-corners prism-petals tilted-planes pixel-embers cellular-reveal chromatic-bleed; do
             mkdir -p "_site/impact-effects/$name"
             for aspect in widescreen portrait; do
               cp "$RUNNER_TEMP/impact-effects/$name/$aspect."{mp4,png} "_site/impact-effects/$name/"
@@ -597,6 +597,8 @@ jobs:
               'hex-portal', 'ribbon-slalom', 'thermal-wake', 'contact-sheet-pulse', 'moire-screen', 'diamond-split',
               'interference-pool', 'banner-wave', 'split-exposure', 'radar-sweep',
               'slit-stretch', 'lens-array', 'ember-wash', 'silhouette-cast',
+              'twist-loop', 'perspective-carpet', 'folded-corners', 'prism-petals',
+              'tilted-planes', 'pixel-embers', 'cellular-reveal', 'chromatic-bleed',
           }
           for name, versions in comparison['clips'].items():
               assert set(versions) == {'widescreen', 'portrait'}

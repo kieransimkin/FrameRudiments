@@ -61,6 +61,14 @@ Thirty-three treatments for footage, cover artwork or the output of earlier laye
 | `lens-array` | A grid of square lenslets samples the live picture under moving glints. Bass deepens the bend, mids broaden the seams, and highs light each lens. |
 | `ember-wash` | A hot edge sweeps across the live colours, shading the area behind it. Bass widens it, mids harden its boundary, and highs light brief sparks. |
 | `silhouette-cast` | Bright source features cast two offset silhouettes onto a lit screen. Bass pushes the shadows farther, mids soften them, and highs lift the visible detail. |
+| `twist-loop` | A circular ribbon carries the current image around shiny folds and mirrored backs. Bass opens the loop, mids widen it, and highs light its edges. |
+| `perspective-carpet` | Repeated panels of artwork scroll on a floor toward the viewer. Bass changes tile width, mids spread the horizon haze and seams, and highs light the panels. |
+| `folded-corners` | Four paper corners fold inward at staggered phases. Bass deepens the folds, mids soften crease shadows, and highs brighten the edges. |
+| `prism-petals` | A petal-shaped lens turns over the image. Bass opens its radius, mids soften the edge, and highs light the rim. |
+| `tilted-planes` | Two views lean through opposing perspectives. Bass widens the panels, mids sharpen their edges, and highs add gloss. |
+| `pixel-embers` | Moving sparks take their colours from the current image. Bass lifts each spark, mids widen it, and highs make the sparks flare. |
+| `cellular-reveal` | Staggered apertures open in waves. Bass widens them, mids soften their edges, and highs bring out the rims. |
+| `chromatic-bleed` | Two pigments spread from the bright side of an edge into darker areas. Bass pushes them farther, mids build up the pigment, and highs lift the edge glints. |
 | `radial-punch` | The image surges inward on the impact, leaving streaks around the focus. Bass deepens the zoom, mids lengthen the streaks, and highs light the rays. |
 | `tape-splice` | A hit offsets short scan bands around a visible seam. Bass pushes them sideways, mids spread the tear, and highs brighten the seam. |
 
@@ -85,7 +93,9 @@ Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
 Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel,
 Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split, Cylinder Roll, Chroma Dial, Lens Ghosts, Hex Portal, Ribbon Slalom, Thermal Wake,
 Contact Sheet Pulse, Moiré Screen, Diamond Split, Interference Pool, Banner Wave,
-Split Exposure, Radar Sweep, Slit Stretch, Lens Array, Ember Wash, Silhouette Cast, Radial Punch
+Split Exposure, Radar Sweep, Slit Stretch, Lens Array, Ember Wash, Silhouette Cast,
+Twist Loop, Perspective Carpet, Folded Corners, Prism Petals, Tilted Planes,
+Pixel Embers, Cellular Reveal, Chromatic Bleed, Radial Punch
 and Tape Splice require
 `pip install 'framerudiments[materials]'`.
 
@@ -247,7 +257,26 @@ Wash is a colour and light effect, not a fire simulation.
 | Ember Wash | Travel direction | Frontier detail | Depth of the wavering edge |
 | Silhouette Cast | Initial light angle | Background light spacing | Shadow throw |
 
-[Jump to the latest artwork effects](https://kieransimkin.github.io/FrameRudiments/impact-effects/#interference-pool).
+### Perspective, folded surfaces and edge colour
+
+These looks preserve source alpha and run on the current frame. Perspective
+Carpet is a same-frame repeating floor, not a 3D scene. Pixel Embers is a
+pattern of points with independent phase offsets, not a particle simulation
+or a record of previous frames. Chromatic Bleed leaves uniform colour fields
+unchanged; it adds colour only at transitions in brightness.
+
+| Look | `phase` | `density` | `speed` |
+| --- | --- | --- | --- |
+| Twist Loop | Plane angle | Twists around the ribbon | Variation in roll speed |
+| Perspective Carpet | Floor angle | Tile spacing | Depth of scroll |
+| Folded Corners | Fold axes | Paper tooth | Fold reach |
+| Prism Petals | Lens angle | Petal count | Strength of the bend |
+| Tilted Planes | Layout angle | Finish detail | Perspective taper |
+| Pixel Embers | Lattice angle | Spark spacing | Sideways drift |
+| Cellular Reveal | Lattice angle | Aperture spacing | Opening motion shape |
+| Chromatic Bleed | Bleed direction | Ripple spacing | Bleed distance |
+
+[Jump to the latest artwork effects](https://kieransimkin.github.io/FrameRudiments/impact-effects/#twist-loop).
 
 ### Swing or shape the beat cycle
 
@@ -266,7 +295,9 @@ Frame reports give the scheduled `pulse_phase` and the shaped
 `render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
 Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack,
 Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split, Cylinder Roll, Chroma Dial, Lens Ghosts, Hex Portal, Ribbon Slalom, Thermal Wake, Contact Sheet Pulse, Moiré Screen, Diamond Split, Interference Pool, Banner Wave,
-Split Exposure, Radar Sweep, Slit Stretch, Lens Array, Ember Wash and Silhouette Cast use this
+Split Exposure, Radar Sweep, Slit Stretch, Lens Array, Ember Wash, Silhouette Cast, Twist Loop, Perspective Carpet, Folded
+Corners, Prism Petals, Tilted Planes, Pixel Embers, Cellular Reveal and
+Chromatic Bleed use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).

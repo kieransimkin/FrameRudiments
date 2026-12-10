@@ -1686,4 +1686,26 @@ def test_new_artwork_batch_uses_visibly_distinct_current_frame_treatments():
     modes = ("chroma-dial", "lens-ghosts", *ENCORE_MODES, *STUDIO_MODES)
     pixels = {render_impact(mode, size, plate, 2, 6, (.6, .4, .5), palette, 19, options, timing).tobytes()
               for mode in modes}
-    assert len(pixels) == len(modes) == 16 and plate.tobytes() not in pixels
+    assert len(pixels) == len(modes) == 24 and plate.tobytes() not in pixels
+
+
+@pytest.mark.filterwarnings("error:invalid value encountered:RuntimeWarning")
+def test_chromatic_bleed_deposits_from_edges_but_not_uniform_fields():
+    from PIL import Image
+
+    size = (119, 81)
+    plate = Image.new("RGBA", size, "#202839")
+    source = plate.copy()
+    source.paste("#f5d0a0", (60, 7, 110, 74))
+    options = dict(amount=1, phase=0, density=.6, speed=.65)
+    palette = [(38, 33, 60), (240, 83, 120), (95, 190, 255), (255, 228, 178)]
+    timing = dict(phase="hold", progress=1, strength=1, pulse_phase=.21)
+
+    def draw(value):
+        return render_impact("chromatic-bleed", size, value, 0, 0, (.6, .25, .35),
+                             palette, 0, options, timing)
+
+    assert draw(plate).tobytes() == plate.tobytes()
+    bleed = draw(source)
+    assert bleed.getpixel((57, 41)) != source.getpixel((57, 41))
+    assert bleed.crop((2, 20, 35, 61)).tobytes() == source.crop((2, 20, 35, 61)).tobytes()

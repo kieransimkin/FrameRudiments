@@ -350,7 +350,8 @@ peaks near selected cues using `cue_peak_guards`, use later cues
 for the start and end of recovery, crossfade anchor-selected looks,
 and animate settings with style cues inside a held look. Turbine Glass, Elastic
 Tiles, Orbit Imprints, Louver Flip, Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split, Cylinder Roll, Chroma Dial, Lens Ghosts, Hex Portal, Ribbon Slalom, Thermal Wake, Contact Sheet Pulse, Moiré Screen, Diamond Split, Interference Pool, Banner Wave,
-Split Exposure, Radar Sweep, Slit Stretch, Lens Array, Ember Wash and Silhouette Cast use `pulse_period_beats` for motion on the source tempo map;
+Split Exposure, Radar Sweep, Slit Stretch, Lens Array, Ember Wash, Silhouette Cast, Twist Loop, Perspective Carpet, Folded
+Corners, Prism Petals, Tilted Planes, Pixel Embers, Cellular Reveal and Chromatic Bleed use `pulse_period_beats` for motion on the source tempo map;
 `pulse_swing` and `pulse_curve` add swing or shape movement within each pulse.
 `pulse_rate_cues` can pause or change the ongoing rate without resetting phase,
 either instantly or over beats or up to another named cue. `pulse_pose_cues`

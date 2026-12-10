@@ -82,6 +82,14 @@ MODES = {
     "lens-array": ("Lens Array", "cue", "A sheet of square lenses bends the live artwork and lights each cell in turn."),
     "ember-wash": ("Ember Wash", "cue", "A hot-edged colour band moves across the artwork and leaves a darker grade behind."),
     "silhouette-cast": ("Silhouette Cast", "cue", "The image throws two moving shadows onto a lit screen."),
+    "twist-loop": ("Twist Loop", "cue", "A circular ribbon carries the live image through lit turns and mirrored backs."),
+    "perspective-carpet": ("Perspective Carpet", "cue", "Repeated copies of the live image travel across a floor toward the viewer."),
+    "folded-corners": ("Folded Corners", "cue", "The corners of the print lift and fold inward on staggered timings."),
+    "prism-petals": ("Prism Petals", "cue", "A rotating flower-shaped lens bends the live artwork and catches the light."),
+    "tilted-planes": ("Tilted Planes", "cue", "Two broad copies of the image lean through opposite perspectives."),
+    "pixel-embers": ("Pixel Embers", "cue", "Small, independently moving sparks pick up the colours of the live image."),
+    "cellular-reveal": ("Cellular Reveal", "cue", "A staggered field of apertures opens in waves over the artwork."),
+    "chromatic-bleed": ("Chromatic Bleed", "cue", "Two pigments spread from the brighter side of a local edge."),
     "radial-punch": ("Radial Punch", "cue", "A close zoom and live-frame streaks land on the Drop cue."),
     "tape-splice": ("Tape Splice", "peak", "A recorded snare-band peak kicks the image into offset strips; they snap clean on the beat."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
@@ -96,12 +104,14 @@ PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-
                 "frost-bloom", "holographic-foil", "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
                 "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts",
                 "hex-portal", "ribbon-slalom", "thermal-wake", "contact-sheet-pulse", "moire-screen", "diamond-split",
-                "interference-pool", "banner-wave", "split-exposure", "radar-sweep", "slit-stretch", "lens-array", "ember-wash", "silhouette-cast"}
-SPOTLIGHT = ("interference-pool", "banner-wave", "split-exposure", "radar-sweep", "slit-stretch", "lens-array", "ember-wash", "silhouette-cast")
+                "interference-pool", "banner-wave", "split-exposure", "radar-sweep", "slit-stretch", "lens-array", "ember-wash", "silhouette-cast",
+                "twist-loop", "perspective-carpet", "folded-corners", "prism-petals", "tilted-planes", "pixel-embers", "cellular-reveal", "chromatic-bleed"}
+SPOTLIGHT = ("twist-loop", "perspective-carpet", "folded-corners", "prism-petals", "tilted-planes", "pixel-embers", "cellular-reveal", "chromatic-bleed")
 PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
                "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts",
                 "hex-portal", "ribbon-slalom", "thermal-wake", "contact-sheet-pulse", "moire-screen", "diamond-split",
-                "interference-pool", "banner-wave", "split-exposure", "radar-sweep", "slit-stretch", "lens-array", "ember-wash", "silhouette-cast"}
+                "interference-pool", "banner-wave", "split-exposure", "radar-sweep", "slit-stretch", "lens-array", "ember-wash", "silhouette-cast",
+                "twist-loop", "perspective-carpet", "folded-corners", "prism-petals", "tilted-planes", "pixel-embers", "cellular-reveal", "chromatic-bleed"}
 POSE_COMPARISONS = {"pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route"}
 COMPARISONS = {
     "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),
@@ -193,6 +203,14 @@ def projects_for(base, size, recording, mode, source_type):
         "lens-array": ["#221b37", "#ea7e83", "#65c9ef", "#fff1b4"],
         "ember-wash": ["#2b152a", "#fa774b", "#f5b338", "#ffefa5"],
         "silhouette-cast": ["#181127", "#633451", "#cea779", "#ffdfaa"],
+        "twist-loop": ["#132342", "#f29183", "#5ddfce", "#fff2bf"],
+        "perspective-carpet": ["#0b1a30", "#2e6484", "#f0a357", "#fff2c0"],
+        "folded-corners": ["#2a1a30", "#ce9b77", "#446e84", "#ffdfaa"],
+        "prism-petals": ["#19173d", "#f59599", "#5eedda", "#fff3ba"],
+        "tilted-planes": ["#152339", "#8f719d", "#64bcd5", "#ffe0ab"],
+        "pixel-embers": ["#11132d", "#b45257", "#56b9e1", "#ffe7b1"],
+        "cellular-reveal": ["#1a1b41", "#a872c8", "#63cbbd", "#fef3b7"],
+        "chromatic-bleed": ["#24223e", "#fc6588", "#67b9fa", "#ffe6a8"],
         "prism-current": ["#68fff6", "#ea72ab", "#c4a5ff", "#e8e0a9"],
     }.get(mode, ["#63d6ff", "#e97dff", "#fff1a9", "#77f8d4"])
     timing = dict(source=source_type, lead_seconds=LEAD, tail_seconds=TAIL)

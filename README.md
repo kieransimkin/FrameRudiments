@@ -4,10 +4,10 @@
 peak, beat or authored cue without moving the soundtrack. Shape the lead and
 recovery, steer the beat cycle, and hand off between looks on one artwork layer.
 
-[Watch the latest eight looks](https://kieransimkin.github.io/FrameRudiments/impact-effects/#interference-pool):
-Interference Pool, Banner Wave, Split Exposure, Radar Sweep, Slit Stretch,
-Lens Array, Ember Wash and Silhouette Cast. The gallery compares starting an
-effect on the hit with landing its strongest pose on the hit. For cue-by-cue
+[Watch the latest eight looks](https://kieransimkin.github.io/FrameRudiments/impact-effects/#twist-loop):
+Twist Loop, Perspective Carpet, Folded Corners, Prism Petals, Tilted Planes,
+Pixel Embers, Cellular Reveal and Chromatic Bleed. The gallery compares starting
+an effect on the hit with landing its strongest pose on the hit. For cue-by-cue
 review, see the [artwork handoffs and decoded cue stills](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).
 
 [Show Effects Pack](docs/show-effects.md) adds twelve original optical, material and kinetic renderers

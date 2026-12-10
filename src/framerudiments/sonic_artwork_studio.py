@@ -5,6 +5,8 @@ from math import cos, sin, tau
 
 from PIL import Image
 
+from .sonic_artwork_optical import OPTICAL_VIEWS
+
 
 @dataclass(frozen=True)
 class _Look:
@@ -184,6 +186,7 @@ VIEWS = {
     "lens-array": _lens_array,
     "ember-wash": _ember_wash,
     "silhouette-cast": _silhouette_cast,
+    **OPTICAL_VIEWS,
 }
 STUDIO_MODES = tuple(VIEWS)
 
