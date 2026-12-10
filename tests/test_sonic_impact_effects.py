@@ -393,7 +393,7 @@ def paired_timing(**extra):
 
 @pytest.mark.parametrize(("clock", "fraction"), [("beats", .4), ("seconds", .2)])
 @pytest.mark.parametrize("mode", ["chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass",
-                                  "rain-glass", "risograph-bloom"])
+                                  "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints"])
 def test_paired_cues_keep_three_anchors_and_choose_the_clock_between_them(fixture, clock, fraction, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.600]Release\n[00:02.100]Clean\n")
     with (
@@ -450,7 +450,8 @@ def test_paired_endpoints_reject_competing_durations_and_ambiguous_labels(fixtur
         Compositor(configured(fixture, "chromatic-refocus", timing=dict(paired_timing(), **settings), **pins))
 
 
-@pytest.mark.parametrize("mode", ["mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom"])
+@pytest.mark.parametrize("mode", ["mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom",
+                                  "elastic-tiles", "orbit-imprints"])
 def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     from PIL import Image
 
@@ -481,15 +482,16 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
 
 
 @pytest.mark.parametrize("lead", [{"lead_beats": .5}, {"lead_seconds": .2}])
-def test_turbine_glass_cycles_on_variable_beats_without_carry_into_repeat(fixture, lead):
+@pytest.mark.parametrize("mode", ["turbine-glass", "elastic-tiles", "orbit-imprints"])
+def test_kinetic_artwork_cycles_on_variable_beats_without_carry_into_repeat(fixture, lead, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:02.700]Release\n[00:03.300]Clean\n")
     timing = paired_timing()
     del timing["lead_beats"]
     timing.update(lead)
     with (
-        closing(Compositor(configured(fixture, "turbine-glass", repeats=2,
+        closing(Compositor(configured(fixture, mode, repeats=2,
                                       timing=dict(timing, pulse_period_beats=1), **pins), scene=drawing)) as moving,
-        closing(Compositor(configured(fixture, "turbine-glass",
+        closing(Compositor(configured(fixture, mode,
                                       timing=dict(timing, pulse_period_beats=0), **pins), scene=drawing)) as still,
     ):
         on_hit, hit = report(moving, 42)

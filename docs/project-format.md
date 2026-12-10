@@ -346,8 +346,8 @@ time displacement behind a moving native mesh, see [Depth Echo](depth-echo.md).
 for backdrop effects such as Rain Glass and Risograph Bloom. They treat the preceding composite
 within `bounds`, can count back from a recorded peak, beat subdivision or named
 cue, use later cues for the start and end of recovery, crossfade cue-selected looks,
-and animate settings with style cues inside a held look. Turbine Glass also
-uses `pulse_period_beats` to move its blades on the source tempo map. Optional
+and animate settings with style cues inside a held look. Turbine Glass, Elastic
+Tiles and Orbit Imprints use `pulse_period_beats` for motion on the source tempo map. Optional
 `lead_curve` and `recovery_curve` reshape motion inside those windows without
 changing any scheduled landmarks.
 All of this uses the source clock without changing audio timing.

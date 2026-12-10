@@ -9,6 +9,7 @@ IMPACT_MODES = (
     "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
     "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass", "contour-ink",
     "mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
+    "elastic-tiles", "orbit-imprints",
 )
 
 
@@ -692,6 +693,88 @@ def _risograph_bloom(plate, palette, seed, bands, controls, depth):
     return Image.fromarray(result)
 
 
+def _elastic_tiles(plate, palette, seed, bands, controls, depth, pulse):
+    """Send a diagonal, beat-phased wave through hinged image tiles."""
+    import numpy as np
+
+    w, h = plate.size
+    cell = min(w, h) / (4 + 13*controls["density"])
+    x = np.arange(w, dtype=np.float32)[None, :] / cell
+    col = np.floor(x)
+    dx = x-col-.5
+    source = np.asarray(plate.convert("RGBa"))
+    result = np.array(plate)
+    accents = np.asarray(palette, dtype=np.float32)[:, :3]
+    local_phase = (seed % 769) / 769 + controls["phase"]
+    skew = .23 + .15*controls["speed"]
+    force = depth * (.32 + .65*controls["speed"] + .31*bands[0])
+    for start in range(0, h, 64):
+        end = min(start+64, h)
+        y = np.arange(start, end, dtype=np.float32)[:, None] / cell
+        row = np.floor(y)
+        dy = y-row-.5
+        tilt = np.sin(tau*(pulse + local_phase - skew*col - .17*row))
+        angle = force * tilt
+        ca, sa = np.cos(angle), np.sin(angle)
+        compression = 1 + .54*force*np.abs(tilt) + .23*depth*bands[1]
+        su, sv = dx*ca-dy*sa, (dx*sa+dy*ca)*compression
+        sample = _sample_artwork(source, (col+.5+np.clip(su,-.48,.48))*cell,
+                                 (row+.5+np.clip(sv,-.48,.48))*cell)
+        rim_distance = .5-np.maximum(np.abs(su), np.abs(sv))
+        face = np.clip(rim_distance*cell + .35, 0, 1)[..., None]
+        rim = np.exp(-np.abs(rim_distance)*cell*.84)[..., None]
+        rgb = result[start:end, :, :3]
+        opacity = sample[..., 3:4] / 255
+        donor = sample[..., :3] + rgb * (1-opacity)
+        accent = accents[((col+row).astype(np.intp)) % len(accents)]
+        glare = (.20 + .43*bands[2]) * opacity * rim
+        tiled = donor * (.31 + .69*face)
+        tiled += (accent - tiled) * glare
+        rgb[:] = np.rint(np.clip(rgb + depth*(tiled-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
+def _orbit_imprints(plate, palette, seed, bands, controls, depth, pulse):
+    """Orbit coloured offset prints of the live frame, not a history buffer."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    cx, cy = (w-1)/2, (h-1)/2
+    radius = unit * depth * (.048 + .17*controls["speed"] + .075*bands[0])
+    root = tau * (controls["phase"] + pulse + (seed % 349)/349)
+    count = 2 + round(4*controls["density"])
+    copies = []
+    for i in range(count):
+        # A staggered arc with a tight front copy and wider distant copies.
+        part = i / max(1, count-1)
+        angle = root - (.85 + 1.8*controls["speed"]) * part
+        zoom = 1 + depth * (.07 + .14*bands[1]) * part
+        copies.append((angle, zoom, radius * (.48 + .52*part), .74 - .33*part,
+                       np.asarray(palette[i % len(palette)], dtype=np.float32)[:3]))
+    source = np.asarray(plate.convert("RGBa"))
+    result = np.array(plate)
+    x = np.arange(w, dtype=np.float32)[None, :] - cx
+    for start in range(0, h, 64):
+        end = min(start+64, h)
+        y = np.arange(start, end, dtype=np.float32)[:, None] - cy
+        rgb = result[start:end, :, :3]
+        combined = rgb * (.56 + .10*bands[1])
+        for angle, zoom, distance, weight, ink in copies:
+            sx, sy = cx + (x-cos(angle)*distance)*zoom, cy + (y-sin(angle)*distance)*zoom
+            # Let shifted copies fade at the crop edge instead of exposing a frame-shaped seam.
+            edge_distance = np.minimum(np.minimum(sx, w-1-sx), np.minimum(sy, h-1-sy))
+            fade = np.clip(edge_distance / max(1., .055*unit), 0, 1)
+            sample = _sample_artwork(source, sx, sy)[..., :3] / 255
+            # Screen the coloured imprints only where the shifted live plate has light.
+            luma = sample @ np.array([.2126, .7152, .0722], dtype=np.float32)
+            light = np.maximum(0, luma - .075)**.86
+            opacity = weight * (.79 + .19*bands[2]) * light * fade
+            combined += (255-combined) * (ink/255) * opacity[..., None]
+        rgb[:] = np.rint(np.clip(rgb + depth*(combined-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -711,7 +794,8 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
     if phase == "hold":
         # Hold the geometry/pose, not the source image underneath it.
         phase = "impact"
-    if mode in ("mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom"):
+    if mode in ("mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
+                "elastic-tiles", "orbit-imprints"):
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
                     "tail": 1 - _ease(p), "rejoin": 0.}[phase]
         depth = envelope * amount * strength
@@ -723,6 +807,10 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _rain_glass(plate, palette, seed, bands, controls, depth)
         if mode == "risograph-bloom":
             return _risograph_bloom(plate, palette, seed, bands, controls, depth)
+        if mode == "elastic-tiles":
+            return _elastic_tiles(plate, palette, seed, bands, controls, depth, timing.get("pulse_phase", 0.))
+        if mode == "orbit-imprints":
+            return _orbit_imprints(plate, palette, seed, bands, controls, depth, timing.get("pulse_phase", 0.))
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,

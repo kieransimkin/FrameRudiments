@@ -36,6 +36,8 @@ MODES = {
     "cue-curves": ("Shaped Cue Motion", "cue", "Same Turbine Glass cues; the right panel delays the wind-up and holds longer before clearing."),
     "rain-glass": ("Rain Glass", "cue", "Dozens of small water lenses refract the live artwork; highs light the edges."),
     "risograph-bloom": ("Risograph Bloom", "cue", "Three ink screens misregister on bass, then clear back to the live artwork."),
+    "elastic-tiles": ("Elastic Tiles", "cue", "A ripple of hinged image tiles travels diagonally across the artwork."),
+    "orbit-imprints": ("Orbit Imprints", "cue", "Coloured copies of the live frame orbit in a staggered arc."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
@@ -43,7 +45,8 @@ MODES = {
 HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
 CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
 PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass", "cue-curves",
-                "rain-glass", "risograph-bloom"}
+                "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints"}
+PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints"}
 ALIGNMENTS = ("trigger", "impact")
 EFFECT = "timed-art"
 COLORS = {"anchor": "#fce5aa", "lead": "#66dcff", "impact": "#ff9bee", "release": "#a9f4bb", "clear": "#ffa96f"}
@@ -99,7 +102,7 @@ def projects_for(base, size, recording, mode, source_type):
         timing = dict(source=source_type, lead_beats=.55, release_cue_names=["Release"],
                       clear_cue_names=["Clean"], recovery_clock="beats")
     comparison = mode == "cue-curves"
-    if mode in ("turbine-glass", "cue-curves"):
+    if mode in PULSE_MODES | {"cue-curves"}:
         timing["pulse_period_beats"] = .5
     shaped = dict(lead_curve=[[0, 0], [.46, .05], [.68, .25], [1, 1]],
                   recovery_curve=[[0, 0], [.55, .04], [.78, .25], [1, 1]])
@@ -324,12 +327,12 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                                 and rows[end][1]["clear_cue"] == "Clean"
                                 and rows[end][1]["clear_source_seconds"] == 21.9,
                                 "The paired endpoint times do not match the authored cues")
-                    if path.parent.name == "turbine-glass":
+                    if path.parent.name in PULSE_MODES:
                         held = [(n, rows[n][1]["pulse_phase"]) for n in range(hit, release)]
                         require(held[0] == (hit, 0.) and sum(b[1] < a[1] for a, b in zip(held, held[1:])) >= 2,
                                 "The half-beat pulse did not cycle during the hold")
                         require(comps[1].frame(hit)[0].tobytes() != comps[1].frame(hit+5)[0].tobytes(),
-                                "The curved blades did not move during the hold")
+                                "The beat-cycled artwork did not move during the hold")
                         pair["hold_pulse_samples"] = held
                     midtail = (release + end) // 2
                     clean = untreated.frame(end)[0].tobytes()

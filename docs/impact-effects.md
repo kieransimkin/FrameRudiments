@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Seventeen treatments for footage, cover artwork or the output of earlier layers:
+Nineteen treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -21,6 +21,8 @@ Seventeen treatments for footage, cover artwork or the output of earlier layers:
 | `turbine-glass` | Curved glass blades rotate over the live plate. Bass deepens the twist, mids spread the refraction, and highs catch the edges. |
 | `rain-glass` | A seeded field of water droplets refracts the plate. Bass deepens the lenses, mids expand them, and highs catch the rims. |
 | `risograph-bloom` | Three angled dot screens print the live image onto coloured paper. Bass shifts the ink registration, mids spread the dots, and highs sharpen their edges. |
+| `elastic-tiles` | The plate bends into a grid of separately tilting tiles. A diagonal ripple repeats on the source beat grid; bass deepens the tilt and highs light the bevel. |
+| `orbit-imprints` | A staggered arc of coloured copies orbits the current plate. Bass pushes the copies outward, and highs brighten their edges. No previous video frames are needed. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -38,7 +40,7 @@ original plate. The four [Show Effects controls](show-effects.md) and the
 existing saved spectrum, peaks and stage tracks are configured in the normal
 places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze,
 Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
-Photon Weave, Turbine Glass, Rain Glass and Risograph Bloom require
+Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles and Orbit Imprints require
 `pip install 'framerudiments[materials]'`.
 
 Mirror Cascade and Photon Weave act on the current composite, not a frozen
@@ -65,6 +67,14 @@ colour tints the rim light. Risograph Bloom uses `density` for the dot spacing,
 `speed` to spread the colour plates, and `phase` to rotate the screens. The first
 three palette colours are inks and the fourth is the paper. Both looks retain
 the original alpha coverage and return to the untouched plate at Clean.
+
+Elastic Tiles and Orbit Imprints also use `pulse_period_beats`. Elastic Tiles
+sends one diagonal ripple per period, with `density` setting tile spacing and
+`speed` increasing the tilt. Orbit Imprints makes one full orbit per period,
+with `density` setting the number of copies and `speed` increasing their spread.
+`phase` sets the starting pose. A period of zero freezes the beat cycle while
+leaving live spectrum and other control inputs available. Both retain the
+plate's alpha coverage and clear to the untouched picture on the Clean cue.
 
 ### Shape the motion without moving the cues
 
