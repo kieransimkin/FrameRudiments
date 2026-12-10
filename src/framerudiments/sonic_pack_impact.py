@@ -12,7 +12,7 @@ IMPACT_MODES = (
     "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
     "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
     "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic",
-    "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print",
+    "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll",
 )
 
 
@@ -22,7 +22,8 @@ PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprint
                                  "pendulum-lens", "holographic-foil", "aurora-cutout",
                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
                                  "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse",
-                                 "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print"})
+                                 "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print",
+                                 "zipper-split", "cylinder-roll"})
 
 
 def _ease(x):
@@ -1635,6 +1636,81 @@ def _paper_impression(mode, plate, palette, seed, bands, controls, depth, pulse)
     return Image.fromarray(out)
 
 
+def _axial_artwork(mode, plate, palette, seed, bands, controls, depth, pulse):
+    """Part a painted seam or curl the live plate around a rotating drum."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    cx, cy = (w-1)/2, (h-1)/2
+    x = (np.arange(w, dtype=np.float32)[None, :] - cx) / unit
+    theta = tau*controls["phase"]
+    ca, sa = cos(theta), sin(theta)
+    half_width = (abs(ca)*(w-1)+abs(sa)*(h-1))/(2*unit)
+    half_height = (abs(sa)*(w-1)+abs(ca)*(h-1))/(2*unit)
+    cycle = (pulse+(seed%293)/293) % 1
+    clock = tau*cycle
+    source = np.asarray(plate.convert("RGBa"))
+    out = np.array(plate)
+    shadow, warm, cool, highlight = np.asarray([_colour(palette, i) for i in range(4)], dtype=np.float32)
+    zipper = mode == "zipper-split"
+    for top in range(0, h, 64):
+        end = min(top+64, h)
+        y = (np.arange(top, end, dtype=np.float32)[:, None] - cy) / unit
+        u, v = ca*x+sa*y, -sa*x+ca*y
+        if zipper:
+            slider = half_height*(.16+(.37+.40*controls["speed"])*sin(clock+.6))
+            opening = np.clip((slider-v)*8, 0, 1)
+            tooth_rate = 16+31*controls["density"]
+            seam = .018*np.sin(tau*v*1.9 + sin(clock))
+            du = u-seam
+            side = np.where(du < 0, -1., 1.)
+            gap = opening*(.016+.13*bands[0]+.047*controls["speed"])
+            donor_u = u-side*gap
+            donor_v = v+side*gap*.17
+        else:
+            radius = max(1/unit, half_width*(.63+.27*bands[0]))
+            lateral = (u-.042*sin(clock))/radius
+            angle = np.arcsin(np.clip(lateral, -1, 1))
+            # Reflect the donor at both ends of its angular wrap so neither
+            # end produces a full-width jump as the cylinder rolls.
+            roll = (angle/np.pi+2*cycle+.23*controls["speed"]*sin(clock)+.5) % 2
+            face = 1-np.abs(roll-1)
+            donor_u = (2*face-1)*half_width*.95
+            donor_v = v*(.90+.1*np.cos(angle))-.031*np.sin(angle+clock)
+        sample = _sample_artwork(source, cx+unit*(ca*donor_u-sa*donor_v),
+                                 cy+unit*(sa*donor_u+ca*donor_v))
+        rgb = out[top:end, :, :3]
+        opacity = sample[..., 3:4]/255
+        donor = sample[..., :3]+rgb*(1-opacity)
+        if zipper:
+            edge = np.abs(du)-gap
+            backing = rgb*.22+shadow*.54
+            separation = np.clip(.5+edge*unit, 0, 1)[..., None]
+            scene = backing+(donor-backing)*separation
+            row = (v+side*.13/tooth_rate)*tooth_rate
+            tooth = np.clip((.64 - np.abs(row-np.floor(row+.5))*1.6)*2.6, 0, 1)
+            rail = np.maximum(.65, unit*(.004+.010*bands[1]))
+            stitch = np.exp(-np.square(edge*unit/rail))*tooth
+            tooth_tint = np.where((side < 0)[..., None], warm, cool)
+            scene += (tooth_tint-scene)*(.72*stitch[..., None])
+            handle = np.exp(-np.square(du*unit/4.5)-np.square((v-slider)*unit/7.5))
+            glint = (stitch*(.12+.55*bands[2]) + .78*handle)[..., None]
+            treated = scene+(highlight-scene)*np.clip(glint, 0, 1)
+        else:
+            coverage = np.clip(.5+(1-np.abs(lateral))*radius*unit, 0, 1)[..., None]
+            contrast = .44+.53*np.cos(angle)
+            finish = (.5+.5*np.cos(angle*(6+17*controls["density"])+clock))**6 * .16
+            sheen = np.exp(-np.square((lateral+.38)/(.13+.22*bands[1])))
+            material = donor*(contrast+finish)[..., None]
+            material += (warm-material)*(.13+.16*(1-face[..., None]))*opacity
+            material += (highlight-material)*((.12+.56*bands[2])*sheen[..., None])*opacity
+            surround = rgb*.36+shadow*.32+cool*.18
+            treated = surround+(material-surround)*coverage
+        rgb[:] = np.rint(np.clip(rgb+depth*(treated-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
 def _radial_punch(plate, palette, seed, bands, controls, depth):
     """Drive the image into a close focus with outward live-frame streaks."""
     import numpy as np
@@ -1782,6 +1858,8 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _comet_bloom(plate, palette, seed, bands, controls, depth, pulse)
         if mode in ("crosshatch-press", "salt-print"):
             return _paper_impression(mode, plate, palette, seed, bands, controls, depth, pulse)
+        if mode in ("zipper-split", "cylinder-roll"):
+            return _axial_artwork(mode, plate, palette, seed, bands, controls, depth, pulse)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,

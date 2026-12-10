@@ -43,6 +43,8 @@ Thirty-three treatments for footage, cover artwork or the output of earlier laye
 | `comet-bloom` | Bright detail throws light tails across the current image. Bass extends the fan, mids widen it, and highs strengthen the glow. |
 | `crosshatch-press` | The live image becomes crossing ink strokes on paper. Bass thickens the lines, mids open the second set of strokes, and highs bring out the paper. |
 | `salt-print` | The live image becomes a mottled photographic-style print. Bass changes tonal contrast, mids bring out the mottling, and highs brighten the fine grain. |
+| `zipper-split` | A travelling slider parts the image at a toothed seam. Bass opens the gap, mids widen the teeth, and highs catch the rails. |
+| `cylinder-roll` | The live image rolls around a curved cylinder. Bass widens its silhouette, mids spread the reflection, and highs brighten it. |
 | `radial-punch` | The image surges inward on the impact, leaving streaks around the focus. Bass deepens the zoom, mids lengthen the streaks, and highs light the rays. |
 | `tape-splice` | A hit offsets short scan bands around a visible seam. Bass pushes them sideways, mids spread the tear, and highs brighten the seam. |
 
@@ -65,7 +67,7 @@ Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
 Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
 Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
 Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel,
-Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Radial Punch
+Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split, Cylinder Roll, Radial Punch
 and Tape Splice require
 `pip install 'framerudiments[materials]'`.
 
@@ -179,6 +181,14 @@ Use `density` for mottling detail, `phase` for the angle of the sweep, and
 `speed` for its spacing. Both use the four colours as ink-to-paper tones,
 keep the source alpha, and follow `pulse_period_beats`.
 
+Zipper Split uses `phase` to rotate the seam, `density` for the number
+of teeth, and `speed` for the travel and maximum opening of the slider.
+Cylinder Roll uses `phase` to set the axis, `density` for the finish detail,
+and `speed` to vary the rate within each revolution without changing its
+duration. The cylinder uses mirrored texture edges rather than cutting
+from one side of the plate to the other. Both use the current artwork,
+preserve its alpha, and move with `pulse_period_beats`.
+
 ### Swing or shape the beat cycle
 
 Set `impact_timing.pulse_swing` to delay every other reset by that fraction of
@@ -195,7 +205,7 @@ recovery curves below. It shapes each pulse independently; for example,
 Frame reports give the scheduled `pulse_phase` and the shaped
 `render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
 Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack,
-Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press and Salt Print use this
+Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split and Cylinder Roll use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).
