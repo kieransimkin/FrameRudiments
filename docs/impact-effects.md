@@ -35,6 +35,8 @@ Thirty-three treatments for footage, cover artwork or the output of earlier laye
 | `ink-drift` | The live image folds into flowing marbled pigment. Bass bends the flow, mids spread the veins, and highs catch their edges. |
 | `tidal-mirror` | The live image reflects below a waterline. Bass pushes the ripples sideways, mids reshape the reflection, and highs catch the wave crests. |
 | `prism-current` | Close-set ripples separate the live image into RGB channels locally. Bass increases the bend, mids increase colour separation, and highs light the crests. |
+| `wire-relief` | Artwork brightness lifts a wire grid into relief. Bass changes the height, mids strengthen the wires, and highs light the moving sweep. |
+| `facet-mosaic` | Alternating triangular facets sample the current image and catch a travelling light. Bass shifts the colour cast, mids darken the seams, and highs lift the glints. |
 | `radial-punch` | The image surges inward on the impact, leaving streaks around the focus. Bass deepens the zoom, mids lengthen the streaks, and highs light the rays. |
 | `tape-splice` | A hit offsets short scan bands around a visible seam. Bass pushes them sideways, mids spread the tear, and highs brighten the seam. |
 
@@ -57,7 +59,8 @@ Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
 Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
 Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
 Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel,
-Ink Drift, Tidal Mirror, Prism Current, Radial Punch and Tape Splice require
+Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Radial Punch
+and Tape Splice require
 `pip install 'framerudiments[materials]'`.
 
 Mirror Cascade and Photon Weave act on the current composite, not a frozen
@@ -137,6 +140,15 @@ palette colour tints the seam. Tape Splice can use recorded peaks and
 `rejoin_grid` to keep the displaced image visible until a clean beat.
 Both treatments use the current image without moving the source soundtrack.
 
+Wire Relief uses a smoothed brightness field from the live plate, not a
+depth map or an imported mesh. Its palette shades the background, lifted
+areas, wires and moving highlights. Facet Mosaic samples triangular cell
+centres from the current frame; its palette sets the seams, warm and cool
+tints, and highlights. In both modes, `phase` rotates the pattern, `density`
+sets the spacing, and `speed` changes how tightly the moving light is spaced
+across it. The light itself follows `pulse_period_beats`. Both preserve
+source alpha and return exactly to the original image at Clean.
+
 ### Swing or shape the beat cycle
 
 Set `impact_timing.pulse_swing` to delay every other reset by that fraction of
@@ -153,7 +165,7 @@ recovery curves below. It shapes each pulse independently; for example,
 Frame reports give the scheduled `pulse_phase` and the shaped
 `render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
 Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack,
-Collage Peel, Ink Drift, Tidal Mirror and Prism Current use this
+Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief and Facet Mosaic use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).

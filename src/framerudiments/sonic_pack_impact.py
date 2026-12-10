@@ -11,7 +11,7 @@ IMPACT_MODES = (
     "mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
     "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
     "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
-    "tidal-mirror", "prism-current", "radial-punch", "tape-splice",
+    "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic",
 )
 
 
@@ -20,7 +20,7 @@ GRID_REJOIN_IMPACT_MODES = frozenset({"chromatic-shatter", "tape-splice"})
 PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprints", "louver-flip",
                                  "pendulum-lens", "holographic-foil", "aurora-cutout",
                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
-                                 "tidal-mirror", "prism-current"})
+                                 "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic"})
 
 
 def _ease(x):
@@ -1304,6 +1304,96 @@ def _prism_current(plate, palette, seed, bands, controls, depth, pulse):
     return Image.fromarray(out)
 
 
+def _wire_relief(plate, palette, seed, bands, controls, depth, pulse):
+    """Draw a lit wire grid whose apparent height comes from live artwork luma."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    theta = tau * controls["phase"]
+    ca, sa = cos(theta), sin(theta)
+    x = (np.arange(w, dtype=np.float32)[None, :] - (w - 1) / 2) / unit
+    # Blur premultiplied luma so hidden RGB never raises a wire.
+    visible = Image.frombytes("RGBA", plate.size, plate.convert("RGBa").tobytes())
+    heightmap = np.asarray(visible.convert("L").filter(ImageFilter.GaussianBlur(max(0.5, unit * .006))))
+    out = np.array(plate)
+    deep, valley, wire, spark = np.asarray([_colour(palette, i) for i in range(4)], dtype=np.float32)
+    pitch = max(3.5, unit / (13 + 25 * controls["density"]))
+    clock = tau * (pulse + (seed % 257) / 257)
+    rise = depth * (.055 + .15 * bands[0])
+    for top in range(0, h, 64):
+        end = min(top + 64, h)
+        y = (np.arange(top, end, dtype=np.float32)[:, None] - (h - 1) / 2) / unit
+        u, v = ca*x + sa*y, -sa*x + ca*y
+        height = heightmap[top:end] / np.float32(255)
+        elevation = height * rise
+        row = (v + elevation) * unit / pitch
+        col = (u - .36 * elevation) * unit / (pitch * 1.55)
+        row_dist = np.abs(row - np.floor(row + .5)) * pitch
+        col_dist = np.abs(col - np.floor(col + .5)) * pitch * 1.55
+        primary = np.clip(1.05 + .85 * bands[1] - row_dist, 0, 1)
+        cross = .56 * np.clip(1.08 - col_dist, 0, 1)
+        grid = np.maximum(primary, cross)
+        # Move the light, not the whole lattice, inside each beat cycle.
+        beam = (.5 + .5*np.cos(tau*(u*(1.2 + controls["speed"])-v*.56) - clock))**5
+        rgb = out[top:end, :, :3]
+        base = rgb*.20 + deep*.26 + valley*.30*height[..., None]
+        material = wire*.57 + rgb*.43
+        glint = (.20+.65*bands[2]) * beam * (.23+.77*height)
+        material += (spark-material)*glint[..., None]
+        sculpt = base + (material-base)*grid[..., None]
+        weight = min(1., depth*1.03) * (out[top:end, :, 3:4] > 0)
+        rgb[:] = np.rint(np.clip(rgb + (sculpt-rgb)*weight, 0, 255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
+def _facet_mosaic(plate, palette, seed, bands, controls, depth, pulse):
+    """Reconstruct the live plate from triangular glass facets lit on the beat."""
+    import numpy as np
+
+    w, h = plate.size
+    pitch = max(3.5, min(w, h) / (8 + 15 * controls["density"]))
+    theta = tau * controls["phase"]
+    ca, sa = cos(theta), sin(theta)
+    cx, cy = (w - 1) / 2, (h - 1) / 2
+    x = (np.arange(w, dtype=np.float32)[None, :] - cx) / pitch
+    phase = tau * (pulse + (seed % 283) / 283)
+    source = np.asarray(plate.convert("RGBa"))
+    out = np.array(plate)
+    grout, warm, cool, light = np.asarray([_colour(palette, i) for i in range(4)], dtype=np.float32)
+    for top in range(0, h, 64):
+        end = min(top + 64, h)
+        y = (np.arange(top, end, dtype=np.float32)[:, None] - cy) / pitch
+        g, k = ca*x + sa*y, -sa*x + ca*y
+        i, j = np.floor(g), np.floor(k)
+        u, v = g - i, k - j
+        mirrored = (i + j) % 2 != 0
+        uu = np.where(mirrored, 1-u, u)
+
+        def centre(cu, cv):
+            p = i + np.where(mirrored, 1-cu, cu)
+            q = j + cv
+            return _sample_artwork(source, (ca*p-sa*q)*pitch+cx, (sa*p+ca*q)*pitch+cy)
+
+        diagonal = uu-v
+        part = np.clip(.5 + diagonal*pitch*.70, 0, 1)[..., None]
+        sample = centre(1/3, 2/3)*(1-part) + centre(2/3, 1/3)*part
+        rgb = out[top:end, :, :3]
+        opacity = sample[..., 3:4] / 255
+        donor = sample[..., :3] + rgb*(1-opacity)
+        tint = warm*(1-part) + cool*part
+        wave = .5 + .5*np.sin((.45+.35*controls["speed"])*i-.37*j-phase)
+        turn = (.26+.38*bands[0])*(.35+.65*wave)
+        sheen = wave**5 * (.12+.62*bands[2])
+        facet = donor + (tint-donor)*turn[..., None]*opacity
+        facet += (light-facet)*sheen[..., None]*opacity
+        rim = np.minimum.reduce([u, 1-u, v, 1-v, np.abs(diagonal)*.7071])*pitch
+        seams = np.clip(1.18+.68*bands[1]-rim, 0, 1)[..., None] * .53
+        facet += (grout-facet)*seams*opacity
+        rgb[:] = np.rint(np.clip(rgb + depth*(facet-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
 def _radial_punch(plate, palette, seed, bands, controls, depth):
     """Drive the image into a close focus with outward live-frame streaks."""
     import numpy as np
@@ -1439,6 +1529,10 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _tidal_mirror(plate, palette, seed, bands, controls, depth, pulse)
         if mode == "prism-current":
             return _prism_current(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "wire-relief":
+            return _wire_relief(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "facet-mosaic":
+            return _facet_mosaic(plate, palette, seed, bands, controls, depth, pulse)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
