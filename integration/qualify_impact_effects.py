@@ -52,6 +52,8 @@ MODES = {
     "aurora-cutout": ("Aurora Cutout", "cue", "The artwork lights up in drifting curtains, with bright detail picked out by the highs."),
     "gobo-orbit": ("Gobo Orbit", "cue", "A revolving stencil projects a patterned spotlight over the live artwork."),
     "paper-shadow-stack": ("Paper Shadow Stack", "cue", "Cut-paper layers cast bass-driven shadows that turn with the pulse."),
+    "collage-peel": ("Collage Peel", "cue", "A ragged paper edge lifts off the artwork to reveal a second print underneath."),
+    "ink-drift": ("Ink Drift", "cue", "The live colours fold into flowing marbled veins, then resolve back to the original."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
@@ -61,9 +63,10 @@ CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
 PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass", "cue-curves",
                 "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing",
                 "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route",
-                "frost-bloom", "holographic-foil", "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack"}
+                "frost-bloom", "holographic-foil", "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
+                "collage-peel", "ink-drift"}
 PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
-               "gobo-orbit", "paper-shadow-stack"}
+               "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift"}
 POSE_COMPARISONS = {"pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route"}
 COMPARISONS = {
     "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),
@@ -126,6 +129,8 @@ def projects_for(base, size, recording, mode, source_type):
         "aurora-cutout": ["#69fdab", "#48e9fb", "#8879ff", "#f784e8"],
         "gobo-orbit": ["#65e5d9", "#14456b", "#ffb666", "#ffecd4"],
         "paper-shadow-stack": ["#4c3154", "#a55955", "#f1ad70", "#ffebbc"],
+        "collage-peel": ["#4aa9be", "#b7614f", "#fabe76", "#ffeddd"],
+        "ink-drift": ["#2bdabe", "#cf6bdb", "#405bc9", "#88ddff"],
     }.get(mode, ["#63d6ff", "#e97dff", "#fff1a9", "#77f8d4"])
     timing = dict(source=source_type, lead_seconds=LEAD, tail_seconds=TAIL)
     if mode in ("light-relay", "accordion-fold"):

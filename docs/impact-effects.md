@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Twenty-seven treatments for footage, cover artwork or the output of earlier layers:
+Twenty-nine treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -31,6 +31,8 @@ Twenty-seven treatments for footage, cover artwork or the output of earlier laye
 | `aurora-cutout` | Drifting, tinted light curtains reveal the artwork. Bass widens and bends the curtains, mids open the glowing mask, and highs trace bright edges. |
 | `gobo-orbit` | A rotating patterned spotlight projects a rosette over the artwork. Bass opens the stencil, mids feather the cutouts, and highs brighten their edges. |
 | `paper-shadow-stack` | The artwork becomes stacked paper cutouts. Bass lengthens their directional shadows, mids soften them, and highs light the bevels. |
+| `collage-peel` | A torn paper edge lifts over a second coloured print. Bass lifts it further, mids widen the curl, and highs light the fibres. |
+| `ink-drift` | The live image folds into flowing marbled pigment. Bass bends the flow, mids spread the veins, and highs catch their edges. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -50,7 +52,7 @@ places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze,
 Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
 Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
 Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
-Signal Stitches, Aurora Cutout, Gobo Orbit and Paper Shadow Stack require
+Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel and Ink Drift require
 `pip install 'framerudiments[materials]'`.
 
 Mirror Cascade and Photon Weave act on the current composite, not a frozen
@@ -107,6 +109,13 @@ image brightness, not a depth map. In both looks, `phase` sets the starting
 angle, and `pulse_period_beats` turns either the pattern or the light source.
 Both retain the source alpha and clear to the original artwork.
 
+Collage Peel uses the second palette colour for the exposed print and the fourth
+for paper fibres. Its `density` sets the tear detail, `speed` changes the lift,
+and `phase` rotates the tear. Ink Drift uses the full palette for pigment;
+`density` sets vein spacing, `speed` changes the distortion, and `phase`
+turns the flow. Both can cycle with `pulse_period_beats` and sample the
+current image directly, with no saved history or change to its alpha.
+
 ### Swing or shape the beat cycle
 
 Set `impact_timing.pulse_swing` to delay every other reset by that fraction of
@@ -122,7 +131,8 @@ recovery curves below. It shapes each pulse independently; for example,
 `[[0,0],[0.5,0.15],[1,1]]` moves late without delaying the pulse reset.
 Frame reports give the scheduled `pulse_phase` and the shaped
 `render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
-Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit and Paper Shadow Stack use this
+Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack,
+Collage Peel and Ink Drift use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).

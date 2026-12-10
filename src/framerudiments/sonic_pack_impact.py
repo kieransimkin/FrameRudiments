@@ -10,13 +10,13 @@ IMPACT_MODES = (
     "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass", "contour-ink",
     "mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
     "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
-    "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
+    "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
 )
 
 
 PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprints", "louver-flip",
                                  "pendulum-lens", "holographic-foil", "aurora-cutout",
-                                 "gobo-orbit", "paper-shadow-stack"})
+                                 "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift"})
 
 
 def _ease(x):
@@ -1124,6 +1124,96 @@ def _paper_shadow_stack(plate, palette, seed, bands, controls, depth, pulse):
     return Image.fromarray(rgba)
 
 
+def _collage_peel(plate, palette, seed, bands, controls, depth, pulse):
+    """Peel a torn collage edge back to reveal a differently printed layer."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w,h)
+    seed_phase = tau*(seed % 307)/307
+    beat_angle = tau*pulse + seed_phase
+    theta = tau*controls["phase"]-.31
+    ca, sa = cos(theta), sin(theta)
+    cx, cy = (w-1)/2, (h-1)/2
+    x = (np.arange(w,dtype=np.float32)[None,:]-cx)/unit
+    source = np.asarray(plate.convert("RGBa"))
+    out = np.array(plate)
+    bright = np.asarray(palette[3],dtype=np.float32)[:3]
+    stain = np.asarray(palette[1],dtype=np.float32)[:3]
+    lift = depth*(.035+.105*controls["speed"]+.16*bands[0])
+    for top in range(0,h,64):
+        end = min(top+64,h)
+        y = (np.arange(top,end,dtype=np.float32)[:,None]-cy)/unit
+        u,v = x*ca+y*sa,-x*sa+y*ca
+        seam = .16*sin(beat_angle) + .033*np.sin(v*18+seed_phase) + .008*np.sin(v*79-seed_phase)
+        seam += .0035*np.sin(v*(138+215*controls["density"])+beat_angle)
+        gap = u-seam
+        paper_mask = np.clip((gap-lift)*unit+.5,0,1)
+        curl_width = .024+.082*bands[1]+.051*controls["speed"]
+        curl = np.exp(-np.square(np.maximum(0,gap-lift)/curl_width))*paper_mask
+        displacement = lift + curl*lift*.62
+        sx = x - displacement*ca
+        sy = y - displacement*sa
+        rgb = out[top:end, :, :3]
+        displaced = _sample_artwork(source,sx*unit+cx,sy*unit+cy)
+        donor = displaced[..., :3] + rgb*(1-displaced[..., 3:4]/255)
+        tone = rgb.max(axis=2,keepdims=True)/255
+        lower = rgb*.62 + stain*(.11+.31*tone)
+        shadow = np.exp(-np.square((gap-lift+.02)/(.025+lift*.54))) * (1-paper_mask)
+        lower *= (1-.61*shadow[...,None])
+        fibre = .50+.50*np.sin(v*382+seed_phase)
+        fray = np.exp(-np.square((gap-lift)/(.004+.016*bands[2]))) * (paper_mask+.30*(1-paper_mask))
+        rim = np.clip(curl*.18 + fray*(.23+.45*bands[2])*fibre,0,1)
+        upper = donor + (bright-donor)*rim[...,None]
+        treated = lower+(upper-lower)*paper_mask[...,None]
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb),0,255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
+def _ink_drift(plate, palette, seed, bands, controls, depth, pulse):
+    """Pull the live colours through a continuous marbled-ink flow field."""
+    import numpy as np
+
+    w,h = plate.size
+    unit = min(w,h)
+    theta = tau*controls["phase"]
+    ca,sa = cos(theta),sin(theta)
+    cx,cy = (w-1)/2,(h-1)/2
+    x = (np.arange(w,dtype=np.float32)[None,:]-cx)/unit
+    phase = tau*(pulse + (seed % 257)/257)
+    travel = depth*(.042 + .095*controls["speed"]+.12*bands[0])
+    pigments = np.asarray(palette,dtype=np.float32)[:,:3]
+    source = np.asarray(plate.convert("RGBa"))
+    out = np.array(plate)
+    for top in range(0,h,64):
+        end = min(top+64,h)
+        y = (np.arange(top,end,dtype=np.float32)[:,None]-cy)/unit
+        u,v = x*ca+y*sa,-x*sa+y*ca
+        # Cross-coupled waves create folds, not a history buffer.
+        wave_u = np.sin(tau*v*1.8+phase) + .36*np.sin(tau*(2.4*u-3.7*v)-phase)
+        wave_v = np.cos(tau*u*1.4-phase) - .30*np.sin(tau*(3.2*u+2.7*v)+phase)
+        sx = x+travel*(wave_u*ca-wave_v*sa)
+        sy = y+travel*(wave_u*sa+wave_v*ca)
+        sample = _sample_artwork(source,sx*unit+cx,sy*unit+cy)
+        opacity = sample[..., 3:4]/255
+        rgb = out[top:end, :, :3]
+        donor = sample[..., :3] + rgb*(1-opacity)
+        vein = np.sin((v+.22*wave_u+.12*wave_v)*(19+38*controls["density"]))
+        widths = .18+.38*bands[1]
+        wash = np.clip((vein+widths)/(2*widths),0,1)
+        tone = np.clip(sample[..., :3].max(axis=2)/255,0,1)
+        key = ((u*.38+wave_v*.11+.36*tone)%1)*len(pigments)
+        i = key.astype(np.intp)%len(pigments)
+        mix = (key-np.floor(key))[...,None]
+        dye = pigments[i]*(1-mix)+pigments[(i+1)%len(pigments)]*mix
+        strength = (.14+(.23+.35*tone)*wash)[...,None]*opacity
+        ink = donor + (dye-donor)*strength
+        shine = np.exp(-np.square(vein*6.))*wash*bands[2]*.39
+        treated = ink+(255-ink)*shine[...,None]*opacity
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb),0,255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -1176,6 +1266,10 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _gobo_orbit(plate, palette, seed, bands, controls, depth, pulse)
         if mode == "paper-shadow-stack":
             return _paper_shadow_stack(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "collage-peel":
+            return _collage_peel(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "ink-drift":
+            return _ink_drift(plate, palette, seed, bands, controls, depth, pulse)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
