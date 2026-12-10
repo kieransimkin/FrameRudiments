@@ -3,9 +3,12 @@
 from math import ceil, cos, hypot, sin, tau
 from random import Random
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-IMPACT_MODES = ("spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold")
+IMPACT_MODES = (
+    "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
+    "orbital-squeeze", "relief-stamp",
+)
 
 
 def _ease(x):
@@ -209,6 +212,82 @@ def _accordion_fold(plate, palette, controls, bands, depth):
     return result
 
 
+def _orbital_squeeze(plate, palette, controls, bands, depth):
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    side = tau * controls["phase"]
+    cx, cy = (w - 1) / 2 + .12 * unit * cos(side), (h - 1) / 2 + .12 * unit * sin(side)
+    radii = .24 + .17 * controls["density"]
+    spin = .28 + 1.10 * controls["speed"]
+    inner = .13 + .10 * bands[0]
+    src = np.asarray(plate.convert("RGBa"))
+    out = np.empty_like(src)
+    x = (np.arange(w, dtype=np.float32)[None, :] - cx) / unit
+    rim = np.asarray(_colour(palette, 0), dtype=np.float32) / 255
+    reflection = np.asarray(_colour(palette, 1), dtype=np.float32) / 255
+    for top in range(0, h, 64):
+        bottom = min(top+64, h)
+        y = (np.arange(top, bottom, dtype=np.float32)[:, None] - cy) / unit
+        r = np.hypot(x, y)
+        field = np.exp(-np.square(r / radii))
+        angle = depth * spin * field
+        c, s = np.cos(angle), np.sin(angle)
+        pull = 1 + depth * (1.7 + bands[0]) * field
+        px = np.clip(cx + unit * (x * c - y * s) * pull, 0, w-1)
+        py = np.clip(cy + unit * (x * s + y * c) * pull, 0, h-1)
+        i, j = px.astype(np.intp), py.astype(np.intp)
+        u, v = (px-i.astype(np.float32))[..., None], (py-j.astype(np.float32))[..., None]
+        i1, j1 = np.minimum(i+1, w-1), np.minimum(j+1, h-1)
+        sample = ((src[j, i] * (1-u) + src[j, i1] * u) * (1-v)
+                  + (src[j1, i] * (1-u) + src[j1, i1] * u) * v)
+        specular = (.6 + .4 * np.cos(np.arctan2(y, x) * 2 - side)) * (.70 + .3 * bands[2])
+        ring = np.exp(-np.square((r - radii) / .032)) * specular
+        echo = np.exp(-np.square((r - radii + .051) / .018)) * .45
+        shade = 1 - depth * (.24 * field + .38 * np.exp(-np.square(r / inner)))
+        sample[..., :3] *= shade[..., None]
+        sample[..., :3] += ((sample[..., 3:] - sample[..., :3]) * depth
+                            * (ring[..., None] * rim * .73 + echo[..., None] * reflection))
+        out[top:bottom] = np.rint(np.clip(sample, 0, 255)).astype(np.uint8)
+    return Image.frombytes("RGBa", plate.size, out.tobytes()).convert("RGBA")
+
+
+def _relief_stamp(plate, palette, controls, bands, depth):
+    import numpy as np
+
+    w, h = plate.size
+    light_angle = tau * controls["phase"]
+    distance = max(1, round(min(w, h) * (.006 + .018 * controls["density"])))
+    # Treat alpha-weighted luma as height, without letting hidden RGB etch a
+    # border into otherwise transparent source pixels.
+    luma = ImageChops.multiply(plate.convert("L"), plate.getchannel("A"))
+    height = np.asarray(luma.filter(ImageFilter.BoxBlur(max(1, distance // 2))))
+    result = np.array(plate)
+    gold = np.array(_colour(palette, 0), dtype=np.float32)
+    shadow = np.array(_colour(palette, 1), dtype=np.float32)
+    x = np.arange(w)
+    left, right = np.maximum(x-distance, 0), np.minimum(x+distance, w-1)
+    for top in range(0, h, 64):
+        bottom = min(top+64, h)
+        y = np.arange(top, bottom)
+        t, b = np.maximum(y-distance, 0), np.minimum(y+distance, h-1)
+        dx = height[y[:, None], right].astype(np.float32) - height[y[:, None], left]
+        dy = height[b[:, None], x].astype(np.float32) - height[t[:, None], x]
+        relief = np.tanh((dx * cos(light_angle) + dy * sin(light_angle)) / (25 + 40 * controls["speed"]))
+        flash = np.clip(relief, 0, 1) * (.38 + .24 * bands[2])
+        pit = np.clip(-relief, 0, 1) * .62
+        engrave = (.5 + .5 * np.cos(x[None, :] * 1.45 + y[:, None] * 2.08)) * .036
+        rgb = result[top:bottom, :, :3].astype(np.float32)
+        # Preserve the design's tonal contrast below the pressed metal light.
+        softer = (.095 + height[top:bottom].astype(np.float32) / 570)[..., None] * gold
+        grade = rgb * .52 + softer * .48
+        grade = grade * (1 - pit[..., None] - engrave[..., None]) + shadow * pit[..., None] * .32
+        grade += (255 - grade) * flash[..., None] * (gold / 255)
+        result[top:bottom, :, :3] = np.rint(np.clip(rgb * (1-depth) + grade * depth, 0, 255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -221,6 +300,20 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
     phase, p, strength = ("off", 0, 0) if timing is None else (
         timing["phase"], timing["progress"], timing["strength"]
     )
+    if phase == "release":
+        phase = "tail"
+    if phase == "hold":
+        # Hold the geometry/pose, not the source image underneath it.
+        phase = "impact"
+    if mode in ("orbital-squeeze", "relief-stamp"):
+        envelope = {"off": 0., "lead": _ease(p) ** 1.25, "impact": 1.,
+                    "tail": 1 - _ease(p), "rejoin": 0.}[phase]
+        depth = amount * strength * envelope
+        if not depth:
+            return plate
+        if mode == "orbital-squeeze":
+            return _orbital_squeeze(plate, palette, controls, bands, depth)
+        return _relief_stamp(plate, palette, controls, bands, depth)
     if mode == "spectral-caustics-artwork":
         attack = .18 * _ease(p) if phase == "lead" else (1 - _ease(p)) if phase == "tail" else 1
         # Source or continuous beat selects the wave phase along with seconds.

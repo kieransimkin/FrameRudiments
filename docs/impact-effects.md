@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Five treatments for footage, cover artwork or the output of earlier layers:
+Seven treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -9,6 +9,8 @@ Five treatments for footage, cover artwork or the output of earlier layers:
 | `drop-iris` | Mechanical-looking blades wind shut, hold, then pull back. The first impact frame is the clean, fully open plate. Use a nonzero lead to show the movement. |
 | `light-relay` | A diagonal or straight light sweep follows the original plate, with a narrow beam crossing the centre on the impact. |
 | `accordion-fold` | Alternating picture slats squeeze into lit folds at impact, then unfold back to the original art. |
+| `orbital-squeeze` | The image twists towards a refractive ring, with a darker centre driven by the low band. |
+| `relief-stamp` | The artwork becomes a directional metal emboss, keeping the underlying action live. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -24,7 +26,7 @@ and before any elements that must remain untouched. `bounds` is its sampling
 and rendering rectangle, and `opacity` crossfades the treatment with the
 original plate. The four [Show Effects controls](show-effects.md) and the
 existing saved spectrum, peaks and stage tracks are configured in the normal
-places. Spectral Caustics Artwork, Drop Iris and Light Relay require
+places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze and Relief Stamp require
 `pip install 'framerudiments[materials]'`.
 
 For instance, use the project's pinned cue file to close and open the iris:
@@ -87,6 +89,24 @@ itself is measured in beats, so a tempo change halfway through a sweep changes
 its speed at that point. You can mix units across phases, such as a half-beat
 lead and a 0.3-second tail. A nudged or unsnapped target stays off-grid;
 choosing beat durations doesn't snap it.
+
+### Hold until a later cue
+
+Set `"release_cue_names": ["Release"]` under `impact_timing`. The effect
+reaches its full pose at impact and holds that pose until the first matching
+cue **strictly after** the actual impact (after snapping and any visual nudge).
+The release cue is read from the same pinned LRC or CUE file. It is not shifted
+by the impact nudge. Its name must exist in that file; if no matching cue is
+later in this excerpt, the pose holds to the cut. The underlying plate and
+audio inputs continue to advance; this is not a footage freeze.
+
+Recovery starts at the release cue and still uses `tail_beats` or
+`tail_seconds`; a zero-length tail cuts straight to the neutral pose.
+`release_cue_names` and `rejoin_grid` are alternative controls. The newest
+impact supersedes a held pose on the same layer; until then, the hold wins
+over anticipation from another event. Use separate layers for simultaneous
+independent holds. Frame reports expose the hold, first release frame and
+recovery separately.
 
 The payoff is drawn on the first native frame at or after its source target.
 If enabled, temporal shutter blending can mix that sample with its neighbours.

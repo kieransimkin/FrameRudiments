@@ -239,3 +239,88 @@ def test_beat_lead_trigger_alignment_keeps_nudged_off_grid_anchor(fixture):
 def test_beat_and_wall_clock_controls_do_not_conflict(fixture, settings, error):
     with pytest.raises(ValueError, match=error):
         Compositor(configured(fixture, "chromatic-shatter", timing=dict(source="peak", **settings)))
+
+
+@pytest.mark.parametrize("mode", ["orbital-squeeze", "relief-stamp"])
+def test_held_pose_uses_live_plate_and_recovers_from_the_release_cue(fixture, mode):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.720]Release\n")
+    timing = dict(source="cue", cue_names=["Drop"], lead_beats=.5, tail_beats=.75,
+                  release_cue_names=["Release"])
+
+    def moving(image, ctx):
+        drawing(image, ctx)
+        x = 28 + ctx.frame % 21
+        ImageDraw.Draw(image).rectangle((x, 50, x+8, 64), fill="#fcea83")
+        return image
+
+    with (
+        closing(Compositor(configured(fixture, mode, timing=timing, **pins), scene=moving)) as comp,
+        closing(Compositor(clean(fixture, **pins), scene=moving)) as untouched,
+    ):
+        _, hit = report(comp, 42)
+        assert hit["phase"] == "impact" and hit["release_cue"] == "Release"
+        assert hit["release_frame"] == 52 and hit["release_source_seconds"] == 1.72
+        held1, _ = report(comp, 44)
+        held2, row = report(comp, 51)
+        assert row["phase"] == "hold"
+        assert held1.tobytes() != held2.tobytes() != untouched.frame(51)[0].tobytes()
+        _, row = report(comp, 52)
+        assert row["phase"] == "release" and row["progress"] == 0
+        _, row = report(comp, 60)
+        assert row["phase"] == "tail" and row["progress"] == pytest.approx(.35/.75)
+        assert row["rejoin_source_seconds"] == pytest.approx(2.32)
+        assert report(comp, 70)[0].tobytes() == untouched.frame(70)[0].tobytes()
+        assert report(comp, 51)[0].tobytes() == held2.tobytes()
+
+
+@pytest.mark.parametrize("zero_tail", [{"tail_beats": 0}, {"tail_seconds": 0}])
+def test_release_cue_with_zero_tail_is_a_clean_cut(fixture, zero_tail):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Release\n")
+    timing = dict(source="cue", cue_names=["Drop"], release_cue_names=["Release"], **zero_tail)
+    with (
+        closing(Compositor(configured(fixture, "relief-stamp", timing=timing, **pins),
+                            scene=drawing)) as comp,
+        closing(Compositor(clean(fixture, **pins), scene=drawing)) as untreated,
+    ):
+        assert report(comp, 50)[1]["phase"] == "hold"
+        pixels, row = report(comp, 51)
+        assert row["phase"] == "release" and row["progress"] == 1
+        assert pixels.tobytes() == untreated.frame(51)[0].tobytes()
+        assert report(comp, 52)[1] is None
+
+
+def test_new_impact_supersedes_hold_and_no_release_carries_into_repeat(fixture):
+    pins = tempo_fixture(fixture, "[00:00.200]Release\n[00:01.400]Drop\n[00:01.600]Drop\n")
+    timing = dict(source="cue", cue_names=["Drop"], release_cue_names=["Release"])
+    with closing(Compositor(configured(fixture, "orbital-squeeze", timing=timing, repeats=2, **pins),
+                            scene=drawing)) as comp:
+        assert report(comp, 45)[1]["phase"] == "hold"
+        assert report(comp, 48)[1]["source_anchor_seconds"] == 1.6
+        row = report(comp, 119)[1]
+        assert row["phase"] == "hold" and row["release_frame"] is None
+        assert report(comp, 120)[1] is None
+
+
+def test_unknown_release_cue_and_conflicting_rejoin_are_rejected(fixture):
+    pins = tempo_fixture(fixture)
+    with pytest.raises(ValueError, match="must exist in the pinned cue file"):
+        Compositor(configured(fixture, "relief-stamp", timing={"release_cue_names": ["Missing"]}, **pins))
+    with pytest.raises(ValueError, match="release_cue_names or rejoin_grid"):
+        Compositor(configured(fixture, "chromatic-shatter",
+                              timing={"release_cue_names": ["Drop"], "rejoin_grid": {}}, **pins))
+
+
+def test_nudged_recorded_peak_holds_until_first_named_release_without_moving_it(fixture):
+    pins = tempo_fixture(fixture, "[00:00.300]Release\n[00:00.900]Lift\n[00:01.000]Release\n")
+    timing = dict(source="peak", nudge_seconds=.025, tail_seconds=.1,
+                  release_cue_names=["Release", "Lift"])
+    with closing(Compositor(configured(fixture, "chromatic-shatter", timing=timing, **pins),
+                            scene=drawing)) as comp:
+        _, row = report(comp, 17)
+        assert row["phase"] == "impact"
+        assert row["source_anchor_seconds"] == .53125
+        assert row["impact_source_seconds"] == pytest.approx(.55625)
+        assert row["release_cue"] == "Lift" and row["release_source_seconds"] == .9
+        assert report(comp, 26)[1]["phase"] == "hold"
+        assert report(comp, 27)[1]["phase"] == "release"
+        assert report(comp, 30)[1] is None
