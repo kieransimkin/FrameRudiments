@@ -13,6 +13,7 @@ from .gl_shader_guard import (
 )
 
 from .isf_compat import LEGACY_FUNCTION_PREFIX
+from .isf_circle_trail import TRAIL_CURSOR
 from .isf_palette import PALETTE_PREFIX, palette_constant, palette_lookup
 
 MAX_ISF_SOURCE_TOKENS = 4096
@@ -181,7 +182,7 @@ class ISFBodyChecker(_Checker):
     def __init__(
         self, source, uniforms, helpers, *, functions=None, reserved=(), loop_constants=None, pass_targets=(),
         local_controls=(), local_callables=(), control_bounds=None, control_choices=None, float_bounds=None, records=None,
-        micro_passes=None,
+        micro_passes=None, circle_trail=False,
     ):
         self.functions = {} if functions is None else functions
         self.records = {} if records is None else records
@@ -202,6 +203,7 @@ class ISFBodyChecker(_Checker):
         self.control_choices = control_choices or {}
         self.exhaustive_choice_chains = 0
         self.micro_passes = micro_passes or {}
+        self.circle_trail = circle_trail
         self.micro_active = False
         self.micro_fixed_loops = 0
         self.micro_work = {}
@@ -885,7 +887,11 @@ class ISFBodyChecker(_Checker):
             micro_loop = self.micro_active and not whole_float and loop_depth == 0 and 1 <= trips <= MAX_MICRO_TRIPS
             if micro_loop and trips > MAX_TRIPS:
                 self.micro_fixed_loops += 1
-            if not radial and not micro_loop and not 1 <= trips <= MAX_TRIPS:
+            trail_loop = (
+                self.circle_trail and name == TRAIL_CURSOR and not whole_float and not loop_depth
+                and first == 0 and up and trips == 32
+            )
+            if not radial and not micro_loop and not trail_loop and not 1 <= trips <= MAX_TRIPS:
                 raise ValueError("ISF for loop needs 1..16 fixed iterations")
         else:
             if not 1 <= minimum_trips <= trips <= MAX_CONTROL_TRIPS:

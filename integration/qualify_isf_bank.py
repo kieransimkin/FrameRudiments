@@ -51,6 +51,7 @@ def qualification(output, local_master):
             (ROOT / "examples/isf-feedback/echo-iris.fs", "echo-iris", {}),
             (ROOT / "examples/isf-feedback/constellation-memory.fs", "constellation-memory", {}),
             (ROOT / "examples/isf-feedback/spectral-beacon.fs", "spectral-beacon", {}),
+            (ROOT / "examples/isf-feedback/neon-breadcrumbs.fs", "neon-breadcrumbs", {}),
         ]
     )
     board = Image.new("RGB", (W, H), "#0c1426")
@@ -140,6 +141,9 @@ def qualification(output, local_master):
         beacon = next(layer.isf for layer in comp.layers if layer.id == "spectral-beacon")
         assert beacon.evidence["guard"]["early_pass_return"]
         assert [slot["dtype"] for slot in beacon.passes] == ["f4", "f4", "f1"]
+        crumbs = next(layer.isf for layer in comp.layers if layer.id == "neon-breadcrumbs")
+        assert crumbs.evidence["guard"]["circle_trail_first_hit"]
+        assert crumbs.passes[0]["size"] == (32, 1)
         renderer = comp.layers[0].isf.evidence["gl_renderer"]
     target = output / "show"
     ffmpeg, ffprobe = binaries()

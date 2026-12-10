@@ -1,7 +1,7 @@
 # Trusted ISF audio generators and feedback
 
 Render a **reviewed local** [ISF 2 audio generator](https://docs.isf.video/primer_chapter_8.html)
-as a compositable layer. [ISF image and footage filters](isf-filters.md) add an explicit pinned `inputImage` texture. [Timed ISF transitions](isf-transitions.md) add two pinned images and host-driven progress. The [21-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
+as a compositable layer. [ISF image and footage filters](isf-filters.md) add an explicit pinned `inputImage` texture. [Timed ISF transitions](isf-transitions.md) add two pinned images and host-driven progress. The [22-shader audio bank](https://kieransimkin.github.io/FrameRudiments/isf-bank/) compares the bundled audio-reactive designs and shows persistent feedback versus the same shader without memory. The [Signal Prism gallery](https://kieransimkin.github.io/FrameRudiments/isf-audio/)
 renders the bundled shader with audio response on and off using the same
 *Star Lights Glow (Mystery Liquid Kick)* excerpt. Install
 `framerudiments[gpu,scope]` and use a working OpenGL 3.3 context.
@@ -643,3 +643,12 @@ The exact upstream *Radial Spectrogram* file has an inverted `size` range
 reviewed compatibility profile requires explicit `isf_audio.controls.size`
 from 0 to 0.05 radians, for example 0.026. It does not adopt the contradictory
 header’s default, swap the bounds, or repair other shaders’ metadata.
+
+### Persistent circle trails
+
+Neon Breadcrumbs records a moving point in a one-row persistent buffer and
+paints the newest circle that contains each fragment. The Circle Trails
+profile preserves the original first-positive-hit order and age colouring,
+while sharing a single distance calculation and merging equivalent exits.
+It can inspect all 32 positions within the ordinary full-size budget. With
+one saved point, it reads that texel directly instead of dividing by zero.
