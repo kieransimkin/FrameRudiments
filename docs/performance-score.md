@@ -98,3 +98,26 @@ The suite demonstration shows the same motif and audio with cue-only and
 cue-plus-MIDI renders. Its CC gestures are authored for comparison, not a
 physical capture or learned analysis. Native picture and audio are qualified
 separately; a published clip is not implied by a local run.
+
+## Lock the gesture to a song's beat map
+
+Use `--offset-beats 0` **instead of** `--offset-seconds 0` in the import
+command to put MIDI tick zero at the first beat coordinate of the selected
+programme (including that first sample's fractional beat phase). Use a
+positive or negative fractional offset to place the gesture later or trim
+its preroll. For example, `--offset-beats 4` places tick zero four beats
+after the programme starts, not necessarily on a bar line.
+
+Each quarter note in the MIDI tick grid becomes one continuous project beat.
+The file's conductor tempo is validated but does not set the playback speed
+in this mode. A saved variable-tempo StemLab beat map controls where each
+movement falls, including across source repeats; there are no duplicate
+gestures on repeats. An event goes to the first encoded frame on or after
+its beat, and out-of-programme messages are counted and omitted. The
+`--lease-frames` expiry and ordinary replay semantics stay unchanged.
+Changing a tempo map requires re-importing the gesture with that map.
+
+The [three-way comparison](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/#performance-score)
+uses the same cue score and authored MIDI file throughout: cues alone,
+original MIDI-file tempo, and beat-grid alignment. Audio is identical in all
+three panels.

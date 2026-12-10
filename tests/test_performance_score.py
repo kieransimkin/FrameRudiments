@@ -162,3 +162,58 @@ def test_smf_failures_are_explicit(source):
 def test_invalid_score_controls_fail_before_render(source, config, message):
     with pytest.raises(ValueError, match=message):
         Compositor(Project(dict(source.data, performance_score=config), source.base), layer_cache=False)
+
+
+def test_smf_beat_import_follows_variable_grid_through_a_repeat(source, capsys):
+    import json
+    from framerudiments.midi_m15_cli import main
+
+    scored = _score(source, factor=4)
+    grid = scored.base / "variable.json"
+    grid.write_text(json.dumps({"beats": [.25, .45, .75]}), encoding="utf8")
+    data = deepcopy(scored.data)
+    data["clock"] = {"beat_grid": _pin(grid), "authority": "synthetic", "status": "synthetic"}
+    project = Project(data, scored.base)
+    midi = scored.base / "beat-gesture.mid"
+    _saved_smf(midi)
+    seconds = import_midi_controls(project, _pin(midi), bindings=BINDINGS, offset_seconds=0, lease_frames=2)
+    assert [e["frame"] for e in seconds.document()["events"]] == [15, 45]
+    beat = import_midi_controls(project, _pin(midi), bindings=BINDINGS, offset_beats=1.25, lease_frames=2)
+    # SMF events at ticks 240 and 480, plus 1.25 quarter-note beats:
+    # first at the 1.75 grid coordinate (0.675s source, frame 26),
+    # then at beat 2.25 (second source cycle, 0.30s source, frame 33).
+    assert [(e["frame"], e["raw"]) for e in beat.document()["events"]] == [(26, 127), (33, 0)]
+    assert beat.evidence["capture"]["output_offset_beats"] == 1.25
+    assert "output_offset_seconds" not in beat.evidence["capture"]
+    assert beat.evidence["capture"]["tempo_changes"] == 2
+    ref = beat.write(scored.base / "beat-take.json")
+    with (closing(Compositor(Project(dict(data, midi_control_take=ref), scored.base), layer_cache=False)) as active,
+          closing(Compositor(Project(data, scored.base), layer_cache=False)) as plain):
+        for frame in (24, 25, 29, 32, 36):
+            assert active.frame(frame)[0].tobytes() == plain.frame(frame)[0].tobytes()
+        for frame in (26, 33):
+            held = active.frame(frame)[0].tobytes()
+            assert held != plain.frame(frame)[0].tobytes()
+            active.frame(0)
+            assert active.frame(frame)[0].tobytes() == held
+    cfg, bindings = (scored.base / k for k in ("beat-project.json", "bindings.json"))
+    cfg.write_text(json.dumps(data), encoding="utf8")
+    bindings.write_text(json.dumps(BINDINGS), encoding="utf8")
+    args = ["import-controls", str(cfg), str(midi), "--bindings", str(bindings), "--lease-frames", "2",
+            "--output", str(scored.base / "beat-cli-take.json")]
+    assert main([*args, "--offset-beats", "-1"]) == 0
+    capture = json.loads(capsys.readouterr().out)["take"]["capture"]
+    assert capture["statistics"]["outside_programme_messages"] == 2
+    assert capture["output_offset_beats"] == -1
+    with pytest.raises(SystemExit):
+        main([*args, "--offset-beats", "0", "--offset-seconds", "0"])
+
+
+def test_beat_import_validates_one_clock_and_rejects_outside_gesture(source):
+    path = source.base / "gesture.mid"
+    _saved_smf(path)
+    for kwargs in ({}, {"offset_beats": 0, "offset_seconds": 0}):
+        with pytest.raises(ValueError, match="exactly one MIDI offset"):
+            import_midi_controls(source, _pin(path), bindings=BINDINGS, lease_frames=1, **kwargs)
+    with pytest.raises(ValueError, match="no bound controls"):
+        import_midi_controls(source, _pin(path), bindings=BINDINGS, lease_frames=1, offset_beats=999)

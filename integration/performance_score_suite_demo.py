@@ -101,11 +101,11 @@ def performance_demo_projects(root, aspect, base, plate):
     # Both panels retain this authored native cue score. The second panel
     # additionally overrides the colour target only while each CC value is leased.
     project = Project(cue_only, root.parent)
-    take = import_midi_controls(
-        project, _pin(midi), bindings=[
-            {"message": "cc", "channel": 1, "controller": 16, "node": "performance-colour",
-             "property": "progress", "minimum": 0, "maximum": 1},
-        ], offset_seconds=0, lease_frames=20,
-    )
-    with_midi = {**deepcopy(cue_only), "midi_control_take": take.write(root / "performance-take.json")}
-    return [("Cue score only", cue_only), ("Cue score + MIDI take", with_midi)]
+    bindings = [{"message": "cc", "channel": 1, "controller": 16, "node": "performance-colour",
+                 "property": "progress", "minimum": 0, "maximum": 1}]
+    result = [("Cue score only", cue_only)]
+    for label, mode in (("MIDI file tempo", "seconds"), ("StemLab beat grid", "beats")):
+        take = import_midi_controls(project, _pin(midi), bindings=bindings, lease_frames=20,
+                                    **{f"offset_{mode}": 0})
+        result.append((label, dict(deepcopy(cue_only), midi_control_take=take.write(root / f"take-{mode}.json"))))
+    return result

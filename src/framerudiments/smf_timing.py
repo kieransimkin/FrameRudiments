@@ -64,6 +64,6 @@ def read_smf(project, reference):
             if tick in tempo_at_tick and tempo_at_tick[tick] != tempo:
                 raise ValueError("Conflicting simultaneous MIDI tempos")
             tempo_at_tick[tick] = tempo
-        timed.append((elapsed, track, message))
+        timed.append((elapsed, tick, track, message))
     return StandardMIDI(ref, midi.type, midi.ticks_per_beat, "mido " + mido.version.__version__,
                         track_names, tuple(timed), len(tempo_at_tick))

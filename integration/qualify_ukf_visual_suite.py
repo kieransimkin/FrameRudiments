@@ -234,7 +234,7 @@ def gallery_html(source, clips, drop):
         "beat-prism": ("Beat Prism", f"Half-beat trail and snare-band hold reunite at {drop / FPS:.3f}s on the estimated grid."),
         "relight": ("Relight the Set", "Geometry-aware lighting with and without musical response."),
         "type-choreography": ("Type Choreography", "The lead title stays put; its echo reacts around it."),
-        "performance-score": ("Performance Score", "The same motif under editable cues, with and without an authored MIDI take."),
+        "performance-score": ("Performance Score", "The same motif and MIDI gesture, played to its file tempo or locked to the song's beat grid."),
     }
     sections = []
     for slug, variants in clips.items():

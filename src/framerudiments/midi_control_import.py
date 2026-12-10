@@ -9,25 +9,56 @@ from .midi_control_take_m15 import MIDIControlTake, bindings_for, control_key
 from .smf_timing import read_smf
 
 
-def import_midi_controls(project, reference, *, bindings, offset_seconds, lease_frames):
+def _beat_frame(project, target):
+    """First encoded frame at or after a musical coordinate, or frame_count."""
+    lo, hi = 0, project.frame_count
+    while lo < hi:
+        mid = (lo + hi) // 2
+        # Beat maps use floating interpolation, including at exact repeat boundaries.
+        if project.continuous_beat(mid) + 1e-9 < target:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+def import_midi_controls(project, reference, *, bindings, lease_frames, offset_seconds=None, offset_beats=None):
     """Compile device-free CC/pitchbend into the same take hardware uses.
 
-    The SMF conductor track and explicit output-clock offset determine event
-    positions. Existing native take semantics own quantization, replay and
-    expiry. The source beat map remains authoritative for the rendered graph.
+    Seconds alignment follows the SMF conductor tempo. Beat alignment uses the
+    SMF tick positions and the project's continuous source beat map instead.
+    Existing native take semantics own replay and expiry in both modes.
     """
     if any(key in project.data for key in ("osc_control_take", "midi_control_take")):
         raise ValueError("Import a MIDI performance against a project without an attached finite take")
     if "effect_graph" not in project.data:
         raise ValueError("MIDI control import needs effect_graph")
     lease = integer(lease_frames, "MIDI source-frame lease", minimum=1, maximum=project.frame_count)
-    offset = Fraction(str(number(offset_seconds, "MIDI output offset", minimum=-86400, maximum=86400)))
+    if (offset_seconds is None) == (offset_beats is None):
+        raise ValueError("Specify exactly one MIDI offset: seconds or beats")
+    beat_mode = offset_beats is not None
+    if beat_mode:
+        offset = Fraction(str(number(offset_beats, "MIDI beat offset")))
+        first_beat = project.continuous_beat(0)
+        timing = {
+            "output_offset_beats": float(offset),
+            "programme_start_beat": first_beat,
+            "alignment": "SMF quarter-note ticks on the continuous project beat grid; "
+                         "first encoded frame at or after the target beat",
+            "smf_tempo_policy": "validated but not used for beat placement",
+        }
+    else:
+        offset = Fraction(str(number(offset_seconds, "MIDI output offset", minimum=-86400, maximum=86400)))
+        timing = {
+            "output_offset_seconds": float(offset),
+            "alignment": "authored output seconds; first encoded frame not before event",
+        }
     graph = EffectGraph(project.effect_graph_spec)
     admitted = bindings_for(project, graph, bindings)
     lookup = {binding.address: binding for binding in admitted}
     midi = read_smf(project, reference)
     rows, mapped, outside, ignored = {}, 0, 0, 0
-    for elapsed, _track, message in midi.events:
+    for elapsed, tick, _track, message in midi.events:
         if message.type == "control_change" and message.control < 120:
             key = control_key("cc", message.channel + 1, message.control)
             raw = message.value
@@ -41,9 +72,14 @@ def import_midi_controls(project, reference, *, bindings, offset_seconds, lease_
         if binding is None:
             ignored += 1
             continue
-        seconds = elapsed + offset
-        frame = ceil(seconds * project.fps)
-        if seconds < 0 or frame >= project.frame_count:
+        if beat_mode:
+            relative_beat = Fraction(tick, midi.ppqn) + offset
+            frame = (_beat_frame(project, first_beat + float(relative_beat))
+                     if relative_beat >= 0 else -1)
+        else:
+            seconds = elapsed + offset
+            frame = ceil(seconds * project.fps) if seconds >= 0 else -1
+        if not 0 <= frame < project.frame_count:
             outside += 1
             continue
         pair = frame, key
@@ -72,8 +108,7 @@ def import_midi_controls(project, reference, *, bindings, offset_seconds, lease_
             "parser": midi.parser,
             "ticks_per_quarter": midi.ppqn,
             "tempo_changes": midi.tempo_changes,
-            "output_offset_seconds": float(offset),
-            "alignment": "authored output seconds; first encoded frame not before event",
+            **timing,
             "statistics": {
                 "matched_messages": mapped,
                 "replaced_same_frame_messages": mapped - len(rows),

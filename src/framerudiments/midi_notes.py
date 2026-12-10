@@ -219,7 +219,7 @@ def import_midi_notes(project, reference, *, offset_seconds):
     midi = read_smf(project, reference)
     builder = NoteEvents(project, allow_preroll=offset < 0)
     clipped = ignored = 0
-    for elapsed, track, message in midi.events:
+    for elapsed, _tick, track, message in midi.events:
         seconds = float(elapsed) + offset
         if seconds > float(project.duration):
             clipped += 1

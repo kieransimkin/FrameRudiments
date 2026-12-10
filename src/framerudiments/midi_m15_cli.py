@@ -26,7 +26,9 @@ def main(argv=None):
     controls.add_argument('project')
     controls.add_argument('midi')
     controls.add_argument('--bindings', required=True, help='JSON list of the existing MIDI binding objects')
-    controls.add_argument('--offset-seconds', type=float, required=True, help='Align SMF tick zero to output seconds')
+    control_clock = controls.add_mutually_exclusive_group(required=True)
+    control_clock.add_argument('--offset-seconds', type=float, help='Align tick zero in output seconds using SMF tempo')
+    control_clock.add_argument('--offset-beats', type=float, help='Align tick zero in beats from the programme start')
     controls.add_argument('--lease-frames', type=int, required=True)
     controls.add_argument('--output', required=True)
     notes = commands.add_parser('import-notes', help='Normalize SMF 0/1 notes without opening a device')
@@ -61,7 +63,8 @@ def main(argv=None):
         path = Path(args.midi).resolve()
         take = import_midi_controls(
             project, {'path': str(path), 'sha256': sha256(path)},
-            bindings=read_json(args.bindings), offset_seconds=args.offset_seconds, lease_frames=args.lease_frames,
+            bindings=read_json(args.bindings), offset_seconds=args.offset_seconds, offset_beats=args.offset_beats,
+            lease_frames=args.lease_frames,
         )
         result = {'status': 'imported', 'file': take.write(args.output), 'take': take.evidence,
                   'replay_device_activity': False}
