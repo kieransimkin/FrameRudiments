@@ -20,25 +20,33 @@ ANCHORS = ((19.62, "Wash"), (20.50, "Glass"), (21.30, "Release"), (21.9, "Clean"
 LABEL, FOOTER = 47, 45
 
 
-def project(base, size, recording, *, blend):
+STYLES = {
+    "Wash": {"mode": "contour-ink", "palette": ["#12275a", "#2577ad", "#30c3d6", "#f2f2ea"],
+             "amount": .78, "density": .35, "phase": .08, "seed": 142},
+    "Glass": {"mode": "contour-ink", "palette": ["#501521", "#b34030", "#ea8f48", "#ffebac"],
+              "amount": .96, "density": .76, "phase": .63, "seed": 39},
+}
+
+
+def project(base, size, recording, *, blend, styles):
     timing = dict(source="cue", cue_names=["Wash", "Glass"], lead_seconds=.36,
                   release_cue_names=["Release"], clear_cue_names=["Clean"])
     if blend:
         timing["handoff_beats"] = .6
-    effect = dict(id="art", type="sonic-visualiser", mode="stained-glass", bounds=[0, 0, *size],
+    effect = dict(id="art", type="sonic-visualiser", mode="contour-ink" if styles else "stained-glass", bounds=[0, 0, *size],
                   palette=["#ffbe7a", "#61ddd8", "#c48fff", "#ff6b9d"], seed=143,
                   spectrum=dict(file=pin(recording)), show_effect=dict(impact_timing=timing,
-                      cue_looks={"Wash": "darkroom-sweep", "Glass": "stained-glass"},
+                      cue_looks=STYLES if styles else {"Wash": "darkroom-sweep", "Glass": "stained-glass"},
                       amount=.97, density=.52, phase=.13))
     return dict(base, layers=[effect])
 
 
-def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffprobe, aspect):
+def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffprobe, aspect, *, styles=False):
     panel_w, panel_h = size
     screen = (2*panel_w + 8, panel_h + LABEL + FOOTER)
-    paths = [root / f"{aspect}-{kind}.json" for kind in ("cut", "blend", "clean")]
-    write(paths[0], project(base, size, recording, blend=False))
-    write(paths[1], project(base, size, recording, blend=True))
+    paths = [root / f"{output.name}-{aspect}-{kind}.json" for kind in ("cut", "blend", "clean")]
+    write(paths[0], project(base, size, recording, blend=False, styles=styles))
+    write(paths[1], project(base, size, recording, blend=True, styles=styles))
     write(paths[2], dict(base, layers=[]))
     rate = source["sample_rate"]
     command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "rawvideo", "-pixel_format",
@@ -50,6 +58,8 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
                str(output / f"{aspect}.mp4")]
     observed, hits, sampled = [], {}, {}
     best = None
+    cue_styles = {}
+    incoming_look = "contour-ink" if styles else "stained-glass"
     with ExitStack() as stack:
         cut, blend, clean = [stack.enter_context(closing(Compositor(Project.load(path), layer_cache=False)))
                              for path in paths]
@@ -78,8 +88,11 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
                 reports.append(result)
                 draw.text((x+9, 5), label, font=font, fill="#f0f6ff")
                 state = result["look"].replace("-", " ").title()
+                if styles and timing and timing["phase"] != "clear":
+                    state = "Cool ink" if timing["anchor"] == "Wash" else "Warm ink"
                 if transition:
-                    state = f'{transition["mix"]:.0%} toward Stained Glass'
+                    destination = "Warm ink" if styles else "Stained Glass"
+                    state = f'{transition["mix"]:.0%} toward {destination}'
                 draw.text((x+9, 27), f'F{frame:03d}  {timing.get("phase", "idle").upper()}  {state}',
                           font=detail, fill="#a9f4bb" if transition else "#b6cdeb")
             lo, hi = 16, screen[0] - 16
@@ -106,8 +119,15 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
                         same = renders[0].tobytes() == renders[1].tobytes()
                         require(first["timing"]["anchor"] == "Wash" and state["anchor"] == "Wash"
                                 and handoff["incoming"]["anchor"] == "Glass"
-                                and handoff["incoming_look"] == "stained-glass",
+                                and handoff["incoming_look"] == incoming_look,
                                 "Unexpected look in the handoff")
+                        if styles:
+                            old, new = second["look_style"], handoff["incoming_style"]
+                            require(old["mode"] == new["mode"] == "contour-ink" and old["palette"] != new["palette"]
+                                    and (old["seed"], new["seed"]) == (STYLES["Wash"]["seed"], STYLES["Glass"]["seed"])
+                                    and (old["controls"]["amount"], new["controls"]["amount"])
+                                    == (STYLES["Wash"]["amount"], STYLES["Glass"]["amount"]),
+                                    "The handoff did not preserve both independent cue styles")
                         observed.append((f, handoff["mix"], not same))
                         distance = abs(handoff["mix"] - .5)
                         if not same and (best is None or distance < best):
@@ -119,8 +139,14 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
                     name = next(name for name, expected in aligned.items() if expected == f)
                     require(not handoff, f"{name} must not contain a crossfade on its sampled frame")
                     if name in ("Wash", "Glass"):
-                        look = "darkroom-sweep" if name == "Wash" else "stained-glass"
+                        look = "contour-ink" if styles else ("darkroom-sweep" if name == "Wash" else "stained-glass")
                         require(state.get("phase") == "impact" and second["look"] == look, f"Wrong {name} impact")
+                        if styles:
+                            value = second["look_style"]
+                            require(value["controls"]["density"] == STYLES[name]["density"]
+                                    and value["controls"]["phase"] == STYLES[name]["phase"],
+                                    f"Wrong {name} style on impact")
+                            cue_styles[name] = value
                     elif name == "Release":
                         require(state.get("phase") == "release", "Release cue missing")
                     else:
@@ -145,7 +171,7 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
 
     clip = output / f"{aspect}.mp4"
     return dict(frames=FRAMES, fps=FPS, at_cues=hits, handoff=observed, midpoint_frame=sampled["centre"][0],
-                decoded_pcm_sha256=check_video(ffmpeg, ffprobe, clip, screen, rate, duration=END - START))
+                cue_styles=cue_styles, decoded_pcm_sha256=check_video(ffmpeg, ffprobe, clip, screen, rate, duration=END - START))
 
 
 def run(output, local_master):
@@ -156,19 +182,30 @@ def run(output, local_master):
     audio, recording, _, _, clock, source = source_inputs(root, local_master)
     cues = root / "handoff-cues.lrc"
     cues.write_text("".join(f"[00:{sec:06.3f}]{label}\n" for sec, label in ANCHORS), encoding="utf-8")
-    clips = {}
+    clips, variant_clips = {}, {}
+    variant_dir = output / "styles"
+    variant_dir.mkdir()
     for aspect, size in CASES.items():
         base = template(size, source, audio, clock, cues)
         base["audio"].update(start_sample=round(START*source["sample_rate"]),
                              end_sample=round(END*source["sample_rate"]))
         base["background"] = demo_plate(root, aspect, size)
         clips[aspect] = run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffprobe, aspect)
-    a, b = clips.values()
-    require(a["at_cues"] == b["at_cues"] and a["handoff"] == b["handoff"], "Aspect changed cue timing")
-    require(a["decoded_pcm_sha256"] == b["decoded_pcm_sha256"], "Soundtrack mismatch")
-    write(output/"evidence.json", dict(status="passed", clips=clips, cue_sha256=pin(cues)["sha256"]))
-    players = "".join(f'<h2>{key.title()}</h2><video controls playsinline preload="none" '
-                      f'poster="{key}.png" src="{key}.mp4"></video>' for key in clips)
+        variant_clips[aspect] = run_variant(root, variant_dir, base, size, recording, audio, source, ffmpeg,
+                                            ffprobe, aspect, styles=True)
+    for group in (clips, variant_clips):
+        a, b = group.values()
+        require(a["at_cues"] == b["at_cues"] and a["handoff"] == b["handoff"] and a["cue_styles"] == b["cue_styles"],
+                "Aspect changed cue timing or settings")
+    require(len({c["decoded_pcm_sha256"] for c in (*clips.values(), *variant_clips.values())}) == 1,
+            "Soundtrack mismatch")
+    write(output/"evidence.json", dict(status="passed", clips=clips, cue_style_clips=variant_clips,
+                                        cue_sha256=pin(cues)["sha256"]))
+
+    def players(group, path=""):
+        return "".join(f'<h3>{key.title()}</h3><video controls playsinline preload="none" '
+                       f'poster="{path}{key}.png" src="{path}{key}.mp4"></video>' for key in group)
+
     (output/"index.html").write_text(f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Artwork handoffs | FrameRudiments</title>
@@ -177,7 +214,10 @@ video{{display:block;max-width:100%}}a{{color:#8ee4ff}}</style>
 <h1>Artwork handoffs</h1><p>Two treatments of {escape(source["title"])}. On the left, the second look
 appears on the hit. On the right, the darkroom negative blends into stained glass during the lead-in.
 Both use the same original audio, hit, release and clean frames.</p>
-{players}<p><a href="evidence.json">Frame verification</a> · <a href="../">Back to On the Hit</a></p></html>
+<h2>Two effects, one handoff</h2>{players(clips)}
+<h2>One effect, two cue styles</h2><p>Contour Ink keeps the same renderer but changes from
+a cool, sparse print to a warm, denser print, with a different palette, strength and seed.</p>
+{players(variant_clips, "styles/")}<p><a href="evidence.json">Frame verification</a> · <a href="../">Back to On the Hit</a></p></html>
 """, encoding="utf-8")
 
 

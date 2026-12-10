@@ -2,9 +2,9 @@
 
 from types import SimpleNamespace
 
-from PIL import Image
+from PIL import Image, ImageColor
 
-from .io import fields, number
+from .io import fields, integer, number
 from .modulation import RudimentModulations
 from .sonic_impact_timing import ImpactTiming
 from .sonic_pack_impact import IMPACT_MODES, render_impact
@@ -26,6 +26,35 @@ PARAMETERS = {
     "density": (0.62, 0.0, 1.0),
     "phase": (0.0, 0.0, 1.0),
 }
+
+
+def parse_sonic_palette(palette, label="Sonic palette"):
+    if not isinstance(palette, list) or not 4 <= len(palette) <= 8 or any(
+        not isinstance(value, str) for value in palette
+    ):
+        raise ValueError(f"{label} needs 4..8 CSS colours")
+    try:
+        return tuple(ImageColor.getcolor(value, "RGBA") for value in palette)
+    except ValueError as exc:
+        raise ValueError(f"{label} has an invalid CSS colour") from exc
+
+
+def cue_style(value):
+    if isinstance(value, str):
+        value = {"mode": value}
+    fields(value, {"mode", "palette", "seed", *PARAMETERS}, "show effect cue look")
+    result = {}
+    if "mode" in value:
+        if value["mode"] not in IMPACT_MODES:
+            raise ValueError("show_effect.cue_looks values must choose artwork impact modes")
+        result["mode"] = value["mode"]
+    if "palette" in value:
+        result["palette"] = parse_sonic_palette(value["palette"], "Cue look palette")
+    if "seed" in value:
+        result["seed"] = integer(value["seed"], "Cue look seed")
+    result["controls"] = {k: number(value[k], f"Cue look {k}", minimum=0, maximum=1)
+                          for k in PARAMETERS if k in value}
+    return result
 
 
 class ShowEffect:
@@ -70,8 +99,11 @@ class ShowEffect:
             if not self.timing:
                 raise ValueError("show_effect.cue_looks requires impact_timing")
             fields(self.cue_looks, self.timing.anchor_names, "show effect cue_looks")
-            if any(mode not in IMPACT_MODES for mode in self.cue_looks.values()):
-                raise ValueError("show_effect.cue_looks values must be artwork impact modes")
+        self.variants = {name: cue_style(value) for name, value in self.cue_looks.items()}
+        if self.timing and self.timing.locked_rejoin and any(
+            row.get("mode", self.mode) != "chromatic-shatter" for row in self.variants.values()
+        ):
+            raise ValueError("rejoin_grid requires every cue look to use Chromatic Shatter")
         self.project = project
         fields(stage, {"default", "cues"}, "show effect stage track")
         stage_defaults = stage.get("default", {})
@@ -94,12 +126,26 @@ class ShowEffect:
 
         if self.reads_backdrop:
             self.evidence.update(reads_backdrop=True, impact_timing=self.timing.evidence if self.timing else None,
-                                 cue_looks=self.cue_looks)
+                                 cue_looks=self.cue_looks,
+                                 cue_control_order="stage track, then cue overrides, then live rudiment modulation")
 
     def draw(self, canvas, ctx, bands, active, palette, seed, *, plate=None):
         stage = self.track.at(ctx.source_seconds)
-        controls, _, modulation = self.modulations.apply(ctx, stage["state"], {})
-        controls = {key: min(1., max(0., value)) for key, value in controls.items()}
+        def driven_controls(overrides):
+            values, _, modulation = self.modulations.apply(ctx, {**stage["state"], **overrides}, {})
+            return {key: min(1., max(0., value)) for key, value in values.items()}, modulation
+
+        def style_for(event):
+            if event is None or event["phase"] in ("clear", "rejoin"):
+                variant = {}
+            else:
+                variant = self.variants.get(event["anchor"], {})
+            controls, modulation = driven_controls(variant.get("controls", {}))
+            colours = tuple(c[:3] for c in variant.get("palette", palette))
+            look = variant.get("mode", self.mode)
+            local_seed = variant.get("seed", seed)
+            return dict(mode=look, palette=colours, seed=local_seed, controls=controls, modulation=modulation)
+
         driven = tuple(v*g for v, g in zip(bands, self.gains, strict=True)) if self.reactive else (0., 0., 0.)
         peaks = tuple((age, value) for i, age, value in active if i in self.lanes) if self.reactive else ()
         beat = self.project.clock.beat_at(ctx.source_seconds) if self.clock == "source" else ctx.beat
@@ -107,32 +153,33 @@ class ShowEffect:
             timing = (self.timing.at(ctx) if self.timing and (self.reactive or self.timing.source != "peak")
                       else None)
             handoff = timing.get("handoff") if timing is not None else None
-            look = self.cue_looks.get(timing["anchor"], self.mode) if timing is not None else self.mode
-            if timing is not None and timing["phase"] in ("clear", "rejoin"):
-                look = self.mode  # Return to the layer's actual idle look.
-            colours = tuple(c[:3] for c in palette)
+            style = style_for(timing)
+
+            def render(event, inputs):
+                return self.renderer(inputs["mode"], canvas.size, plate, ctx.source_seconds, beat, driven,
+                                     inputs["palette"], inputs["seed"], inputs["controls"], event)
+
             try:
-                tile = self.renderer(look, canvas.size, plate, ctx.source_seconds, beat, driven,
-                                     colours, seed, controls, timing)
+                tile = render(timing, style)
                 if handoff:
                     incoming = handoff["incoming"]
-                    incoming_look = self.cue_looks.get(incoming["anchor"], self.mode)
-                    next_tile = self.renderer(incoming_look, canvas.size, plate, ctx.source_seconds, beat, driven,
-                                              colours, seed, controls, incoming)
+                    next_style = style_for(incoming)
+                    next_tile = render(incoming, next_style)
                     weight = handoff["mix"]
                     if tile.getchannel("A").getextrema() == next_tile.getchannel("A").getextrema() == (255, 255):
                         tile = Image.blend(tile, next_tile, weight)
                     else:
                         tile = Image.blend(tile.convert("RGBa"), next_tile.convert("RGBa"), weight).convert("RGBA")
-                    handoff["incoming_look"] = incoming_look
+                    handoff.update(incoming_look=next_style["mode"], incoming_style=next_style)
             except ModuleNotFoundError as exc:
                 if exc.name == "numpy":
                     raise ValueError("Install framerudiments[materials] to render this show effect") from exc
                 raise
             canvas.paste(tile)
             return dict(family=self.family, audio_response=self.reactive, beat=beat, bands=driven,
-                        peak_count=len(peaks), controls=controls, stage=stage, modulation=modulation,
-                        timing=timing, look=look)
+                        peak_count=len(peaks), controls=style["controls"], stage=stage, modulation=style["modulation"],
+                        timing=timing, look=style["mode"], look_style=style)
+        controls, modulation = driven_controls({})
         try:
             tile = self.renderer(self.mode, canvas.size, ctx.source_seconds, beat, driven, peaks,
                                  tuple(c[:3] for c in palette), seed, controls)

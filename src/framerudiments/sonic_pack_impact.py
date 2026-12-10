@@ -7,7 +7,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 IMPACT_MODES = (
     "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
-    "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass",
+    "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass", "contour-ink",
 )
 
 
@@ -443,6 +443,43 @@ def _stained_glass(plate, palette, seed, controls, bands, depth):
     return Image.blend(plate, stained, depth)
 
 
+def _contour_ink(plate, palette, seed, controls, bands, depth):
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    blur = .5 + unit * (.002 + .009 * (1-controls["density"]))
+    luma = np.asarray(ImageChops.multiply(plate.convert("L"), plate.getchannel("A"))
+                      .filter(ImageFilter.GaussianBlur(blur)))
+    ink = np.asarray(palette, dtype=np.float32) / 255
+    levels = 3 + round(9 * controls["density"])
+    line_width = .025 + .10 * bands[2]
+    sweep = tau * (controls["phase"] + (seed % 199) / 199)
+    x = np.arange(w, dtype=np.float32)[None, :] / unit
+    result = np.array(plate)
+    for top in range(0, h, 64):
+        bottom = min(top + 64, h)
+        y = np.arange(top, bottom, dtype=np.float32)[:, None] / unit
+        # Contrast classes follow the live image. A small keyed engraving
+        # field catches broad flat areas without overriding their outline.
+        waviness = np.sin((x * .7 + y) * (14 + 22 * controls["speed"]) + sweep)
+        heights = np.clip((luma[top:bottom].astype(np.float32)/255) ** (.73 - .22*bands[0])
+                          + waviness * (.019 + .017*bands[1]), 0, .99999)
+        steps = heights * levels
+        level = steps.astype(np.intp)
+        coordinate = level * (len(ink)-1) / max(1, levels-1)
+        lo = coordinate.astype(np.intp)
+        mix = (coordinate-lo)[..., None]
+        paints = (ink[lo] * (1-mix) + ink[np.minimum(lo+1, len(ink)-1)] * mix)
+        local = steps - level
+        edges = np.exp(-np.square(np.minimum(local, 1-local) / line_width))
+        shade = .86 + .14 * local
+        paints *= (shade - .32 * edges)[..., None]
+        rgb = result[top:bottom, :, :3].astype(np.float32)
+        result[top:bottom, :, :3] = np.rint(np.clip((1-depth)*rgb + depth*255*paints, 0, 255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -462,6 +499,11 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
     if phase == "hold":
         # Hold the geometry/pose, not the source image underneath it.
         phase = "impact"
+    if mode == "contour-ink":
+        envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
+                    "tail": 1 - _ease(p), "rejoin": 0.}[phase]
+        depth = envelope * amount * strength
+        return _contour_ink(plate, palette, seed, controls, bands, depth) if depth else plate
     if mode == "stained-glass":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
                     "tail": 1 - _ease(p), "rejoin": 0.}[phase]

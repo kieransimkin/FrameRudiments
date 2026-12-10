@@ -6,13 +6,13 @@ import json
 import math
 import re
 
-from PIL import Image, ImageColor
+from PIL import Image
 
 from .effects import alpha_scaled
 from .io import fields, integer, number, rectangle
 from .music_motion import AnalysisMotion, _recording
 from .note_view_support import text
-from .sonic_show_pack import IMPACT_MODES, MODES as ART_MODES, ShowEffect
+from .sonic_show_pack import IMPACT_MODES, MODES as ART_MODES, ShowEffect, parse_sonic_palette
 from .sonic_mix_inputs import MIX_FIELDS, MIX_MODES, PitchInputs, StereoRecording, WeatherInputs, tide_state
 
 SPECTRAL_MODES = ("spectral-caustics", "frequency-weather", "band-braid")
@@ -151,14 +151,7 @@ class SonicVisualiserLayer:
         self.bounds = tuple(map(int, bounds))
         self.opacity = number(config.get("opacity", 1), "Sonic opacity", minimum=0, maximum=1)
         self.seed = integer(config.get("seed", 0), "Sonic seed")
-        palette = config.get("palette", list(DEFAULT_PALETTE))
-        if (
-            not isinstance(palette, list)
-            or not 4 <= len(palette) <= 8
-            or any(not isinstance(value, str) for value in palette)
-        ):
-            raise ValueError("Sonic palette needs 4..8 CSS colours")
-        self.palette = tuple(ImageColor.getcolor(value, "RGBA") for value in palette)
+        self.palette = parse_sonic_palette(config.get("palette", list(DEFAULT_PALETTE)))
         self.lifetime = number(
             config.get("lifetime_seconds", 0.65), "Sonic hit lifetime", minimum=0.1, maximum=3
         )

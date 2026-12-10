@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Eleven treatments for footage, cover artwork or the output of earlier layers:
+Twelve treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -15,6 +15,7 @@ Eleven treatments for footage, cover artwork or the output of earlier layers:
 | `prismatic-outline` | Three coloured outlines split away from the live artwork's edges and converge as the effect clears. |
 | `chromatic-refocus` | The full picture separates into warm and cool focal planes; the channels align and sharpen as recovery completes. |
 | `stained-glass` | Seeded seams divide the live picture into translucent facets coloured from the underlying artwork. |
+| `contour-ink` | The live plate becomes layered topographic ink bands, coloured by the cue's palette. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -30,7 +31,7 @@ and before any elements that must remain untouched. `bounds` is its sampling
 and rendering rectangle, and `opacity` crossfades the treatment with the
 original plate. The four [Show Effects controls](show-effects.md) and the
 existing saved spectrum, peaks and stage tracks are configured in the normal
-places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze, Relief Stamp, Darkroom Sweep and Prismatic Outline require
+places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze, Relief Stamp, Darkroom Sweep, Prismatic Outline and Contour Ink require
 `pip install 'framerudiments[materials]'`.
 
 For instance, use the project's pinned cue file to close and open the iris:
@@ -184,9 +185,32 @@ If the old pose ends early, the next lead can play on its own.
 
 Name keys are exact: configured cue labels, configured peak lanes, or
 `"Beat grid"` for a periodic beat source. Unmapped anchors use the original
-layer mode, which also defines the idle look. Look changes use the same spectrum,
-palette and controls; timing is not affected. Frame reports include the active
-look, incoming look and crossfade weight when blending is active.
+layer mode, which also defines the idle look. Both sides use the same recorded
+audio inputs and unchanged cue timing.
+
+A value can also be an object, rather than just a mode name:
+
+```json
+"cue_looks": {
+  "Wash": {"mode": "contour-ink", "palette": ["#12275a", "#2577ad", "#30c3d6", "#f2f2ea"],
+           "amount": 0.78, "density": 0.35, "seed": 142},
+  "Glass": {"mode": "contour-ink", "palette": ["#501521", "#b34030", "#ea8f48", "#ffebac"],
+            "amount": 0.96, "density": 0.76, "seed": 39}
+}
+```
+
+All object fields are optional. Inherit the layer mode, four to eight CSS
+palette colours and seed unless you override them. `amount`, `speed`,
+`density` and `phase` are 0–1: the layer's stage track sets the base, a cue
+object replaces just the values it specifies, then the native Rudiment
+modulators apply to each look independently. The outgoing and incoming cue
+styles are rendered separately before the crossfade, even when the mode is
+the same. Release recovery keeps that cue's style; a clean frame or idle
+period returns to the layer defaults.
+
+Frame reports include `look_style` and, during a handoff, `incoming_style`
+alongside the blend weight, so you can see the effective controls, palette
+and seed for both sides.
 
 [Watch a direct switch and beat-spaced handoff on the same music](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).
 

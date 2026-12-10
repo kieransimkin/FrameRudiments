@@ -528,3 +528,62 @@ def test_handoff_options_and_cue_looks_validate(fixture):
     cfg["cue_looks"] = {"Drop": "mirror-choir"}
     with pytest.raises(ValueError, match="artwork impact modes"):
         Compositor(Project(project.data, fixture[3]))
+
+
+def test_cue_variants_keep_separate_palettes_and_modulate_after_overrides(fixture):
+    spec = handoff_project(fixture, blend=True)
+    layer = spec.data["layers"][0]
+    layer["mode"] = "contour-ink"
+    layer["seed"] = 88
+    layer["palette"] = ["#101010", "#404040", "#909090", "#efefef"]
+    cool = ["#0c1643", "#2467aa", "#68cee1", "#edf7ff"]
+    warm = ["#420e1a", "#ad2e43", "#f08251", "#f9eab6"]
+    layer["stage_track"] = {"default": {"amount": .16, "speed": .21}}
+    layer["show_effect"].update(
+        cue_looks={
+            "Wash": {"palette": cool, "amount": .30, "seed": 4},
+            "Glass": {"mode": "contour-ink", "palette": warm, "amount": .55, "density": .8, "seed": 92},
+        },
+        modulations=[{"target": "style.amount", "combine": "add", "range": [.04, .13], "axis": "x",
+                      "motion": {"kind": "named", "pattern": "circle", "repeat_clock": "source"}}],
+    )
+    with (
+        closing(Compositor(Project(spec.data, fixture[3]), scene=drawing)) as comp,
+        closing(Compositor(clean(fixture), scene=drawing)) as untreated,
+    ):
+        pixels, row = report(comp, 38)
+        current = comp.frame_reports()["sonic"]["show_effect"]["look_style"]
+        incoming = row["handoff"]["incoming_style"]
+        assert current["mode"] == incoming["mode"] == "contour-ink"
+        assert current["seed"] == 4 and incoming["seed"] == 92
+        assert current["palette"][0] == (12, 22, 67)
+        assert incoming["palette"][0] == (66, 14, 26)
+        assert .34 <= current["controls"]["amount"] <= .43
+        assert incoming["controls"]["amount"] - current["controls"]["amount"] == pytest.approx(.25)
+        assert current["controls"]["speed"] == incoming["controls"]["speed"] == .21
+        assert incoming["controls"]["density"] == .8
+        assert current["modulation"]["style.amount"]["value"] == current["controls"]["amount"]
+        assert incoming["modulation"]["style.amount"]["value"] == incoming["controls"]["amount"]
+        assert pixels.tobytes() != untreated.frame(38)[0].tobytes()
+        clear_pixels, clear = report(comp, 63)
+        base = comp.frame_reports()["sonic"]["show_effect"]["look_style"]
+        assert clear["phase"] == "clear" and "handoff" not in clear
+        assert base["seed"] == 88 and base["palette"][0] == (16, 16, 16)
+        assert .20 <= base["controls"]["amount"] <= .29
+        assert clear_pixels.tobytes() == untreated.frame(63)[0].tobytes()
+        assert report(comp, 38)[0].tobytes() == pixels.tobytes()
+
+
+@pytest.mark.parametrize(("look", "error"), [
+    ({"amount": 2}, "Cue look amount"),
+    ({"seed": -1}, "Cue look seed"),
+    ({"palette": ["#123", "#234"]}, "needs 4..8"),
+    ({"palette": ["#123", "#234", "#456", "not-a-colour"]}, "invalid CSS colour"),
+    ({"mode": "mirror-choir"}, "artwork impact modes"),
+    ({"opacity": .5}, "Unknown show effect cue look"),
+])
+def test_cue_style_rejects_invalid_overrides(fixture, look, error):
+    p = handoff_project(fixture, blend=True)
+    p.data["layers"][0]["show_effect"]["cue_looks"]["Glass"] = look
+    with pytest.raises(ValueError, match=error):
+        Compositor(Project(p.data, fixture[3]))
