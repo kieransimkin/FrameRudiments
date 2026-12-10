@@ -271,6 +271,26 @@ resetting the others. The active ramp's report includes its `end_cue` and
 `end_source_seconds` alongside progress. Fixed-duration style cues still work
 unchanged.
 
+### Inspect the cue frames without rendering
+
+```shell
+framerudiments inspect-artwork-cues project.json --layer art --cycle 1 --output cue-frames.json
+```
+
+Omit `--layer` to inspect all timed artwork layers, or `--output` to print
+JSON. Cycle numbers start at one. Frame numbers are zero-based positions
+in the complete output, including preceding repeats. Each resolved marker
+reports the authored source time, the sampled source time, the output time,
+the sampling error in milliseconds and whether it landed on that sample.
+A marker can be superseded by another event on the same frame. Out-of-cycle
+leads and style ramps whose matched finish lies outside the current activation
+are labelled rather than presented as successful cues.
+
+This evaluates the renderer's native cue and style logic without drawing
+pixels or opening a video encoder. It does not validate motion blur, shutter
+averaging or an already encoded file. The handoffs gallery supplies
+both layout-specific cue reports and jump links into the comparison videos.
+
 The payoff is drawn on the first native frame at or after its source target.
 If enabled, temporal shutter blending can mix that sample with its neighbours.
 Seeking does not need earlier frames. Schedule timing resets on each source

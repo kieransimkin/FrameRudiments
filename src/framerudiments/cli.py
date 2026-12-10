@@ -112,6 +112,11 @@ def main(argv=None):
     plan = commands.add_parser("plan", help="Validate pinned inputs and export the frame ledger")
     plan.add_argument("project")
     plan.add_argument("--output", required=True)
+    artwork = commands.add_parser("inspect-artwork-cues", help="Find the native output frames for artwork cues")
+    artwork.add_argument("project")
+    artwork.add_argument("--cycle", type=int, default=1, help="One-based excerpt repeat; defaults to 1")
+    artwork.add_argument("--layer", help="Exact artwork layer id; defaults to all timed artwork layers")
+    artwork.add_argument("--output", help="New JSON report; defaults to standard output")
     temporal = commands.add_parser(
         "inspect-temporal", help="Inspect exact native frame dependencies without rendering pixels"
     )
@@ -297,6 +302,19 @@ def main(argv=None):
             result = inspect_temporal(args.project, args.frame)
             if args.output:
                 write_inspection(args.output, result)
+                print(args.output)
+            else:
+                print(json.dumps(result, indent=2, allow_nan=False))
+        elif args.command == "inspect-artwork-cues":
+            from .sonic_cue_inspection import inspect_artwork_cues, write_artwork_cues
+
+            result = inspect_artwork_cues(args.project, cycle=args.cycle, layer_id=args.layer)
+            if args.output:
+                from pathlib import Path
+                from .preview_stream_profile import temporary_preflight
+
+                temporary_preflight(Path(args.output).parent)
+                write_artwork_cues(args.output, result)
                 print(args.output)
             else:
                 print(json.dumps(result, indent=2, allow_nan=False))

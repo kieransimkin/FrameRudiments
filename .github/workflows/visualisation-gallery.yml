@@ -234,12 +234,12 @@ jobs:
           done
       - name: Verify and publish artwork handoffs
         run: |
-          ruff check integration/qualify_impact_handoffs.py src/framerudiments/sonic_show_pack.py src/framerudiments/sonic_style_cues.py
+          ruff check integration/qualify_impact_handoffs.py src/framerudiments/sonic_show_pack.py src/framerudiments/sonic_style_cues.py src/framerudiments/sonic_cue_inspection.py
           NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_impact_handoffs.py --output "$RUNNER_TEMP/impact-handoffs"
           mkdir -p _site/impact-effects/handoffs/{styles,choreography}
           cp "$RUNNER_TEMP/impact-handoffs/"{index.html,evidence.json,widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/
           cp "$RUNNER_TEMP/impact-handoffs/styles/"{widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/styles/
-          cp "$RUNNER_TEMP/impact-handoffs/choreography/"{widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/choreography/
+          cp "$RUNNER_TEMP/impact-handoffs/choreography/"{widescreen.mp4,widescreen.png,widescreen-cues.json,portrait.mp4,portrait.png,portrait-cues.json} _site/impact-effects/handoffs/choreography/
       - name: Verify and publish Phosphor Scope
         run: |
           ruff check src/framerudiments/sonic_scope.py integration/qualify_phosphor_scope.py tests/test_sonic_scope.py
@@ -608,6 +608,9 @@ jobs:
               assert next(row[0] for row in clip['style_samples'] if row[1] == 1) == clip['style_lock_frame']
               assert all((handoffs / 'choreography' / (aspect + suffix)).stat().st_size > 0
                          for suffix in ('.mp4', '.png'))
+              audit = json.loads((handoffs / 'choreography' / (aspect + '-cues.json')).read_text())
+              assert any(m['kind'] == 'style_end' and m['status'] == 'landed'
+                         and m['frame'] == clip['style_lock_frame'] for m in audit['layers'][0]['marks'])
           assert (p / 'scopes/index.html').is_file()
           assert (p / 'scopes/examples.json').is_file()
           assert len(list((p / 'scopes').glob('*/*.png'))) == 24

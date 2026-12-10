@@ -262,17 +262,29 @@ class ImpactTiming:
             time_policy="source clock; original peaks and cue timestamps retained; no repeat carry",
         )
 
+    def cycle_at(self, frame):
+        p = self.project
+        output = min(Fraction(frame, p.fps), p.duration - Fraction(1, p.sample_rate))
+        return int(output // p.slice_duration)
+
+    def frame_at(self, seconds, cycle):
+        """First native output frame at or after a source time in this repeat."""
+        return ceil((float(cycle * self.project.slice_duration) + (seconds - self.start))
+                    * self.project.fps - EPSILON)
+
+    def activation_end(self, impact):
+        following = bisect_right(self.times, impact.seconds)
+        next_impact = self.times[following] if following < len(self.times) else self.end
+        return min(impact.rejoin, next_impact, self.end)
+
     def at(self, ctx):
         p = self.project
-        # Use the compositor's output-frame lattice, including subframe runs and
-        # fractional-duration excerpt repeats (which need not start on a frame).
-        output = min(Fraction(ctx.frame, p.fps), p.duration - Fraction(1, p.sample_rate))
-        cycle = output // p.slice_duration
-        cycle_time = cycle * p.slice_duration
+        # The same native frame lattice drives the cue inspection report.
+        cycle = self.cycle_at(ctx.frame)
         now = ctx.source_seconds
 
         def frame(seconds):
-            return ceil((float(cycle_time) + (seconds - self.start)) * p.fps - EPSILON)
+            return self.frame_at(seconds, cycle)
 
         def lead_progress(event):
             return (1 - (event.impact_beat - p.clock.beat_at(now)) / self.lead_beats
@@ -283,10 +295,8 @@ class ImpactTiming:
                     if event.tail_span_beats else max(0., now - event.release) / (event.rejoin - event.release))
 
         def report(active, phase, progress):
-            following = bisect_right(self.times, active.seconds)
-            next_impact = self.times[following] if following < len(self.times) else self.end
             return dict(
-                activation_end_source_seconds=min(active.rejoin, next_impact, self.end),
+                activation_end_source_seconds=self.activation_end(active),
                 phase=phase, progress=min(1., max(0., progress)), strength=active.strength, source=self.source,
                 anchor=active.anchor, source_anchor_seconds=active.anchor_seconds,
                 trigger_source_seconds=active.trigger, impact_source_seconds=active.seconds,

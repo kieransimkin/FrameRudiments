@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 from framerudiments import Compositor, Project
 from framerudiments.encoding import binaries
 from framerudiments.preview_stream_profile import temporary_preflight
+from framerudiments.sonic_cue_inspection import inspect_artwork_cues
 from qualify_impact_effects import CASES, END, FRAMES, FPS, START, demo_plate
 from qualify_pressure_emblem import source_inputs
 from qualify_sonic_visualisers import pin, write
@@ -221,6 +222,15 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
         actual = sha256(blend.frame(frame)[0].convert("RGB").tobytes()).hexdigest()
         require(actual == expected, "Backward seek changed the overlap frame")
 
+    if scripted:
+        audit = inspect_artwork_cues(paths[1])
+        landed = [r for r in audit["layers"][0]["marks"] if r["status"] == "landed"]
+        require(any(r["kind"] == "style_end" and r["cue"] == STYLE_LOCK[1] and r["frame"] == lock_frame
+                    for r in landed), "Cue inspection disagrees with the rendered finish frame")
+        require(all(any(r["cue"] == name and r["frame"] == frame for r in landed)
+                    for name, frame in hits.items()), "Cue inspection disagrees with the rendered landmarks")
+        write(output / f"{aspect}-cues.json", audit)
+
     clip = output / f"{aspect}.mp4"
     return dict(frames=FRAMES, fps=FPS, at_cues=hits, handoff=observed, midpoint_frame=sampled["centre"][0],
                 cue_styles=cue_styles, style_samples=style_samples, style_lock_frame=lock_frame if scripted else None,
@@ -262,8 +272,24 @@ def run(output, local_master):
                                         choreography_clips=choreography_clips, cue_sha256=pin(cues)["sha256"]))
 
     def players(group, path=""):
-        return "".join(f'<h3>{key.title()}</h3><video controls playsinline preload="none" '
-                       f'poster="{path}{key}.png" src="{path}{key}.mp4"></video>' for key in group)
+        sections = []
+        for key, clip in group.items():
+            player = f"clip-{path.strip('/') or 'handoffs'}-{key}"
+            video = f"{path}{key}.mp4"
+            marks = dict(clip["at_cues"])
+            if clip["style_lock_frame"] is not None:
+                marks.update({STYLE_SHIFT[1]: clip["style_samples"][0][0], STYLE_LOCK[1]: clip["style_lock_frame"]})
+            jumps = " · ".join(
+                f'<a data-player="{player}" data-time="{frame / FPS:.6f}" href="{video}#t={frame / FPS:.6f}">'
+                f'{escape(label)} (F{frame:03d})</a>'
+                for label, frame in sorted(marks.items(), key=lambda pair: pair[1])
+            )
+            audit = (f' · <a href="{path}{key}-cues.json">Cue frame report</a>'
+                     if clip["style_lock_frame"] is not None else "")
+            sections.append(f'<h3>{key.title()}</h3><video id="{player}" controls playsinline preload="none" '
+                            f'poster="{path}{key}.png" src="{video}"></video>'
+                            f'<p class="cue-jumps">Jump to: {jumps}{audit}</p>')
+        return "".join(sections)
 
     (output/"index.html").write_text(f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -280,7 +306,19 @@ a cool, sparse print to a warm, denser print, with a different palette, strength
 <h2>Land a new style inside a held effect</h2><p>Everything matches until Ink Shift. The right panel
 changes colour, intensity and detail on the tempo map, reaching the new settings exactly at Ink Lock.
 The held Contour Ink impact and release stay in place.</p>
-{players(choreography_clips, "choreography/")}<p><a href="evidence.json">Frame verification</a> · <a href="../">Back to On the Hit</a></p></html>
+{players(choreography_clips, "choreography/")}<p><a href="evidence.json">Frame verification</a> · <a href="../">Back to On the Hit</a></p>
+<script>
+document.addEventListener("click", event => {{
+  const link = event.target.closest("a[data-player]");
+  if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const player = document.getElementById(link.dataset.player);
+  if (!player || player.error) return;
+  event.preventDefault();
+  const seek = () => {{ player.pause(); player.currentTime = Number(link.dataset.time); }};
+  if (player.readyState >= 1) seek();
+  else {{ player.addEventListener("loadedmetadata", seek, {{once: true}}); player.load(); }}
+}});
+</script></html>
 """, encoding="utf-8")
 
 

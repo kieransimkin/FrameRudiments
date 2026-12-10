@@ -114,6 +114,17 @@ class StyleCues:
                     keys.setdefault(prop, []).append(key)
         self.tracks = {prop: ([k.seconds for k in values], values) for prop, values in keys.items()}
 
+    def landmarks(self, impact, end):
+        """List start markers and any authored finish markers for an activation."""
+        for prop, (times, keys) in self.tracks.items():
+            start = bisect_right(times, impact + EPSILON)
+            stop = bisect_right(times, end - EPSILON)
+            for key in keys[start:stop]:
+                eligible = key.end_seconds is None or key.end_seconds < end - EPSILON
+                yield "style_start", prop, key, key.seconds, eligible
+                if key.end_seconds is not None:
+                    yield "style_end", prop, key, key.end_seconds, eligible
+
     def at(self, impact, end, now, base_at):
         """Rebuild from the current impact, with a separate live ramp per property."""
         updates, readings = {}, {}

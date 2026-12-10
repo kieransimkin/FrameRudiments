@@ -141,45 +141,50 @@ class ShowEffect:
                                  style_cue_file=style_cue_ref,
                                  cue_control_order="stage, cue overrides, style cues, live rudiment modulation")
 
+    def timing_at(self, ctx):
+        if self.timing and (self.reactive or self.timing.source != "peak"):
+            return self.timing.at(ctx)
+        return None
+
+    def _driven_controls(self, ctx, state):
+        values, _, modulation = self.modulations.apply(ctx, state, {})
+        return {key: min(1., max(0., value)) for key, value in values.items()}, modulation
+
+    def style_at(self, ctx, event, palette, seed, *, stage=None):
+        """Resolve native look state without reading the backdrop or drawing pixels."""
+        if stage is None:
+            stage = self.track.at(ctx.source_seconds)
+        if event is None or event["phase"] in ("clear", "rejoin"):
+            variant = {}
+        else:
+            variant = self.variants.get(event["anchor"], {})
+        colours = variant.get("palette", palette)
+        controls = variant.get("controls", {})
+        readings = {}
+        if "program" in variant and event["phase"] != "lead":
+            def base_at(prop, seconds):
+                if prop == "palette":
+                    return colours
+                return controls[prop] if prop in controls else self.track.at(seconds)["state"][prop]
+
+            updates, readings = variant["program"].at(
+                event["impact_source_seconds"], event["activation_end_source_seconds"], ctx.source_seconds, base_at,
+            )
+            colours = updates.pop("palette", colours)
+            controls = {**controls, **updates}
+        controls, modulation = self._driven_controls(ctx, {**stage["state"], **controls})
+        return dict(mode=variant.get("mode", self.mode), palette=tuple(c[:3] for c in colours),
+                    seed=variant.get("seed", seed), controls=controls, modulation=modulation, style_cues=readings)
+
     def draw(self, canvas, ctx, bands, active, palette, seed, *, plate=None):
         stage = self.track.at(ctx.source_seconds)
-        def driven_controls(overrides):
-            values, _, modulation = self.modulations.apply(ctx, {**stage["state"], **overrides}, {})
-            return {key: min(1., max(0., value)) for key, value in values.items()}, modulation
-
-        def style_for(event):
-            if event is None or event["phase"] in ("clear", "rejoin"):
-                variant = {}
-            else:
-                variant = self.variants.get(event["anchor"], {})
-            colours = variant.get("palette", palette)
-            controls = variant.get("controls", {})
-            readings = {}
-            if "program" in variant and event is not None and event["phase"] != "lead":
-                def base_at(prop, seconds):
-                    if prop == "palette":
-                        return colours
-                    return controls[prop] if prop in controls else self.track.at(seconds)["state"][prop]
-
-                updates, readings = variant["program"].at(
-                    event["impact_source_seconds"], event["activation_end_source_seconds"], ctx.source_seconds, base_at,
-                )
-                colours = updates.pop("palette", colours)
-                controls = {**controls, **updates}
-            controls, modulation = driven_controls(controls)
-            look = variant.get("mode", self.mode)
-            local_seed = variant.get("seed", seed)
-            return dict(mode=look, palette=tuple(c[:3] for c in colours), seed=local_seed, controls=controls,
-                        modulation=modulation, style_cues=readings)
-
         driven = tuple(v*g for v, g in zip(bands, self.gains, strict=True)) if self.reactive else (0., 0., 0.)
         peaks = tuple((age, value) for i, age, value in active if i in self.lanes) if self.reactive else ()
         beat = self.project.clock.beat_at(ctx.source_seconds) if self.clock == "source" else ctx.beat
         if self.reads_backdrop:
-            timing = (self.timing.at(ctx) if self.timing and (self.reactive or self.timing.source != "peak")
-                      else None)
+            timing = self.timing_at(ctx)
             handoff = timing.get("handoff") if timing is not None else None
-            style = style_for(timing)
+            style = self.style_at(ctx, timing, palette, seed, stage=stage)
 
             def render(event, inputs):
                 return self.renderer(inputs["mode"], canvas.size, plate, ctx.source_seconds, beat, driven,
@@ -189,7 +194,7 @@ class ShowEffect:
                 tile = render(timing, style)
                 if handoff:
                     incoming = handoff["incoming"]
-                    next_style = style_for(incoming)
+                    next_style = self.style_at(ctx, incoming, palette, seed, stage=stage)
                     next_tile = render(incoming, next_style)
                     weight = handoff["mix"]
                     if tile.getchannel("A").getextrema() == next_tile.getchannel("A").getextrema() == (255, 255):
@@ -205,7 +210,7 @@ class ShowEffect:
             return dict(family=self.family, audio_response=self.reactive, beat=beat, bands=driven,
                         peak_count=len(peaks), controls=style["controls"], stage=stage, modulation=style["modulation"],
                         timing=timing, look=style["mode"], look_style=style)
-        controls, modulation = driven_controls({})
+        controls, modulation = self._driven_controls(ctx, stage["state"])
         try:
             tile = self.renderer(self.mode, canvas.size, ctx.source_seconds, beat, driven, peaks,
                                  tuple(c[:3] for c in palette), seed, controls)

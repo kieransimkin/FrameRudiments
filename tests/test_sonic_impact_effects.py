@@ -704,3 +704,62 @@ def test_style_endpoint_cannot_be_borrowed_from_the_next_impact(fixture):
 def test_style_endpoint_settings_are_checked(fixture, fields, message):
     with pytest.raises(ValueError, match=message):
         Compositor(choreography(fixture, {"Wash": {"amount": .90, **fields}}))
+
+
+def test_artwork_cue_cli_matches_native_compositor_and_cannot_overwrite(fixture, capsys, monkeypatch):
+    import json
+    from framerudiments.cli import main
+    from framerudiments.sonic_visualisers import SonicVisualiserLayer
+
+    p = choreography(fixture, {"Wash": {"amount": .9, "end_cue": "Release"}})
+    project_file = fixture[3] / "cue-audit.json"
+    project_file.write_text(json.dumps(p.data), encoding="utf-8")
+    report_file = fixture[3] / "marks.json"
+    with monkeypatch.context() as guard:
+        def forbidden(*_args):
+            raise AssertionError("An inspection must not draw pixels")
+
+        guard.setattr(SonicVisualiserLayer, "draw", forbidden)
+        args = ["inspect-artwork-cues", str(project_file), "--cycle", "2", "--layer", "sonic",
+                "--output", str(report_file)]
+        assert main(args) == 0
+        original = report_file.read_bytes()
+        assert main(args) == 2 and report_file.read_bytes() == original
+    document = json.loads(original)
+    assert document["fps"] == 30 and document["cycle"] == 2
+    marks = {r["kind"]: r for r in document["layers"][0]["marks"]}
+    assert marks["impact"]["status"] == marks["style_start"]["status"] == marks["style_end"]["status"] == "landed"
+    assert marks["style_end"]["frame"] == marks["release"]["frame"] == 171
+    assert marks["style_end"]["value"] == .9 and marks["style_end"]["sampling_error_ms"] == 0
+    with closing(Compositor(p, scene=drawing)) as compositor:
+        _, state = report(compositor, marks["style_end"]["frame"])
+        assert state["phase"] == marks["style_end"]["observed_phase"] == "release"
+        assert compositor.frame_reports()["sonic"]["show_effect"]["controls"]["amount"] == .9
+    assert main(["inspect-artwork-cues", str(project_file), "--cycle", "3"]) == 2
+    assert "cycle must be" in capsys.readouterr().err
+
+
+def test_artwork_inspection_reports_when_two_anchors_compete_for_one_sample(fixture):
+    import json
+    from framerudiments.sonic_cue_inspection import inspect_artwork_cues
+
+    pins = tempo_fixture(fixture, "[00:00.801]First\n[00:00.807]Second\n")
+    p = configured(fixture, "contour-ink", timing=dict(source="cue", cue_names=["First", "Second"]), **pins)
+    path = fixture[3] / "collision.json"
+    path.write_text(json.dumps(p.data), encoding="utf-8")
+    rows = {r["cue"]: r for r in inspect_artwork_cues(path)["layers"][0]["marks"] if r["kind"] == "impact"}
+    assert rows["First"]["frame"] == rows["Second"]["frame"] == 25
+    assert rows["First"]["status"] == "superseded" and rows["First"]["observed_anchor"] == "Second"
+    assert rows["Second"]["status"] == "landed" and rows["Second"]["sampling_error_ms"] > 0
+
+
+def test_artwork_inspection_marks_paired_style_target_outside_activation(fixture):
+    import json
+    from framerudiments.sonic_cue_inspection import inspect_artwork_cues
+
+    p = choreography(fixture, {"Wash": {"amount": .9, "end_cue": "Clean"}})
+    path = fixture[3] / "unavailable-finish.json"
+    path.write_text(json.dumps(p.data), encoding="utf-8")
+    style = [r for r in inspect_artwork_cues(path)["layers"][0]["marks"] if r["kind"].startswith("style_")]
+    assert len(style) == 2
+    assert all(r["status"] == "outside_activation" and r["frame"] is None for r in style)

@@ -6,7 +6,7 @@ Relief Stamp, Darkroom Sweep, Prismatic Outline, Chromatic Refocus, Stained Glas
 payoff on a peak, beat or cue, cue both ends of recovery, and change the palette
 or effect controls mid-hold, with their own optional finish cues.
 [Compare trigger and impact timing](https://kieransimkin.github.io/FrameRudiments/impact-effects/) or
-[watch cue-selected effects and palettes hand off](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).
+[jump to cue frames in the artwork comparison gallery](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).
 
 [Show Effects Pack](docs/show-effects.md) adds twelve original optical, material and kinetic renderers
 plus moving native depth masks in [Depth Echo](docs/depth-echo.md).
