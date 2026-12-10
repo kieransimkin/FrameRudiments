@@ -631,6 +631,61 @@ def test_invalid_pulse_movement_settings_are_rejected(fixture, fields, message):
         Compositor(configured(fixture, "elastic-tiles", timing=fields))
 
 
+def test_pulse_rate_cues_freeze_resume_and_repeat_without_phase_jumps(fixture):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.500]Freeze\n[00:01.700]Double\n"
+                         "[00:02.700]Release\n[00:03.300]Clean\n")
+    timing = paired_timing(pulse_rate_cues={"Freeze": 0, "Double": 2})
+    p = configured(fixture, "orbit-imprints", timing=timing, repeats=2, **pins)
+    p.data["layers"][0]["show_effect"]["reactive"] = False
+    with closing(Compositor(p, scene=drawing)) as comp:
+        frozen, first = report(comp, 45)
+        assert first["pulse_rate"] == 0 and first["pulse_rate_cue"] == "Freeze"
+        assert first["pulse_rate_source_seconds"] == 1.5
+        assert first["pulse_phase"] == pytest.approx(1/3)
+        for frame in range(45, 52):
+            pixels, state = report(comp, frame)
+            assert pixels.tobytes() == frozen.tobytes()
+            assert state["pulse_phase"] == first["pulse_phase"]
+        resumed = report(comp, 51)[1]
+        assert resumed["pulse_rate"] == 2 and resumed["pulse_rate_cue"] == "Double"
+        advanced, later = report(comp, 57)
+        assert later["pulse_phase"] == pytest.approx(5/6)
+        assert advanced.tobytes() != frozen.tobytes()
+        assert report(comp, 99)[1]["phase"] == "clear"
+        repeated, state = report(comp, 177)
+        assert repeated.tobytes() == advanced.tobytes()
+        assert state["pulse_phase"] == later["pulse_phase"]
+        assert report(comp, 57)[0].tobytes() == advanced.tobytes()
+        assert report(comp, 162)[1]["pulse_rate"] == 1
+
+
+def test_rate_changes_do_not_bleed_between_activations(fixture):
+    pins = tempo_fixture(fixture, "[00:00.800]Drop\n[00:00.900]Freeze\n"
+                         "[00:01.400]Drop\n[00:01.700]Double\n[00:02.700]Release\n[00:03.300]Clean\n")
+    timing = paired_timing(pulse_swing=1/3, pulse_period_beats=.5, pulse_rate_cues={"Freeze": 0, "Double": 2})
+    with closing(Compositor(configured(fixture, "elastic-tiles", timing=timing, **pins), scene=drawing)) as comp:
+        _, first = report(comp, 37)
+        assert first["pulse_rate"] == 0 and first["pulse_rate_cue"] == "Freeze"
+        _, second = report(comp, 42)
+        assert second["pulse_rate"] == 1 and second["pulse_rate_cue"] is None and second["pulse_phase"] == 0
+        _, resumed = report(comp, 51)
+        assert resumed["pulse_rate"] == 2 and resumed["pulse_phase"] == 0
+
+
+@pytest.mark.parametrize(("extra", "message"), [
+    ({"pulse_rate_cues": {"Unknown": 1}}, "pinned cue file"),
+    ({"pulse_rate_cues": {"Freeze": -1}}, "outside"),
+    ({"pulse_rate_cues": {"Freeze": 0}, "pulse_period_beats": 0}, "nonzero pulse_period_beats"),
+    ({"pulse_rate_cues": ["Freeze"]}, "must map exact cue names"),
+    ({"pulse_rate": True}, "must be finite"),
+])
+def test_bad_pulse_rate_tracks_are_rejected(fixture, extra, message):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.500]Freeze\n")
+    with pytest.raises(ValueError, match=message):
+        Compositor(configured(fixture, "elastic-tiles", timing={"source": "cue", "cue_names": ["Drop"], **extra},
+                              **pins))
+
+
 def test_impact_pulse_rejects_negative_period(fixture):
     with pytest.raises(ValueError, match="Impact pulse period beats"):
         Compositor(configured(fixture, "turbine-glass", timing={"pulse_period_beats": -1}))

@@ -1,6 +1,6 @@
 """Offline anticipation of visual impacts, without moving the source clock."""
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from fractions import Fraction
 from math import ceil, isfinite
@@ -26,6 +26,22 @@ class Impact:
     release_beat: float | None
     tail_span_beats: float | None
     clear_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _PulseRatePoint:
+    seconds: float
+    beat: float
+    travel: float
+    rate: float
+    cue: str
+
+
+def _pulse_travel(travel, beats, rate):
+    value = travel + beats * rate
+    if not isfinite(value):
+        raise ValueError("Impact pulse rate and beat span produce non-finite travel")
+    return value
 
 
 def cue_names(config, field):
@@ -89,9 +105,20 @@ class ImpactTiming:
             "cue_names", "grid", "snap_to_grid", "rejoin_grid", "lead_beats", "tail_beats",
             "release_cue_names", "clear_cue_names", "recovery_clock", "handoff_seconds", "handoff_beats",
             "pulse_period_beats", "pulse_swing", "pulse_curve", "lead_curve", "recovery_curve",
+            "pulse_rate", "pulse_rate_cues",
         }, "impact_timing")
         self.pulse_period_beats = number(config.get("pulse_period_beats", 1), "Impact pulse period beats", minimum=0)
         self.pulse_swing = number(config.get("pulse_swing", 0), "Impact pulse swing", minimum=0, maximum=.49)
+        self.pulse_rate = number(config.get("pulse_rate", 1), "Impact pulse rate", minimum=0)
+        pulse_rates = config.get("pulse_rate_cues", {})
+        if not isinstance(pulse_rates, dict) or any(
+            not isinstance(name, str) or not name or name != name.strip() for name in pulse_rates
+        ):
+            raise ValueError("impact_timing.pulse_rate_cues must map exact cue names to rates")
+        pulse_rates = {name: number(rate, f"Impact pulse rate for {name!r}", minimum=0)
+                       for name, rate in pulse_rates.items()}
+        if pulse_rates and not self.pulse_period_beats:
+            raise ValueError("Use a nonzero pulse_period_beats with pulse_rate_cues; use rate 0 to pause")
         self.lead_curve, self.recovery_curve, self.pulse_curve = (
             _ProgressCurve.parse(config[key], key) if key in config else None
             for key in ("lead_curve", "recovery_curve", "pulse_curve")
@@ -160,7 +187,7 @@ class ImpactTiming:
 
         wanted = cue_names(config, "cue_names") if self.source == "cue" else set()
         cues = ()
-        if self.source == "cue" or self.hold:
+        if self.source == "cue" or self.hold or pulse_rates:
             if "cues" not in project.data:
                 raise ValueError("Impact cues require a pinned project cue file")
             cue_ref = project.ref(project.data["cues"])
@@ -290,6 +317,23 @@ class ImpactTiming:
                 targets[impact] = candidate
         self.times = tuple(sorted(targets))
         self.impacts = tuple(targets[when] for when in self.times)
+        rate_rows, rate_times = cue_track(pulse_rates.keys(), "pulse_rate_cues")
+        self.pulse_tracks = {}
+        if rate_rows:
+            for impact in self.impacts:
+                end = self.activation_end(impact)
+                start_index = bisect_left(rate_times, impact.seconds)
+                stop_index = bisect_left(rate_times, end)
+                if stop_index <= start_index:
+                    continue
+                beat, travel, rate = beat_at(impact.seconds), 0., self.pulse_rate
+                points = []
+                for cue in rate_rows[start_index:stop_index]:
+                    next_beat = beat_at(cue.source_seconds)
+                    travel = _pulse_travel(travel, next_beat-beat, rate)
+                    beat, rate = next_beat, pulse_rates[cue.text]
+                    points.append(_PulseRatePoint(cue.source_seconds, beat, travel, rate, cue.text))
+                self.pulse_tracks[impact.seconds] = rate_times[start_index:stop_index], tuple(points)
         self.anchor_names = (frozenset(wanted) if self.source == "cue" else frozenset({"Beat grid"})
                              if self.source == "beat" else frozenset(names[i] for i in lanes))
         self.evidence = dict(
@@ -297,6 +341,7 @@ class ImpactTiming:
             source=self.source, alignment=self.alignment, pulse_period_beats=self.pulse_period_beats,
             lead_curve=config.get("lead_curve"), recovery_curve=config.get("recovery_curve"),
             pulse_swing=self.pulse_swing, pulse_curve=config.get("pulse_curve"),
+            pulse_rate=self.pulse_rate, pulse_rate_cues=pulse_rates,
             lead_seconds=self.lead if self.lead_beats is None else None, lead_beats=self.lead_beats,
             tail_seconds=self.tail if self.tail_beats is None and not (self.locked_rejoin or paired) else None,
             tail_beats=self.tail_beats, rejoin_grid=config.get("rejoin_grid"),
@@ -352,11 +397,19 @@ class ImpactTiming:
             curve = self.lead_curve if phase == "lead" else self.recovery_curve if phase == "tail" else None
             period = self.pulse_period_beats
             pulse_phase = 0.
+            rate_point = None
+            if active.seconds in self.pulse_tracks:
+                times, points = self.pulse_tracks[active.seconds]
+                i = bisect_right(times, now + EPSILON)
+                rate_point = points[i-1] if i else None
+            rate = rate_point.rate if rate_point else self.pulse_rate
             if period and phase != "impact":
                 anchor_beat = active.impact_beat
                 if anchor_beat is None:
                     anchor_beat = p.clock.beat_at(active.seconds)
-                pulse_phase = _pulse_progress(source_beat - anchor_beat, period, self.pulse_swing)
+                travel = (_pulse_travel(rate_point.travel, max(0., source_beat-rate_point.beat), rate)
+                          if rate_point else _pulse_travel(0., source_beat-anchor_beat, rate))
+                pulse_phase = _pulse_progress(travel, period, self.pulse_swing)
             render_pulse = self.pulse_curve.sample(pulse_phase) if self.pulse_curve else pulse_phase
             return dict(
                 activation_end_source_seconds=self.activation_end(active),
@@ -365,6 +418,9 @@ class ImpactTiming:
                 anchor=active.anchor, source_anchor_seconds=active.anchor_seconds,
                 trigger_source_seconds=active.trigger, impact_source_seconds=active.seconds,
                 impact_source_beat=active.impact_beat, pulse_phase=pulse_phase, render_pulse_phase=render_pulse,
+                pulse_rate=rate if period else 0.,
+                pulse_rate_cue=rate_point.cue if rate_point else None,
+                pulse_rate_source_seconds=rate_point.seconds if rate_point else None,
                 impact_frame=frame(active.seconds), target_beat=active.target_beat,
                 rejoin_source_seconds=active.rejoin,
                 rejoin_frame=frame(active.rejoin) if active.rejoin < self.end else None,

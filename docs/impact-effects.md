@@ -95,6 +95,24 @@ motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).
 
+### Change pulse rate inside an effect
+
+`impact_timing.pulse_rate` is the starting rate multiplier (default `1`).
+Use `pulse_rate_cues` to set the rate at named cues in the project's pinned
+cue file. For example, `{"Freeze": 0, "Double Time": 2}` stops the motion at
+its current pose and later resumes from that same phase at twice the speed.
+Use a nonzero `pulse_period_beats` with a rate track. Rate changes use the
+source beat clock, retain swing and pulse curves, and never change the audio.
+
+Each impact starts a new rate track. Matching cues at or after the impact
+apply until the next impact or the end of the effect (exclusive); pre-roll
+and repeats do not inherit an earlier impact's rate. If two rate cues share
+a source time, the last one authored wins. Render reports show `pulse_rate`
+and the latest applied `pulse_rate_cue` with its exact source time. A pulse
+freeze does not freeze the source footage or other modulation inputs.
+
+[Compare steady motion with freeze and double time](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-rate-cues).
+
 ### Shape the motion without moving the cues
 
 Optional `impact_timing.lead_curve` and `impact_timing.recovery_curve` map the
