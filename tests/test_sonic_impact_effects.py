@@ -1484,3 +1484,77 @@ def test_rejoin_allows_tape_splice_variant_but_checks_every_look(fixture):
     config["cue_looks"] = {"Snare": "radial-punch"}
     with pytest.raises(ValueError, match="including cue looks"):
         Compositor(project)
+
+
+def test_drop_guard_keeps_cue_pose_and_reports_original_suppressed_peak(fixture):
+    import json
+
+    from framerudiments.sonic_cue_inspection import inspect_artwork_cues
+
+    rule = {"Drop": {"after_beats": .5}}
+    guarded = mixed_project(fixture, cue_peak_guards=rule)
+    unguarded = mixed_project(fixture)
+    with (
+        closing(Compositor(guarded, scene=drawing, layer_cache=False)) as keep,
+        closing(Compositor(unguarded, scene=drawing, layer_cache=False)) as normal,
+    ):
+        assert report(keep, 8)[0].tobytes() == report(normal, 8)[0].tobytes()
+        assert report(keep, 13)[1].get("handoff") is None
+        guarded_image, guarded_row = report(keep, 16)
+        normal_image, normal_row = report(normal, 16)
+        assert guarded_row["source"] == "cue" and guarded_row["phase"] == "tail"
+        assert normal_row["source"] == "peak" and normal_row["phase"] == "impact"
+        assert guarded_image.tobytes() != normal_image.tobytes()
+        assert keep.frame(136)[0].tobytes() == keep.frame(16)[0].tobytes()
+        assert keep.project.audio_ref == normal.project.audio_ref
+    path = fixture[3] / "guarded.json"
+    path.write_text(json.dumps(guarded.data), encoding="utf-8")
+    doc = inspect_artwork_cues(path, cycle=2)["layers"][0]
+    (hit,) = doc["guarded_peak_impacts"]
+    assert hit["anchor"] == "Snare" and hit["protected_cue"] == "Drop"
+    assert hit["anchor_source_seconds"] == hit["impact_source_seconds"] == .53125
+    assert hit["would_sample_frame"] == 136
+    assert {r["anchor"] for r in doc["marks"]} == {"Drop"}
+
+
+def test_guard_boundaries_follow_variable_tempo_and_keep_distinct_cues(fixture):
+    from framerudiments.sonic_impact_timing import ImpactTiming
+
+    p = mixed_project(fixture, labels="[00:01.400]Drop\n[00:01.450]Accent\n")
+    config = dict(source="cue+peak", cue_names=["Drop", "Accent"],
+                  cue_peak_guards={"Drop": {"before_beats": .5, "after_beats": .5},
+                                   "Accent": {"after_beats": .05}})
+    peaks = [(t, 0, 1.) for t in (1.09, 1.10, 1.30, 1.50, 1.55, 1.56)]
+    plan = ImpactTiming(p, config, peaks, ("Snare",), {0})
+    # A half beat is .30 s before Drop but .15 s afterwards here. Accent's
+    # short nested guard must not hide the later end of Drop's wider guard.
+    assert [p.seconds for p in plan.impacts] == [1.09, 1.4, 1.45, 1.56]
+    assert [r["impact_source_seconds"] for r in plan.guarded_peaks] == [1.10, 1.30, 1.50, 1.55]
+    assert all(r["protected_cue"] == "Drop" for r in plan.guarded_peaks)
+    assert plan.evidence["guarded_peak_count"] == 4
+
+
+def test_guard_uses_resolved_impacts_not_raw_cues_or_peak_times(fixture):
+    from framerudiments.sonic_impact_timing import ImpactTiming
+
+    p = mixed_project(fixture, labels="[00:01.400]Drop\n")
+    config = dict(source="cue+peak", cue_names=["Drop"], nudge_seconds=.1,
+                  cue_peak_guards={"Drop": {"after_beats": .78}})
+    peaks = [(1.65, 0, .8), (1.75, 0, 1.)]
+    plan = ImpactTiming(p, config, peaks, ("Snare",), {0})
+    assert [p.seconds for p in plan.impacts] == [1.5, 1.85]
+    (hit,) = plan.guarded_peaks
+    assert hit["anchor_source_seconds"] == 1.65
+    assert hit["impact_source_seconds"] == 1.75 and hit["cue_impact_source_seconds"] == 1.5
+
+
+@pytest.mark.parametrize(("change", "error"), [
+    ({"source": "cue", "cue_peak_guards": {}}, r"requires cue\+peak source"),
+    ({"cue_peak_guards": {"Missing": {}}}, "Unknown impact_timing.cue_peak_guards"),
+    ({"cue_peak_guards": {"Drop": .5}}, "must be an object"),
+    ({"cue_peak_guards": {"Drop": {"before_beats": -.5}}}, "outside"),
+    ({"cue_peak_guards": {"Drop": {"after_beats": float("inf")}}}, "must be finite"),
+])
+def test_guard_settings_fail_early(fixture, change, error):
+    with pytest.raises(ValueError, match=error):
+        Compositor(mixed_project(fixture, **change))

@@ -241,11 +241,12 @@ jobs:
         run: |
           ruff check integration/qualify_impact_handoffs.py src/framerudiments/sonic_show_pack.py src/framerudiments/sonic_style_cues.py src/framerudiments/sonic_cue_inspection.py
           NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_impact_handoffs.py --output "$RUNNER_TEMP/impact-handoffs"
-          mkdir -p _site/impact-effects/handoffs/{styles,choreography,cue-to-snare}
+          mkdir -p _site/impact-effects/handoffs/{styles,choreography,cue-to-snare,protected-drop}
           cp "$RUNNER_TEMP/impact-handoffs/"{index.html,evidence.json,widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/
           cp "$RUNNER_TEMP/impact-handoffs/styles/"{widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/styles/
           cp "$RUNNER_TEMP/impact-handoffs/choreography/"{widescreen.mp4,widescreen.png,widescreen-cues.json,portrait.mp4,portrait.png,portrait-cues.json} _site/impact-effects/handoffs/choreography/
           cp "$RUNNER_TEMP/impact-handoffs/cue-to-snare/"{widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/cue-to-snare/
+          cp "$RUNNER_TEMP/impact-handoffs/protected-drop/"{widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/protected-drop/
           for aspect in widescreen portrait; do
             mkdir -p "_site/impact-effects/handoffs/choreography/$aspect-stills"
             cp "$RUNNER_TEMP/impact-handoffs/choreography/$aspect-stills/"{stills.json,frame-*.png} "_site/impact-effects/handoffs/choreography/$aspect-stills/"
@@ -635,6 +636,14 @@ jobs:
               assert len(clip['handoff']) >= 5 and clip['at_cues']['Quiet'] > clip['at_cues']['Snare 3']
               assert clip['decoded_pcm_sha256'] == handoff_result['clips'][aspect]['decoded_pcm_sha256']
               assert all((handoffs / 'cue-to-snare' / (aspect + suffix)).stat().st_size > 0
+                         for suffix in ('.mp4', '.png'))
+          assert set(handoff_result['guarded_source_clips']) == {'widescreen', 'portrait'}
+          for aspect, clip in handoff_result['guarded_source_clips'].items():
+              assert clip['fps'] == 60 and clip['frames'] == 210 and clip['backward_seek_verified']
+              assert clip['held_across_guarded_peak'] and len(clip['guarded_peaks']) == 1
+              assert clip['guarded_peaks'][0]['would_sample_frame'] == clip['at_cues']['Skipped snare']
+              assert clip['decoded_pcm_sha256'] == handoff_result['mixed_source_clips'][aspect]['decoded_pcm_sha256']
+              assert all((handoffs / 'protected-drop' / (aspect + suffix)).stat().st_size > 0
                          for suffix in ('.mp4', '.png'))
           assert set(handoff_result['choreography_clips']) == {'widescreen', 'portrait'}
           for aspect, clip in handoff_result['choreography_clips'].items():

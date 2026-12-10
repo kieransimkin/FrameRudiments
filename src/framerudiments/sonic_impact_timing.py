@@ -208,6 +208,40 @@ def _pose_rule(name, raw):
     return target, end, ease, direction, turns
 
 
+def _guarded_peak_targets(targets, guards, beat_at):
+    """Discard peak impacts covered by a named cue's resolved beat window."""
+    windows = []
+    for hit in targets.values():
+        before, after = guards.get(hit.anchor, (0., 0.))
+        if hit.source == "cue" and (before or after):
+            beat = beat_at(hit.seconds)
+            windows.append((beat - before, beat + after, hit.seconds, hit.anchor))
+    windows.sort()
+
+    # Build a prefix of windows that extend coverage farther. A shorter
+    # overlapping window must not hide the farther end of an earlier one.
+    starts, covering = [], []
+    for window in windows:
+        if not covering or window[1] > covering[-1][1]:
+            starts.append(window[0])
+            covering.append(window)
+    dropped = []
+    for at in sorted(targets) if starts else ():
+        hit = targets[at]
+        if hit.source != "peak":
+            continue
+        beat = beat_at(at)
+        index = bisect_right(starts, beat + EPSILON) - 1
+        if index < 0 or beat > covering[index][1] + EPSILON:
+            continue
+        left, right, cue_at, cue = covering[index]
+        dropped.append(dict(anchor=hit.anchor, anchor_source_seconds=hit.anchor_seconds,
+                            impact_source_seconds=at, protected_cue=cue, cue_impact_source_seconds=cue_at,
+                            window_source_beats=[left, right]))
+        del targets[at]
+    return dropped
+
+
 class ImpactTiming:
     """Precompute source targets. Draw any frame without playing earlier frames."""
 
@@ -217,7 +251,7 @@ class ImpactTiming:
             "cue_names", "grid", "snap_to_grid", "rejoin_grid", "lead_beats", "tail_beats",
             "release_cue_names", "clear_cue_names", "recovery_clock", "handoff_seconds", "handoff_beats",
             "pulse_period_beats", "pulse_swing", "pulse_curve", "lead_curve", "recovery_curve",
-            "pulse_rate", "pulse_rate_cues", "pulse_pose_cues",
+            "pulse_rate", "pulse_rate_cues", "pulse_pose_cues", "cue_peak_guards",
         }, "impact_timing")
         self.pulse_period_beats = number(config.get("pulse_period_beats", 1), "Impact pulse period beats", minimum=0)
         self.pulse_swing = number(config.get("pulse_swing", 0), "Impact pulse swing", minimum=0, maximum=.49)
@@ -306,6 +340,16 @@ class ImpactTiming:
             return seconds_for_beat(project.clock, beat, self.start, self.end)
 
         wanted = cue_names(config, "cue_names") if uses_cues else set()
+        guard_config = config.get("cue_peak_guards", {})
+        if "cue_peak_guards" in config and not mixed:
+            raise ValueError("impact_timing.cue_peak_guards requires cue+peak source")
+        fields(guard_config, wanted, "impact_timing.cue_peak_guards")
+        guards = {}
+        for name, rule in guard_config.items():
+            field = f"impact_timing.cue_peak_guards[{name!r}]"
+            fields(rule, {"before_beats", "after_beats"}, field)
+            guards[name] = tuple(number(rule.get(key, 0), f"{field}.{key}", minimum=0)
+                                 for key in ("before_beats", "after_beats"))
         cues = ()
         if uses_cues or self.hold or pulse_rates or poses:
             if "cues" not in project.data:
@@ -442,6 +486,7 @@ class ImpactTiming:
                 incumbent.source != "cue", -incumbent.strength, incumbent.anchor_seconds, incumbent.anchor,
             ):
                 targets[impact] = candidate
+        self.guarded_peaks = _guarded_peak_targets(targets, guards, beat_at) if guards else []
         self.times = tuple(sorted(targets))
         self.impacts = tuple(targets[when] for when in self.times)
         rate_rows, rate_times = cue_track(pulse_rates.keys(), "pulse_rate_cues")
@@ -527,6 +572,8 @@ class ImpactTiming:
         )
         if mixed:
             self.evidence["coincident_target_policy"] = "named cues outrank recorded peaks at the same target time"
+        if "cue_peak_guards" in config:
+            self.evidence.update(cue_peak_guards=guard_config, guarded_peak_count=len(self.guarded_peaks))
 
     def cycle_at(self, frame):
         p = self.project

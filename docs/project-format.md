@@ -345,7 +345,8 @@ time displacement behind a moving native mesh, see [Depth Echo](depth-echo.md).
 [Artwork impacts](impact-effects.md) add a `show_effect.impact_timing` track
 for backdrop effects such as Radial Punch and Tape Splice. They treat the preceding composite
 within `bounds`, can count back from a recorded peak, beat subdivision or named
-cue, combine cues and recorded peaks with `source: "cue+peak"`, use later cues
+cue, combine cues and recorded peaks with `source: "cue+peak"`, omit visual
+peaks near selected cues using `cue_peak_guards`, use later cues
 for the start and end of recovery, crossfade anchor-selected looks,
 and animate settings with style cues inside a held look. Turbine Glass, Elastic
 Tiles, Orbit Imprints, Louver Flip, Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel, Ink Drift, Tidal Mirror and Prism Current use `pulse_period_beats` for motion on the source tempo map;

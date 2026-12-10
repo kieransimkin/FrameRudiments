@@ -478,6 +478,32 @@ a handoff, and the cue inspection report retains that origin for each mark.
 
 [Compare a direct cut with a blend from Radial Punch into Tape Splice](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/#cue-to-snare).
 
+### Give a named cue room before or after its impact
+
+On a `"cue+peak"` track, set an optional guard for any label in `cue_names`:
+
+```json
+"cue_peak_guards": {
+  "Drop": {"before_beats": 0.25, "after_beats": 0.8}
+}
+```
+
+The window is inclusive and measured on the source beat map around the
+cue's **resolved impact**, after any snapping, nudging or trigger-aligned lead.
+Optional `before_beats` and `after_beats` default to zero; two zero widths leave
+the existing exact-collision rule in place. Matching peaks are omitted as
+visual impacts, including their own anticipation; other peaks keep their
+timestamps and cues are never omitted by a guard. Overlapping windows
+combine, and the guard does not create a hold or suppress spectrum movement.
+Anticipation for an eligible hit outside the window can still enter it.
+Use explicit Release or Clean cues for the duration of the underlying look.
+
+`inspect-artwork-cues` lists suppressed targets under `guarded_peak_impacts`,
+including the original peak time and the frame it would have landed on.
+They are not reported as rendered landmarks and do not produce cue stills.
+[Compare the unguarded and protected Drop](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/#protected-drop).
+
+
 
 ### Change a look while it is still active
 

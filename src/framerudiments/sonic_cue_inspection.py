@@ -115,7 +115,13 @@ def _inspect_layer(project, layer, cycle):
             rows.append(row)
 
     rows.sort(key=lambda r: (r["target_source_seconds"], r["impact_source_seconds"], r["kind"], r.get("property", "")))
-    return dict(id=layer.id, mode=layer.mode, marks=rows)
+    result = dict(id=layer.id, mode=layer.mode, marks=rows)
+    if "cue_peak_guards" in timing.evidence:
+        result["guarded_peak_impacts"] = [
+            dict(peak, would_sample_frame=timing.frame_at(peak["impact_source_seconds"], cycle))
+            for peak in timing.guarded_peaks
+        ]
+    return result
 
 
 def _attach_video_clock(report, video, video_sha256, ffprobe):
