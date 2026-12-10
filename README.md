@@ -1,5 +1,11 @@
 # FrameRudiments
 
+[Visual Performance Suite](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/)
+compares four treatments on StemLab's pinned *Star Lights Glow*: [Beat Prism](docs/beat-prism.md)
+samples different times through masks, [Relight the Set](docs/relight-the-set.md) follows geometry,
+[Type Choreography](docs/type-choreography.md) animates playable accents around a steady title, and
+[Performance Score](docs/performance-score.md) layers an authored control take over cue states.
+
 [Checked legacy headers and helpers, scoped values and palettes, bounded controls and pinned clocks](docs/isf-audio.md#upstream-compatibility) expand the checked upstream ISF subset.
 
 The [reviewed legacy ISF gallery](https://kieransimkin.github.io/FrameRudiments/isf-legacy/) covers the remaining 19 files from the [pinned VIDVOX collection](https://github.com/VIDVOX/ISF-Files/tree/395072d48b3ce7351ccb20a5fda54470591324df/ISF/). The catalogue recognises 327/327 files: 308 through the structural guard and 19 through exact-source compatibility profiles.

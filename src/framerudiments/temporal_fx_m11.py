@@ -13,6 +13,7 @@ from math import ceil, cos, floor, isfinite, radians, sin
 
 from PIL import Image
 
+from . import beat_prism
 from .io import fields, integer, number
 from .parameter_modulation import ParameterModulations
 from .quality_effects import linear_shutter_composite
@@ -24,8 +25,8 @@ MAX_HISTORY = 32
 MAX_STRIPS = 24
 MAX_ECHOES = 12
 MAX_BLUR_SAMPLES = 12
-_ALLOWED = {'boundary', 'time_remap', 'motion_echoes', 'directional_blur', 'slit_scan', 'modulations'}
-_ORDER = ('time_remap', 'motion_echoes', 'directional_blur', 'slit_scan')
+_ALLOWED = {'boundary', 'time_remap', 'motion_echoes', 'directional_blur', 'slit_scan', 'beat_prism', 'modulations'}
+_ORDER = ('time_remap', 'motion_echoes', 'directional_blur', 'slit_scan', 'beat_prism')
 TEMPORAL_CONTROL_RANGES = {
     'motion_echoes': {'count': (1, MAX_ECHOES), 'delay_frames': (1, MAX_HISTORY),
                      'decay': (0, 1), 'strength': (0, 1),
@@ -152,6 +153,8 @@ def _settings(project, config):
             'reverse': _bool(cfg.get('reverse', False), 'slit_scan.reverse'),
             'strength': number(cfg.get('strength', 1), 'slit strength', minimum=0, maximum=1),
         }
+    if 'beat_prism' in config:
+        result['beat_prism'] = beat_prism.settings(config['beat_prism'])
     return result
 
 
@@ -164,6 +167,7 @@ class TemporalFXPlan:
     limits: dict
     parameters: tuple = ()
     modulation_values: tuple = ()
+    prism_rejoined: str | None = None
 
     def settings(self):
         return {stage: dict(values) for stage, values in self.parameters}
@@ -192,11 +196,16 @@ class NativeTemporalFX:
         if self.span <= 0:
             raise ValueError('temporal_fx requires a positive source repeat span')
         self.config = _settings(project, config)
+        self.prism = (beat_prism.BeatPrism(project, self.config['beat_prism'],
+                                         max_mask_bytes=MAX_SOURCE_BYTES)
+                      if 'beat_prism' in self.config else None)
+        self.prism_past = (min(project.frame_count - 1, ceil(self.span) - 1)
+                           if self.config['boundary'] == 'repeat' else project.frame_count - 1)
         self.context_at = context_at
         self.controls = ParameterModulations(project, config.get('modulations', []), context_at,
             temporal_parameter_descriptors(self.config), label='temporal_fx')
         self.drivers = {target: driver for target, driver, _, _ in self.controls.bindings}
-        self.files = self.controls.files
+        self.files = [*self.controls.files, *(self.prism.files if self.prism else ())]
         self.evidence = {'schema': SCHEMA, 'order': list(_ORDER),
             'settings': {key: ({**value, 'rate': list(value['rate'])} if key == 'time_remap' else value)
                          if isinstance(value, dict) else value for key, value in self.config.items()},
@@ -271,6 +280,10 @@ class NativeTemporalFX:
             roles.extend((f'slit:{i}', self._samples(frame, frame - round(Fraction(
                 (slit['strips'] - 1 - i if slit['reverse'] else i) * slit['history_frames'],
                 slit['strips'] - 1)))) for i in range(slit['strips']))
+        rejoined = None
+        if self.prism is not None:
+            prism_roles, rejoined = self.prism.taps(frame, self._cycle(frame)[0])
+            roles.extend(prism_roles)
         unique = tuple(sorted({index for _name, refs in roles for index, _weight in refs}))
         if not unique or len(unique) > MAX_SOURCE_FRAMES:
             raise ValueError('temporal_fx exceeds 48 independent native frame taps')
@@ -284,6 +297,8 @@ class NativeTemporalFX:
         blur_copies = sum(bool(refs) for name, refs in roles if name.startswith('blur:'))
         retained_buffers = 2 * len(unique) + 2 * interpolated + echo_copies + blur_copies + 10
         size_bytes = retained_buffers * self.size[0] * self.size[1] * 3
+        if self.prism is not None:
+            size_bytes += self.prism.mask_bytes
         if size_bytes > MAX_SOURCE_BYTES:
             raise ValueError('temporal_fx exceeds the 256 MiB retained native RGB budget')
         return TemporalFXPlan(frame, tuple(roles), unique,
@@ -293,7 +308,8 @@ class NativeTemporalFX:
              'boundary': self.config['boundary']},
             tuple((stage, tuple(config[stage].items())) for stage in TEMPORAL_CONTROL_RANGES
                   if stage in config),
-            tuple((target, tuple(value.items())) for target, value in reports.items()))
+            tuple((target, tuple(value.items())) for target, value in reports.items()),
+            prism_rejoined=rejoined)
 
     def apply(self, frame_images, plan, context):
         """Compose detached, identical-sized native frames without mutating inputs."""
@@ -382,6 +398,10 @@ class NativeTemporalFX:
                 output = linear_shutter_composite([output, mosaic], [1 - weight, weight], strength=1)
             applied.append({'effect': 'slit_scan', 'strips': slit['strips'],
                             'axis': slit['axis'], 'strength': weight})
+        if self.prism is not None:
+            drawn = [] if plan.prism_rejoined is not None else self.prism.overlay(output, sample)
+            applied.append({'effect': 'beat_prism', 'drawn_regions': drawn,
+                            'rejoin_cue': plan.prism_rejoined})
         return output, {'schema': SCHEMA, 'frame': plan.frame,
             'ordered_stages': [key for key in _ORDER if key in self.config],
             'sources': list(plan.source_frames), 'roles': plan.document()['roles'],
@@ -399,7 +419,7 @@ def _translate(image, dx, dy):
         (1, 0, -dx, 0, 1, -dy), resample=Image.Resampling.BICUBIC, fillcolor=(0, 0, 0))
 
 
-def temporal_fx_bounds(config):
+def temporal_fx_bounds(config, *, prism_past=None):
     """Conservative source reach for authored temporal_fx cache invalidation.
 
     A remap window is finite; derive its maximal displacement exactly rather
@@ -441,4 +461,9 @@ def temporal_fx_bounds(config):
         # window, adding at most the authored history lookback.
         past += max(0, ceil(-min(diff))) + 1
         future += max(0, ceil(max(diff))) + 1
+    if 'beat_prism' in config:
+        # The authored pulse grid can cover arbitrary beat intervals.
+        # Where only a draft document is available, its existing
+        # programme ceiling remains a conservative invalidation.
+        past = max(past, 10_000_000 if prism_past is None else prism_past)
     return int(past), int(future)

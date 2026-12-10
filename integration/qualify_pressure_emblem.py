@@ -57,7 +57,7 @@ def star_art(path):
     tile.resize((280, 280), Image.Resampling.LANCZOS).save(path)
 
 
-def source_inputs(root, local_master):
+def source_inputs(root, local_master, *, expanded_percussion=False):
     import soundfile as sf
     from dancerudiments_authoring.recording import write_recording
     from stemlab.analysis.rudiment_recordings import AxisSpec, EnvelopeBank, fourier_axes
@@ -91,6 +91,12 @@ def source_inputs(root, local_master):
         AxisSpec("low_peak", audio, high_pass=38, low_pass=165),
         *fourier_axes(audio, bands=18, fft_size=4096, minimum=35, maximum=9000, spacing="log"),
     ]
+    if expanded_percussion:
+        axes.extend((
+            AxisSpec("snare_peak", audio, high_pass=350, low_pass=2500),
+            AxisSpec("hat_peak", audio, high_pass=5200, low_pass=11000),
+            AxisSpec("vocal_band", audio, high_pass=700, low_pass=3400),
+        ))
     recording = root / "stemlab.json"
     write_recording(
         recording, bank.compose(axes, name="pressure_emblem_star_lights", normalization="per-axis")

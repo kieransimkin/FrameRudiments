@@ -1,0 +1,84 @@
+"""Normalize a saved Standard MIDI performance into the existing finite take."""
+from fractions import Fraction
+from math import ceil
+
+from .control_take_m15 import MAX_EVENTS, source_identity
+from .effect_graph import EffectGraph
+from .io import integer, number
+from .midi_control_take_m15 import MIDIControlTake, bindings_for, control_key
+from .smf_timing import read_smf
+
+
+def import_midi_controls(project, reference, *, bindings, offset_seconds, lease_frames):
+    """Compile device-free CC/pitchbend into the same take hardware uses.
+
+    The SMF conductor track and explicit output-clock offset determine event
+    positions. Existing native take semantics own quantization, replay and
+    expiry. The source beat map remains authoritative for the rendered graph.
+    """
+    if any(key in project.data for key in ("osc_control_take", "midi_control_take")):
+        raise ValueError("Import a MIDI performance against a project without an attached finite take")
+    if "effect_graph" not in project.data:
+        raise ValueError("MIDI control import needs effect_graph")
+    lease = integer(lease_frames, "MIDI source-frame lease", minimum=1, maximum=project.frame_count)
+    offset = Fraction(str(number(offset_seconds, "MIDI output offset", minimum=-86400, maximum=86400)))
+    graph = EffectGraph(project.effect_graph_spec)
+    admitted = bindings_for(project, graph, bindings)
+    lookup = {binding.address: binding for binding in admitted}
+    midi = read_smf(project, reference)
+    rows, mapped, outside, ignored = {}, 0, 0, 0
+    for elapsed, _track, message in midi.events:
+        if message.type == "control_change" and message.control < 120:
+            key = control_key("cc", message.channel + 1, message.control)
+            raw = message.value
+        elif message.type == "pitchwheel":
+            key = control_key("pitchbend", message.channel + 1)
+            raw = message.pitch + 8192
+        else:
+            ignored += 1
+            continue
+        binding = lookup.get(key)
+        if binding is None:
+            ignored += 1
+            continue
+        seconds = elapsed + offset
+        frame = ceil(seconds * project.fps)
+        if seconds < 0 or frame >= project.frame_count:
+            outside += 1
+            continue
+        pair = frame, key
+        if len(rows) == MAX_EVENTS and pair not in rows:
+            raise ValueError("SMF control take exceeds the finite take event budget")
+        mapped += 1
+        rows[pair] = dict(
+            frame=frame, control=key, raw=raw, value=binding.map_raw(raw),
+            source_seconds=project.source_time(frame), beat=project.continuous_beat(frame),
+        )
+    if not rows:
+        raise ValueError("SMF contains no bound controls inside the encoded programme")
+    project.verify_inputs()
+    return MIDIControlTake({
+        "schema": MIDIControlTake.schema,
+        "source": source_identity(project),
+        "bindings": [binding.document() for binding in admitted],
+        "lease_frames": lease,
+        "events": [rows[pair] for pair in sorted(rows)],
+        "capture": {
+            "kind": "standard_midi_file",
+            "input_closed": True,
+            "last_frame": project.frame_count - 1,
+            "smf_sha256": midi.reference["sha256"],
+            "smf_type": midi.midi_type,
+            "parser": midi.parser,
+            "ticks_per_quarter": midi.ppqn,
+            "tempo_changes": midi.tempo_changes,
+            "output_offset_seconds": float(offset),
+            "alignment": "authored output seconds; first encoded frame not before event",
+            "statistics": {
+                "matched_messages": mapped,
+                "replaced_same_frame_messages": mapped - len(rows),
+                "outside_programme_messages": outside,
+                "ignored_messages": ignored,
+            },
+        },
+    }, project, graph)

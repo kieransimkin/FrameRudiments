@@ -33,7 +33,8 @@ def temporal_fx_contract(compositor):
     from .temporal_fx_m11 import temporal_fx_bounds
 
     past, future = temporal_fx_bounds({**spec.evidence['settings'],
-        'modulations': [row['config'] for row in spec.evidence['modulations']]})
+        'modulations': [row['config'] for row in spec.evidence['modulations']]},
+        prism_past=spec.prism_past)
     return {'schema': spec.evidence['schema'], 'config': deepcopy(spec.evidence),
             'source_read_bounds': {'past_frames': past, 'future_frames': future},
             'max_unique_frames': 48, 'max_retained_rgb_bytes': 256 * 1024 * 1024,

@@ -335,6 +335,14 @@ leases and exact cleanup. See the [MIDI contract, actual frame comparison and
 60 fps native demonstration](midi-controls-m15.md).
 
 
+## Visual performance suite
+
+See [Beat Prism](beat-prism.md) for masked source-frame timing,
+[Relight the Set](relight-the-set.md) for geometry-aware light,
+[Type Choreography](type-choreography.md) for readable animated type,
+and [Performance Score](performance-score.md) for cue-driven effect-graph controls.
+The four share the existing project source clock; none retimes the audio track.
+
 ## MIDI note layers
 
 A `type: "notes"` layer consumes a hash-pinned finite note timeline through `file`.

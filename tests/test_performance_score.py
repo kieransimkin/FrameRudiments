@@ -1,0 +1,164 @@
+"""Cue base, real compositor replay, and exact Standard MIDI clock import."""
+from contextlib import closing
+from copy import deepcopy
+from hashlib import sha256
+
+import pytest
+
+from framerudiments import Compositor, Project
+from framerudiments.midi_control_import import import_midi_controls
+import test_osc_controls_m15 as osc_fixture
+
+
+source = osc_fixture.source
+
+
+BINDINGS = [{"message": "cc", "channel": 1, "controller": 16, "node": "gain",
+             "property": "opacity", "minimum": 0, "maximum": 1}]
+
+
+def _pin(path):
+    return {"path": str(path), "sha256": sha256(path.read_bytes()).hexdigest()}
+
+
+def _score(source, *, factor=1):
+    cues = source.base / "stage.lrc"
+    cues.write_text("[00:00.30]Build\n[00:00.50]Drop\n", encoding="utf-8")
+    data = deepcopy(source.data)
+    data["render_quality"]["temporal_samples"] = factor
+    data["cues"] = _pin(cues)
+    data["performance_score"] = {
+        "default": {"gain": {"opacity": .2}},
+        "cues": {
+            "Build": {"transition_seconds": .4, "state": {"gain": {"opacity": .8}}},
+            "Drop": {"transition_seconds": .2, "state": {"gain": {"opacity": 1}}},
+        },
+    }
+    return Project(data, source.base)
+
+
+def _opacity(comp, frame):
+    ctx = comp.context(frame)
+    return comp.effect_graph_controls.values(ctx, comp.effect_graph)["gain", "opacity"]
+
+
+def test_cues_interrupt_from_actual_value_and_replay_at_source_loop(source):
+    score = _score(source)
+    with closing(Compositor(score, layer_cache=False)) as comp:
+        frames = [0, 3, 9, 15, 21, 27]
+        expected = [.2, .2, .29375, .5, .75, 1]
+        results = [_opacity(comp, frame) for frame in frames]
+        assert results == pytest.approx(expected)
+        assert [_opacity(comp, frame + 30) for frame in frames] == pytest.approx(expected)
+        sample, _ = comp.frame(21)
+        report = comp.evidence()["performance_score"]["last_used"]
+        assert report["cue"] == "Drop"
+        assert report["transition_fraction"] == pytest.approx(.5)
+        assert report["cue_base"][0]["value"] == pytest.approx(.75)
+        comp.frame(6)
+        assert comp.frame(21)[0].tobytes() == sample.tobytes()
+        assert score.summary()["performance_score"] == score.data["performance_score"]
+
+
+def test_motion_is_applied_on_top_of_cue_base(source):
+    score = _score(source)
+    data = deepcopy(score.data)
+    data["effect_graph_controls"] = [{
+        "node": "gain", "property": "opacity",
+        "motion": {"kind": "named", "pattern": "circle"},
+        "range": [.1, .2], "axis": 0, "combine": "add", "weight": .5,
+    }]
+    with closing(Compositor(Project(data, score.base), layer_cache=False)) as comp:
+        key = "gain", "opacity"
+        for frame, base in [(0, .2), (9, .29375), (21, .75)]:
+            native = comp.effect_graph_controls.native.values(comp.context(frame), comp.effect_graph)[key]
+            authored = comp.effect_graph.base_control_value(*key)
+            assert native > authored  # nonzero contribution through the real driver
+            assert _opacity(comp, frame) == pytest.approx(base + native - authored)
+
+
+def _saved_smf(path, *, conflict=False):
+    mido = pytest.importorskip("mido")
+    tracks = [
+        mido.MidiTrack([mido.MetaMessage("set_tempo", tempo=500000),
+                        mido.MetaMessage("set_tempo", tempo=1000000, time=240)]),
+        mido.MidiTrack([mido.Message("control_change", control=16, value=9, time=240),
+                        mido.Message("control_change", control=16, value=127),
+                        mido.Message("control_change", control=16, value=0, time=240)]),
+    ]
+    if conflict:
+        tracks.append(mido.MidiTrack([mido.MetaMessage("set_tempo", tempo=333333, time=240)]))
+    mido.MidiFile(type=1, ticks_per_beat=480, tracks=tracks).save(path)
+
+
+def test_imported_smf_uses_conductor_tempo_and_releases_to_advanced_cues(source, monkeypatch):
+    scored = _score(source, factor=4)
+    path = scored.base / "gesture.mid"
+    _saved_smf(path)
+    take = import_midi_controls(scored, _pin(path), bindings=BINDINGS,
+                               offset_seconds=.0105, lease_frames=3)
+    events = take.document()["events"]
+    assert [(e["frame"], e["raw"]) for e in events] == [(16, 127), (46, 0)]
+    assert events[0]["source_seconds"] == events[1]["source_seconds"] == scored.source_time(16)
+    assert events[0]["beat"] < events[1]["beat"]
+    assert take.evidence["capture"]["tempo_changes"] == 2
+    assert take.evidence["capture"]["statistics"]["replaced_same_frame_messages"] == 1
+    ref = take.write(scored.base / "imported.json")
+    data = dict(scored.data, midi_control_take=ref)
+    path.unlink()  # Ordinary replay needs the frozen file, not the SMF.
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("Ordinary replay may not open a device or reparse an SMF")
+
+    monkeypatch.setattr("framerudiments.smf_timing.read_smf", forbidden)
+    monkeypatch.setattr("framerudiments.midi_protocol_m15._module", forbidden)
+    with (closing(Compositor(Project(data, scored.base), layer_cache=False)) as performed,
+          closing(Compositor(Project(scored.data, scored.base), layer_cache=False)) as clean):
+        for frame in (8, 15, 20, 26, 45, 50):
+            assert performed.frame(frame)[0].tobytes() == clean.frame(frame)[0].tobytes()
+        gesture = performed.frame(16)[0].tobytes()
+        assert clean.frame(16)[0].tobytes() != gesture
+        assert performed.frame(46)[0].tobytes() != clean.frame(46)[0].tobytes()
+        assert performed.frame(16)[0].tobytes() == gesture
+        report = performed.evidence()
+        assert report["midi_controls"]["last_used"]["active_controls"] == ["/midi/cc/1/16"]
+        assert report["performance_score"]["last_used"]["cue"] == "Drop"
+        assert report["midi_controls"]["replay_device_activity"] is False
+
+
+def test_osc_take_still_layers_and_expiry_rejoins_current_cue(source):
+    score = _score(source)
+    take, _ = osc_fixture.capture_take(score, lease=2)
+    ref = take.write(score.base / "osc-take.json")
+    replay = Project(dict(score.data, osc_control_take=ref), score.base)
+    with closing(Compositor(replay, layer_cache=False)) as comp:
+        assert _opacity(comp, 0) == pytest.approx(.25)
+        assert _opacity(comp, 3) == pytest.approx(.2)
+        assert _opacity(comp, 30) == pytest.approx(.75)
+        assert _opacity(comp, 33) == pytest.approx(.2)
+
+
+def test_smf_failures_are_explicit(source):
+    score = _score(source)
+    midi = score.base / "conflict.mid"
+    _saved_smf(midi, conflict=True)
+    with pytest.raises(ValueError, match="Conflicting simultaneous MIDI tempos"):
+        import_midi_controls(score, _pin(midi), bindings=BINDINGS, offset_seconds=0, lease_frames=2)
+    _saved_smf(midi)
+    with pytest.raises(ValueError, match="no bound controls"):
+        import_midi_controls(score, _pin(midi), bindings=BINDINGS, offset_seconds=6, lease_frames=2)
+
+
+@pytest.mark.parametrize(
+    ("config", "message"),
+    [
+        ({"default": {"missing": {"opacity": .3}}}, "unknown or inapplicable"),
+        ({"default": {"gain": {"opacity": 2}}}, "outside"),
+        ({"default": {"gain": {"opacity": True}}}, "finite"),
+        ({"cues": []}, "cue map"),
+        ({"default": {}}, "at least one"),
+    ],
+)
+def test_invalid_score_controls_fail_before_render(source, config, message):
+    with pytest.raises(ValueError, match=message):
+        Compositor(Project(dict(source.data, performance_score=config), source.base), layer_cache=False)

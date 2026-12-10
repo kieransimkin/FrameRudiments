@@ -157,13 +157,13 @@ def stage_plate(size, frame, font_path):
     return image.convert("RGB")
 
 
-def make_plates(root, key, size, font):
+def make_plates(root, key, size, font, *, plate_fn=stage_plate):
     folder = root / f"{key}-plates"
     folder.mkdir()
     rows = []
     for i in range(round((END - START) * PLATE_FPS)):
         path = folder / f"frame-{i:03d}.png"
-        stage_plate(size, i, font).save(path, compress_level=2)
+        plate_fn(size, i, font).save(path, compress_level=2)
         rows.append(pin(path))
     manifest = folder / "frames.json"
     write(

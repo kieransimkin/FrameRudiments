@@ -45,6 +45,7 @@ class Project:
                 "post_effects",
                 "effect_graph",
                 "effect_graph_controls",
+                "performance_score",
                 "osc_control_take",
                 "midi_control_take",
                 "effect_graph_backend",
@@ -68,6 +69,8 @@ class Project:
         )
         if data.get("schema") != "framerudiments.project.v1":
             raise ValueError("Expected framerudiments.project.v1")
+        if "performance_score" in data and "effect_graph" not in data:
+            raise ValueError("performance_score requires effect_graph")
         if "effect_graph_backend" in data:
             if data["effect_graph_backend"] not in ("cpu", "gpu", "auto"):
                 raise ValueError("effect_graph_backend must be cpu, gpu or auto")
@@ -355,6 +358,7 @@ class Project:
                 {"effect_graph_controls": self.data["effect_graph_controls"]}
                 if "effect_graph_controls" in self.data else {}
             ),
+            **({"performance_score": self.data["performance_score"]} if "performance_score" in self.data else {}),
             **({"effect_graph_backend": self.data["effect_graph_backend"]}
                if "effect_graph_backend" in self.data else {}),
             **({"osc_control_take": self.osc_control_take_ref} if self.osc_control_take_ref else {}),

@@ -34,6 +34,7 @@ SONIC_MODES = (
         "pressure-emblem",
         "infinity-shutters",
         "circuit-atlas",
+        "relight-the-set",
         "club-lens",
         "phosphor-scope",
         "living-ink",
@@ -120,6 +121,7 @@ class SonicVisualiserLayer:
                 "emblem",
                 "shutters",
                 "circuit",
+                "relight",
                 "club_lens",
                 "scope",
                 "living_ink",
@@ -421,6 +423,20 @@ class SonicVisualiserLayer:
             self.evidence["isf_audio"] = self.isf.evidence
         elif "isf_audio" in config:
             raise ValueError("ISF audio settings apply only to isf-audio")
+        self.relight = None
+        if self.mode == "relight-the-set":
+            try:
+                from .sonic_relight import RelightSet
+            except ImportError as exc:
+                raise ValueError("Install framerudiments[materials] to render Relight the Set") from exc
+            left, top, right, bottom = self.bounds
+            self.relight = RelightSet(
+                project, config.get("relight", {}), config.get("stage_track", {}),
+                self.names, (right - left, bottom - top)
+            )
+            self.evidence["relight"] = self.relight.evidence
+        elif "relight" in config:
+            raise ValueError("Relight settings apply only to relight-the-set")
         self.club_lens = None
         if self.mode == "club-lens":
             from .sonic_club_lens import ClubLens
@@ -440,6 +456,7 @@ class SonicVisualiserLayer:
             "pressure-emblem",
             "infinity-shutters",
             "circuit-atlas",
+            "relight-the-set",
             "club-lens",
         ):
             raise ValueError("stage_track needs a supported scene visualiser")
@@ -598,6 +615,8 @@ class SonicVisualiserLayer:
             self.frame_report["living_ink"] = self.ink.draw(canvas, now, self.palette)
         elif self.scope is not None:
             self.frame_report["scope"] = self.scope.draw(canvas, ctx, self.palette)
+        elif self.relight is not None:
+            self.frame_report["relight"] = self.relight.draw(canvas, ctx, bands, active)
         elif self.club_lens is not None:
             self.frame_report["club_lens"] = self.club_lens.draw(canvas, ctx, bands, self.palette)
         elif self.circuit is not None:

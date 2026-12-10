@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from .io import sha256
+from .io import read_json, sha256
 from .midi_notes import import_midi_notes
 from .note_view_dispatch import SETTINGS
 
@@ -22,6 +22,13 @@ def main(argv=None):
     ports.add_argument('--api', choices=APIS, required=True)
     validate = commands.add_parser('validate')
     validate.add_argument('project')
+    controls = commands.add_parser('import-controls', help='Convert saved SMF CC/pitch-bend to a finite MIDI take')
+    controls.add_argument('project')
+    controls.add_argument('midi')
+    controls.add_argument('--bindings', required=True, help='JSON list of the existing MIDI binding objects')
+    controls.add_argument('--offset-seconds', type=float, required=True, help='Align SMF tick zero to output seconds')
+    controls.add_argument('--lease-frames', type=int, required=True)
+    controls.add_argument('--output', required=True)
     notes = commands.add_parser('import-notes', help='Normalize SMF 0/1 notes without opening a device')
     notes.add_argument('project')
     notes.add_argument('midi')
@@ -47,6 +54,17 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == 'ports':
         result = input_ports(args.api)
+    elif args.command == 'import-controls':
+        from .midi_control_import import import_midi_controls
+
+        project = Project.load(args.project)
+        path = Path(args.midi).resolve()
+        take = import_midi_controls(
+            project, {'path': str(path), 'sha256': sha256(path)},
+            bindings=read_json(args.bindings), offset_seconds=args.offset_seconds, lease_frames=args.lease_frames,
+        )
+        result = {'status': 'imported', 'file': take.write(args.output), 'take': take.evidence,
+                  'replay_device_activity': False}
     elif args.command == 'import-notes':
         project = Project.load(args.project)
         path = Path(args.midi).resolve()

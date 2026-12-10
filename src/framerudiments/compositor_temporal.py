@@ -42,7 +42,7 @@ def _repeat_span(project):
     return Fraction((project.end_sample - project.start_sample) * project.fps, project.sample_rate)
 
 
-def temporal_read_bounds(document):
+def temporal_read_bounds(document, *, project=None):
     """Conservative whole-frame dependency reach derived from native settings.
 
     Modulation can select the full eight-frame shutter. True subframes read
@@ -57,8 +57,26 @@ def temporal_read_bounds(document):
     future = 1 if quality.time_samples > 1 else 0
     if 'temporal_fx' in post:
         from .temporal_fx_m11 import temporal_fx_bounds
-        fx_past, fx_future = temporal_fx_bounds(post['temporal_fx'])
+        fx = post['temporal_fx']
+        prism_past = None
+        if isinstance(fx, dict) and 'beat_prism' in fx:
+            if project is not None:
+                span = _repeat_span(project)
+                prism_past = (min(project.frame_count - 1, ceil(span) - 1)
+                              if fx.get('boundary', 'repeat') == 'repeat' else project.frame_count - 1)
+            else:
+                audio = document.get('audio')
+                if isinstance(audio, dict) and 'stemlab_loop' not in document:
+                    start, end = audio.get('start_sample', 0), audio.get('end_sample')
+                    rate, fps = audio.get('sample_rate'), document.get('fps', 60)
+                    repeats = 1 if fx.get('boundary', 'repeat') == 'repeat' else audio.get('repeats', 1)
+                    if (all(type(v) is int for v in (start, end, rate, fps, repeats))
+                            and 0 <= start < end and rate > 0 and fps > 0 and repeats > 0):
+                        prism_past = max(0, ceil(Fraction((end - start) * fps * repeats, rate)) - 1)
+        fx_past, fx_future = temporal_fx_bounds(fx, prism_past=prism_past)
         past += fx_past
+        if isinstance(fx, dict) and 'beat_prism' in fx:
+            past = min(10_000_000, past)
         future += fx_future
     return past, future
 
@@ -66,7 +84,7 @@ def temporal_read_bounds(document):
 def temporal_contract(project):
     """JSON-only native sampling capabilities without raster or GPU evaluation."""
     factor = project.output_quality.time_samples
-    past, future = temporal_read_bounds(project.data)
+    past, future = temporal_read_bounds(project.data, project=project)
     return {
         'schema': SCHEMA,
         'coordinate': 'exact_encoded_frame_position',

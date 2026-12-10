@@ -2,15 +2,13 @@
 
 from collections import Counter, defaultdict, deque
 from copy import deepcopy
-from fractions import Fraction
-from io import BytesIO
-from pathlib import Path
 
-from .io import integer, number, sha256
+from .io import integer, number
 from .midi_protocol_m15 import MIDIInput
-from .note_timeline import MAX_BYTES, MAX_NOTES, NoteTimeline, source_identity
+from .note_timeline import MAX_NOTES, NoteTimeline, source_identity
+from .smf_timing import MAX_SMF_EVENTS, read_smf
 
-MAX_EVENTS = MAX_NOTES * 4
+MAX_EVENTS = MAX_SMF_EVENTS
 
 
 def decode_note_message(message):
@@ -218,44 +216,10 @@ class MIDINoteCapture:
 def import_midi_notes(project, reference, *, offset_seconds):
     """Import SMF 0/1 through Mido; never open an output or native input port."""
     offset = number(offset_seconds, "Authored MIDI offset", minimum=-86400, maximum=86400)
-    ref = project.ref(reference)
-    if ref["bytes"] > MAX_BYTES:
-        raise ValueError("MIDI file exceeds the bounded import budget")
-    try:
-        import mido
-    except ImportError as exc:
-        raise RuntimeError("SMF import needs the optional framerudiments[notes] extra") from exc
-    midi = mido.MidiFile(file=BytesIO(Path(ref["path"]).read_bytes()), clip=False)
-    if midi.type not in (0, 1) or not 1 <= midi.ticks_per_beat <= 32767:
-        raise ValueError("SMF import supports synchronous type 0/1 with positive PPQN only")
-    if not 1 <= len(midi.tracks) <= 128:
-        raise ValueError("MIDI track budget exceeded")
-    events = []
-    track_names = {}
-    for track, messages in enumerate(midi.tracks):
-        ticks = 0
-        for index, message in enumerate(messages):
-            if message.type == "track_name" and str(track) not in track_names:
-                name = "".join(c if c.isprintable() else " " for c in message.name).strip()[:80]
-                if name:
-                    track_names[str(track)] = name
-            ticks += integer(message.time, "MIDI delta ticks")
-            events.append((ticks, track, index, message))
-            if len(events) > MAX_EVENTS:
-                raise ValueError("MIDI message budget exceeded")
-    events.sort(key=lambda row: row[:3])
+    midi = read_smf(project, reference)
     builder = NoteEvents(project, allow_preroll=offset < 0)
-    tempo, previous, elapsed = 500000, 0, Fraction(0)
-    tempo_at_tick = {}
     clipped = ignored = 0
-    for tick, track, _index, message in events:
-        elapsed += Fraction((tick - previous) * tempo, midi.ticks_per_beat * 1000000)
-        previous = tick
-        if message.type == "set_tempo":
-            tempo = integer(message.tempo, "MIDI tempo", minimum=1, maximum=0xFFFFFF)
-            if tick in tempo_at_tick and tempo_at_tick[tick] != tempo:
-                raise ValueError("Conflicting simultaneous MIDI tempos")
-            tempo_at_tick[tick] = tempo
+    for elapsed, track, message in midi.events:
         seconds = float(elapsed) + offset
         if seconds > float(project.duration):
             clipped += 1
@@ -272,20 +236,18 @@ def import_midi_notes(project, reference, *, offset_seconds):
         if seconds < 0:
             clipped += 1
         builder.add(seconds, raw, track=track)
-    if sha256(ref["path"]) != ref["sha256"]:
-        raise ValueError("MIDI input changed during import")
     project.verify_inputs()
     return builder.finish(
         provenance={
             "kind": "standard_midi_file",
-            "smf_sha256": ref["sha256"],
-            "parser": "mido " + mido.version.__version__,
-            "smf_type": midi.type,
-            "track_names": track_names,
-            "ticks_per_quarter": midi.ticks_per_beat,
+            "smf_sha256": midi.reference["sha256"],
+            "parser": midi.parser,
+            "smf_type": midi.midi_type,
+            "track_names": midi.track_names,
+            "ticks_per_quarter": midi.ppqn,
             "offset_seconds": offset,
             "alignment": "explicit authored offset; not inferred from audio",
-            "tempo_changes": len(tempo_at_tick),
+            "tempo_changes": midi.tempo_changes,
             "clipped_events": clipped,
             "ignored_events": ignored,
         }

@@ -193,6 +193,19 @@ jobs:
           ruff check integration/qualify_release_visuals.py tests/test_release_visuals_gallery.py
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_release_visuals_gallery.py
           python integration/qualify_release_visuals.py --site _site --output _site/release-visuals
+      - name: Verify and publish Visual Performance Suite
+        run: |
+          ruff check integration/qualify_ukf_visual_suite.py integration/relight_suite_demo.py integration/performance_score_suite_demo.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_beat_prism.py tests/test_relight_the_set.py tests/test_type_choreography.py tests/test_performance_score.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_ukf_visual_suite.py --output "$RUNNER_TEMP/visual-performance-suite"
+          mkdir -p _site/visual-performance-suite
+          cp "$RUNNER_TEMP/visual-performance-suite/"{index.html,evidence.json} _site/visual-performance-suite/
+          for name in beat-prism relight type-choreography performance-score; do
+            mkdir -p "_site/visual-performance-suite/$name"
+            for aspect in widescreen portrait; do
+              cp "$RUNNER_TEMP/visual-performance-suite/$name/$aspect."{mp4,png} "_site/visual-performance-suite/$name/"
+            done
+          done
       - name: Verify and publish Phosphor Scope
         run: |
           ruff check src/framerudiments/sonic_scope.py integration/qualify_phosphor_scope.py tests/test_sonic_scope.py

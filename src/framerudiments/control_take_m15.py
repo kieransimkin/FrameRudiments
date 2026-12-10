@@ -94,8 +94,12 @@ def numeric_bindings_for(project, graph, rows):
         targets.add((node, prop))
         lower, upper = descriptor['range']
         result.append(Binding(address, node, prop, descriptor['type'], lower, upper))
-    if len(native_targets | targets) > MAX_GRAPH_CONTROLS:
-        raise ValueError('Combined native and OSC controls exceed 64 targets')
+    all_targets = native_targets | targets
+    if 'performance_score' in project.data:
+        from .performance_score import score_targets
+        all_targets |= score_targets(project.data['performance_score'])
+    if len(all_targets) > MAX_GRAPH_CONTROLS:
+        raise ValueError(f'Combined cue, native and recorded controls exceed {MAX_GRAPH_CONTROLS} targets')
     return tuple(result)
 
 

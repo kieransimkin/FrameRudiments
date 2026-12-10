@@ -31,6 +31,7 @@ from .note_renderers import NoteLayer
 from .shooting_star import ShootingStarLayer
 from .sprite_groups import SpriteGroupLayer
 from .sonic_visualisers import SonicVisualiserLayer
+from .type_choreography import TypeChoreographyLayer
 from .sprite_animation import SpriteSheet
 from .transforms import sample_rgba_tile, place_rgba
 
@@ -381,6 +382,8 @@ class Compositor:
             if cfg.get("type") == "sprite-group"
             else SonicVisualiserLayer(project, cfg)
             if cfg.get("type") == "sonic-visualiser"
+            else TypeChoreographyLayer(project, cfg, TextBlock)
+            if cfg.get("type") == "type-choreography"
             else Sprite(project, cfg)
             for cfg in project.data.get("layers", [])
         ]
@@ -476,6 +479,11 @@ class Compositor:
             EffectGraphControls(project, self.effect_graph, project.data.get("effect_graph_controls", []), self.context)
             if self.effect_graph is not None else None
         )
+        if "performance_score" in project.data:
+            from .performance_score import ScoredEffectGraphControls
+
+            self.effect_graph_controls = ScoredEffectGraphControls(
+                project, self.effect_graph, self.effect_graph_controls)
         if getattr(project, "osc_control_take_ref", None) is not None:
             from .osc_control_take_m15 import RecordedOSCControls
 
@@ -932,7 +940,7 @@ class Compositor:
             layer.id: layer.frame_report
             for layer in self.layers
             if isinstance(layer, (RudimentLayer, ParticleEmitter, NaturalMaterialLayer, NoteLayer,
-                                  ShootingStarLayer, SpriteGroupLayer, SonicVisualiserLayer))
+                                  ShootingStarLayer, SpriteGroupLayer, SonicVisualiserLayer, TypeChoreographyLayer))
             and layer.frame_report is not None
         }
         if self.word_indicator and self.word_indicator.frame_report is not None:
@@ -955,7 +963,7 @@ class Compositor:
             virtual.close()
         for layer in self.layers:
             if isinstance(layer, (NaturalMaterialLayer, ParticleEmitter, NoteLayer, ShootingStarLayer,
-                                  SpriteGroupLayer, Sprite, SonicVisualiserLayer)):
+                                  SpriteGroupLayer, Sprite, SonicVisualiserLayer, TypeChoreographyLayer)):
                 layer.close()
         for layer in self.lyric_art.values():
             layer.close()
@@ -983,6 +991,8 @@ class Compositor:
         virtual = getattr(self, "_temporal_virtual", None)
         controls = (virtual or self).effect_graph_controls
         return dict(
+            **({"performance_score": controls.performance_evidence}
+               if controls is not None and hasattr(controls, "performance_evidence") else {}),
             **({"midi_controls": controls.midi_evidence}
                if controls is not None and hasattr(controls, "midi_evidence") else {}),
             **({"osc_controls": controls.osc_evidence}
@@ -1029,6 +1039,8 @@ class Compositor:
                if any(isinstance(x, SpriteGroupLayer) for x in self.layers) else {}),
             **({'sonic_visualisers': {x.id: x.evidence for x in self.layers if isinstance(x, SonicVisualiserLayer)}}
                if any(isinstance(x, SonicVisualiserLayer) for x in self.layers) else {}),
+            **({"type_choreography": {x.id: x.evidence for x in self.layers if isinstance(x, TypeChoreographyLayer)}}
+               if any(isinstance(x, TypeChoreographyLayer) for x in self.layers) else {}),
             **({'note_layers': {x.id: x.evidence for x in self.layers if isinstance(x, NoteLayer)}}
                if any(isinstance(x, NoteLayer) for x in self.layers) else {}),
             **(
