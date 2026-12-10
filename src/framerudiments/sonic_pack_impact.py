@@ -13,6 +13,9 @@ IMPACT_MODES = (
 )
 
 
+PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens"})
+
+
 def _ease(x):
     x = min(1.0, max(0.0, x))
     return x * x * (3 - 2 * x)

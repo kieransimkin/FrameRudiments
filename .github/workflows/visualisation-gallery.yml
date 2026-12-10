@@ -232,6 +232,11 @@ jobs:
               cp "$RUNNER_TEMP/impact-effects/$name/$aspect."{mp4,png} "_site/impact-effects/$name/"
             done
           done
+          for aspect in widescreen portrait; do
+            mkdir -p "_site/impact-effects/pose-route/$aspect-stills"
+            cp "$RUNNER_TEMP/impact-effects/pose-route/$aspect-cues.json" "_site/impact-effects/pose-route/"
+            cp "$RUNNER_TEMP/impact-effects/pose-route/$aspect-stills/"{stills.json,frame-*.png} "_site/impact-effects/pose-route/$aspect-stills/"
+          done
       - name: Verify and publish artwork handoffs
         run: |
           ruff check integration/qualify_impact_handoffs.py src/framerudiments/sonic_show_pack.py src/framerudiments/sonic_style_cues.py src/framerudiments/sonic_cue_inspection.py
@@ -593,6 +598,19 @@ jobs:
               for aspect, proof in versions.items():
                   assert proof['verified_matches'] and proof['cold_and_backward_seek_verified']
                   assert all((timing / name / (aspect + suffix)).stat().st_size > 0 for suffix in ('.mp4', '.png'))
+          for aspect, proof in comparison['clips']['pose-route'].items():
+              directory = timing / 'pose-route'
+              audit = json.loads((directory / proof['pose_audit']).read_text())
+              assert audit['exported_video']['exact_frame_grid'] and audit['exported_video']['sha256'] == proof['sha256']
+              marks = {m['kind']: m for m in audit['layers'][0]['marks'] if 'pulse_pose' in m}
+              pose = marks['pose_lock']
+              assert pose['pose_locked'] and pose['render_pulse_phase'] == .25
+              assert all(m['status'] == 'landed' and m['exported_video']['status'] == 'exact' for m in marks.values())
+              stills = directory / proof['pose_stills']
+              index = json.loads((stills / 'stills.json').read_text())
+              assert index['video_sha256'] == proof['sha256']
+              assert {f['frame'] for f in index['frames']} == {m['frame'] for m in marks.values()}
+              assert all((stills / f['file']).stat().st_size > 0 for f in index['frames'])
           handoffs = timing / 'handoffs'
           assert 'handoffs/' in (timing / 'index.html').read_text(encoding='utf-8')
           assert (handoffs / 'index.html').stat().st_size > 0

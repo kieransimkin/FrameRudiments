@@ -594,6 +594,7 @@ class ImpactTiming:
                 trigger_source_seconds=active.trigger, impact_source_seconds=active.seconds,
                 impact_source_beat=active.impact_beat, pulse_phase=pulse_phase, render_pulse_phase=motion,
                 pulse_base_motion_phase=base_motion, pulse_pose_cue=pose.cue if pose else None,
+                pulse_pose_source_seconds=pose.seconds if pose else None,
                 pulse_pose_end_cue=pose.end_cue if pose else None,
                 pulse_pose_progress=pose_progress, pulse_pose_target=pose.target if pose else None,
                 pulse_pose_direction=pose.direction if pose else None, pulse_pose_turns=pose.turns if pose else None,

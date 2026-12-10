@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 from framerudiments import Compositor, Project
 from framerudiments.encoding import binaries
 from framerudiments.preview_stream_profile import temporary_preflight
+from framerudiments.sonic_cue_inspection import inspect_artwork_cues, write_artwork_cues
 from qualify_pressure_emblem import FPS, source_inputs
 from qualify_sonic_visualisers import pin, write
 from qualify_ukf_visual_suite import check_video, peak, require, template
@@ -543,8 +544,27 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
         for f in panel_dir.iterdir():
             f.unlink()
         panel_dir.rmdir()
+    audit_assets = {}
+    if mode == "pose-route":
+        stills = path.with_name(path.stem + "-stills")
+        audit = inspect_artwork_cues(paths[1], layer_id=EFFECT, video=path, ffprobe=ffprobe,
+                                    cue_stills=stills, cue_names=["Steer", "Pose Lock"], ffmpeg=ffmpeg)
+        marks = {row["kind"]: row for row in audit["layers"][0]["marks"] if "pulse_pose" in row}
+        landmark = matched[0]
+        require(audit["exported_video"]["exact_frame_grid"]
+                and marks["pose_start"]["frame"] == landmark["pose_start_frame"]
+                and marks["pose_lock"]["frame"] == landmark["pose_lock_frame"]
+                and marks["pose_lock"]["render_pulse_phase"] == landmark["pose_phase"]
+                and all(row["status"] == "landed" and row["exported_video"]["status"] == "exact"
+                        for row in marks.values()),
+                "Exported pose audit disagrees with rendered landmarks")
+        audit_name = path.stem + "-cues.json"
+        write_artwork_cues(path.with_name(audit_name), audit)
+        audit_assets = {"pose_audit": audit_name, "pose_stills": stills.name,
+                        "pose_lock_still": next(row["file"] for row in audit["cue_stills"]["frames"]
+                                                if row["frame"] == landmark["pose_lock_frame"])}
     return dict(
-        fps=FPS, frames=FRAMES, panel_size=size, composite_size=screen,
+        **audit_assets, fps=FPS, frames=FRAMES, panel_size=size, composite_size=screen,
         verified_matches=matched, native_samples=sample_hashes, cold_and_backward_seek_verified=True,
         sha256=sha256(path.read_bytes()).hexdigest(),
         decoded_pcm_sha256=check_video(ffmpeg, ffprobe, path, screen, rate, duration=END - START),
@@ -560,8 +580,13 @@ def gallery_html(source, clips):
             f'<figure class="{aspect}"><figcaption>{aspect.capitalize()} panels</figcaption>'
             f'<video controls playsinline preload="none" aria-label="{heading}, {aspect}" '
             f'poster="{mode}/{aspect}.png" src="{mode}/{aspect}.mp4"></video>'
-            f'<a href="{mode}/{aspect}.mp4">Open MP4</a></figure>'
-            for aspect in visits
+            f'<a href="{mode}/{aspect}.mp4">Open MP4</a>'
+            + (f' · <a href="{mode}/{clip["pose_audit"]}">Export timing report</a>'
+               f' · <a href="{mode}/{clip["pose_stills"]}/{clip["pose_lock_still"]}">Decoded pose-lock still</a>'
+               f' · <a href="{mode}/{clip["pose_stills"]}/stills.json">Stills index</a>'
+               if "pose_audit" in clip else "")
+            + "</figure>"
+            for aspect, clip in visits.items()
         )
         recovery = (f' The right panel holds until Release (frame {wide_proof["release_verified_frame"]}) '
                     f'and returns to the original artwork at Clean (frame {wide_proof["clean_return_frame"]}).'

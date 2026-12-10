@@ -1302,6 +1302,65 @@ def test_export_named_cue_stills_deduplicates_frames_and_writes_a_pinned_index(f
         assert not broken.exists()
 
 
+def test_pose_route_marks_and_named_stills_share_the_export_pts(fixture, tmp_path):
+    import json
+    import shutil
+    import subprocess
+
+    from framerudiments.io import sha256 as hash_file
+    from framerudiments.sonic_cue_inspection import inspect_artwork_cues
+
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not (ffmpeg and ffprobe):
+        pytest.skip("FFmpeg and ffprobe needed for decoded pose evidence")
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Steer\n[00:02.150]Pose Lock\n"
+                         "[00:02.700]Release\n[00:03.300]Clean\n")
+    routes = {"Steer": dict(phase=.25, end_cue="Pose Lock", direction="forward", turns=1)}
+    p = configured(fixture, "pendulum-lens", timing=paired_timing(pulse_pose_cues=routes), **pins)
+    project = fixture[3] / "pose-export.json"
+    project.write_text(json.dumps(p.data), encoding="utf-8")
+    export = tmp_path / "matching-timestamps.mp4"
+    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=80x64:r=30",
+                    "-frames:v", str(p.frame_count), "-threads", "1", "-c:v", "libx264", str(export)],
+                   check=True, timeout=30)
+    folder = tmp_path / "pose-stills"
+    result = inspect_artwork_cues(project, video=export, cue_stills=folder,
+                                  cue_names=["Pose Lock"], ffmpeg=ffmpeg, ffprobe=ffprobe)
+    assert result["exported_video"]["exact_frame_grid"]
+    rows = {r["kind"]: r for r in result["layers"][0]["marks"] if "pulse_pose" in r}
+    start, lock = rows["pose_start"], rows["pose_lock"]
+    assert start["status"] == lock["status"] == "landed"
+    assert start["frame"] == 51 and lock["frame"] == 65
+    assert lock["sampling_error_ms"] == pytest.approx(16.666667)
+    assert lock["pose_locked"] and lock["render_pulse_phase"] == .25
+    assert lock["exported_video"]["status"] == "exact"
+    assert lock["pulse_pose"]["direction"] == "forward" and lock["pulse_pose"]["extra_turns"] == 1
+    still, = result["cue_stills"]["frames"]
+    assert still["frame"] == 65 and still["pts"] == lock["exported_video"]["at_planned_index"]["pts"]
+    assert still["sha256"] == hash_file(folder / still["file"])
+    assert still["markers"][0]["render_pulse_phase"] == .25 and still["markers"][0]["pose_locked"]
+
+
+@pytest.mark.parametrize("mode", ["pendulum-lens", "contour-ink"])
+def test_pose_audit_does_not_call_superseded_or_unused_locks_landed(fixture, mode):
+    import json
+
+    from framerudiments.sonic_cue_inspection import inspect_artwork_cues
+
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Steer\n[00:02.000]Redirect\n[00:02.100]Old Lock\n"
+                         "[00:02.500]New Lock\n[00:02.700]Release\n[00:03.300]Clean\n")
+    routes = {"Steer": dict(phase=.25, end_cue="Old Lock"), "Redirect": dict(phase=.75, end_cue="New Lock")}
+    p = configured(fixture, mode, timing=paired_timing(pulse_pose_cues=routes), **pins)
+    project = fixture[3] / "pose-retarget.json"
+    project.write_text(json.dumps(p.data), encoding="utf-8")
+    rows = {r["cue"]: r for r in inspect_artwork_cues(project)["layers"][0]["marks"] if r["kind"] == "pose_lock"}
+    assert rows["Old Lock"]["status"] == "superseded"
+    assert rows["Old Lock"]["pulse_pose"]["target_phase"] == .25
+    assert rows["New Lock"]["status"] == ("landed" if mode == "pendulum-lens" else "superseded")
+    if mode == "pendulum-lens":
+        assert rows["New Lock"]["render_pulse_phase"] == .75
+
+
 def test_cue_stills_require_a_matching_export_before_creating_a_folder(fixture):
     import json
     import shutil

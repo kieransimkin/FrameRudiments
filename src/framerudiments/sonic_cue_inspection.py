@@ -7,24 +7,47 @@ from types import SimpleNamespace
 
 from .particle_timing import EPSILON
 from .project import Project
+from .sonic_pack_impact import PULSE_IMPACT_MODES
 from .sonic_visualisers import SonicVisualiserLayer
 
 
 def _landmarks(show, impact):
     if impact.trigger < impact.seconds:
-        yield ("lead", "Lead", impact.trigger, None, True)
-    yield ("impact", impact.anchor, impact.seconds, None, True)
+        yield ("lead", "Lead", impact.trigger, None, True, None)
+    yield ("impact", impact.anchor, impact.seconds, None, True, None)
     if impact.release_name is not None or (impact.clear_name is not None and impact.release < impact.rejoin):
-        yield ("release", impact.release_name or "Recovery", impact.release, None, True)
+        yield ("release", impact.release_name or "Recovery", impact.release, None, True, None)
     if impact.clear_name is not None:
-        yield ("clear", impact.clear_name, impact.rejoin, None, True)
+        yield ("clear", impact.clear_name, impact.rejoin, None, True, None)
     if show.timing.locked_rejoin and impact.rejoin < show.timing.end:
-        yield ("rejoin", "Grid rejoin", impact.rejoin, None, True)
+        yield ("rejoin", "Grid rejoin", impact.rejoin, None, True, None)
     program = show.variants.get(impact.anchor, {}).get("program")
     if program is not None:
         end = show.timing.activation_end(impact)
         for role, prop, key, seconds, valid in program.landmarks(impact.seconds, end):
-            yield (role, key.name if role == "style_start" else key.end_name, seconds, prop, valid)
+            yield (role, key.name if role == "style_start" else key.end_name, seconds, prop, valid, None)
+    if impact.seconds in show.timing.pose_tracks:
+        _, poses = show.timing.pose_tracks[impact.seconds]
+        for pose in poses:
+            yield ("pose_start", pose.cue, pose.seconds, "pulse_phase", True, pose)
+            yield ("pose_lock", pose.end_cue, pose.end_seconds, "pulse_phase", True, pose)
+
+
+def _pose_observation(show, layer, ctx, impact, key, role, candidates):
+    """The mark is landed only when the active renderer actually uses this pose."""
+    for item in candidates:
+        if (item["impact_source_seconds"] != impact.seconds or item["pulse_pose_cue"] != key.cue
+                or item["pulse_pose_source_seconds"] != key.seconds
+                or item["pulse_pose_end_source_seconds"] != key.end_seconds
+                or (role == "pose_lock" and not item["pulse_pose_locked"])
+                or item["phase"] in ("clear", "rejoin")):
+            continue
+        rendered = show.style_at(ctx, item, layer.palette, layer.seed)
+        if rendered["mode"] in PULSE_IMPACT_MODES:
+            return dict(look=rendered["mode"], pulse_phase=item["pulse_phase"],
+                        render_pulse_phase=item["render_pulse_phase"],
+                        pose_progress=item["pulse_pose_progress"], pose_locked=item["pulse_pose_locked"])
+    return None
 
 
 def _inspect_layer(project, layer, cycle):
@@ -43,11 +66,15 @@ def _inspect_layer(project, layer, cycle):
         return cache[frame]
 
     for impact in timing.impacts:
-        for role, cue, expected, prop, valid in _landmarks(show, impact):
+        for role, cue, expected, prop, valid, pose_key in _landmarks(show, impact):
             row = dict(kind=role, cue=cue, anchor=impact.anchor, anchor_source_seconds=impact.anchor_seconds,
                        impact_source_seconds=impact.seconds, target_source_seconds=expected, frame=None)
             if prop is not None:
                 row["property"] = prop
+            if pose_key is not None:
+                row["pulse_pose"] = dict(start_cue=pose_key.cue, end_cue=pose_key.end_cue,
+                                         target_phase=pose_key.target, direction=pose_key.direction,
+                                         extra_turns=pose_key.turns, signed_travel=pose_key.delta)
             frame = timing.frame_at(expected, cycle)
             if not valid:
                 row["status"] = "outside_activation"
@@ -64,7 +91,12 @@ def _inspect_layer(project, layer, cycle):
                 candidates = [] if pose is None else [pose]
                 if pose is not None and pose.get("handoff"):
                     candidates.append(pose["handoff"]["incoming"])
-                if prop is None:
+                if pose_key is not None:
+                    observed = _pose_observation(show, layer, ctx, impact, pose_key, role, candidates)
+                    landed = observed is not None
+                    if landed:
+                        row.update(observed)
+                elif prop is None:
                     landed = any(item["impact_source_seconds"] == impact.seconds and item["phase"] == role
                                  for item in candidates)
                 else:
@@ -148,6 +180,9 @@ def _write_cue_stills(report, spec, folder, names, ffmpeg):
                           target_source_seconds=row["target_source_seconds"])
             if "property" in row:
                 marker["property"] = row["property"]
+            if "pulse_pose" in row:
+                marker.update(pulse_pose=row["pulse_pose"], render_pulse_phase=row["render_pulse_phase"],
+                              pose_locked=row["pose_locked"])
             by_frame.setdefault(row["frame"], []).append(marker)
     missing = sorted(set(names) - selected)
     if missing:

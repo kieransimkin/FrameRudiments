@@ -496,7 +496,21 @@ frame numbers and exact presentation times. Existing files are not replaced.
 Use a separate path for `--output` if saving the wider cue report as well.
 
 The handoffs gallery links directly to decoded PNGs for Ink Shift, Ink Lock,
-Release and Clean in both layouts.
+Release and Clean in both layouts. The [pose routes comparison](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pose-route)
+also links to an export timing report and decoded Pose Lock still.
+
+The inspector includes scheduled `pose_start` and `pose_lock` marks for
+`pulse_pose_cues` with the requested phase, direction and turns. A lock only
+counts as landed if the active effect uses the phase on that sampled frame;
+a newer steer can supersede it. Use the end cue name to extract its still:
+
+```shell
+framerudiments inspect-artwork-cues project.json --video export.mp4 --cue-stills review-stills --cue "Pose Lock"
+```
+
+The reported phase is the renderer's planned pose. The exported timestamp
+check does not recognize images or independently prove the pose; use the
+decoded still to review what the video actually shows.
 
 The payoff is drawn on the first native frame at or after its source target.
 If enabled, temporal shutter blending can mix that sample with its neighbours.
