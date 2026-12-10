@@ -122,6 +122,9 @@ def main(argv=None):
     artwork.add_argument("--ffprobe", help="Use this ffprobe binary to index the video")
     artwork.add_argument("--require-video-match", action="store_true",
                          help="Exit nonzero after reporting if any video timestamp or the frame count differs")
+    artwork.add_argument("--cue-stills", metavar="DIRECTORY", help="Decode selected landed cues to PNGs in a new folder")
+    artwork.add_argument("--cue", action="append", default=[], help="Exact cue name for --cue-stills; repeat as needed")
+    artwork.add_argument("--ffmpeg", help="Use this ffmpeg binary to decode cue stills")
     temporal = commands.add_parser(
         "inspect-temporal", help="Inspect exact native frame dependencies without rendering pixels"
     )
@@ -311,17 +314,23 @@ def main(argv=None):
             else:
                 print(json.dumps(result, indent=2, allow_nan=False))
         elif args.command == "inspect-artwork-cues":
+            from pathlib import Path
+            from .preview_stream_profile import temporary_preflight
             from .sonic_cue_inspection import inspect_artwork_cues, write_artwork_cues
 
             if args.require_video_match and not args.video:
                 raise ValueError("--require-video-match requires --video")
-            result = inspect_artwork_cues(args.project, cycle=args.cycle, layer_id=args.layer, video=args.video,
-                                          video_sha256=args.video_sha256, ffprobe=args.ffprobe)
             if args.output:
-                from pathlib import Path
-                from .preview_stream_profile import temporary_preflight
-
-                temporary_preflight(Path(args.output).parent)
+                output = Path(args.output)
+                if output.exists() or output.is_symlink():
+                    raise ValueError("Artwork cue report output already exists")
+                if args.cue_stills and output.resolve().is_relative_to(Path(args.cue_stills).resolve()):
+                    raise ValueError("--output must be outside the new --cue-stills folder")
+                temporary_preflight(output.parent)
+            result = inspect_artwork_cues(args.project, cycle=args.cycle, layer_id=args.layer, video=args.video,
+                                          video_sha256=args.video_sha256, ffprobe=args.ffprobe,
+                                          cue_stills=args.cue_stills, cue_names=args.cue, ffmpeg=args.ffmpeg)
+            if args.output:
                 write_artwork_cues(args.output, result)
                 print(args.output)
             else:

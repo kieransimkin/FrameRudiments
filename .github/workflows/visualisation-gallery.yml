@@ -240,6 +240,10 @@ jobs:
           cp "$RUNNER_TEMP/impact-handoffs/"{index.html,evidence.json,widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/
           cp "$RUNNER_TEMP/impact-handoffs/styles/"{widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/styles/
           cp "$RUNNER_TEMP/impact-handoffs/choreography/"{widescreen.mp4,widescreen.png,widescreen-cues.json,portrait.mp4,portrait.png,portrait-cues.json} _site/impact-effects/handoffs/choreography/
+          for aspect in widescreen portrait; do
+            mkdir -p "_site/impact-effects/handoffs/choreography/$aspect-stills"
+            cp "$RUNNER_TEMP/impact-handoffs/choreography/$aspect-stills/"{stills.json,frame-*.png} "_site/impact-effects/handoffs/choreography/$aspect-stills/"
+          done
       - name: Verify and publish Phosphor Scope
         run: |
           ruff check src/framerudiments/sonic_scope.py integration/qualify_phosphor_scope.py tests/test_sonic_scope.py
@@ -613,6 +617,13 @@ jobs:
               assert any(m['kind'] == 'style_end' and m['status'] == 'landed'
                          and m['frame'] == clip['style_lock_frame'] and m['exported_video']['status'] == 'exact'
                          for m in audit['layers'][0]['marks'])
+              stills = handoffs / 'choreography' / (aspect + '-stills')
+              index = json.loads((stills / 'stills.json').read_text())
+              assert index['video_sha256'] == audit['exported_video']['sha256']
+              assert {img['frame'] for img in index['frames']} == {
+                  clip['style_samples'][0][0], clip['style_lock_frame'], clip['at_cues']['Release'], clip['at_cues']['Clean'],
+              }
+              assert all((stills / img['file']).stat().st_size > 0 for img in index['frames'])
           assert (p / 'scopes/index.html').is_file()
           assert (p / 'scopes/examples.json').is_file()
           assert len(list((p / 'scopes').glob('*/*.png'))) == 24

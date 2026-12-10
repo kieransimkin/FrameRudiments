@@ -2,6 +2,7 @@
 
 from bisect import bisect_left
 from fractions import Fraction
+from pathlib import Path
 from types import SimpleNamespace
 
 from .particle_timing import EPSILON
@@ -128,9 +129,71 @@ def _attach_video_clock(report, video, video_sha256, ffprobe):
                               exact_delta_seconds=str(delta),
                               status="late" if delta > 0 else "early" if delta < 0 else "exact")
             row["exported_video"] = result
+    return spec
 
 
-def inspect_artwork_cues(path, *, cycle=1, layer_id=None, video=None, video_sha256=None, ffprobe=None):
+def _write_cue_stills(report, spec, folder, names, ffmpeg):
+    from .io import sha256
+    from .preview_stream_profile import temporary_preflight
+
+    if not report["exported_video"]["exact_frame_grid"]:
+        raise ValueError("Cue stills require an exported video matching the native frame grid")
+    by_frame, selected = {}, set()
+    for layer in report["layers"]:
+        for row in layer["marks"]:
+            if row["cue"] not in names or row["status"] != "landed":
+                continue
+            selected.add(row["cue"])
+            marker = dict(cue=row["cue"], layer=layer["id"], kind=row["kind"],
+                          target_source_seconds=row["target_source_seconds"])
+            if "property" in row:
+                marker["property"] = row["property"]
+            by_frame.setdefault(row["frame"], []).append(marker)
+    missing = sorted(set(names) - selected)
+    if missing:
+        raise ValueError(f"No landed cue frames for: {', '.join(missing)}")
+
+    folder = Path(folder)
+    if folder.exists() or folder.is_symlink():
+        raise ValueError("Cue stills directory already exists")
+    temporary_preflight(folder.parent)
+    folder.mkdir()
+    owned = []
+    frames = []
+    try:
+        for frame, markers in sorted(by_frame.items()):
+            image = spec.read(frame, ffmpeg=ffmpeg)
+            file = folder / f"frame-{frame:06d}.png"
+            with file.open("xb") as fp:
+                owned.append(file)
+                image.save(fp, format="PNG")
+            exact_time = (spec.pts[frame] - spec.pts[0]) * spec.time_base
+            frames.append(dict(frame=frame, pts=spec.pts[frame], exact_time=str(exact_time),
+                               file=file.name, sha256=sha256(file), markers=markers))
+        index = dict(schema="framerudiments.artwork-cue-stills.v1", video_sha256=spec.sha256,
+                     time_base=str(spec.time_base), cycle=report["cycle"], frames=frames)
+        path = folder / "stills.json"
+        write_artwork_cues(path, index)
+        owned.append(path)
+    except BaseException:
+        for path in reversed(owned):
+            path.unlink(missing_ok=True)
+        folder.rmdir()
+        raise
+    return index
+
+
+def inspect_artwork_cues(path, *, cycle=1, layer_id=None, video=None, video_sha256=None, ffprobe=None,
+                         cue_stills=None, cue_names=(), ffmpeg=None):
+    if cue_stills is None and (cue_names or ffmpeg is not None):
+        raise ValueError("Cue selection and ffmpeg overrides require --cue-stills")
+    if cue_stills is not None:
+        if video is None:
+            raise ValueError("--cue-stills requires --video")
+        if not isinstance(cue_names, (tuple, list)) or not cue_names or any(
+            not isinstance(name, str) or not name.strip() for name in cue_names
+        ):
+            raise ValueError("--cue-stills requires at least one exact --cue name")
     if video is None and (video_sha256 is not None or ffprobe is not None):
         raise ValueError("Video SHA-256 and ffprobe overrides require --video")
     project = Project.load(path)
@@ -154,13 +217,14 @@ def inspect_artwork_cues(path, *, cycle=1, layer_id=None, video=None, video_sha2
                   fps=project.fps, frame_count=project.frame_count, layers=results,
                   scope="native output-frame sampling; no pixel rendering or shutter averaging")
     if video is not None:
-        _attach_video_clock(report, video, video_sha256, ffprobe)
+        spec = _attach_video_clock(report, video, video_sha256, ffprobe)
+        if cue_stills is not None:
+            report["cue_stills"] = _write_cue_stills(report, spec, cue_stills, cue_names, ffmpeg)
     return report
 
 
 def write_artwork_cues(path, document):
     import json
-    from pathlib import Path
 
     path = Path(path)
     payload = json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n"

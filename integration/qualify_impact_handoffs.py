@@ -224,7 +224,12 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
 
     clip = output / f"{aspect}.mp4"
     if scripted:
-        audit = inspect_artwork_cues(paths[1], video=clip, video_sha256=pin(clip)["sha256"], ffprobe=ffprobe)
+        audit = inspect_artwork_cues(paths[1], video=clip, video_sha256=pin(clip)["sha256"], ffprobe=ffprobe,
+                                     cue_stills=output / f"{aspect}-stills", ffmpeg=ffmpeg,
+                                     cue_names=[STYLE_SHIFT[1], STYLE_LOCK[1], "Release", "Clean"])
+        expected = {style_samples[0][0], lock_frame, hits["Release"], hits["Clean"]}
+        require({row["frame"] for row in audit["cue_stills"]["frames"]} == expected,
+                "Cue stills did not match the rendered frame labels")
         require(audit["exported_video"]["exact_frame_grid"], "Rendered clip disagrees with the planned frame grid")
         landed = [r for r in audit["layers"][0]["marks"] if r["status"] == "landed"]
         require(any(r["kind"] == "style_end" and r["cue"] == STYLE_LOCK[1] and r["frame"] == lock_frame
@@ -287,9 +292,17 @@ def run(output, local_master):
             )
             audit = (f' · <a href="{path}{key}-cues.json">Cue and exported-frame report</a>'
                      if clip["style_lock_frame"] is not None else "")
+            stills = ""
+            if clip["style_lock_frame"] is not None:
+                still_path = f"{path}{key}-stills/"
+                stills = ' · '.join(
+                    f'<a href="{still_path}frame-{marks[label]:06d}.png">{escape(label)} PNG</a>'
+                    for label in (STYLE_SHIFT[1], STYLE_LOCK[1], "Release", "Clean")
+                )
+                stills = f'<p>Decoded stills: {stills} · <a href="{still_path}stills.json">Stills index</a></p>'
             sections.append(f'<h3>{key.title()}</h3><video id="{player}" controls playsinline preload="none" '
                             f'poster="{path}{key}.png" src="{video}"></video>'
-                            f'<p class="cue-jumps">Jump to: {jumps}{audit}</p>')
+                            f'<p class="cue-jumps">Jump to: {jumps}{audit}</p>{stills}')
         return "".join(sections)
 
     (output/"index.html").write_text(f"""<!doctype html>

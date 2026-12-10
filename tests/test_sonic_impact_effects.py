@@ -816,3 +816,88 @@ def test_exported_cues_compare_decoded_pts_and_report_rate_mismatch(fixture, cap
 
     assert main([*command, "--video", str(paths[30]), "--video-sha256", "0" * 64]) == 2
     assert "SHA-256 differs" in capsys.readouterr().err
+
+
+def test_export_named_cue_stills_deduplicates_frames_and_writes_a_pinned_index(fixture, capsys, monkeypatch):
+    import json
+    import shutil
+    import subprocess
+    from PIL import Image
+    from framerudiments.cli import main
+    from framerudiments.io import sha256
+    from framerudiments.video_adapters import VideoInput
+
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not (ffmpeg and ffprobe):
+        pytest.skip("FFmpeg and ffprobe are required for the cue-still integration")
+    p = choreography(fixture, {"Wash": {"amount": .9, "end_cue": "Release"}})
+    root = fixture[3]
+    project = root / "capture.json"
+    project.write_text(json.dumps(p.data), encoding="utf-8")
+    export = root / "export.mp4"
+    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=80x64:r=30",
+                    "-frames:v", "240", "-threads", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    str(export)], check=True, timeout=30)
+    command = ["inspect-artwork-cues", str(project), "--cycle", "2", "--video", str(export),
+               "--ffmpeg", ffmpeg, "--ffprobe", ffprobe]
+    folder = root / "shots"
+    assert main([*command, "--cue-stills", str(folder), "--cue", "Release", "--cue", "Clean"]) == 0
+    report_doc = json.loads(capsys.readouterr().out)
+    index = json.loads((folder / "stills.json").read_text(encoding="utf-8"))
+    assert report_doc["cue_stills"] == index and index["video_sha256"] == sha256(export)
+    assert [r["frame"] for r in index["frames"]] == [171, 183]
+    image = index["frames"][0]
+    assert image["exact_time"] == "57/10"
+    assert {r["kind"] for r in image["markers"]} == {"release", "style_end"}
+    still_path = folder / image["file"]
+    assert image["sha256"] == sha256(still_path)
+    with Image.open(still_path) as png:
+        ref = VideoInput.open(export, sha256=sha256(export), ffprobe=ffprobe).read(171, ffmpeg=ffmpeg)
+        assert png.tobytes() == ref.tobytes()
+
+    assert main([*command, "--cue-stills", str(folder), "--cue", "Release"]) == 2
+    assert "already exists" in capsys.readouterr().err
+    assert sha256(still_path) == image["sha256"]
+
+    missing = root / "missing"
+    assert main([*command, "--cue-stills", str(missing), "--cue", "Release", "--cue", "Typo"]) == 2
+    assert "No landed cue frames for: Typo" in capsys.readouterr().err
+    assert not missing.exists()
+
+    original = VideoInput.read
+    def fail_on_clean(self, frame, **kwargs):
+        if frame == 183:
+            raise ValueError("simulated decode failure")
+        return original(self, frame, **kwargs)
+
+    with monkeypatch.context() as guard:
+        guard.setattr(VideoInput, "read", fail_on_clean)
+        broken = root / "broken"
+        assert main([*command, "--cue-stills", str(broken), "--cue", "Release", "--cue", "Clean"]) == 2
+        assert "simulated decode failure" in capsys.readouterr().err
+        assert not broken.exists()
+
+
+def test_cue_stills_require_a_matching_export_before_creating_a_folder(fixture):
+    import json
+    import shutil
+    import subprocess
+    from framerudiments.sonic_cue_inspection import inspect_artwork_cues
+
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not (ffmpeg and ffprobe):
+        pytest.skip("FFmpeg and ffprobe are required for the cue-still integration")
+    p = choreography(fixture, {"Wash": {"amount": .9, "end_cue": "Release"}})
+    root = fixture[3]
+    project = root / "capture.json"
+    project.write_text(json.dumps(p.data), encoding="utf-8")
+    folder = root / "shots"
+    with pytest.raises(ValueError, match="requires --video"):
+        inspect_artwork_cues(project, cue_stills=folder, cue_names=["Release"])
+    export = root / "wrong-grid.mp4"
+    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=s=80x64:r=24",
+                    "-frames:v", "192", "-threads", "1", "-c:v", "libx264", str(export)], check=True, timeout=30)
+    with pytest.raises(ValueError, match="matching the native frame grid"):
+        inspect_artwork_cues(project, video=export, ffprobe=ffprobe, cue_stills=folder, cue_names=["Release"])
+    assert not folder.exists()

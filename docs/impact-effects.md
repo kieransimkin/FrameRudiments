@@ -310,6 +310,24 @@ This checks timing, not whether the file contains the expected artwork or
 unchanged audio. For a visual check, use `framerudiments extract-video-frame`
 with the reported video SHA-256 and frame index to decode a still.
 
+### Extract stills by cue name
+
+```shell
+framerudiments inspect-artwork-cues project.json --video export.mp4 --cue-stills review-stills --cue "Ink Lock" --cue Release
+```
+
+Name one or more cues exactly as they appear in the report. Use `--layer` and
+`--cycle` to narrow the selection. The command refuses to extract if the
+export's frame grid differs or if a named cue has no landed frame. It
+decodes each distinct frame once, even if several cue properties land there,
+and writes the PNGs and `stills.json` to a new folder. The index pins the
+export and each PNG by SHA-256 and maps the files back to their cue names,
+frame numbers and exact presentation times. Existing files are not replaced.
+Use a separate path for `--output` if saving the wider cue report as well.
+
+The handoffs gallery links directly to decoded PNGs for Ink Shift, Ink Lock,
+Release and Clean in both layouts.
+
 The payoff is drawn on the first native frame at or after its source target.
 If enabled, temporal shutter blending can mix that sample with its neighbours.
 Seeking does not need earlier frames. Schedule timing resets on each source
