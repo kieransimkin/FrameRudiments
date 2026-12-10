@@ -157,7 +157,25 @@ correction at that time. A lock outside this activation is skipped. Reports
 give the base motion phase, the drawn phase, and the sampled lock flag. No
 cue or audio timestamp changes.
 
-[Compare free and pose-locked motion](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-pose-lock).
+Set `direction` to `forward` or `backward` to choose the sign of the
+steering correction instead of the default `shortest` arc. Add `turns` to
+take extra full cycles in that direction before landing. For example:
+
+```json
+{
+  "Steer": {"phase": 0.25, "end_cue": "Pose Lock", "direction": "forward", "turns": 1}
+}
+```
+
+This is the direction of the correction applied over the existing movement,
+not a change to the base pulse direction. With `shortest`, extra turns follow
+the selected arc (forward for a zero-length arc). The routes converge on
+exactly the same pose and resume identically; the choice only affects the
+approach. Frame reports include the direction, extra turns and signed
+correction travel.
+
+[Compare free and pose-locked motion](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-pose-lock)
+or [two routes to the same pose](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pose-route).
 
 ### Shape the motion without moving the cues
 

@@ -155,19 +155,35 @@ class _PulsePose:
     beat: float
     end_beat: float
     start_offset: float
-    end_offset: float
+    settled_offset: float
+    delta: float
     target: float
     easing: str
+    direction: str
+    turns: int
 
     def sample(self, beat):
         u = min(1., max(0., (beat-self.beat) / (self.end_beat-self.beat)))
+        if u == 1.:
+            # Whole turns are immaterial once the exact landmark has landed.
+            # Canonicalize the settled offset so different routes agree after lock.
+            return self.settled_offset, u
         mix = u*u*(3-2*u) if self.easing == "smoothstep" else u
-        return self.start_offset + (self.end_offset-self.start_offset)*mix, u
+        return self.start_offset + self.delta*mix, u
+
+
+def _pose_delta(delta, direction, turns):
+    if direction == "forward":
+        return delta % 1 + turns
+    if direction == "backward":
+        return -((-delta) % 1 + turns)
+    step = (delta + .5) % 1 - .5
+    return step + (turns if step >= 0 else -turns)
 
 
 def _pose_rule(name, raw):
     field = f"Impact pulse pose for {name!r}"
-    fields(raw, {"phase", "end_cue", "easing"}, field)
+    fields(raw, {"phase", "end_cue", "easing", "direction", "turns"}, field)
     target = number(raw.get("phase"), field + " phase", minimum=0, maximum=1) % 1
     end = raw.get("end_cue")
     if not isinstance(end, str) or not end or end != end.strip():
@@ -175,7 +191,19 @@ def _pose_rule(name, raw):
     ease = raw.get("easing", "smoothstep")
     if ease not in ("linear", "smoothstep"):
         raise ValueError(f"{field} easing must be linear or smoothstep")
-    return target, end, ease
+    direction = raw.get("direction", "shortest")
+    if direction not in ("shortest", "forward", "backward"):
+        raise ValueError(f"{field} direction must be shortest, forward or backward")
+    turns = raw.get("turns", 0)
+    if type(turns) is not int or turns < 0:
+        raise ValueError(f"{field} turns must be a nonnegative integer")
+    try:
+        unit_is_representable = float(turns+1) - float(turns) == 1
+    except OverflowError:
+        unit_is_representable = False
+    if not unit_is_representable:
+        raise ValueError(f"{field} turns cannot be represented on the phase clock")
+    return target, end, ease, direction, turns
 
 
 class ImpactTiming:
@@ -438,7 +466,7 @@ class ImpactTiming:
                 if points:
                     self.pulse_tracks[impact.seconds] = tuple(p.seconds for p in points), tuple(points)
         pose_rows, pose_times = cue_track(poses.keys(), "pulse_pose_cues")
-        pose_ends = {name: cue_track({name}, "pulse pose end_cue") for _, name, _ in poses.values()}
+        pose_ends = {name: cue_track({name}, "pulse pose end_cue") for _, name, *_ in poses.values()}
         self.pose_tracks = {}
         if pose_rows:
             for impact in self.impacts:
@@ -446,7 +474,7 @@ class ImpactTiming:
                 first, last = bisect_left(pose_times, impact.seconds), bisect_left(pose_times, end)
                 points = []
                 for cue in pose_rows[first:last]:
-                    target, end_cue, ease = poses[cue.text]
+                    target, end_cue, ease, direction, turns = poses[cue.text]
                     endpoint = next_cue(pose_ends[end_cue], cue.source_seconds)
                     if endpoint is None or endpoint.source_seconds >= end:
                         continue
@@ -455,11 +483,10 @@ class ImpactTiming:
                         continue
                     from_offset = points[-1].sample(start)[0] if points else 0.
                     _, unsteered, _, _, _ = self._pulse_sample(impact, endpoint.source_seconds, finish)
-                    # Steer along the shortest signed arc, then keep that offset
-                    # so that the live rhythmic phase continues from the pose.
-                    step = (target-unsteered-from_offset+.5) % 1 - .5
+                    settled = target-unsteered
+                    step = _pose_delta(settled-from_offset, direction, turns)
                     points.append(_PulsePose(cue.text, end_cue, cue.source_seconds, endpoint.source_seconds,
-                                            start, finish, from_offset, from_offset+step, target, ease))
+                                            start, finish, from_offset, settled, step, target, ease, direction, turns))
                 if points:
                     self.pose_tracks[impact.seconds] = tuple(p.seconds for p in points), tuple(points)
         self.anchor_names = (frozenset(wanted) if self.source == "cue" else frozenset({"Beat grid"})
@@ -569,6 +596,8 @@ class ImpactTiming:
                 pulse_base_motion_phase=base_motion, pulse_pose_cue=pose.cue if pose else None,
                 pulse_pose_end_cue=pose.end_cue if pose else None,
                 pulse_pose_progress=pose_progress, pulse_pose_target=pose.target if pose else None,
+                pulse_pose_direction=pose.direction if pose else None, pulse_pose_turns=pose.turns if pose else None,
+                pulse_pose_travel=pose.delta if pose else None,
                 pulse_pose_end_source_seconds=pose.end_seconds if pose else None, pulse_pose_locked=locked,
                 pulse_rate=rate,
                 pulse_rate_target=rate_point.target_rate if rate_point else rate,

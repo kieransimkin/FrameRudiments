@@ -44,6 +44,7 @@ MODES = {
     "pulse-pose-lock": ("Land on a Pose", "cue", "Orbit Imprints steers to a quarter-turn at an authored cue without rescheduling the beat."),
     "louver-flip": ("Louver Flip", "cue", "Artwork slats turn from face-on to edge-on at Pose Lock, then flip over."),
     "pendulum-lens": ("Pendulum Lens", "cue", "A strip of curved glass swings to the right at Pose Lock, then swings back."),
+    "pose-route": ("Two Routes to One Pose", "cue", "Compare the shortest steering correction with a forward correction plus one full turn."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
@@ -52,9 +53,9 @@ HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
 CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
 PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass", "cue-curves",
                 "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing",
-                "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock", "louver-flip", "pendulum-lens"}
+                "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route"}
 PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints"}
-POSE_COMPARISONS = {"pulse-pose-lock", "louver-flip", "pendulum-lens"}
+POSE_COMPARISONS = {"pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route"}
 COMPARISONS = {
     "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),
     "pulse-swing": ("elastic-tiles", ("Straight", "2:1 swing")),
@@ -63,6 +64,7 @@ COMPARISONS = {
     "pulse-pose-lock": ("orbit-imprints", ("Free orbit", "Pose lock")),
     "louver-flip": ("louver-flip", ("Free flip", "Edge-on lock")),
     "pendulum-lens": ("pendulum-lens", ("Free swing", "Rightmost lock")),
+    "pose-route": ("pendulum-lens", ("Shortest route", "Forward + a turn")),
 }
 RATE_CUES = ((20.8, "Freeze"), (21.0, "Double Time"))
 RAMP_CUES = ((20.8, "Accelerate"), (21.15, "Speed Lock"))
@@ -134,6 +136,11 @@ def projects_for(base, size, recording, mode, source_type):
         shaped = dict(pulse_pose_cues={"Steer": {"phase": .25, "end_cue": "Pose Lock"}})
 
     def settings(alignment):
+        if mode == "pose-route":
+            pose = dict(phase=.25, end_cue="Pose Lock")
+            if alignment == "impact":
+                pose.update(direction="forward", turns=1)
+            return dict(timing, alignment="impact", pulse_pose_cues={"Steer": pose})
         if mode == "pulse-rate-ramp":
             change = (2 if alignment == "trigger" else
                       {"rate": 2, "end_cue": "Speed Lock", "easing": "smoothstep"})
@@ -292,11 +299,26 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                         and rows[lock+1][1]["render_pulse_phase"] != .25
                         and all(rows[k][0]["pulse_phase"] == rows[k][1]["pulse_phase"] for k in range(start, clear)),
                         "The requested pose must land without changing the pulse clock")
-                require(sample_hashes[lock][0] != sample_hashes[lock][1]
-                        and all(sample_hashes[k][0] == sample_hashes[k][1] for k in (f, start, clear)),
-                        "Steering must change pixels at the lock, not the start or clean cue")
-                matched.append(dict(trigger=a, impact=b, differing_frame=lock,
-                                    pose_start_frame=start, pose_lock_frame=lock, pose_phase=.25))
+                proof = dict(trigger=a, impact=b, differing_frame=lock,
+                             pose_start_frame=start, pose_lock_frame=lock, pose_phase=.25)
+                if mode == "pose-route":
+                    left, right = rows[lock]
+                    mid = (start + lock)//2
+                    require(left["pulse_pose_locked"] and left["render_pulse_phase"] == right["render_pulse_phase"]
+                            and right["pulse_pose_direction"] == "forward" and right["pulse_pose_turns"] == 1
+                            and right["pulse_pose_travel"] >= 1
+                            and sample_hashes[mid][0] != sample_hashes[mid][1]
+                            and all(sample_hashes[k][0] == sample_hashes[k][1] for k in (f, start, lock, lock+1, clear)),
+                            "Both routes must converge, but with different motion on the way")
+                    proof.update(differing_frame=mid, routes=[
+                        dict(direction=row["pulse_pose_direction"], turns=row["pulse_pose_turns"],
+                             signed_travel=row["pulse_pose_travel"]) for row in (left, right)
+                    ])
+                else:
+                    require(sample_hashes[lock][0] != sample_hashes[lock][1]
+                            and all(sample_hashes[k][0] == sample_hashes[k][1] for k in (f, start, clear)),
+                            "Steering must change pixels at the lock, not the start or clean cue")
+                matched.append(proof)
                 continue
             if mode == "pulse-rate-ramp":
                 require(a == b, "A rate ramp changed an artwork landmark")
@@ -545,7 +567,10 @@ def gallery_html(source, clips):
                     f'and returns to the original artwork at Clean (frame {wide_proof["clean_return_frame"]}).'
                     if mode in PAIRED_MODES else "")
         if mode in COMPARISONS:
-            if mode in POSE_COMPARISONS:
+            if mode == "pose-route":
+                recovery += (f' Both routes converge on the exact same pose at F{wide_proof["pose_lock_frame"]:03d}'
+                             ' and continue together.')
+            elif mode in POSE_COMPARISONS:
                 recovery += (f' The right panel lands at 25% of the cycle at F{wide_proof["pose_lock_frame"]:03d}'
                              ' and keeps moving on the original pulse.')
             if mode == "pulse-rate-ramp":

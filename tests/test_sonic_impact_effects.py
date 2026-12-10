@@ -821,6 +821,52 @@ def test_invalid_pose_cues_fail_validation(fixture, pose, message):
         Compositor(configured(fixture, "elastic-tiles", timing=t, **pins))
 
 
+@pytest.mark.parametrize(("direction", "turns", "travel", "mid"), [
+    ("shortest", 0, .25, .0625),
+    ("forward", 1, 1.25, .3125),
+    ("backward", 0, -.75, .8125),
+    ("backward", 1, -1.75, .5625),
+])
+def test_pose_routes_change_travel_but_converge_on_the_same_pixels(fixture, direction, turns, travel, mid):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Steer\n[00:02.500]Lock\n"
+                         "[00:02.700]Release\n[00:03.300]Clean\n")
+    base = dict(phase=.25, end_cue="Lock", easing="linear")
+    routed = dict(base, direction=direction, turns=turns)
+
+    def project(rule):
+        return configured(fixture, "pendulum-lens", **pins,
+                          timing=paired_timing(pulse_period_beats=0, pulse_pose_cues={"Steer": rule}))
+
+    with closing(Compositor(project(base), scene=drawing)) as free, closing(
+            Compositor(project(routed), scene=drawing)) as comp:
+        picture, moving = report(comp, 57)
+        assert moving["pulse_pose_direction"] == direction and moving["pulse_pose_turns"] == turns
+        assert moving["pulse_pose_travel"] == pytest.approx(travel)
+        assert moving["render_pulse_phase"] == pytest.approx(mid)
+        assert (picture.tobytes() == report(free, 57)[0].tobytes()) == (travel == .25)
+        for f in (51, 75, 76, 99):
+            left, a = report(free, f)
+            right, b = report(comp, f)
+            assert a["pulse_phase"] == b["pulse_phase"] == 0.
+            assert a["pulse_pose_locked"] == b["pulse_pose_locked"] == (f == 75)
+            assert left.tobytes() == right.tobytes()
+
+
+@pytest.mark.parametrize(("extra", "message"), [
+    ({"direction": "clockwise"}, "direction must be"),
+    ({"turns": -1}, "nonnegative integer"),
+    ({"turns": True}, "nonnegative integer"),
+    ({"turns": .5}, "nonnegative integer"),
+    ({"turns": 2**54}, "cannot be represented"),
+])
+def test_invalid_pose_routes_fail_validation(fixture, extra, message):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Steer\n[00:02.500]Lock\n"
+                         "[00:02.700]Release\n[00:03.300]Clean\n")
+    t = paired_timing(pulse_pose_cues={"Steer": dict(phase=.25, end_cue="Lock", **extra)})
+    with pytest.raises(ValueError, match=message):
+        Compositor(configured(fixture, "pendulum-lens", timing=t, **pins))
+
+
 def test_impact_pulse_rejects_negative_period(fixture):
     with pytest.raises(ValueError, match="Impact pulse period beats"):
         Compositor(configured(fixture, "turbine-glass", timing={"pulse_period_beats": -1}))
