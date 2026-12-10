@@ -324,3 +324,64 @@ def test_nudged_recorded_peak_holds_until_first_named_release_without_moving_it(
         assert report(comp, 26)[1]["phase"] == "hold"
         assert report(comp, 27)[1]["phase"] == "release"
         assert report(comp, 30)[1] is None
+
+
+@pytest.mark.parametrize("mode", ["darkroom-sweep", "prismatic-outline"])
+def test_recovery_counts_back_from_clean_cue_through_tempo_change(fixture, mode):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:02.100]Clean\n")
+    timing = dict(source="cue", cue_names=["Drop"], clear_cue_names=["Clean"], tail_beats=1)
+    with (
+        closing(Compositor(configured(fixture, mode, timing=timing, **pins), scene=drawing)) as comp,
+        closing(Compositor(clean(fixture, **pins), scene=drawing)) as untreated,
+    ):
+        _, hit = report(comp, 42)
+        assert hit["phase"] == "impact" and hit["clear_cue"] == "Clean"
+        assert hit["clear_frame"] == 63 and hit["clear_source_seconds"] == 2.1
+        assert hit["release_source_seconds"] == pytest.approx(1.55)
+        assert report(comp, 46)[1]["phase"] == "hold"
+        assert report(comp, 47)[1]["phase"] == "release"
+        mid, tail = report(comp, 51)
+        assert tail["phase"] == "tail" and tail["progress"] == pytest.approx(.5)
+        assert mid.tobytes() != untreated.frame(51)[0].tobytes()
+        cleared, row = report(comp, 63)
+        assert row["phase"] == "clear"
+        assert cleared.tobytes() == untreated.frame(63)[0].tobytes()
+        assert report(comp, 64)[1] is None
+        assert report(comp, 51)[0].tobytes() == mid.tobytes()
+
+
+def test_clear_shortens_long_tail_to_fit_and_does_not_move_impact(fixture):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.500]Clean\n")
+    timing = dict(source="cue", cue_names=["Drop"], clear_cue_names=["Clean"], tail_beats=4)
+    with closing(Compositor(configured(fixture, "prismatic-outline", timing=timing, **pins),
+                            scene=drawing)) as comp:
+        _, impact = report(comp, 42)
+        assert impact["phase"] == "impact" and impact["release_source_seconds"] == 1.4
+        _, tail = report(comp, 43)
+        assert tail["phase"] == "tail" and tail["progress"] == pytest.approx(1/3)
+        assert report(comp, 45)[1]["phase"] == "clear"
+
+
+@pytest.mark.parametrize("tail", [{"tail_seconds": 0}, {"tail_beats": 0}])
+def test_clear_can_cut_to_neutral_without_recovery(fixture, tail):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Clean\n")
+    timing = dict(source="cue", cue_names=["Drop"], clear_cue_names=["Clean"], **tail)
+    with (
+        closing(Compositor(configured(fixture, "darkroom-sweep", timing=timing, **pins),
+                            scene=drawing)) as comp,
+        closing(Compositor(clean(fixture, **pins), scene=drawing)) as untreated,
+    ):
+        assert report(comp, 50)[1]["phase"] == "hold"
+        cleared, row = report(comp, 51)
+        assert row["phase"] == "clear" and row["release_frame"] is None
+        assert cleared.tobytes() == untreated.frame(51)[0].tobytes()
+
+
+def test_clear_requires_a_pinned_cue_and_excludes_other_recovery_anchors(fixture):
+    pins = tempo_fixture(fixture)
+    for option in ({"release_cue_names": ["Drop"]}, {"rejoin_grid": {}}):
+        with pytest.raises(ValueError, match="Choose clear_cue_names"):
+            Compositor(configured(fixture, "chromatic-shatter",
+                                  timing=dict(clear_cue_names=["Drop"], **option), **pins))
+    with pytest.raises(ValueError, match="must exist in the pinned cue file"):
+        Compositor(configured(fixture, "prismatic-outline", timing={"clear_cue_names": ["Clean"]}, **pins))

@@ -24,6 +24,8 @@ class Impact:
     release: float
     release_name: str | None
     release_beat: float | None
+    tail_span_beats: float | None
+    clear_name: str | None
 
 
 def cue_names(config, field):
@@ -41,7 +43,8 @@ class ImpactTiming:
     def __init__(self, project, config, events, names, lanes):
         fields(config, {
             "source", "alignment", "lead_seconds", "tail_seconds", "nudge_seconds",
-            "cue_names", "grid", "snap_to_grid", "rejoin_grid", "lead_beats", "tail_beats", "release_cue_names",
+            "cue_names", "grid", "snap_to_grid", "rejoin_grid", "lead_beats", "tail_beats",
+            "release_cue_names", "clear_cue_names",
         }, "impact_timing")
         self.source = config.get("source", "peak")
         if self.source not in ("peak", "beat", "cue"):
@@ -61,10 +64,14 @@ class ImpactTiming:
             raise ValueError("Choose tail_beats or tail_seconds, not both")
         if "rejoin_grid" in config and ("tail_seconds" in config or self.tail_beats is not None):
             raise ValueError("Choose rejoin_grid, tail_beats or tail_seconds")
-        self.hold = "release_cue_names" in config
+        self.clear_at_cue = "clear_cue_names" in config
+        cue_endpoint = "clear_cue_names" if self.clear_at_cue else "release_cue_names"
+        self.hold = cue_endpoint in config
+        if self.clear_at_cue and ("release_cue_names" in config or "rejoin_grid" in config):
+            raise ValueError("Choose clear_cue_names, release_cue_names or rejoin_grid")
         if self.hold and "rejoin_grid" in config:
             raise ValueError("Choose release_cue_names or rejoin_grid, not both")
-        release_labels = cue_names(config, "release_cue_names") if self.hold else set()
+        release_labels = cue_names(config, cue_endpoint) if self.hold else set()
         rejoin_cells = BeatCells(config["rejoin_grid"]) if "rejoin_grid" in config else None
         nudge = number(config.get("nudge_seconds", 0), "Impact nudge seconds")
         snap = config.get("snap_to_grid", False)
@@ -104,7 +111,7 @@ class ImpactTiming:
             anchors = ((when, names[lane], strength, None) for when, lane, strength in events if lane in lanes)
 
         if release_labels - {c.text for c in cues}:
-            raise ValueError("Impact release_cue_names must exist in the pinned cue file")
+            raise ValueError(f"Impact {cue_endpoint} must exist in the pinned cue file")
         # At coincident eligible cues, keep authored order.
         release_rows = sorted((c for c in cues if c.text in release_labels and self.start <= c.source_seconds < self.end),
                               key=lambda c: (c.source_seconds, c.order))
@@ -150,31 +157,44 @@ class ImpactTiming:
                 impact_beat = beat_at(impact) if beat_length else None
                 trigger = (project.clock.seconds_at_beat(impact_beat - self.lead_beats) if self.lead_beats
                            else impact if self.lead_beats == 0 else impact - self.lead)
-            release, release_name = impact, None
+            release, release_name, clear_name, rejoin = impact, None, None, None
+            tail_span_beats = self.tail_beats
             if self.hold:
                 release_index = bisect_right(release_times, impact + EPSILON)
                 if release_index == len(release_rows):
                     release = self.end
                 else:
                     cue = release_rows[release_index]
-                    release, release_name = cue.source_seconds, cue.text
+                    if self.clear_at_cue:
+                        rejoin, clear_name = cue.source_seconds, cue.text
+                        if self.tail_beats:
+                            end_beat = beat_at(rejoin)
+                            start_beat = max(beat_at(impact), end_beat - self.tail_beats)
+                            release = (impact if start_beat == beat_at(impact) else
+                                       project.clock.seconds_at_beat(start_beat))
+                            tail_span_beats = end_beat - start_beat
+                        else:
+                            release = rejoin if self.tail_beats == 0 else max(impact, rejoin - self.tail)
+                    else:
+                        release, release_name = cue.source_seconds, cue.text
             release_beat = (beat_at(release) if self.hold else impact_beat) if self.tail_beats else None
-            if self.locked_rejoin:
-                index = bisect_right(rejoins, beat_at(impact) + EPSILON)
-                if index == len(rejoins):
-                    rejoin = self.end
+            if rejoin is None:
+                if self.locked_rejoin:
+                    index = bisect_right(rejoins, beat_at(impact) + EPSILON)
+                    if index == len(rejoins):
+                        rejoin = self.end
+                    else:
+                        rejoin_beat = rejoins[index]
+                        if rejoin_beat not in rejoin_times:
+                            rejoin_times[rejoin_beat] = seconds(rejoin_beat)
+                        rejoin = rejoin_times[rejoin_beat]
+                elif self.tail_beats:
+                    rejoin = (self.end if release == self.end else
+                              project.clock.seconds_at_beat(release_beat + self.tail_beats))
                 else:
-                    rejoin_beat = rejoins[index]
-                    if rejoin_beat not in rejoin_times:
-                        rejoin_times[rejoin_beat] = seconds(rejoin_beat)
-                    rejoin = rejoin_times[rejoin_beat]
-            elif self.tail_beats:
-                rejoin = (self.end if release == self.end else
-                          project.clock.seconds_at_beat(release_beat + self.tail_beats))
-            else:
-                rejoin = release if self.tail_beats == 0 or release == self.end else release + self.tail
+                    rejoin = release if self.tail_beats == 0 or release == self.end else release + self.tail
             candidate = Impact(impact, raw, anchor, strength, beat, rejoin, trigger, impact_beat,
-                               release, release_name, release_beat)
+                               release, release_name, release_beat, tail_span_beats, clear_name)
             incumbent = targets.get(impact)
             if incumbent is None or (-strength, raw, anchor) < (
                 -incumbent.strength, incumbent.anchor_seconds, incumbent.anchor,
@@ -188,13 +208,14 @@ class ImpactTiming:
             tail_seconds=self.tail if self.tail_beats is None and not self.locked_rejoin else None,
             tail_beats=self.tail_beats, rejoin_grid=config.get("rejoin_grid"),
             nudge_seconds=nudge, snap_to_grid=snap, cue_file=cue_ref,
-            release_cue_names=config.get("release_cue_names"),
-            release_policy="first later cue in the excerpt, or hold to cut" if self.hold else None,
+            release_cue_names=config.get("release_cue_names"), clear_cue_names=config.get("clear_cue_names"),
+            release_policy=("first later cue ends recovery; shorten tail to fit or hold to cut" if self.clear_at_cue
+                            else "first later cue in the excerpt, or hold to cut" if self.hold else None),
             grid=config.get("grid", {}) if grid is not None else None, cue_names=config.get("cue_names"),
             target_count=len(self.times),
             frame_policy="first sampled frame at or after impact; latest impact wins same sampled frame",
             overlap_policy=("sampled impacts win; locked shatter tails and rejoin frames outrank anticipation; "
-                            "cue holds and first release frames outrank anticipation; otherwise closest active impact wins"),
+                            "cue holds, locked clears and first release frames outrank anticipation; otherwise closest active wins"),
             time_policy="source clock; original peaks and cue timestamps retained; no repeat carry",
         )
 
@@ -215,19 +236,22 @@ class ImpactTiming:
         after = self.impacts[i] if i < len(self.impacts) else None
         if before is not None and frame(before.seconds) == ctx.frame:
             active, phase, progress = before, "impact", 1.
+        elif before is not None and before.clear_name is not None and frame(before.rejoin) == ctx.frame:
+            active, phase, progress = before, "clear", 1.
         elif before is not None and self.locked_rejoin and frame(before.rejoin) == ctx.frame:
             active, phase, progress = before, "rejoin", 1.
         elif before is not None and self.hold and now + EPSILON < before.release:
             active, phase, progress = before, "hold", 1.
-        elif before is not None and before.release_name is not None and frame(before.release) == ctx.frame:
+        elif (before is not None and (before.release_name is not None or before.clear_name is not None)
+              and frame(before.release) == ctx.frame):
             active, phase, progress = before, "release", 1. if before.release >= before.rejoin else 0.
         else:
             options = []
             if before is not None and now + EPSILON < before.rejoin:
                 age = max(0., now - before.release)
-                distance = -1 if self.locked_rejoin else age
-                progress = ((p.clock.beat_at(now) - before.release_beat) / self.tail_beats
-                            if self.tail_beats else age / (before.rejoin - before.release))
+                distance = -1 if self.locked_rejoin or before.clear_name is not None else age
+                progress = ((p.clock.beat_at(now) - before.release_beat) / before.tail_span_beats
+                            if before.tail_span_beats else age / (before.rejoin - before.release))
                 options.append((distance, 0, before, "tail", progress))
             if after is not None and after.trigger < after.seconds and now + EPSILON >= after.trigger:
                 wait = after.seconds - now
@@ -247,5 +271,8 @@ class ImpactTiming:
             rejoin_frame=frame(active.rejoin) if active.rejoin < self.end else None,
             locked_rejoin=self.locked_rejoin, release_cue=active.release_name,
             release_source_seconds=active.release if self.hold else None,
-            release_frame=frame(active.release) if active.release_name is not None else None,
+            release_frame=(frame(active.release) if active.release_name is not None
+                           or (active.clear_name is not None and active.release < active.rejoin) else None),
+            clear_cue=active.clear_name, clear_frame=frame(active.rejoin) if active.clear_name is not None else None,
+            clear_source_seconds=active.rejoin if active.clear_name is not None else None,
         )

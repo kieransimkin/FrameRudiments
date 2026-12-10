@@ -7,7 +7,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 IMPACT_MODES = (
     "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
-    "orbital-squeeze", "relief-stamp",
+    "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline",
 )
 
 
@@ -288,6 +288,73 @@ def _relief_stamp(plate, palette, controls, bands, depth):
     return Image.fromarray(result)
 
 
+def _darkroom_sweep(plate, palette, controls, bands, reveal, strength):
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    angle = tau * controls["phase"]
+    nx, ny = cos(angle), sin(angle)
+    extent = (abs(nx) * w + abs(ny) * h) / (2 * unit) + .25
+    width = .065 + .04 * bands[0]
+    x = (np.arange(w, dtype=np.float32)[None, :] + .5 - w / 2) / unit
+    result = np.array(plate)
+    ink, dye, edge = [np.asarray(_colour(palette, i), dtype=np.float32) / 255 for i in range(3)]
+    for top in range(0, h, 64):
+        bottom = min(top + 64, h)
+        y = (np.arange(top, bottom, dtype=np.float32)[:, None] + .5 - h / 2) / unit
+        along = nx * x + ny * y
+        across = -ny * x + nx * y
+        ripple = (.018 + .075 * controls["density"]) * np.sin(across * (9 + 16 * controls["speed"]))
+        head = (along + ripple - (2 * reveal - 1) * extent) / width
+        grade_mix = np.clip(.5 - head, 0, 1)[..., None] * strength
+        rgb = result[top:bottom, :, :3].astype(np.float32) / 255
+        luminance = rgb @ np.array((.2126, .7152, .0722), dtype=np.float32)
+        inverted = (1 - luminance)[..., None]
+        paper = .055 * dye + .82 * inverted**1.32 * ink + .17 * (1 - rgb)
+        # Thin light leak travels with the wet edge and disappears at both ends.
+        leak = (np.exp(-head**2 * 1.7) * (.19 + .22 * bands[2]) * strength)[..., None]
+        mix = rgb + (paper - rgb) * grade_mix
+        mix += (1 - mix) * leak * edge
+        result[top:bottom, :, :3] = np.rint(np.clip(mix, 0, 1) * 255).astype(np.uint8)
+    return Image.fromarray(result)
+
+
+def _prismatic_outline(plate, palette, controls, bands, strength):
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    px = np.arange(w)
+    width = max(1, round(unit * (.004 + .014 * controls["density"])))
+    spacing = unit * (.015 + .037 * controls["speed"] + .022 * bands[0]) * strength
+    field = ImageChops.multiply(plate.convert("L"), plate.getchannel("A"))
+    luma = np.asarray(field.filter(ImageFilter.BoxBlur(width // 2)))
+    angle = tau * controls["phase"]
+    offsets = tuple((round(spacing * cos(angle + k*tau/3)), round(spacing * sin(angle + k*tau/3)))
+                    for k in range(3))
+    colours = np.asarray([_colour(palette, k) for k in range(3)], dtype=np.float32)
+    result = np.array(plate)
+    for top in range(0, h, 64):
+        bottom = min(top + 64, h)
+        py = np.arange(top, bottom)
+        highlights = np.zeros((bottom-top, w, 3), np.float32)
+        for k, (dx, dy) in enumerate(offsets):
+            x = np.clip(px - dx, 0, w-1)
+            y = py - dy
+            a, b = np.clip(x-width, 0, w-1), np.clip(x+width, 0, w-1)
+            u, v = np.clip(y-width, 0, h-1), np.clip(y+width, 0, h-1)
+            mids = np.clip(y, 0, h-1)
+            gx = luma[mids[:, None], b].astype(np.float32) - luma[mids[:, None], a]
+            gy = luma[v[:, None], x].astype(np.float32) - luma[u[:, None], x]
+            relief = np.clip(np.hypot(gx, gy) / (48 - 22 * bands[2]), 0, 1)
+            highlights += colours[k] * relief[..., None]
+        glow = np.clip(highlights / 255, 0, 1) * strength
+        rgb = result[top:bottom, :, :3].astype(np.float32) * (1 - .68 * strength)
+        result[top:bottom, :, :3] = np.rint(np.clip(rgb + (255-rgb) * glow, 0, 255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -300,11 +367,21 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
     phase, p, strength = ("off", 0, 0) if timing is None else (
         timing["phase"], timing["progress"], timing["strength"]
     )
+    if phase == "clear":
+        phase, p, strength = "off", 0, 0
     if phase == "release":
         phase = "tail"
     if phase == "hold":
         # Hold the geometry/pose, not the source image underneath it.
         phase = "impact"
+    if mode in ("darkroom-sweep", "prismatic-outline"):
+        envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
+                    "tail": 1 - _ease(p), "rejoin": 0.}[phase]
+        if not envelope or not strength:
+            return plate
+        if mode == "darkroom-sweep":
+            return _darkroom_sweep(plate, palette, controls, bands, envelope, amount * strength)
+        return _prismatic_outline(plate, palette, controls, bands, envelope * amount * strength)
     if mode in ("orbital-squeeze", "relief-stamp"):
         envelope = {"off": 0., "lead": _ease(p) ** 1.25, "impact": 1.,
                     "tail": 1 - _ease(p), "rejoin": 0.}[phase]

@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Seven treatments for footage, cover artwork or the output of earlier layers:
+Nine treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -11,6 +11,8 @@ Seven treatments for footage, cover artwork or the output of earlier layers:
 | `accordion-fold` | Alternating picture slats squeeze into lit folds at impact, then unfold back to the original art. |
 | `orbital-squeeze` | The image twists towards a refractive ring, with a darker centre driven by the low band. |
 | `relief-stamp` | The artwork becomes a directional metal emboss, keeping the underlying action live. |
+| `darkroom-sweep` | A wet-edge colour negative develops across the plate, then rolls away. |
+| `prismatic-outline` | Three coloured outlines split away from the live artwork's edges and converge as the effect clears. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -26,7 +28,7 @@ and before any elements that must remain untouched. `bounds` is its sampling
 and rendering rectangle, and `opacity` crossfades the treatment with the
 original plate. The four [Show Effects controls](show-effects.md) and the
 existing saved spectrum, peaks and stage tracks are configured in the normal
-places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze and Relief Stamp require
+places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze, Relief Stamp, Darkroom Sweep and Prismatic Outline require
 `pip install 'framerudiments[materials]'`.
 
 For instance, use the project's pinned cue file to close and open the iris:
@@ -107,6 +109,23 @@ impact supersedes a held pose on the same layer; until then, the hold wins
 over anticipation from another event. Use separate layers for simultaneous
 independent holds. Frame reports expose the hold, first release frame and
 recovery separately.
+
+### Finish recovery on a later cue
+
+Use `"clear_cue_names": ["Clean"]` instead of `release_cue_names` or
+`rejoin_grid` to make the first matching cue **after the impact** the end
+of recovery. The layer counts back by `tail_beats` or `tail_seconds`, holding
+the full pose until then. If the time between impact and the cue is shorter
+than the requested tail, recovery starts immediately after impact and uses the
+available time. A zero-length tail is a hard cut on the Clean cue.
+
+Cue names are exact and must exist in the pinned cue file. With no later
+matching cue in the excerpt, the pose holds to the cut. A more recent impact
+on the same layer still takes precedence. The clean frame returns to that
+mode's idle look (the untreated plate for the two reveal effects, and the
+continuous base refraction for Spectral Caustics Artwork). Frame reports
+record `clear_cue`, `clear_source_seconds` and the first sampled `clear_frame`,
+separately from the scheduled start of recovery.
 
 The payoff is drawn on the first native frame at or after its source target.
 If enabled, temporal shutter blending can mix that sample with its neighbours.

@@ -27,14 +27,17 @@ MODES = {
     "chromatic-shatter": ("Chromatic Shatter", "peak", "Original snare-band peak · Fragments rejoin on the next beat."),
     "orbital-squeeze": ("Orbital Squeeze", "cue", "Drop pulls the plate into a ring lens; Release lets it expand."),
     "relief-stamp": ("Relief Stamp", "cue", "Drop stamps the art into metal; Release lets the colour return."),
+    "darkroom-sweep": ("Darkroom Sweep", "cue", "A colour negative rolls in, then clears exactly at Clean."),
+    "prismatic-outline": ("Prismatic Outline", "cue", "Coloured edges split apart, then reunite exactly at Clean."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
 }
 HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
+CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
 ALIGNMENTS = ("trigger", "impact")
 EFFECT = "timed-art"
-COLORS = {"anchor": "#fce5aa", "lead": "#66dcff", "impact": "#ff9bee", "release": "#a9f4bb"}
+COLORS = {"anchor": "#fce5aa", "lead": "#66dcff", "impact": "#ff9bee", "release": "#a9f4bb", "clear": "#ffa96f"}
 LABEL, GAP = 50, 8
 FOOTER = 84
 
@@ -79,6 +82,8 @@ def projects_for(base, size, recording, mode, source_type):
         timing = dict(source=source_type, lead_beats=.55, tail_beats=.48)
     if mode in HOLD_MODES:
         timing = dict(source=source_type, lead_beats=.55, tail_beats=.6, release_cue_names=["Release"])
+    if mode in CLEAR_MODES:
+        timing = dict(source=source_type, lead_beats=.55, tail_beats=.74, clear_cue_names=["Clean"])
     if source_type == "beat":
         timing.update(grid=dict(every_beats=2))
     elif source_type == "peak":
@@ -119,7 +124,7 @@ def marker_strip(draw, w, y, frame, impacts):
         return round(left + span * frame_index / (FRAMES - 1))
 
     draw.line((left, y + 31, right, y + 31), fill="#5e718e", width=1)
-    for row, keys in enumerate((("anchor",), ("lead", "impact", "release"), ("lead", "impact", "release"))):
+    for row, keys in enumerate((("anchor",), ("lead", "impact", "release", "clear"), ("lead", "impact", "release", "clear"))):
         row_y = y + 29 + 8 * row
         events = impacts[max(0, row - 1)]
         for event in events:
@@ -132,7 +137,7 @@ def marker_strip(draw, w, y, frame, impacts):
     draw.line((cursor, y + 24, cursor, y + 50), fill="#edf5ff", width=1)
     legend_font = ImageFont.load_default(size=13)
     lx = left
-    for key, label in (("anchor", "Anchor"), ("lead", "Effect start"), ("impact", "Impact"), ("release", "Release")):
+    for key, label in (("anchor", "Anchor"), ("lead", "Effect start"), ("impact", "Impact"), ("release", "Release"), ("clear", "Clean")):
         draw.rectangle((lx, y + 62, lx + 3, y + 69), fill=COLORS[key])
         draw.text((lx + 9, y + 57), label, font=legend_font, fill="#c2d3e4")
         lx += round(legend_font.getlength(label)) + 23
@@ -186,6 +191,7 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                         trigger_source_seconds=report["trigger_source_seconds"],
                         impact_source_seconds=report["impact_source_seconds"],
                         release_cue=report["release_cue"], release_frame=report["release_frame"],
+                        clear_cue=report["clear_cue"], clear_frame=report["clear_frame"],
                         anchor_frame=next((f for f, sec in enumerate(times) if sec + 1e-9 >= source_anchor), None),
                         lead_frame=None, impact_frame=None,
                     )
@@ -218,7 +224,7 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                 f = b["impact_frame"]
                 early = rows[f - 1][1]
                 late = rows[f + 1][1]
-                next_phase = "hold" if path.parent.name in HOLD_MODES else "tail"
+                next_phase = "hold" if path.parent.name in HOLD_MODES | CLEAR_MODES else "tail"
                 require(early and early["phase"] == "lead" and late and late["phase"] == next_phase,
                         "Impact did not occupy the single expected frame")
                 # The untouched source can appear on BOTH panels at the hit:
@@ -260,6 +266,26 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                             "The hold or clean return is not visible")
                     pair["release_verified_frame"] = release
                     pair["clean_return_frame"] = end
+        if path.parent.name in CLEAR_MODES:
+            reference = root / f"{path.stem}-clear-baseline.json"
+            write(reference, dict(projects[1], layers=[]))
+            with closing(Compositor(Project.load(reference), layer_cache=False)) as untreated:
+                for pair in matched:
+                    hit = pair["impact"]["impact_frame"]
+                    release, end = pair["impact"]["release_frame"], pair["impact"]["clear_frame"]
+                    require(hit + 1 < release < end < FRAMES, "Missing separate recovery and clean frames")
+                    require(all(rows[n][1]["phase"] == "hold" for n in range(hit + 1, release)),
+                            "The pose started clearing early")
+                    require(rows[release][1]["phase"] == "release" and rows[end][1]["phase"] == "clear",
+                            "The recovery window failed to land on its clear cue")
+                    midtail = (release + end) // 2
+                    clean = untreated.frame(end)[0].tobytes()
+                    require(rows[midtail][1]["phase"] == "tail"
+                            and comps[1].frame(midtail)[0].tobytes() != untreated.frame(midtail)[0].tobytes()
+                            and comps[1].frame(end)[0].tobytes() == clean,
+                            "The projected look did not clear to the original pixels")
+                    pair["clean_return_frame"] = end
+                    pair["release_verified_frame"] = release
         if path.parent.name == "chromatic-shatter":
             baseline_project = root / f"{path.stem}-shatter-baseline.json"
             write(baseline_project, dict(projects[0], layers=[]))
@@ -302,7 +328,7 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                         row = rows[frame][j]
                         phase = row["phase"] if row else "idle"
                         colors = {"lead": COLORS["lead"], "impact": COLORS["impact"], "tail": "#a9f4bb", "rejoin": "#a9f4bb",
-                                  "release": "#a9f4bb", "hold": "#ffcd75"}
+                                  "release": COLORS["release"], "hold": "#ffcd75", "clear": COLORS["clear"]}
                         if phase == "impact":
                             draw.rectangle((off - 10, 0, off - 11 + panel_w, 2), fill=colors["impact"])
                         draw.text((off, 7), label, font=header, fill="#f0f6ff")
@@ -354,10 +380,10 @@ section{{margin:2rem 0}} figure{{margin:1.5rem 0}} video{{display:block;width:10
 </style>
 <main><h1>On the Hit</h1>
 <p>Same effect and music. Left: start the animation when the cue or hit arrives.
-Right: start early and place the payoff on it. Pink marks the impact; green, when present, marks the release cue.</p>
+Right: start early and place the payoff on it. Pink marks the impact, green marks recovery, and orange marks a named clean frame.</p>
 <p>Excerpt: <em>{escape(source["title"])}</em> by {escape(source["artist"])}.
 Native renders at 60 fps. Analysis uses the estimated beat grid and filtered master bands, not isolated
-stems. The Drop and Release cues are authored for this comparison. Neither treatment shifts the audio.</p>
+stems. The Drop, Release and Clean cues are authored for this comparison. Neither treatment shifts the audio.</p>
 {"".join(sections)}
 <p><a href="evidence.json">Frame verification</a> · <a href="../">All visualisations</a></p></main></html>
 """
@@ -370,7 +396,7 @@ def run(output, local_master):
     root = output / "inputs"
     audio, recording, _, _, clock, source = source_inputs(root, local_master, expanded_percussion=True)
     cues = root / "impact-cues.lrc"
-    cues.write_text("[00:20.500]Drop\n[00:21.300]Release\n", encoding="utf-8")
+    cues.write_text("[00:20.500]Drop\n[00:21.300]Release\n[00:21.900]Clean\n", encoding="utf-8")
     source.update(source_seconds=[START, END], cue_sha256=pin(cues)["sha256"],
                   marker_policy="first sampled source video frame at or after event")
     clips = {}

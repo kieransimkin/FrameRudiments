@@ -1,8 +1,9 @@
 # FrameRudiments
 
 [Artwork impacts on the music](docs/impact-effects.md) adds Spectral Caustics Artwork,
-Chromatic Shatter, Drop Iris, Light Relay, Accordion Fold, Orbital Squeeze and Relief Stamp.
-Land the payoff on a saved peak, beat subdivision or named cue, and optionally hold it until a separate cue.
+Chromatic Shatter, Drop Iris, Light Relay, Accordion Fold, Orbital Squeeze,
+Relief Stamp, Darkroom Sweep and Prismatic Outline. Land the payoff on a peak,
+beat or cue, and optionally time its return to the untreated image to another cue.
 [Compare trigger and impact timing](https://kieransimkin.github.io/FrameRudiments/impact-effects/).
 
 [Show Effects Pack](docs/show-effects.md) adds twelve original optical, material and kinetic renderers
