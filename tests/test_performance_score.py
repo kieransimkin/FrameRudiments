@@ -423,3 +423,80 @@ def test_score_markers_need_resolved_visual_cues(source):
     with pytest.raises(ValueError, match="needs named Performance Score cues"):
         import_midi_controls(Project(data, bare.base), _pin(midi), bindings=BINDINGS,
                              score_cue_markers=True, lease_frames=1)
+
+
+def _one_controller(path, *, tick=0):
+    import mido
+    track = mido.MidiTrack([mido.Message("control_change", control=16, value=0, time=tick)])
+    mido.MidiFile(type=0, ticks_per_beat=480, tracks=[track]).save(path)
+
+
+def test_beat_hold_releases_into_the_running_score_over_variable_tempo(source, capsys):
+    import json
+    from framerudiments.midi_m15_cli import main
+
+    rules = {
+        "Build": {"state": {"gain": {"opacity": .8}}, "transition_seconds": .4},
+        "Drop": {"state": {"gain": {"opacity": 1}}, "transition_seconds": .2},
+    }
+    project = _beat_score(source, rules, beats=(.25, .45, .75), samples=1)
+    midi = project.base / "held-control.mid"
+    _one_controller(midi)
+    cfg, bindings, output = (project.base / n for n in ("beat-hold.json", "hold-bindings.json", "held.json"))
+    cfg.write_text(json.dumps(project.data), encoding="utf-8")
+    bindings.write_text(json.dumps(BINDINGS), encoding="utf-8")
+    assert main(["import-controls", str(cfg), str(midi), "--bindings", str(bindings),
+                 "--output", str(output), "--offset-beats", "0", "--lease-beats", "1", "--release-beats", "1"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["take"]["lease_beats"] == 1 and "lease_frames" not in result["take"]
+    data = dict(project.data, midi_control_take=_pin(output))
+    midi.unlink()
+    with (
+        closing(Compositor(Project(data, project.base), layer_cache=False)) as played,
+        closing(Compositor(Project(project.data, project.base), layer_cache=False)) as clean,
+    ):
+        # First beat takes .20s, second .30s; frame 21 is halfway through
+        # the release. The current cue value, NOT the original value, is used.
+        assert [_opacity(played, f) for f in (0, 11, 12)] == [0, 0, 0]
+        assert _opacity(clean, 21) == pytest.approx(.75)
+        assert _opacity(played, 21) == pytest.approx(.375)
+        assert _opacity(played, 30) == pytest.approx(_opacity(clean, 30))
+        assert _opacity(played, 34) == pytest.approx(_opacity(clean, 34))
+        image = played.frame(21)[0].tobytes()
+        assert played.evidence()["midi_controls"]["last_used"]["control_weights"]["/midi/cc/1/16"] == pytest.approx(.5)
+        played.frame(33)
+        assert played.frame(21)[0].tobytes() == image
+    with closing(Compositor(Project(data, project.base), layer_cache=False)) as cold:
+        assert cold.frame(21)[0].tobytes() == image
+
+
+def test_beat_hold_and_release_cross_a_repeat_on_the_continuous_clock(source):
+    scored = _score(source, factor=4)
+    midi = scored.base / "repeat-control.mid"
+    _one_controller(midi)
+    take = import_midi_controls(scored, _pin(midi), bindings=BINDINGS, offset_beats=.75,
+                               lease_beats=.5, release_beats=.25)
+    assert take.document()["events"][0]["frame"] == 23
+    assert take.report_at(30)["control_weights"]["/midi/cc/1/16"] == 1
+    assert 0 < take.report_at(42)["control_weights"]["/midi/cc/1/16"] < 1
+    report = take.report_at(46)
+    assert report["active_controls"] == [] and report["expired_controls"] == ["/midi/cc/1/16"]
+    ref = take.write(scored.base / "repeat-hold.json")
+    with closing(Compositor(Project(dict(scored.data, midi_control_take=ref), scored.base), layer_cache=False)) as comp:
+        result = comp.frame(42)[0].tobytes()
+        comp.frame(46)
+        assert comp.frame(42)[0].tobytes() == result
+        assert comp.evidence()["midi_controls"]["native_subframes_per_encoded_frame"] == 4
+
+
+@pytest.mark.parametrize(("lease", "diagnostic"), [
+    ({"lease_frames": 2, "lease_beats": .5}, "exactly one MIDI hold"),
+    ({"lease_frames": 2, "release_beats": .25}, "requires a beat-length hold"),
+    ({"lease_beats": 0}, "must be positive"),
+    ({"lease_beats": .5, "release_beats": -.25}, "outside"),
+])
+def test_midi_hold_rejects_invalid_lease_modes(source, lease, diagnostic):
+    midi = source.base / "hold-validation.mid"
+    _one_controller(midi)
+    with pytest.raises(ValueError, match=diagnostic):
+        import_midi_controls(source, _pin(midi), bindings=BINDINGS, offset_beats=0, **lease)

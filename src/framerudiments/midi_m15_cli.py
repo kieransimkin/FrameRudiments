@@ -31,7 +31,10 @@ def main(argv=None):
     control_clock.add_argument('--offset-beats', type=float, help='Align tick zero in beats from the programme start')
     control_clock.add_argument('--cue-markers', action='store_true', help='Match FR: MIDI markers to pinned cue names')
     control_clock.add_argument('--score-cue-markers', action='store_true', help='Match FR: markers to resolved visual cues')
-    controls.add_argument('--lease-frames', type=int, required=True)
+    holds = controls.add_mutually_exclusive_group(required=True)
+    holds.add_argument('--lease-frames', type=int, help='Hold for encoded frames, then immediately return')
+    holds.add_argument('--lease-beats', type=float, help='Hold for continuous project beats')
+    controls.add_argument('--release-beats', type=float, help='Smooth return in project beats, requires --lease-beats')
     controls.add_argument('--output', required=True)
     notes = commands.add_parser('import-notes', help='Normalize SMF 0/1 notes without opening a device')
     notes.add_argument('project')
@@ -66,7 +69,8 @@ def main(argv=None):
         take = import_midi_controls(
             project, {'path': str(path), 'sha256': sha256(path)},
             bindings=read_json(args.bindings), offset_seconds=args.offset_seconds, offset_beats=args.offset_beats,
-            lease_frames=args.lease_frames, cue_markers=args.cue_markers, score_cue_markers=args.score_cue_markers,
+            lease_frames=args.lease_frames, lease_beats=args.lease_beats, release_beats=args.release_beats,
+            cue_markers=args.cue_markers, score_cue_markers=args.score_cue_markers,
         )
         result = {'status': 'imported', 'file': take.write(args.output), 'take': take.evidence,
                   'replay_device_activity': False}

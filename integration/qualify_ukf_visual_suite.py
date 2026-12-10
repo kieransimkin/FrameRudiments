@@ -223,6 +223,17 @@ def qualified_video(root, audio, path, projects, size, rate, ffmpeg, ffprobe, *,
                     "Expected original-cue MIDI to lead the quantized visual Drop")
             cue_proof = dict(raw_midi_frame=raw_frame, resolved_midi_and_visual_frame=frame)
             sample_frames.update((raw_frame, frame - 1, frame, frame + 1))
+        if path.parent.name == "midi-release":
+            held = comps[1]
+            take = held.effect_graph_controls.take
+            end = next((f for f in range(FRAMES)
+                        if 0 < take.report_at(f)["control_weights"].get("/midi/cc/1/16", 0) < 1), None)
+            require(end is not None, "Expected a partial release on the rendered beat grid")
+            held.frame(end)
+            weight = held.evidence()["midi_controls"]["last_used"]["control_weights"]["/midi/cc/1/16"]
+            require(0 < weight < 1, "Release must blend with the live score in the native compositor")
+            cue_proof = dict(hold_beats=0.5, release_beats=0.25, first_release_frame=end, release_weight=weight)
+            sample_frames.update((end - 1, end, end + 1))
         with subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
             try:
                 for i in range(FRAMES):
@@ -274,6 +285,7 @@ def gallery_html(source, clips, drop):
         "performance-score": ("Performance Score", "One motif; compare file tempo, the song beat grid, and named section markers."),
         "beat-ramp": ("Beat-clocked cues", "Watch the right-hand Drop cue wait for the next beat, then fade over half a beat."),
         "cue-sync": ("MIDI plus visual cues", "The left-hand MIDI follows the original cue. On the right it waits for the visual Drop."),
+        "midi-release": ("MIDI holds and releases", "The same gesture returns abruptly on the left and blends back with the live score on the right."),
     }
     sections = []
     for slug, variants in clips.items():
@@ -306,7 +318,7 @@ The cue names and MIDI controller moves were authored for this demo.</p>
 
 def run(output, local_master):
     from relight_suite_demo import relight_demo_layer
-    from performance_score_suite_demo import performance_demo_projects, score_synced_demo_projects
+    from performance_score_suite_demo import midi_release_demo_projects, performance_demo_projects, score_synced_demo_projects
 
     ffmpeg, ffprobe = binaries()
     temporary_preflight(output.parent)
@@ -349,6 +361,7 @@ def run(output, local_master):
             "performance-score": performance,
             "beat-ramp": [("Seconds", ordinary), ("Beat-clocked", beat_score)],
             "cue-sync": score_synced_demo_projects(root, aspect, beat_score),
+            "midi-release": midi_release_demo_projects(root, aspect, beat_score),
         }
         for slug, projects in treatments.items():
             clips.setdefault(slug, {})[aspect] = qualified_video(

@@ -4,27 +4,14 @@ from math import ceil
 
 from .control_take_m15 import MAX_EVENTS, source_identity
 from .effect_graph import EffectGraph
-from .io import integer, number
-from .midi_control_take_m15 import MIDIControlTake, bindings_for, control_key
+from .io import number
+from .midi_control_take_m15 import MIDIControlTake, bindings_for, control_key, first_frame_at_beat, midi_lease
 from .midi_cue_alignment import CueAlignment
 from .smf_timing import read_smf
 
 
-def _beat_frame(project, target):
-    """First encoded frame at or after a musical coordinate, or frame_count."""
-    lo, hi = 0, project.frame_count
-    while lo < hi:
-        mid = (lo + hi) // 2
-        # Beat maps use floating interpolation, including at exact repeat boundaries.
-        if project.continuous_beat(mid) + 1e-9 < target:
-            lo = mid + 1
-        else:
-            hi = mid
-    return lo
-
-
-def import_midi_controls(project, reference, *, bindings, lease_frames, offset_seconds=None,
-                         offset_beats=None, cue_markers=False, score_cue_markers=False):
+def import_midi_controls(project, reference, *, bindings, lease_frames=None, lease_beats=None, release_beats=None,
+                         offset_seconds=None, offset_beats=None, cue_markers=False, score_cue_markers=False):
     """Compile device-free CC/pitchbend into the same take hardware uses.
 
     Seconds alignment follows the SMF conductor tempo. Beat alignment uses the
@@ -35,7 +22,7 @@ def import_midi_controls(project, reference, *, bindings, lease_frames, offset_s
         raise ValueError("Import a MIDI performance against a project without an attached finite take")
     if "effect_graph" not in project.data:
         raise ValueError("MIDI control import needs effect_graph")
-    lease = integer(lease_frames, "MIDI source-frame lease", minimum=1, maximum=project.frame_count)
+    lease = midi_lease(project, lease_frames=lease_frames, lease_beats=lease_beats, release_beats=release_beats)
     if (type(cue_markers) is not bool or type(score_cue_markers) is not bool or
             sum((offset_seconds is not None, offset_beats is not None, cue_markers, score_cue_markers)) != 1):
         raise ValueError("Specify exactly one MIDI offset or alignment: seconds, beats, cue or score cue markers")
@@ -85,10 +72,10 @@ def import_midi_controls(project, reference, *, bindings, lease_frames, offset_s
                 frame = cue_map.score_frames[tick]
             else:
                 target = float(cue_map.at(tick))
-                frame = _beat_frame(project, target) if target + 1e-9 >= first_beat else -1
+                frame = first_frame_at_beat(project, target) if target + 1e-9 >= first_beat else -1
         elif beat_mode:
             relative_beat = Fraction(tick, midi.ppqn) + offset
-            frame = (_beat_frame(project, first_beat + float(relative_beat))
+            frame = (first_frame_at_beat(project, first_beat + float(relative_beat))
                      if relative_beat >= 0 else -1)
         else:
             seconds = elapsed + offset
@@ -111,7 +98,7 @@ def import_midi_controls(project, reference, *, bindings, lease_frames, offset_s
         "schema": MIDIControlTake.schema,
         "source": source_identity(project),
         "bindings": [binding.document() for binding in admitted],
-        "lease_frames": lease,
+        **lease,
         "events": [rows[pair] for pair in sorted(rows)],
         "capture": {
             "kind": ("standard_midi_score_markers" if score_cue_markers else

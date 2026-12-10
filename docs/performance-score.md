@@ -197,3 +197,30 @@ or scored values alone don't require re-import. The original
 `--cue-markers` mode remains unchanged.
 
 [Compare original versus resolved cue alignment](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/#cue-sync).
+
+
+## Hold and release in beats
+
+For imported MIDI controls, you can use `--lease-beats` instead of
+`--lease-frames`. Add `--release-beats` to ease back to the running score:
+
+```shell
+framerudiments-midi import-controls scene.json gesture.mid \
+  --score-cue-markers --bindings cc-bindings.json \
+  --lease-beats 0.5 --release-beats 0.25 --output performance-take.json
+```
+
+The hold starts at the first encoded sample of each MIDI event. In this
+example it stays at full strength for half a beat, then smoothsteps back
+to the **current** cue or graph value over a quarter beat. It won't revert
+to a value saved at the start of the gesture. Holds follow the project's
+continuous beat grid through tempo changes and source repeats. A newer
+event for the same control takes over; it does not layer an older release
+underneath it. Integer controls use the graph's whole-number values.
+Release weights can be evaluated at native render subframes.
+
+Omit `--release-beats` for an immediate return after the beat-length hold.
+`--lease-frames` and existing fixed-frame takes still work as before;
+live capture and OSC are unchanged. Nothing retimes the audio or the cues.
+
+[Compare abrupt and smooth returns](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/#midi-release).

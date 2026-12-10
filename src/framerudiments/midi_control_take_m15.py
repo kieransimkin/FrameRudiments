@@ -1,12 +1,44 @@
 """MIDI numeric mappings and finite takes; no native MIDI import on replay."""
+from bisect import bisect_right
 from copy import deepcopy
 from dataclasses import dataclass
 from fractions import Fraction
+from math import floor
 
 from .control_take_m15 import FiniteControlTake, MAX_TAKE_BYTES, Binding, numeric_bindings_for
 from .io import fields, integer, number
 
 SCHEMA = 'framerudiments.midi-control-take.v1'
+BEAT_EPSILON = 1e-9
+
+
+def first_frame_at_beat(project, target):
+    """Lower bound on the continuous beat of encoded samples, including repeats."""
+    lo, hi = 0, project.frame_count
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if project.continuous_beat(mid) + BEAT_EPSILON < target:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+def midi_lease(project, *, lease_frames=None, lease_beats=None, release_beats=None):
+    if (lease_frames is None) == (lease_beats is None):
+        raise ValueError("Specify exactly one MIDI hold: frames or beats")
+    if lease_frames is not None:
+        if release_beats is not None:
+            raise ValueError("A beat-length release requires a beat-length hold")
+        return {"lease_frames": integer(lease_frames, "MIDI source-frame lease",
+                                        minimum=1, maximum=project.frame_count)}
+    hold = number(lease_beats, "MIDI hold beats", minimum=0)
+    if hold == 0:
+        raise ValueError("MIDI hold beats must be positive")
+    return {"lease_beats": hold,
+            "release_beats": number(0 if release_beats is None else release_beats,
+                                    "MIDI release beats", minimum=0)}
+
 
 
 def control_key(kind, channel, controller=None):
@@ -95,6 +127,7 @@ class MIDIControlTake(FiniteControlTake):
     make_bindings = staticmethod(bindings_for)
 
     def __init__(self, document, project, graph):
+        self._project, self._graph = project, graph
         super().__init__(document, project, graph)
         capture = document["capture"]
         kind = capture.get("kind")
@@ -106,6 +139,77 @@ class MIDIControlTake(FiniteControlTake):
             from .midi_cue_alignment import validate_score_marker_timing
 
             validate_score_marker_timing(project, capture)
+
+    def _lease_keys(self, document):
+        if "lease_beats" in document or "release_beats" in document:
+            return {"lease_beats", "release_beats"}
+        return super()._lease_keys(document)
+
+    def _configure_lease(self, document, project):
+        self.beat_lease = "lease_beats" in document
+        if self.beat_lease:
+            release = number(document["release_beats"], "MIDI release beats", minimum=0)
+            lease = midi_lease(project, lease_beats=document["lease_beats"], release_beats=release)
+            self.lease_beats, self.release_beats = lease["lease_beats"], lease["release_beats"]
+        else:
+            super()._configure_lease(document, project)
+
+    def _lease_report(self):
+        if self.beat_lease:
+            return {"lease_beats": self.lease_beats, "release_beats": self.release_beats}
+        return super()._lease_report()
+
+    def _event_boundaries(self, frame):
+        if not self.beat_lease:
+            return super()._event_boundaries(frame)
+        beat = self._project.continuous_beat(frame)
+        onset = first_frame_at_beat(self._project, beat + self.lease_beats)
+        end = first_frame_at_beat(self._project, beat + self.lease_beats + self.release_beats)
+        return (frame, min(self.frame_count - 1, onset), min(self.frame_count - 1, end))
+
+    def beat_overlay(self, frame, beat, graph, base_values):
+        """Apply the last event for each address over the current native/score values."""
+        integer(frame, "MIDI playback frame", maximum=self.frame_count - 1)
+        values, active, expired, weights = {}, [], [], {}
+        for binding in self.bindings:
+            address = binding.address
+            index = bisect_right(self._indices[address], frame) - 1
+            if index < 0:
+                continue
+            at, value = self._events[address][index]
+            age = beat - self._project.continuous_beat(at)
+            beyond = age - self.lease_beats
+            if beyond <= BEAT_EPSILON:
+                weight = 1.0
+            elif not self.release_beats or beyond >= self.release_beats - BEAT_EPSILON:
+                expired.append(address)
+                continue
+            else:
+                remaining = 1 - beyond / self.release_beats
+                weight = remaining * remaining * (3 - 2 * remaining)
+                base = (base_values[binding.target] if binding.target in base_values
+                        else graph.base_control_value(*binding.target))
+                value = base + (value - base) * weight
+                if binding.native.kind == "integer":
+                    value = floor(value + 0.5)
+            values[binding.target] = binding.value(value)
+            active.append(address)
+            weights[address] = weight
+        return values, {
+            "encoded_frame": frame, self.active_key: active, self.expired_key: expired,
+            "control_weights": weights, "expiry_policy": "smooth_release_to_live_native_base",
+            **self._lease_report(),
+        }
+
+    def values_at(self, frame):
+        if self.beat_lease:
+            return self.beat_overlay(frame, self._project.continuous_beat(frame), self._graph, {})[0]
+        return super().values_at(frame)
+
+    def report_at(self, frame):
+        if self.beat_lease:
+            return self.beat_overlay(frame, self._project.continuous_beat(frame), self._graph, {})[1]
+        return super().report_at(frame)
 
     def validate_event(self, row, binding):
         if binding.map_raw(row['raw']) != row['value']:
@@ -135,8 +239,12 @@ class RecordedMIDIControls:
     def values(self, context, graph):
         encoded = context.frame // self.factor
         result = self.native.values(context, graph)
-        result.update(self.take.values_at(encoded))
-        self.last_report = self.take.report_at(encoded)
+        if self.take.beat_lease:
+            overlay, self.last_report = self.take.beat_overlay(encoded, context.beat, graph, result)
+            result.update(overlay)
+        else:
+            result.update(self.take.values_at(encoded))
+            self.last_report = self.take.report_at(encoded)
         return result
 
     @property

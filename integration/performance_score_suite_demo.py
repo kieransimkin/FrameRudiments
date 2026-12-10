@@ -140,3 +140,19 @@ def score_synced_demo_projects(root, aspect, data):
         for label, option in [("MIDI follows original cue", "cue_markers"),
                               ("MIDI follows visual cue", "score_cue_markers")]
     ]
+
+
+def midi_release_demo_projects(root, aspect, data):
+    """Same score-synchronised gesture with fixed-frame and musical holds."""
+    root = Path(root)
+    assets = root / f"performance-{aspect}"
+    project = Project(data, root)
+    bindings = [{"message": "cc", "channel": 1, "controller": 16, "node": "performance-amount",
+                 "property": "opacity", "minimum": 0, "maximum": 1}]
+    controls = [
+        ("Fixed frames, hard return", {"lease_frames": 10}, "fixed-hold"),
+        ("Half beat, quarter-beat release", {"lease_beats": 0.5, "release_beats": 0.25}, "beat-hold"),
+    ]
+    return [(label, dict(data, midi_control_take=import_midi_controls(
+        project, _pin(assets / "gesture.mid"), bindings=bindings, score_cue_markers=True, **hold
+    ).write(assets / f"{key}.json"))) for label, hold, key in controls]

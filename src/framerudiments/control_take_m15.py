@@ -120,8 +120,21 @@ class FiniteControlTake:
     def validate_event(self, row, binding):
         pass
 
+    def _lease_keys(self, document):
+        return {'lease_frames'}
+
+    def _configure_lease(self, document, project):
+        self.lease_frames = integer(document['lease_frames'], f'{self.protocol} source-frame lease',
+                                    minimum=1, maximum=project.frame_count)
+
+    def _lease_report(self):
+        return {'lease_frames': self.lease_frames}
+
+    def _event_boundaries(self, frame):
+        return (frame, min(self.frame_count - 1, frame + self.lease_frames + 1))
+
     def __init__(self, document, project, graph):
-        allowed = {'schema', 'source', 'bindings', 'lease_frames', 'events', 'capture'}
+        allowed = {'schema', 'source', 'bindings', 'events', 'capture'} | self._lease_keys(document)
         fields(document, allowed, f'{self.protocol} take')
         if set(document) != allowed:
             raise ValueError(f'{self.protocol} take fields are incomplete')
@@ -129,9 +142,8 @@ class FiniteControlTake:
                 canonical_digest(document['source']) != canonical_digest(source_identity(project))):
             raise ValueError(f'{self.protocol} source, graph or clock differs from the native project')
         self.bindings = self.make_bindings(project, graph, document['bindings'])
-        self.lease_frames = integer(document['lease_frames'], f'{self.protocol} source-frame lease',
-                                    minimum=1, maximum=project.frame_count)
         self.frame_count = project.frame_count
+        self._configure_lease(document, project)
         capture = document['capture']
         if (not isinstance(capture, dict) or capture.get(self.closed_key) is not True or
                 type(capture.get('last_frame')) is not int or capture['last_frame'] != project.frame_count - 1):
@@ -158,7 +170,7 @@ class FiniteControlTake:
                     number(row['beat'], f'{self.protocol} continuous beat') != project.continuous_beat(frame)):
                 raise ValueError(f'{self.protocol} event timing differs from the native clock')
             events[address].append((frame, row['value']))
-            boundaries.update((frame, min(project.frame_count - 1, frame + self.lease_frames + 1)))
+            boundaries.update(self._event_boundaries(frame))
         self._events = {key: tuple(value) for key, value in events.items()}
         self._indices = {key: tuple(frame for frame, _ in value) for key, value in self._events.items()}
         for frame in sorted(boundaries):
@@ -200,7 +212,7 @@ class FiniteControlTake:
         data = self.document()
         return {'schema': self.schema, 'take_sha256': self.sha256, 'source': data['source'],
                 'event_count': len(data['events']), 'binding_count': len(self.bindings),
-                'lease_frames': self.lease_frames, 'capture': data['capture'],
+                **self._lease_report(), 'capture': data['capture'],
                 'replay_network_activity': False}
 
     def write(self, path):
