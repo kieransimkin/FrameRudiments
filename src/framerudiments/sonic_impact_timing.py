@@ -283,7 +283,10 @@ class ImpactTiming:
                     if event.tail_span_beats else max(0., now - event.release) / (event.rejoin - event.release))
 
         def report(active, phase, progress):
+            following = bisect_right(self.times, active.seconds)
+            next_impact = self.times[following] if following < len(self.times) else self.end
             return dict(
+                activation_end_source_seconds=min(active.rejoin, next_impact, self.end),
                 phase=phase, progress=min(1., max(0., progress)), strength=active.strength, source=self.source,
                 anchor=active.anchor, source_anchor_seconds=active.anchor_seconds,
                 trigger_source_seconds=active.trigger, impact_source_seconds=active.seconds,

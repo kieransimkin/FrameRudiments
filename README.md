@@ -4,7 +4,7 @@
 Chromatic Shatter, Drop Iris, Light Relay, Accordion Fold, Orbital Squeeze,
 Relief Stamp, Darkroom Sweep, Prismatic Outline, Chromatic Refocus, Stained Glass and Contour Ink. Land the
 payoff on a peak, beat or cue, cue both ends of recovery, and change the palette
-or effect controls mid-hold without restarting the look.
+or effect controls mid-hold, with their own optional finish cues.
 [Compare trigger and impact timing](https://kieransimkin.github.io/FrameRudiments/impact-effects/) or
 [watch cue-selected effects and palettes hand off](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).
 

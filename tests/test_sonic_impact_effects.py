@@ -646,3 +646,61 @@ def test_held_style_cues_interrupt_by_property_and_follow_tempo(fixture):
 def test_style_cue_configs_fail_early(fixture, row, error):
     with pytest.raises(ValueError, match=error):
         Compositor(choreography(fixture, {"Wash": row}))
+
+
+@pytest.mark.parametrize(("unit", "fraction"), [("beats", .4), ("seconds", 4/7)])
+def test_style_finishes_on_named_cue_in_either_clock(fixture, unit, fraction):
+    rules = {"Wash": {"amount": .90, "end_cue": "Release", "transition_clock": unit, "easing": "linear"}}
+    with closing(Compositor(choreography(fixture, rules), scene=drawing)) as c:
+        def sample(frame):
+            picture, phase = report(c, frame)
+            return picture, phase, c.frame_reports()["sonic"]["show_effect"]["look_style"]
+
+        _, hold, mid = sample(42)
+        assert hold["phase"] == "hold"
+        assert mid["style_cues"]["amount"]["progress"] == pytest.approx(fraction)
+        assert mid["controls"]["amount"] == pytest.approx(.30 + .60*fraction)
+        _, _, just_before = sample(50)
+        assert just_before["style_cues"]["amount"]["progress"] < 1
+        pixels, release, locked = sample(51)
+        assert release["phase"] == "release"
+        assert locked["style_cues"]["amount"]["end_cue"] == "Release"
+        assert locked["style_cues"]["amount"]["end_source_seconds"] == 1.7
+        assert locked["style_cues"]["amount"]["progress"] == 1
+        assert locked["controls"]["amount"] == .90
+        assert sample(171)[0].tobytes() == pixels.tobytes() == sample(51)[0].tobytes()
+
+
+@pytest.mark.parametrize("end", ["Early", "Clean"])
+def test_style_ramp_with_no_end_inside_activation_never_begins(fixture, end):
+    with closing(Compositor(choreography(fixture, {"Wash": {"amount": .99, "end_cue": end}}),
+                            scene=drawing)) as c:
+        report(c, 42)
+        style = c.frame_reports()["sonic"]["show_effect"]["look_style"]
+        assert style["style_cues"] == {} and style["controls"]["amount"] == .30
+
+
+def test_style_endpoint_cannot_be_borrowed_from_the_next_impact(fixture):
+    pins = tempo_fixture(fixture, "[00:00.800]Drop\n[00:01.000]Wash\n[00:01.400]Drop\n"
+                                  "[00:01.700]End\n[00:02.100]Clean\n")
+    timing = dict(source="cue", cue_names=["Drop"], clear_cue_names=["Clean"])
+    p = configured(fixture, "contour-ink", timing=timing, **pins)
+    p.data["layers"][0]["show_effect"]["cue_looks"] = {"Drop": {
+        "amount": .30, "style_cues": {"Wash": {"amount": 1., "end_cue": "End"}},
+    }}
+    with closing(Compositor(Project(p.data, fixture[3]), scene=drawing)) as c:
+        for f in (36, 42, 54):
+            report(c, f)
+            style = c.frame_reports()["sonic"]["show_effect"]["look_style"]
+            assert style["controls"]["amount"] == .30 and style["style_cues"] == {}
+
+
+@pytest.mark.parametrize(("fields", "message"), [
+    ({"end_cue": "Missing"}, "must name a cue"),
+    ({"end_cue": "Release", "transition_beats": .5}, "fixed style transition"),
+    ({"end_cue": "Release", "transition_clock": "frames"}, "beats or seconds"),
+    ({"transition_clock": "seconds"}, "requires end_cue"),
+])
+def test_style_endpoint_settings_are_checked(fixture, fields, message):
+    with pytest.raises(ValueError, match=message):
+        Compositor(choreography(fixture, {"Wash": {"amount": .90, **fields}}))

@@ -162,7 +162,7 @@ class ShowEffect:
                     return controls[prop] if prop in controls else self.track.at(seconds)["state"][prop]
 
                 updates, readings = variant["program"].at(
-                    event["impact_source_seconds"], ctx.source_seconds, base_at,
+                    event["impact_source_seconds"], event["activation_end_source_seconds"], ctx.source_seconds, base_at,
                 )
                 colours = updates.pop("palette", colours)
                 controls = {**controls, **updates}

@@ -605,6 +605,7 @@ jobs:
           assert set(handoff_result['choreography_clips']) == {'widescreen', 'portrait'}
           for aspect, clip in handoff_result['choreography_clips'].items():
               assert clip['style_samples'][0][1] == 0 and clip['style_samples'][-1][1] == 1
+              assert next(row[0] for row in clip['style_samples'] if row[1] == 1) == clip['style_lock_frame']
               assert all((handoffs / 'choreography' / (aspect + suffix)).stat().st_size > 0
                          for suffix in ('.mp4', '.png'))
           assert (p / 'scopes/index.html').is_file()

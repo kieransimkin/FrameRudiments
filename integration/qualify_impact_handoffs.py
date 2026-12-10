@@ -17,7 +17,7 @@ from qualify_sonic_visualisers import pin, write
 from qualify_ukf_visual_suite import check_video, require, template
 
 ANCHORS = ((19.62, "Wash"), (20.50, "Glass"), (21.30, "Release"), (21.9, "Clean"))
-LABEL, FOOTER = 47, 45
+LABEL, FOOTER = 47, 59
 
 
 STYLES = {
@@ -29,8 +29,9 @@ STYLES = {
 
 
 STYLE_SHIFT = (20.8, "Ink Shift")
+STYLE_LOCK = (21.15, "Ink Lock")
 SHIFT_RULE = {"palette": ["#101b3c", "#486eba", "#6bcfc0", "#eaffda"], "amount": .72,
-              "density": .55, "transition_beats": .55}
+              "density": .55, "end_cue": STYLE_LOCK[1], "transition_clock": "beats"}
 
 
 def project(base, size, recording, *, blend, styles, scripted=False):
@@ -76,9 +77,10 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
         aligned = {name: next(f for f in range(FRAMES) if blend.context(f).source_seconds + 1e-9 >= sec)
                    for sec, name in ANCHORS}
         shift_frame = next(f for f in range(FRAMES) if blend.context(f).source_seconds + 1e-9 >= STYLE_SHIFT[0])
+        lock_frame = next(f for f in range(FRAMES) if blend.context(f).source_seconds + 1e-9 >= STYLE_LOCK[0])
         marks = dict(aligned)
         if scripted:
-            marks[STYLE_SHIFT[1]] = shift_frame
+            marks.update({STYLE_SHIFT[1]: shift_frame, STYLE_LOCK[1]: lock_frame})
         labels = (("Static cue style", cut, 0), ("Mid-hold style cue", blend, panel_w + 8)) if scripted else (
             ("Direct switch", cut, 0), ("Beat-spaced handoff", blend, panel_w + 8))
         font = ImageFont.load_default(size=15)
@@ -118,10 +120,17 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
             def xpos(value):
                 return round(lo + (hi-lo) * value / (FRAMES-1))
             draw.line((lo, guide+15, hi, guide+15), fill="#5e718e", width=1)
-            for label, anchored in marks.items():
+            occupied = [-10, -10]
+            for label, anchored in sorted(marks.items(), key=lambda pair: pair[1]):
                 x = xpos(anchored)
                 draw.line((x, guide+10, x, guide+21), fill="#b2d4f3", width=1)
-                draw.text((x, guide+27), label, font=detail, fill="#eaf5ff", anchor="mt")
+                width = round(detail.getlength(label))
+                left = max(2, min(screen[0] - width - 2, x - width // 2))
+                row = 0 if left > occupied[0] + 5 else 1
+                if left <= occupied[row] + 5:
+                    continue
+                draw.text((left, guide+27+row*15), label, font=detail, fill="#eaf5ff")
+                occupied[row] = left + width
             draw.line((xpos(frame), guide+5, xpos(frame), guide+19), fill="#f6d488", width=2)
             target.write(page.tobytes())
             return now, page, renders, reports
@@ -159,6 +168,8 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
                         reading = style["style_cues"]["palette"]
                         require(state["anchor"] == "Glass" and state["phase"] == "hold" and style["seed"] == 39,
                                 "Style cue restarted or changed the active impact")
+                        require(reading["end_cue"] == STYLE_LOCK[1] and reading["end_source_seconds"] == STYLE_LOCK[0],
+                                "Style ramp missed its named endpoint")
                         style_samples.append((f, reading["progress"], style["controls"]["amount"]))
                         distance = abs(reading["progress"] - .65)
                         if renders[0].tobytes() != renders[1].tobytes() and (best is None or distance < best):
@@ -201,6 +212,8 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
                     and style_samples[-1][2] == SHIFT_RULE["amount"], "The style cue failed to reach its endpoint")
             require(all(a[1] <= b[1] for a, b in zip(style_samples, style_samples[1:])),
                     "Style cue transition unexpectedly went backwards")
+            require(next(frame for frame, progress, _ in style_samples if progress == 1.) == lock_frame,
+                    "Style did not land on the first frame at Ink Lock")
         else:
             require(len(observed) >= 5 and all(a[1] < b[1] for a, b in zip(observed, observed[1:])),
                     "Blend weight did not increase")
@@ -210,7 +223,8 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
 
     clip = output / f"{aspect}.mp4"
     return dict(frames=FRAMES, fps=FPS, at_cues=hits, handoff=observed, midpoint_frame=sampled["centre"][0],
-                cue_styles=cue_styles, style_samples=style_samples, decoded_pcm_sha256=check_video(ffmpeg, ffprobe, clip, screen, rate, duration=END - START))
+                cue_styles=cue_styles, style_samples=style_samples, style_lock_frame=lock_frame if scripted else None,
+                decoded_pcm_sha256=check_video(ffmpeg, ffprobe, clip, screen, rate, duration=END - START))
 
 
 def run(output, local_master):
@@ -220,7 +234,7 @@ def run(output, local_master):
     ffmpeg, ffprobe = binaries()
     audio, recording, _, _, clock, source = source_inputs(root, local_master)
     cues = root / "handoff-cues.lrc"
-    cues.write_text("".join(f"[00:{sec:06.3f}]{label}\n" for sec, label in sorted((*ANCHORS, STYLE_SHIFT))),
+    cues.write_text("".join(f"[00:{sec:06.3f}]{label}\n" for sec, label in sorted((*ANCHORS, STYLE_SHIFT, STYLE_LOCK))),
                     encoding="utf-8")
     clips, variant_clips, choreography_clips = {}, {}, {}
     variant_dir = output / "styles"
@@ -263,8 +277,9 @@ Both use the same original audio, hit, release and clean frames.</p>
 <h2>One effect, two cue styles</h2><p>Contour Ink keeps the same renderer but changes from
 a cool, sparse print to a warm, denser print, with a different palette, strength and seed.</p>
 {players(variant_clips, "styles/")}
-<h2>A cue inside a held effect</h2><p>Everything matches until Ink Shift. The right panel changes colour,
-intensity and detail over 0.55 beats without restarting the held Contour Ink impact.</p>
+<h2>Land a new style inside a held effect</h2><p>Everything matches until Ink Shift. The right panel
+changes colour, intensity and detail on the tempo map, reaching the new settings exactly at Ink Lock.
+The held Contour Ink impact and release stay in place.</p>
 {players(choreography_clips, "choreography/")}<p><a href="evidence.json">Frame verification</a> · <a href="../">Back to On the Hit</a></p></html>
 """, encoding="utf-8")
 

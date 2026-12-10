@@ -254,6 +254,23 @@ its outgoing style can keep animating; incoming style cues wait for their
 own impact. The frame report's `style_cues` lists the current cue and ramp
 progress by property.
 
+### Finish a style ramp on a named cue
+
+To land a mid-effect change at a cue rather than after a fixed duration, replace
+`transition_beats` or `transition_seconds` with `"end_cue": "Ink Lock"`.
+The change still starts at its style cue (for example, Ink Shift), but reaches
+the exact target on Ink Lock. The default `"transition_clock": "beats"`
+follows the tempo map between those markers; use `"seconds"` for even progress
+in time. Either clock lands on the same frame.
+
+The first matching finish cue after the start must be strictly before the
+current effect clears, ends, or is replaced by a new impact. If there is no
+such cue, that paired ramp is ignored rather than spilling into the next
+effect. A newer cue can still interrupt an individual property without
+resetting the others. The active ramp's report includes its `end_cue` and
+`end_source_seconds` alongside progress. Fixed-duration style cues still work
+unchanged.
+
 The payoff is drawn on the first native frame at or after its source target.
 If enabled, temporal shutter blending can mix that sample with its neighbours.
 Seeking does not need earlier frames. Schedule timing resets on each source
