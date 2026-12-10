@@ -1,12 +1,14 @@
 # Artwork impacts on the music
 
-Three treatments for footage, cover artwork or the output of earlier layers:
+Five treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
 | `spectral-caustics-artwork` | Bass bends broad refracted waves, highs add glints, and the scheduled impact accents the light. Also runs without impact markers. The existing procedural `spectral-caustics` mode is unchanged. |
 | `chromatic-shatter` | The plate fractures into seeded fragments with coloured edges. It is fully scattered at impact and returns to the original plate at the end of the tail. |
 | `drop-iris` | Mechanical-looking blades wind shut, hold, then pull back. The first impact frame is the clean, fully open plate. Use a nonzero lead to show the movement. |
+| `light-relay` | A diagonal or straight light sweep follows the original plate, with a narrow beam crossing the centre on the impact. |
+| `accordion-fold` | Alternating picture slats squeeze into lit folds at impact, then unfold back to the original art. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -22,7 +24,7 @@ and before any elements that must remain untouched. `bounds` is its sampling
 and rendering rectangle, and `opacity` crossfades the treatment with the
 original plate. The four [Show Effects controls](show-effects.md) and the
 existing saved spectrum, peaks and stage tracks are configured in the normal
-places. Spectral Caustics Artwork and Drop Iris require
+places. Spectral Caustics Artwork, Drop Iris and Light Relay require
 `pip install 'framerudiments[materials]'`.
 
 For instance, use the project's pinned cue file to close and open the iris:
@@ -76,6 +78,15 @@ rejoins; if the next selected beat is beyond the excerpt the effect ends at the
 cut. These controls never
 move audio. `reactive: false` suppresses spectrum and recorded-peak timing
 but does not disable beat or named-cue targets.
+
+Use **`lead_beats`** and **`tail_beats`** instead of their respective
+seconds fields to keep the motion a fixed musical length across tempo changes.
+For example, `"lead_beats": 0.5, "tail_beats": 1` starts half a beat
+before the hit and finishes one beat after it in impact alignment. Progress
+itself is measured in beats, so a tempo change halfway through a sweep changes
+its speed at that point. You can mix units across phases, such as a half-beat
+lead and a 0.3-second tail. A nudged or unsnapped target stays off-grid;
+choosing beat durations doesn't snap it.
 
 The payoff is drawn on the first native frame at or after its source target.
 If enabled, temporal shutter blending can mix that sample with its neighbours.

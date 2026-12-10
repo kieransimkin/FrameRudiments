@@ -156,6 +156,7 @@ class BeatTimelineClock:
                     raise ValueError("Derived exact interval BPM disagrees with native frames")
         self.anchors = tuple(anchors)
         self.frames = tuple(frame for _, frame in anchors)
+        self.beat_ordinals = tuple(beat for beat, _ in anchors)
         self.origin = origin
         self.sample_rate = rate
         self.num_frames = frames
@@ -197,6 +198,15 @@ class BeatTimelineClock:
     def beat_at(self, source_seconds):
         source_frame = self._source_frame(source_seconds)
         return float(self.phase_pips_at_frame(source_frame) / 64)
+
+    def seconds_at_beat(self, beat):
+        """Invert source-frame beat phase, preserving the clock's Beat 1 origin."""
+        if type(beat) not in (float, int) or not math.isfinite(beat):
+            raise ValueError("Beat index must be finite")
+        ordinal = Fraction(str(beat)) + self.origin
+        i = max(0, min(len(self.anchors) - 2, bisect_right(self.beat_ordinals, ordinal) - 1))
+        a, b = self.anchors[i : i + 2]
+        return float((a[1] + (ordinal - a[0]) * Fraction(b[1] - a[1], b[0] - a[0])) / self.sample_rate)
 
     def tempo_at(self, source_seconds):
         source_frame = self._source_frame(source_seconds)

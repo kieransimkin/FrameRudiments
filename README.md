@@ -1,8 +1,8 @@
 # FrameRudiments
 
 [Artwork impacts on the music](docs/impact-effects.md) adds Spectral Caustics Artwork,
-Chromatic Shatter and Drop Iris. Start the motion early so the visual payoff hits
-a saved peak, beat subdivision or named cue.
+Chromatic Shatter, Drop Iris, Light Relay and Accordion Fold. Time the lead and tail in
+beats or seconds so the visual payoff lands on a saved peak, beat subdivision or named cue.
 [Compare trigger and impact timing](https://kieransimkin.github.io/FrameRudiments/impact-effects/).
 
 [Show Effects Pack](docs/show-effects.md) adds twelve original optical, material and kinetic renderers

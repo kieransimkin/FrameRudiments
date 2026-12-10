@@ -1,11 +1,11 @@
 """Artwork treatments with deterministic envelopes on the source clock."""
 
-from math import ceil, hypot, sin, tau
+from math import ceil, cos, hypot, sin, tau
 from random import Random
 
 from PIL import Image, ImageChops, ImageDraw
 
-IMPACT_MODES = ("spectral-caustics-artwork", "chromatic-shatter", "drop-iris")
+IMPACT_MODES = ("spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold")
 
 
 def _ease(x):
@@ -146,6 +146,69 @@ def _iris(plate, palette, seed, controls, closure):
     return Image.fromarray(np.rint(np.clip(base, 0, 1) * 255).astype(np.uint8))
 
 
+def _light_relay(plate, palette, controls, bands, phase, progress, strength):
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    angle = tau * controls["phase"]
+    nx, ny = cos(angle), sin(angle)
+    extent = (abs(nx) * w + abs(ny) * h) / (2 * unit) + .15
+    centre = {"lead": -extent * (1 - progress), "impact": 0., "tail": extent * progress}[phase]
+    width = .025 + .09 * controls["density"] + .03 * bands[0]
+    x = (np.arange(w, dtype=np.float32)[None, :] + .5 - w / 2) / unit
+    result = np.array(plate)
+    hue = [np.asarray(_colour(palette, i), dtype=np.float32) for i in range(3)]
+    taper = {"lead": min(1., progress * 4), "impact": 1., "tail": min(1., (1 - progress) * 4)}[phase]
+    light_amount = controls["amount"] * strength * taper
+    # Evaluate the projected beam in row bands to keep temporaries local even
+    # on a large plate. Phase turns the sweep without changing the hit time.
+    for top in range(0, h, 64):
+        bottom = min(top + 64, h)
+        y = (np.arange(top, bottom, dtype=np.float32)[:, None] + .5 - h / 2) / unit
+        d = (x * nx + y * ny - centre) / width
+        along = y * nx - x * ny
+        edge = np.exp(-np.square((d - 1.6) * 2.8))
+        glow = np.exp(-d**2 * .32)
+        filament = np.exp(-np.square(d * 3.8))
+        streak = (.5 + .5 * np.cos(along * 72)) ** 6
+        tint = (glow[..., None] * hue[0] * .33 + edge[..., None] * hue[1] * .21
+                + filament[..., None] * hue[2] * (.48 + .36 * bands[2] * streak[..., None]))
+        rgb = result[top:bottom, :, :3].astype(np.float32)
+        result[top:bottom, :, :3] = np.rint(rgb + (255 - rgb) * np.clip(tint * (light_amount / 255), 0, 1)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
+def _accordion_fold(plate, palette, controls, bands, depth):
+    w, h = plate.size
+    slats = min(w, 5 + round(controls["density"] * 15))
+    dark = Image.new("RGBA", plate.size, (*tuple(v // 10 for v in _colour(palette, 0)), 255))
+    result = Image.blend(plate, dark, .68 * depth)
+    result.putalpha(plate.getchannel("A"))
+    shear = min(w, h) * depth * (.08 + .1 * controls["speed"])
+    rhythm = tau * controls["phase"]
+    for i in range(slats):
+        x0, x1 = w * i // slats, w * (i + 1) // slats
+        strip = plate.crop((x0, 0, x1, h))
+        slat_w = x1 - x0
+        fold_axis = (-1) ** i
+        tilt = (.76 + .24 * cos(rhythm + tau * i / slats)) * depth
+        narrow = max(1, round(slat_w * (1 - .82 * tilt)))
+        offset = (slat_w - narrow) // 2
+        skew = fold_axis * shear * tilt
+        # Inverse affine mapping keeps each slat tied to its own source pixels.
+        mapped = strip.transform(
+            (narrow, h), Image.Transform.AFFINE,
+            (slat_w / narrow, 0., 0., skew / narrow, 1., -skew / 2),
+            resample=Image.Resampling.BICUBIC,
+        )
+        tint = _colour(palette, 1 if i % 2 else 0)
+        lit = Image.blend(mapped, Image.new("RGBA", mapped.size, (*tint, 255)), tilt * (.15 + .2 * bands[2]))
+        lit.putalpha(mapped.getchannel("A"))
+        result.alpha_composite(lit, (x0 + offset, 0))
+    return result
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -168,6 +231,14 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             pulse = .38 + .62 * pulse
         fracture = amount * strength * pulse
         return _shatter(plate, bands, palette, seed, controls, fracture) if fracture > 0 else plate
+    if mode == "light-relay":
+        if phase in ("off", "rejoin") or not strength:
+            return plate
+        return _light_relay(plate, palette, controls, bands, phase, progress=p * (1 - controls["speed"]) + _ease(p) * controls["speed"], strength=strength)
+    if mode == "accordion-fold":
+        depth = {"off": 0., "lead": _ease(p) ** 1.4, "impact": 1.,
+                 "tail": 1 - _ease(p), "rejoin": 0.}[phase] * amount * strength
+        return _accordion_fold(plate, palette, controls, bands, depth) if depth else plate
     # Close through the first half of the lead, hold, then retract so the
     # actual hit frame shows an entirely open aperture.
     closure = _ease(p / .52) * (1 - _ease((p - .83) / .17)) if phase == "lead" else 0

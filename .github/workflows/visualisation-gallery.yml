@@ -226,7 +226,7 @@ jobs:
           NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_impact_effects.py --output "$RUNNER_TEMP/impact-effects"
           mkdir -p _site/impact-effects
           cp "$RUNNER_TEMP/impact-effects/"{index.html,evidence.json} _site/impact-effects/
-          for name in spectral-caustics-artwork chromatic-shatter drop-iris; do
+          for name in spectral-caustics-artwork chromatic-shatter drop-iris light-relay accordion-fold; do
             mkdir -p "_site/impact-effects/$name"
             for aspect in widescreen portrait; do
               cp "$RUNNER_TEMP/impact-effects/$name/$aspect."{mp4,png} "_site/impact-effects/$name/"
@@ -569,7 +569,9 @@ jobs:
           assert (timing / 'index.html').stat().st_size > 0
           comparison = json.loads((timing / 'evidence.json').read_text())
           assert comparison['status'] == 'passed'
-          assert set(comparison['clips']) == {'spectral-caustics-artwork', 'chromatic-shatter', 'drop-iris'}
+          assert set(comparison['clips']) == {
+              'spectral-caustics-artwork', 'chromatic-shatter', 'drop-iris', 'light-relay', 'accordion-fold',
+          }
           for name, versions in comparison['clips'].items():
               assert set(versions) == {'widescreen', 'portrait'}
               for aspect, proof in versions.items():

@@ -26,6 +26,8 @@ MODES = {
     "spectral-caustics-artwork": ("Spectral Caustics", "beat", "Two-beat grid · Bass and treble control different bands of light."),
     "chromatic-shatter": ("Chromatic Shatter", "peak", "Original snare-band peak · Fragments rejoin on the next beat."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
+    "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
+    "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
 }
 ALIGNMENTS = ("trigger", "impact")
 EFFECT = "timed-art"
@@ -70,6 +72,8 @@ def demo_plate(root, aspect, size):
 def projects_for(base, size, recording, mode, source_type):
     peaks = []
     timing = dict(source=source_type, lead_seconds=LEAD, tail_seconds=TAIL)
+    if mode in ("light-relay", "accordion-fold"):
+        timing = dict(source=source_type, lead_beats=.55, tail_beats=.48)
     if source_type == "beat":
         timing.update(grid=dict(every_beats=2))
     elif source_type == "peak":
@@ -173,7 +177,7 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                 if not hit:
                     hit.update(
                         source_anchor_seconds=source_anchor, source=report["source"],
-                        anchor=report["anchor"], target_beat=report["target_beat"], strength=report["strength"],
+                        impact_source_beat=report["impact_source_beat"], anchor=report["anchor"], target_beat=report["target_beat"], strength=report["strength"],
                         trigger_source_seconds=report["trigger_source_seconds"],
                         impact_source_seconds=report["impact_source_seconds"],
                         anchor_frame=next((f for f, sec in enumerate(times) if sec + 1e-9 >= source_anchor), None),

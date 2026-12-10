@@ -178,3 +178,64 @@ def test_shatter_rejoins_cleanly_on_chosen_beat_not_a_fixed_tail(fixture):
         joined, hit = report(shatter, 30)
         assert hit["phase"] == "rejoin" and hit["rejoin_frame"] == 30
         assert joined.tobytes() == plain.frame(30)[0].tobytes()
+
+
+def tempo_fixture(fixture, labels="[00:01.400]Drop\n"):
+    root = fixture[3]
+    grid = root / "variable-impacts.json"
+    grid.write_text('{"beats": [0, 0.8, 1.4, 1.7, 2.5, 3.5]}', encoding="utf-8")
+    cues = root / "variable-impacts.lrc"
+    cues.write_text(labels, encoding="utf-8")
+
+    def ref(path):
+        return dict(path=path.name, sha256=sha256(path.read_bytes()).hexdigest())
+
+    return dict(clock=dict(status="estimated", authority="StemLab", beat_grid=ref(grid)), cues=ref(cues))
+
+
+@pytest.mark.parametrize("mode", ["light-relay", "accordion-fold"])
+def test_artwork_beats_follow_both_sides_of_tempo_changes(fixture, mode):
+    pins = tempo_fixture(fixture)
+    timing = dict(source="cue", cue_names=["Drop"], lead_beats=1.5, tail_beats=1.5)
+    with (
+        closing(Compositor(configured(fixture, mode, timing=timing, **pins), scene=drawing)) as treatment,
+        closing(Compositor(clean(fixture, **pins), scene=drawing)) as baseline,
+    ):
+        _, lead = report(treatment, 24)
+        assert lead["trigger_source_seconds"] == pytest.approx(.4)
+        assert lead["phase"] == "lead" and lead["progress"] == pytest.approx(1/3)
+        impact, hit = report(treatment, 42)
+        assert hit["phase"] == "impact" and hit["impact_frame"] == 42
+        assert hit["source_anchor_seconds"] == 1.4 and hit["impact_source_beat"] == pytest.approx(2)
+        assert impact.tobytes() != baseline.frame(42)[0].tobytes()
+        _, tail = report(treatment, 51)
+        assert tail["phase"] == "tail" and tail["progress"] == pytest.approx(2/3)
+        assert tail["rejoin_source_seconds"] == pytest.approx(2.1)
+        assert report(treatment, 63)[0].tobytes() == baseline.frame(63)[0].tobytes()
+        assert report(treatment, 42)[0].tobytes() == impact.tobytes()
+
+
+def test_beat_lead_trigger_alignment_keeps_nudged_off_grid_anchor(fixture):
+    pins = tempo_fixture(fixture, "[00:00.810]Drop\n")
+    timing = dict(source="cue", cue_names=["Drop"], alignment="trigger",
+                  lead_beats=1.5, tail_seconds=.15, nudge_seconds=.05)
+    with closing(Compositor(configured(fixture, "accordion-fold", timing=timing, **pins),
+                            scene=drawing)) as treatment:
+        _, row = report(treatment, 47)
+        assert row["phase"] == "lead"
+        assert row["source_anchor_seconds"] == .81
+        assert row["trigger_source_seconds"] == pytest.approx(.86)
+        assert row["impact_source_seconds"] == pytest.approx(1.58)
+        assert row["rejoin_source_seconds"] == pytest.approx(1.73)
+        assert report(treatment, 49)[1]["phase"] == "tail"
+
+
+@pytest.mark.parametrize(("settings", "error"), [
+    ({"lead_seconds": .3, "lead_beats": .5}, "lead_beats or lead_seconds"),
+    ({"tail_seconds": .3, "tail_beats": .5}, "tail_beats or tail_seconds"),
+    ({"rejoin_grid": {}, "tail_beats": .5}, "rejoin_grid, tail_beats or tail_seconds"),
+    ({"lead_beats": -1}, "outside"),
+])
+def test_beat_and_wall_clock_controls_do_not_conflict(fixture, settings, error):
+    with pytest.raises(ValueError, match=error):
+        Compositor(configured(fixture, "chromatic-shatter", timing=dict(source="peak", **settings)))

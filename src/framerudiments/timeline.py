@@ -150,6 +150,14 @@ class BeatClock:
         index = max(0, min(len(self.beats) - 2, bisect_right(self.beats, source_seconds) - 1))
         return index + (source_seconds - self.beats[index]) / (self.beats[index + 1] - self.beats[index])
 
+    def seconds_at_beat(self, beat):
+        """Invert the same piecewise-linear clock, including outside its anchors."""
+        beat = number(beat, "beat index")
+        if not self.beats:
+            return self.origin + beat * 60 / self.bpm
+        i = max(0, min(len(self.beats) - 2, math.floor(beat)))
+        return self.beats[i] + (beat - i) * (self.beats[i + 1] - self.beats[i])
+
     def pip_at(self, source_seconds, rate=1.0, phase_beats=0.0):
         return math.floor((self.beat_at(source_seconds) * rate + phase_beats) * 64)
 

@@ -19,6 +19,8 @@ class Impact:
     strength: float
     target_beat: float | None
     rejoin: float
+    trigger: float
+    impact_beat: float | None
 
 
 class ImpactTiming:
@@ -27,7 +29,7 @@ class ImpactTiming:
     def __init__(self, project, config, events, names, lanes):
         fields(config, {
             "source", "alignment", "lead_seconds", "tail_seconds", "nudge_seconds",
-            "cue_names", "grid", "snap_to_grid", "rejoin_grid",
+            "cue_names", "grid", "snap_to_grid", "rejoin_grid", "lead_beats", "tail_beats",
         }, "impact_timing")
         self.source = config.get("source", "peak")
         if self.source not in ("peak", "beat", "cue"):
@@ -37,8 +39,16 @@ class ImpactTiming:
             raise ValueError("impact_timing.alignment must be impact or trigger")
         self.lead = number(config.get("lead_seconds", 0.3), "Impact lead seconds", minimum=0)
         self.tail = number(config.get("tail_seconds", 0.35), "Impact tail seconds", minimum=0)
-        if "rejoin_grid" in config and "tail_seconds" in config:
-            raise ValueError("Choose rejoin_grid or tail_seconds, not both")
+        self.lead_beats = (number(config["lead_beats"], "Impact lead beats", minimum=0)
+                           if "lead_beats" in config else None)
+        self.tail_beats = (number(config["tail_beats"], "Impact tail beats", minimum=0)
+                           if "tail_beats" in config else None)
+        if self.lead_beats is not None and "lead_seconds" in config:
+            raise ValueError("Choose lead_beats or lead_seconds, not both")
+        if self.tail_beats is not None and "tail_seconds" in config:
+            raise ValueError("Choose tail_beats or tail_seconds, not both")
+        if "rejoin_grid" in config and ("tail_seconds" in config or self.tail_beats is not None):
+            raise ValueError("Choose rejoin_grid, tail_beats or tail_seconds")
         rejoin_cells = BeatCells(config["rejoin_grid"]) if "rejoin_grid" in config else None
         nudge = number(config.get("nudge_seconds", 0), "Impact nudge seconds")
         snap = config.get("snap_to_grid", False)
@@ -99,9 +109,27 @@ class ImpactTiming:
                     beat, when = snapped, seconds(snapped)
                 # An exact grid hit or a miss keeps the original seconds,
                 # rather than round-tripping through a beat-map inversion.
-            impact = when + nudge + (self.lead if self.alignment == "trigger" else 0)
-            if not self.start <= impact < self.end:
-                continue
+            nudged = when + nudge
+            beat_length = self.lead_beats is not None or self.tail_beats is not None
+            beat_index = beat_at(nudged) if beat_length and self.start <= nudged < self.end else None
+            if self.lead_beats and self.alignment == "trigger":
+                if beat_index is None:
+                    # A nudged start before the excerpt can still land inside it.
+                    if not nudged < self.start:
+                        continue
+                    beat_index = beat_at(nudged)
+                trigger = nudged
+                impact_beat = beat_index + self.lead_beats
+                if not b0 <= impact_beat < b1:
+                    continue
+                impact = project.clock.seconds_at_beat(impact_beat)
+            else:
+                impact = nudged + (self.lead if self.alignment == "trigger" and self.lead_beats is None else 0)
+                if not self.start <= impact < self.end:
+                    continue
+                impact_beat = beat_at(impact) if beat_length else None
+                trigger = (project.clock.seconds_at_beat(impact_beat - self.lead_beats) if self.lead_beats
+                           else impact if self.lead_beats == 0 else impact - self.lead)
             if self.locked_rejoin:
                 index = bisect_right(rejoins, beat_at(impact) + EPSILON)
                 if index == len(rejoins):
@@ -111,9 +139,11 @@ class ImpactTiming:
                     if rejoin_beat not in rejoin_times:
                         rejoin_times[rejoin_beat] = seconds(rejoin_beat)
                     rejoin = rejoin_times[rejoin_beat]
+            elif self.tail_beats:
+                rejoin = project.clock.seconds_at_beat(impact_beat + self.tail_beats)
             else:
-                rejoin = impact + self.tail
-            candidate = Impact(impact, raw, anchor, strength, beat, rejoin)
+                rejoin = impact if self.tail_beats == 0 else impact + self.tail
+            candidate = Impact(impact, raw, anchor, strength, beat, rejoin, trigger, impact_beat)
             incumbent = targets.get(impact)
             if incumbent is None or (-strength, raw, anchor) < (
                 -incumbent.strength, incumbent.anchor_seconds, incumbent.anchor,
@@ -122,8 +152,10 @@ class ImpactTiming:
         self.times = tuple(sorted(targets))
         self.impacts = tuple(targets[when] for when in self.times)
         self.evidence = dict(
-            source=self.source, alignment=self.alignment, lead_seconds=self.lead,
-            tail_seconds=None if self.locked_rejoin else self.tail, rejoin_grid=config.get("rejoin_grid"),
+            source=self.source, alignment=self.alignment,
+            lead_seconds=self.lead if self.lead_beats is None else None, lead_beats=self.lead_beats,
+            tail_seconds=self.tail if self.tail_beats is None and not self.locked_rejoin else None,
+            tail_beats=self.tail_beats, rejoin_grid=config.get("rejoin_grid"),
             nudge_seconds=nudge, snap_to_grid=snap, cue_file=cue_ref,
             grid=config.get("grid", {}) if grid is not None else None, cue_names=config.get("cue_names"),
             target_count=len(self.times),
@@ -157,17 +189,22 @@ class ImpactTiming:
             if before is not None and now + EPSILON < before.rejoin:
                 age = max(0., now - before.seconds)
                 distance = -1 if self.locked_rejoin else age
-                options.append((distance, 0, before, "tail", age / (before.rejoin - before.seconds)))
-            if after is not None and self.lead and after.seconds - now <= self.lead + EPSILON:
+                progress = ((p.clock.beat_at(now) - before.impact_beat) / self.tail_beats
+                            if self.tail_beats else age / (before.rejoin - before.seconds))
+                options.append((distance, 0, before, "tail", progress))
+            if after is not None and after.trigger < after.seconds and now + EPSILON >= after.trigger:
                 wait = after.seconds - now
-                options.append((wait, 1, after, "lead", max(0., 1 - wait / self.lead)))
+                progress = (1 - (after.impact_beat - p.clock.beat_at(now)) / self.lead_beats
+                            if self.lead_beats else 1 - wait / self.lead)
+                options.append((wait, 1, after, "lead", progress))
             if not options:
                 return None
             _, _, active, phase, progress = min(options)
         return dict(
-            phase=phase, progress=progress, strength=active.strength, source=self.source,
+            phase=phase, progress=min(1., max(0., progress)), strength=active.strength, source=self.source,
             anchor=active.anchor, source_anchor_seconds=active.anchor_seconds,
-            trigger_source_seconds=active.seconds-self.lead, impact_source_seconds=active.seconds,
+            trigger_source_seconds=active.trigger, impact_source_seconds=active.seconds,
+            impact_source_beat=active.impact_beat,
             impact_frame=frame(active.seconds), target_beat=active.target_beat,
             rejoin_source_seconds=active.rejoin,
             rejoin_frame=frame(active.rejoin) if active.rejoin < self.end else None,

@@ -300,3 +300,12 @@ def test_full_project_exact_beat_map_and_dual_subtitles(tmp_path):
     assert p2.continuous_beat(90) == pytest.approx(
         p2.continuous_beat(0) + p2.clock.beat_at(2.0) - p2.clock.beat_at(0.5)
     )
+
+
+@pytest.mark.parametrize("beats", [-2.5, -1., -.5, 0., .35, 1., 2.15, 4.3])
+def test_inverse_variable_tempo_preserves_source_position_and_custom_origin(beats):
+    c = clock(beat_document(origin=2))
+    seconds = c.seconds_at_beat(beats)
+    assert c.beat_at(seconds) == pytest.approx(beats)
+    assert c.seconds_at_beat(0) == 9000 / 8000
+    assert c.seconds_at_beat(.5) == (9000 + 14160) / 16000

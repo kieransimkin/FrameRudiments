@@ -343,9 +343,9 @@ peaks, alongside source cues and optional DanceRudiment control bindings. For
 time displacement behind a moving native mesh, see [Depth Echo](depth-echo.md).
 
 [Artwork impacts](impact-effects.md) add a `show_effect.impact_timing` track
-for Spectral Caustics Artwork, Chromatic Shatter and Drop Iris. These modes
+for Spectral Caustics Artwork, Chromatic Shatter, Drop Iris, Light Relay and Accordion Fold. These modes
 treat the preceding composite within `bounds` and can count back from a
-recorded peak, beat subdivision or named cue without changing audio timing.
+recorded peak, beat subdivision or named cue, in beats or seconds, without changing audio timing.
 
 ## Visual performance suite
 
