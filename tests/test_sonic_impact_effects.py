@@ -752,6 +752,73 @@ def test_invalid_rate_ramps_fail_validation(fixture, change, message):
                                                                "pulse_rate_cues": {"Accelerate": change}}, **pins))
 
 
+def test_pulse_pose_lock_lands_at_first_native_frame_without_retiming(fixture):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Steer\n[00:02.150]Lock\n"
+                         "[00:02.700]Release\n[00:03.300]Clean\n")
+    t = paired_timing(pulse_swing=1/3, pulse_period_beats=.5,
+                      pulse_rate_cues={"Steer": dict(rate=2, transition_beats=.6)})
+    pose = {"Steer": dict(phase=.25, end_cue="Lock")}
+    p = configured(fixture, "orbit-imprints", timing=dict(t, pulse_pose_cues=pose), repeats=2, **pins)
+    frozen = configured(fixture, "orbit-imprints", timing=paired_timing(pulse_period_beats=0), **pins)
+    frozen.data["layers"][0]["show_effect"]["phase"] = .25
+    with (
+        closing(Compositor(p, scene=drawing)) as steered,
+        closing(Compositor(configured(fixture, "orbit-imprints", timing=t, **pins), scene=drawing)) as free,
+        closing(Compositor(frozen, scene=drawing)) as reference,
+    ):
+        assert report(steered, 51)[0].tobytes() == report(free, 51)[0].tobytes()
+        assert not report(steered, 64)[1]["pulse_pose_locked"]
+        pixels, lock = report(steered, 65)
+        assert steered.context(65).source_seconds > 2.15
+        assert lock["pulse_pose_end_cue"] == "Lock" and lock["pulse_pose_end_source_seconds"] == 2.15
+        assert lock["pulse_pose_locked"] and lock["render_pulse_phase"] == .25
+        pulse = report(free, 65)[1]
+        assert lock["pulse_phase"] == pulse["pulse_phase"]
+        assert lock["pulse_base_motion_phase"] == pulse["render_pulse_phase"]
+        assert lock["pulse_rate"] == pulse["pulse_rate"]
+        assert pixels.tobytes() == reference.frame(65)[0].tobytes()
+        assert pixels.tobytes() != report(free, 65)[0].tobytes()
+        after = report(steered, 66)[1]
+        assert not after["pulse_pose_locked"] and after["render_pulse_phase"] != .25
+        repeat, row = report(steered, 185)
+        assert row["pulse_pose_locked"] and repeat.tobytes() == pixels.tobytes()
+        assert report(steered, 65)[0].tobytes() == pixels.tobytes()
+
+
+def test_second_pose_steer_inherits_the_current_correction(fixture):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Steer\n[00:02.100]Redirect\n[00:02.500]Lock\n"
+                         "[00:02.600]New Lock\n[00:02.700]Release\n[00:03.300]Clean\n")
+    original = {"Steer": dict(phase=.4, end_cue="Lock")}
+    redirect = {**original, "Redirect": dict(phase=.8, end_cue="New Lock")}
+    # A stopped base pulse makes the direction of the steering unambiguous.
+    t = paired_timing(pulse_period_beats=0)
+    with (
+        closing(Compositor(configured(fixture, "orbit-imprints", timing=dict(t, pulse_pose_cues=original),
+                                      **pins), scene=drawing)) as baseline,
+        closing(Compositor(configured(fixture, "orbit-imprints", timing=dict(t, pulse_pose_cues=redirect),
+                                      **pins), scene=drawing)) as steered,
+    ):
+        assert report(baseline, 63)[0].tobytes() == report(steered, 63)[0].tobytes()
+        assert report(steered, 63)[1]["render_pulse_phase"] == pytest.approx(.2)
+        assert not report(steered, 75)[1]["pulse_pose_locked"]
+        lock = report(steered, 78)[1]
+        assert lock["pulse_pose_locked"] and lock["render_pulse_phase"] == .8
+
+
+@pytest.mark.parametrize(("pose", "message"), [
+    ({"phase": 1.1, "end_cue": "Lock"}, "outside"),
+    ({"phase": .5, "end_cue": "Unknown"}, "must exist in the pinned cue file"),
+    ({"phase": .5, "end_cue": "Lock", "easing": "bounce"}, "easing must be"),
+])
+def test_invalid_pose_cues_fail_validation(fixture, pose, message):
+    t = paired_timing(pulse_pose_cues={"Steer": pose})
+    # Supply the paired recovery landmarks so pose-specific validation runs.
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Steer\n[00:02.300]Lock\n"
+                         "[00:02.700]Release\n[00:03.300]Clean\n")
+    with pytest.raises(ValueError, match=message):
+        Compositor(configured(fixture, "elastic-tiles", timing=t, **pins))
+
+
 def test_impact_pulse_rejects_negative_period(fixture):
     with pytest.raises(ValueError, match="Impact pulse period beats"):
         Compositor(configured(fixture, "turbine-glass", timing={"pulse_period_beats": -1}))

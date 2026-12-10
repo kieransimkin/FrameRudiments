@@ -134,6 +134,24 @@ playing through it. Reports show the current and target rates and ramp progress.
 
 [Compare instant and eased speed changes](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-rate-ramp).
 
+### Land on a specific pulse pose
+
+Use `impact_timing.pulse_pose_cues` to steer the visual cycle, for example
+`{"Steer": {"phase": 0.25, "end_cue": "Pose Lock"}}`. Starting at Steer, the
+renderer gradually corrects its cycle by the shortest turn that reaches the
+requested phase at Pose Lock. Phase is a fraction of one visual cycle, not
+an absolute rotation angle; `0` and `1` are the same pose. Use `linear` or
+`smoothstep` (default) for the steering correction.
+
+The first rendered sample at or after the lock uses the exact target phase.
+Afterwards the renderer keeps that offset and continues with its existing
+pulse, swing, rate and other modulation. A new steer starts from the previous
+correction at that time. A lock outside this activation is skipped. Reports
+give the base motion phase, the drawn phase, and the sampled lock flag. No
+cue or audio timestamp changes.
+
+[Compare free and pose-locked motion](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-pose-lock).
+
 ### Shape the motion without moving the cues
 
 Optional `impact_timing.lead_curve` and `impact_timing.recovery_curve` map the

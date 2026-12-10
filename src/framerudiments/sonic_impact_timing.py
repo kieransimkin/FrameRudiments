@@ -146,6 +146,38 @@ def _pulse_progress(offset, period, swing):
     return min(1., (pos-hinge) / (1-swing))
 
 
+@dataclass(frozen=True, slots=True)
+class _PulsePose:
+    cue: str
+    end_cue: str
+    seconds: float
+    end_seconds: float
+    beat: float
+    end_beat: float
+    start_offset: float
+    end_offset: float
+    target: float
+    easing: str
+
+    def sample(self, beat):
+        u = min(1., max(0., (beat-self.beat) / (self.end_beat-self.beat)))
+        mix = u*u*(3-2*u) if self.easing == "smoothstep" else u
+        return self.start_offset + (self.end_offset-self.start_offset)*mix, u
+
+
+def _pose_rule(name, raw):
+    field = f"Impact pulse pose for {name!r}"
+    fields(raw, {"phase", "end_cue", "easing"}, field)
+    target = number(raw.get("phase"), field + " phase", minimum=0, maximum=1) % 1
+    end = raw.get("end_cue")
+    if not isinstance(end, str) or not end or end != end.strip():
+        raise ValueError(f"{field} end_cue needs an exact cue name")
+    ease = raw.get("easing", "smoothstep")
+    if ease not in ("linear", "smoothstep"):
+        raise ValueError(f"{field} easing must be linear or smoothstep")
+    return target, end, ease
+
+
 class ImpactTiming:
     """Precompute source targets. Draw any frame without playing earlier frames."""
 
@@ -155,7 +187,7 @@ class ImpactTiming:
             "cue_names", "grid", "snap_to_grid", "rejoin_grid", "lead_beats", "tail_beats",
             "release_cue_names", "clear_cue_names", "recovery_clock", "handoff_seconds", "handoff_beats",
             "pulse_period_beats", "pulse_swing", "pulse_curve", "lead_curve", "recovery_curve",
-            "pulse_rate", "pulse_rate_cues",
+            "pulse_rate", "pulse_rate_cues", "pulse_pose_cues",
         }, "impact_timing")
         self.pulse_period_beats = number(config.get("pulse_period_beats", 1), "Impact pulse period beats", minimum=0)
         self.pulse_swing = number(config.get("pulse_swing", 0), "Impact pulse swing", minimum=0, maximum=.49)
@@ -168,6 +200,12 @@ class ImpactTiming:
         pulse_rates = {name: _PulseRateChange.parse(name, rate) for name, rate in pulse_rates.items()}
         if pulse_rates and not self.pulse_period_beats:
             raise ValueError("Use a nonzero pulse_period_beats with pulse_rate_cues; use rate 0 to pause")
+        poses = config.get("pulse_pose_cues", {})
+        if not isinstance(poses, dict) or any(
+            not isinstance(name, str) or not name or name != name.strip() for name in poses
+        ):
+            raise ValueError("impact_timing.pulse_pose_cues must map exact cue names to poses")
+        poses = {name: _pose_rule(name, rule) for name, rule in poses.items()}
         self.lead_curve, self.recovery_curve, self.pulse_curve = (
             _ProgressCurve.parse(config[key], key) if key in config else None
             for key in ("lead_curve", "recovery_curve", "pulse_curve")
@@ -236,7 +274,7 @@ class ImpactTiming:
 
         wanted = cue_names(config, "cue_names") if self.source == "cue" else set()
         cues = ()
-        if self.source == "cue" or self.hold or pulse_rates:
+        if self.source == "cue" or self.hold or pulse_rates or poses:
             if "cues" not in project.data:
                 raise ValueError("Impact cues require a pinned project cue file")
             cue_ref = project.ref(project.data["cues"])
@@ -399,6 +437,31 @@ class ImpactTiming:
                                                   change.easing, cue.text, change.end_cue, finish))
                 if points:
                     self.pulse_tracks[impact.seconds] = tuple(p.seconds for p in points), tuple(points)
+        pose_rows, pose_times = cue_track(poses.keys(), "pulse_pose_cues")
+        pose_ends = {name: cue_track({name}, "pulse pose end_cue") for _, name, _ in poses.values()}
+        self.pose_tracks = {}
+        if pose_rows:
+            for impact in self.impacts:
+                end = self.activation_end(impact)
+                first, last = bisect_left(pose_times, impact.seconds), bisect_left(pose_times, end)
+                points = []
+                for cue in pose_rows[first:last]:
+                    target, end_cue, ease = poses[cue.text]
+                    endpoint = next_cue(pose_ends[end_cue], cue.source_seconds)
+                    if endpoint is None or endpoint.source_seconds >= end:
+                        continue
+                    start, finish = beat_at(cue.source_seconds), beat_at(endpoint.source_seconds)
+                    if finish <= start:
+                        continue
+                    from_offset = points[-1].sample(start)[0] if points else 0.
+                    _, unsteered, _, _, _ = self._pulse_sample(impact, endpoint.source_seconds, finish)
+                    # Steer along the shortest signed arc, then keep that offset
+                    # so that the live rhythmic phase continues from the pose.
+                    step = (target-unsteered-from_offset+.5) % 1 - .5
+                    points.append(_PulsePose(cue.text, end_cue, cue.source_seconds, endpoint.source_seconds,
+                                            start, finish, from_offset, from_offset+step, target, ease))
+                if points:
+                    self.pose_tracks[impact.seconds] = tuple(p.seconds for p in points), tuple(points)
         self.anchor_names = (frozenset(wanted) if self.source == "cue" else frozenset({"Beat grid"})
                              if self.source == "beat" else frozenset(names[i] for i in lanes))
         self.evidence = dict(
@@ -407,6 +470,7 @@ class ImpactTiming:
             lead_curve=config.get("lead_curve"), recovery_curve=config.get("recovery_curve"),
             pulse_swing=self.pulse_swing, pulse_curve=config.get("pulse_curve"),
             pulse_rate=self.pulse_rate, pulse_rate_cues=config.get("pulse_rate_cues", {}),
+            pulse_pose_cues=config.get("pulse_pose_cues", {}),
             lead_seconds=self.lead if self.lead_beats is None else None, lead_beats=self.lead_beats,
             tail_seconds=self.tail if self.tail_beats is None and not (self.locked_rejoin or paired) else None,
             tail_beats=self.tail_beats, rejoin_grid=config.get("rejoin_grid"),
@@ -439,6 +503,30 @@ class ImpactTiming:
         next_impact = self.times[following] if following < len(self.times) else self.end
         return min(impact.rejoin, next_impact, self.end)
 
+    @staticmethod
+    def _active_point(tracks, impact, now):
+        if impact.seconds in tracks:
+            times, points = tracks[impact.seconds]
+            i = bisect_right(times, now + EPSILON)
+            if i:
+                return points[i-1]
+        return None
+
+    def _pulse_sample(self, impact, now, source_beat, *, reset=False):
+        period = self.pulse_period_beats
+        point = self._active_point(self.pulse_tracks, impact, now)
+        travel, rate, progress = point.sample(source_beat) if point else (0., self.pulse_rate, 1.)
+        pulse = 0.
+        if period and not reset:
+            if point is None:
+                anchor = impact.impact_beat
+                if anchor is None:
+                    anchor = self.project.clock.beat_at(impact.seconds)
+                travel = _pulse_travel(0., source_beat-anchor, rate)
+            pulse = _pulse_progress(travel, period, self.pulse_swing)
+        motion = self.pulse_curve.sample(pulse) if self.pulse_curve else pulse
+        return pulse, motion, point, rate if period else 0., progress
+
     def at(self, ctx):
         p = self.project
         # The same native frame lattice drives the cue inspection report.
@@ -460,34 +548,30 @@ class ImpactTiming:
         def report(active, phase, progress):
             progress = min(1., max(0., progress))
             curve = self.lead_curve if phase == "lead" else self.recovery_curve if phase == "tail" else None
-            period = self.pulse_period_beats
-            pulse_phase = 0.
-            rate_point = None
-            if active.seconds in self.pulse_tracks:
-                times, points = self.pulse_tracks[active.seconds]
-                i = bisect_right(times, now + EPSILON)
-                rate_point = points[i-1] if i else None
-            if rate_point:
-                travel, rate, rate_progress = rate_point.sample(source_beat)
-            else:
-                travel, rate, rate_progress = 0., self.pulse_rate, 1.
-            if period and phase != "impact":
-                anchor_beat = active.impact_beat
-                if anchor_beat is None:
-                    anchor_beat = p.clock.beat_at(active.seconds)
-                if rate_point is None:
-                    travel = _pulse_travel(0., source_beat-anchor_beat, rate)
-                pulse_phase = _pulse_progress(travel, period, self.pulse_swing)
-            render_pulse = self.pulse_curve.sample(pulse_phase) if self.pulse_curve else pulse_phase
+            pulse_phase, base_motion, rate_point, rate, rate_progress = self._pulse_sample(
+                active, now, source_beat, reset=phase == "impact"
+            )
+            pose = self._active_point(self.pose_tracks, active, now)
+            locked = False
+            pose_progress = None
+            motion = base_motion
+            if pose is not None and phase not in ("impact", "clear", "rejoin"):
+                offset, pose_progress = pose.sample(source_beat)
+                locked = frame(pose.end_seconds) == ctx.frame and now + EPSILON >= pose.end_seconds
+                motion = pose.target if locked else (base_motion+offset) % 1
             return dict(
                 activation_end_source_seconds=self.activation_end(active),
                 phase=phase, progress=progress, render_progress=curve.sample(progress) if curve else progress,
                 strength=active.strength, source=self.source,
                 anchor=active.anchor, source_anchor_seconds=active.anchor_seconds,
                 trigger_source_seconds=active.trigger, impact_source_seconds=active.seconds,
-                impact_source_beat=active.impact_beat, pulse_phase=pulse_phase, render_pulse_phase=render_pulse,
-                pulse_rate=rate if period else 0.,
-                pulse_rate_target=rate_point.target_rate if rate_point else (rate if period else 0.),
+                impact_source_beat=active.impact_beat, pulse_phase=pulse_phase, render_pulse_phase=motion,
+                pulse_base_motion_phase=base_motion, pulse_pose_cue=pose.cue if pose else None,
+                pulse_pose_end_cue=pose.end_cue if pose else None,
+                pulse_pose_progress=pose_progress, pulse_pose_target=pose.target if pose else None,
+                pulse_pose_end_source_seconds=pose.end_seconds if pose else None, pulse_pose_locked=locked,
+                pulse_rate=rate,
+                pulse_rate_target=rate_point.target_rate if rate_point else rate,
                 pulse_rate_progress=rate_progress,
                 pulse_rate_end_cue=rate_point.end_cue if rate_point else None,
                 pulse_rate_end_source_seconds=rate_point.end_seconds if rate_point else None,

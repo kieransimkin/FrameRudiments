@@ -41,6 +41,7 @@ MODES = {
     "pulse-swing": ("Swung Artwork Pulses", "cue", "Straight half-beats versus a 2:1 swing on Elastic Tiles."),
     "pulse-rate-cues": ("Freeze and Double Time", "cue", "Orbit Imprints pauses mid-orbit, then resumes at double speed without snapping to a new pose."),
     "pulse-rate-ramp": ("Ease to Double Time", "cue", "Compare an immediate speed change with a smooth acceleration that lands on a named cue."),
+    "pulse-pose-lock": ("Land on a Pose", "cue", "Orbit Imprints steers to a quarter-turn at an authored cue without rescheduling the beat."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
@@ -49,16 +50,18 @@ HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
 CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
 PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass", "cue-curves",
                 "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing",
-                "pulse-rate-cues", "pulse-rate-ramp"}
+                "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock"}
 PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints"}
 COMPARISONS = {
     "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),
     "pulse-swing": ("elastic-tiles", ("Straight", "2:1 swing")),
     "pulse-rate-cues": ("orbit-imprints", ("Steady motion", "Freeze + double")),
     "pulse-rate-ramp": ("orbit-imprints", ("Instant double", "Eased double")),
+    "pulse-pose-lock": ("orbit-imprints", ("Free orbit", "Pose lock")),
 }
 RATE_CUES = ((20.8, "Freeze"), (21.0, "Double Time"))
 RAMP_CUES = ((20.8, "Accelerate"), (21.15, "Speed Lock"))
+POSE_CUES = ((20.8, "Steer"), (21.15, "Pose Lock"))
 ALIGNMENTS = ("trigger", "impact")
 EFFECT = "timed-art"
 COLORS = {"anchor": "#fce5aa", "lead": "#66dcff", "impact": "#ff9bee", "release": "#a9f4bb", "clear": "#ffa96f"}
@@ -122,6 +125,9 @@ def projects_for(base, size, recording, mode, source_type):
         shaped = dict(pulse_swing=1/3)
     if mode == "pulse-rate-cues":
         shaped = dict(pulse_rate_cues={"Freeze": 0, "Double Time": 2})
+    if mode == "pulse-pose-lock":
+        shaped = dict(pulse_pose_cues={"Steer": {"phase": .25, "end_cue": "Pose Lock"}})
+
     def settings(alignment):
         if mode == "pulse-rate-ramp":
             change = (2 if alignment == "trigger" else
@@ -270,6 +276,23 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
         matched = []
         for anchor in sorted(observed[0].keys() & observed[1].keys()):
             a, b = (obs[anchor] for obs in observed)
+            if mode == "pulse-pose-lock":
+                require(a == b, "A pose lock changed an artwork landmark")
+                f, clear = (b[key] for key in ("impact_frame", "clear_frame"))
+                start = next(k for k, row in enumerate(rows) if row[1] and row[1]["pulse_pose_cue"] == "Steer")
+                lock = next(k for k, row in enumerate(rows) if row[1] and row[1]["pulse_pose_locked"])
+                require(rows[start][1]["pulse_pose_progress"] == 0
+                        and rows[lock][1]["pulse_pose_end_source_seconds"] == POSE_CUES[1][0]
+                        and rows[lock][1]["render_pulse_phase"] == .25
+                        and rows[lock+1][1]["render_pulse_phase"] != .25
+                        and all(rows[k][0]["pulse_phase"] == rows[k][1]["pulse_phase"] for k in range(start, clear)),
+                        "The requested pose must land without changing the pulse clock")
+                require(sample_hashes[lock][0] != sample_hashes[lock][1]
+                        and all(sample_hashes[k][0] == sample_hashes[k][1] for k in (f, start, clear)),
+                        "Steering must change pixels at the lock, not the start or clean cue")
+                matched.append(dict(trigger=a, impact=b, differing_frame=lock,
+                                    pose_start_frame=start, pose_lock_frame=lock, pose_phase=.25))
+                continue
             if mode == "pulse-rate-ramp":
                 require(a == b, "A rate ramp changed an artwork landmark")
                 f, clear = (b[key] for key in ("impact_frame", "clear_frame"))
@@ -469,6 +492,9 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                             draw.rectangle((off - 10, 0, off - 11 + panel_w, 2), fill=colors["impact"])
                         draw.text((off, 7), label, font=header, fill="#f0f6ff")
                         detail = f"F{frame:03d} · {now:06.3f}s · {phase.upper()}"
+                        if mode == "pulse-pose-lock" and row:
+                            state = "LOCK" if row["pulse_pose_locked"] else phase.upper()
+                            detail = f'F{frame:03d} · {state} · {row["render_pulse_phase"]:.0%} pose'
                         if mode in {"pulse-rate-cues", "pulse-rate-ramp"} and row:
                             detail = f'F{frame:03d} · {row["pulse_rate"]:.2f}x · {row["pulse_phase"]:.0%} cycle'
                         if mode == "pulse-swing" and phase in ("lead", "hold", "release", "tail"):
@@ -514,6 +540,9 @@ def gallery_html(source, clips):
                     f'and returns to the original artwork at Clean (frame {wide_proof["clean_return_frame"]}).'
                     if mode in PAIRED_MODES else "")
         if mode in COMPARISONS:
+            if mode == "pulse-pose-lock":
+                recovery += (f' The right panel lands on the quarter-turn pose at F{wide_proof["pose_lock_frame"]:03d}'
+                             ' and keeps moving on the original pulse.')
             if mode == "pulse-rate-ramp":
                 recovery += (f' The right panel accelerates from F{wide_proof["ramp_start_frame"]:03d}'
                              f' and reaches 2x at Speed Lock (F{wide_proof["speed_lock_frame"]:03d}).')
@@ -557,7 +586,7 @@ def run(output, local_master):
     root = output / "inputs"
     audio, recording, _, _, clock, source = source_inputs(root, local_master, expanded_percussion=True)
     cues = root / "impact-cues.lrc"
-    authored = sorted(((20.5, "Drop"), (21.3, "Release"), (21.9, "Clean"), *RATE_CUES, *RAMP_CUES))
+    authored = sorted(((20.5, "Drop"), (21.3, "Release"), (21.9, "Clean"), *RATE_CUES, *RAMP_CUES, *POSE_CUES))
     cues.write_text("".join(f"[00:{seconds:06.3f}]{name}\n" for seconds, name in authored), encoding="utf-8")
     source.update(source_seconds=[START, END], cue_sha256=pin(cues)["sha256"],
                   marker_policy="first sampled source video frame at or after event")
