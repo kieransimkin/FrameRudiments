@@ -393,7 +393,8 @@ def paired_timing(**extra):
 
 @pytest.mark.parametrize(("clock", "fraction"), [("beats", .4), ("seconds", .2)])
 @pytest.mark.parametrize("mode", ["chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass",
-                                  "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints"])
+                                  "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints",
+                                  "louver-flip", "pendulum-lens"])
 def test_paired_cues_keep_three_anchors_and_choose_the_clock_between_them(fixture, clock, fraction, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.600]Release\n[00:02.100]Clean\n")
     with (
@@ -451,7 +452,7 @@ def test_paired_endpoints_reject_competing_durations_and_ambiguous_labels(fixtur
 
 
 @pytest.mark.parametrize("mode", ["mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom",
-                                  "elastic-tiles", "orbit-imprints"])
+                                  "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens"])
 def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     from PIL import Image
 
@@ -752,18 +753,19 @@ def test_invalid_rate_ramps_fail_validation(fixture, change, message):
                                                                "pulse_rate_cues": {"Accelerate": change}}, **pins))
 
 
-def test_pulse_pose_lock_lands_at_first_native_frame_without_retiming(fixture):
+@pytest.mark.parametrize("mode", ["orbit-imprints", "louver-flip", "pendulum-lens"])
+def test_pulse_pose_lock_lands_at_first_native_frame_without_retiming(fixture, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.700]Steer\n[00:02.150]Lock\n"
                          "[00:02.700]Release\n[00:03.300]Clean\n")
     t = paired_timing(pulse_swing=1/3, pulse_period_beats=.5,
                       pulse_rate_cues={"Steer": dict(rate=2, transition_beats=.6)})
     pose = {"Steer": dict(phase=.25, end_cue="Lock")}
-    p = configured(fixture, "orbit-imprints", timing=dict(t, pulse_pose_cues=pose), repeats=2, **pins)
-    frozen = configured(fixture, "orbit-imprints", timing=paired_timing(pulse_period_beats=0), **pins)
+    p = configured(fixture, mode, timing=dict(t, pulse_pose_cues=pose), repeats=2, **pins)
+    frozen = configured(fixture, mode, timing=paired_timing(pulse_period_beats=0), **pins)
     frozen.data["layers"][0]["show_effect"]["phase"] = .25
     with (
         closing(Compositor(p, scene=drawing)) as steered,
-        closing(Compositor(configured(fixture, "orbit-imprints", timing=t, **pins), scene=drawing)) as free,
+        closing(Compositor(configured(fixture, mode, timing=t, **pins), scene=drawing)) as free,
         closing(Compositor(frozen, scene=drawing)) as reference,
     ):
         assert report(steered, 51)[0].tobytes() == report(free, 51)[0].tobytes()

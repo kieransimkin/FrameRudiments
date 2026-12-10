@@ -42,6 +42,8 @@ MODES = {
     "pulse-rate-cues": ("Freeze and Double Time", "cue", "Orbit Imprints pauses mid-orbit, then resumes at double speed without snapping to a new pose."),
     "pulse-rate-ramp": ("Ease to Double Time", "cue", "Compare an immediate speed change with a smooth acceleration that lands on a named cue."),
     "pulse-pose-lock": ("Land on a Pose", "cue", "Orbit Imprints steers to a quarter-turn at an authored cue without rescheduling the beat."),
+    "louver-flip": ("Louver Flip", "cue", "Artwork slats turn from face-on to edge-on at Pose Lock, then flip over."),
+    "pendulum-lens": ("Pendulum Lens", "cue", "A strip of curved glass swings to the right at Pose Lock, then swings back."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
@@ -50,14 +52,17 @@ HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
 CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
 PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass", "cue-curves",
                 "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing",
-                "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock"}
+                "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock", "louver-flip", "pendulum-lens"}
 PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints"}
+POSE_COMPARISONS = {"pulse-pose-lock", "louver-flip", "pendulum-lens"}
 COMPARISONS = {
     "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),
     "pulse-swing": ("elastic-tiles", ("Straight", "2:1 swing")),
     "pulse-rate-cues": ("orbit-imprints", ("Steady motion", "Freeze + double")),
     "pulse-rate-ramp": ("orbit-imprints", ("Instant double", "Eased double")),
     "pulse-pose-lock": ("orbit-imprints", ("Free orbit", "Pose lock")),
+    "louver-flip": ("louver-flip", ("Free flip", "Edge-on lock")),
+    "pendulum-lens": ("pendulum-lens", ("Free swing", "Rightmost lock")),
 }
 RATE_CUES = ((20.8, "Freeze"), (21.0, "Double Time"))
 RAMP_CUES = ((20.8, "Accelerate"), (21.15, "Speed Lock"))
@@ -125,7 +130,7 @@ def projects_for(base, size, recording, mode, source_type):
         shaped = dict(pulse_swing=1/3)
     if mode == "pulse-rate-cues":
         shaped = dict(pulse_rate_cues={"Freeze": 0, "Double Time": 2})
-    if mode == "pulse-pose-lock":
+    if mode in POSE_COMPARISONS:
         shaped = dict(pulse_pose_cues={"Steer": {"phase": .25, "end_cue": "Pose Lock"}})
 
     def settings(alignment):
@@ -276,7 +281,7 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
         matched = []
         for anchor in sorted(observed[0].keys() & observed[1].keys()):
             a, b = (obs[anchor] for obs in observed)
-            if mode == "pulse-pose-lock":
+            if mode in POSE_COMPARISONS:
                 require(a == b, "A pose lock changed an artwork landmark")
                 f, clear = (b[key] for key in ("impact_frame", "clear_frame"))
                 start = next(k for k, row in enumerate(rows) if row[1] and row[1]["pulse_pose_cue"] == "Steer")
@@ -492,7 +497,7 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                             draw.rectangle((off - 10, 0, off - 11 + panel_w, 2), fill=colors["impact"])
                         draw.text((off, 7), label, font=header, fill="#f0f6ff")
                         detail = f"F{frame:03d} · {now:06.3f}s · {phase.upper()}"
-                        if mode == "pulse-pose-lock" and row:
+                        if mode in POSE_COMPARISONS and row:
                             state = "LOCK" if row["pulse_pose_locked"] else phase.upper()
                             detail = f'F{frame:03d} · {state} · {row["render_pulse_phase"]:.0%} pose'
                         if mode in {"pulse-rate-cues", "pulse-rate-ramp"} and row:
@@ -540,8 +545,8 @@ def gallery_html(source, clips):
                     f'and returns to the original artwork at Clean (frame {wide_proof["clean_return_frame"]}).'
                     if mode in PAIRED_MODES else "")
         if mode in COMPARISONS:
-            if mode == "pulse-pose-lock":
-                recovery += (f' The right panel lands on the quarter-turn pose at F{wide_proof["pose_lock_frame"]:03d}'
+            if mode in POSE_COMPARISONS:
+                recovery += (f' The right panel lands at 25% of the cycle at F{wide_proof["pose_lock_frame"]:03d}'
                              ' and keeps moving on the original pulse.')
             if mode == "pulse-rate-ramp":
                 recovery += (f' The right panel accelerates from F{wide_proof["ramp_start_frame"]:03d}'

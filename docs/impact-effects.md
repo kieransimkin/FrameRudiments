@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Nineteen treatments for footage, cover artwork or the output of earlier layers:
+Twenty-one treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -23,6 +23,8 @@ Nineteen treatments for footage, cover artwork or the output of earlier layers:
 | `risograph-bloom` | Three angled dot screens print the live image onto coloured paper. Bass shifts the ink registration, mids spread the dots, and highs sharpen their edges. |
 | `elastic-tiles` | The plate bends into a grid of separately tilting tiles. A diagonal ripple repeats on the source beat grid; bass deepens the tilt and highs light the bevel. |
 | `orbit-imprints` | A staggered arc of coloured copies orbits the current plate. Bass pushes the copies outward, and highs brighten their edges. No previous video frames are needed. |
+| `louver-flip` | Hinged image slats turn edge-on and then reveal tinted, reversed backs. Bass bends the panels, mids light their faces and highs catch their hinges. |
+| `pendulum-lens` | A moving strip of curved glass refracts the live artwork. Bass widens the swing, mids spread the lens and highs light the rims. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -40,7 +42,8 @@ original plate. The four [Show Effects controls](show-effects.md) and the
 existing saved spectrum, peaks and stage tracks are configured in the normal
 places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze,
 Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
-Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles and Orbit Imprints require
+Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
+Orbit Imprints, Louver Flip and Pendulum Lens require
 `pip install 'framerudiments[materials]'`.
 
 Mirror Cascade and Photon Weave act on the current composite, not a frozen
@@ -90,7 +93,7 @@ An optional `pulse_curve` uses the same `[time, motion]` format as the lead and
 recovery curves below. It shapes each pulse independently; for example,
 `[[0,0],[0.5,0.15],[1,1]]` moves late without delaying the pulse reset.
 Frame reports give the scheduled `pulse_phase` and the shaped
-`render_pulse_phase`. Turbine Glass, Elastic Tiles and Orbit Imprints use this
+`render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip and Pendulum Lens use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).
@@ -140,7 +143,11 @@ Use `impact_timing.pulse_pose_cues` to steer the visual cycle, for example
 `{"Steer": {"phase": 0.25, "end_cue": "Pose Lock"}}`. Starting at Steer, the
 renderer gradually corrects its cycle by the shortest turn that reaches the
 requested phase at Pose Lock. Phase is a fraction of one visual cycle, not
-an absolute rotation angle; `0` and `1` are the same pose. Use `linear` or
+an absolute rotation angle; `0` and `1` are the same pose. Louver Flip is nearly edge-on at phase
+`0.25`, with its reversed face forward at `0.5`. Pendulum Lens reaches
+the right edge of its swing at `0.25` and the left edge at `0.75`. These
+examples use the default `phase` control; it can also offset the whole cycle.
+Use `linear` or
 `smoothstep` (default) for the steering correction.
 
 The first rendered sample at or after the lock uses the exact target phase.

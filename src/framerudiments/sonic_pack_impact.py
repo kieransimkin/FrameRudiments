@@ -9,7 +9,7 @@ IMPACT_MODES = (
     "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
     "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass", "contour-ink",
     "mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
-    "elastic-tiles", "orbit-imprints",
+    "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens",
 )
 
 
@@ -775,6 +775,91 @@ def _orbit_imprints(plate, palette, seed, bands, controls, depth, pulse):
     return Image.fromarray(result)
 
 
+def _louver_flip(plate, palette, seed, bands, controls, depth, pulse):
+    """Project hinged vertical artwork strips with distinct front and back faces."""
+    import numpy as np
+
+    w, h = plate.size
+    pitch = max(2., min(w, h) / (5 + 15 * controls["density"]))
+    x = np.arange(w, dtype=np.float32)[None, :] / pitch
+    columns = np.floor(x)
+    dx = x-columns-.5
+    twist = (seed % 137) / 137
+    angle = tau*(pulse+controls["phase"] + .08*np.sin(columns*.96+twist*tau))
+    front = np.cos(angle)
+    fold = np.sin(angle)
+    width = .19 + .76*np.abs(front)
+    half = width*.5
+    # Two faces share one hinge and meet edge-on; the back reads in reverse.
+    u = np.clip(dx/width, -.48, .48)
+    sx = (columns+.5 + np.where(front >= 0, u, -u))*pitch
+    face = np.clip((half-np.abs(dx))*pitch + .5, 0, 1)[..., None]
+    rim = np.clip(1-np.abs(half-np.abs(dx))*pitch*.78, 0, 1)[..., None] * face
+    source = np.asarray(plate.convert("RGBa"))
+    result = np.array(plate)
+    cold, warm = (np.asarray(palette[k], dtype=np.float32)[:3] for k in (0, 1))
+    for start in range(0, h, 64):
+        end = min(start+64, h)
+        y = np.arange(start, end, dtype=np.float32)[:, None]
+        sy = y + (u * fold * pitch * (.34 + .73*controls["speed"] + .48*bands[0]))
+        sample = _sample_artwork(source, sx, sy)
+        rgb = result[start:end, :, :3]
+        opacity = sample[..., 3:4] / 255
+        donor = sample[..., :3] + rgb*(1-opacity)
+        tone = np.clip(.21 + donor.max(axis=2, keepdims=True)*(.79/255), 0, 1)
+        colour = np.where((front >= 0)[..., None], cold, warm)
+        face_tint = np.where((front >= 0)[..., None], .16, .57)
+        panel = donor + (colour*tone-donor) * face_tint * opacity
+        panel *= (.67 + .33*np.abs(front) + .11*bands[1])[..., None]
+        glint = rim * (.18 + .44*bands[2]) * opacity
+        treated = rgb*.15*(1-face) + panel*face
+        treated += (colour-treated)*glint
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
+def _pendulum_lens(plate, palette, seed, bands, controls, depth, pulse):
+    """Sweep a tilted strip of curved glass across the live artwork."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    phase = tau*(pulse + controls["phase"])
+    reach = (.19 + .32*controls["speed"] + .11*bands[0]) * sin(phase)
+    tilt = .23*cos(phase) + .06*((seed % 127)/127-.5)
+    ca, sa = cos(tilt), sin(tilt)
+    halfwidth = (.095 + .11*controls["density"] + .045*bands[1])
+    cx, cy = (w-1)/2, (h-1)/2
+    x = (np.arange(w, dtype=np.float32)[None, :] - cx) / unit
+    source = np.asarray(plate.convert("RGBa"))
+    result = np.array(plate)
+    light = np.asarray(palette[0], dtype=np.float32)[:3]
+    for start in range(0, h, 64):
+        end = min(start+64, h)
+        y = (np.arange(start, end, dtype=np.float32)[:, None] - cy) / unit
+        local = (x-reach)*ca + y*sa
+        along = -(x-reach)*sa + y*ca
+        q = local/halfwidth
+        q_abs = np.abs(q)
+        body = np.clip((1-q_abs)*unit*halfwidth+.5, 0, 1)
+        lens = np.clip(1-q*q, 0, 1) * body
+        shift = lens * (.045 + .13*controls["speed"] + .09*bands[0])
+        du = shift * np.clip(q, -1, 1)
+        dv = shift * np.sin(tau*along*.68)
+        sample = _sample_artwork(source, (x-du*ca+dv*sa)*unit+cx,
+                                 (y-du*sa-dv*ca)*unit+cy)
+        opacity = sample[..., 3:4] / 255
+        rgb = result[start:end, :, :3]
+        refracted = sample[..., :3] + rgb*(1-opacity)
+        rim = np.exp(-((q_abs-.91)/.068)**2) * body
+        glint = (rim * (.23 + .53*bands[2]) + .13*lens)[..., None] * opacity
+        contrast = .74 + .26*body[..., None]
+        treated = (rgb + (refracted-rgb)*body[..., None]) * contrast
+        treated += (light-treated)*glint
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -795,7 +880,7 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
         # Hold the geometry/pose, not the source image underneath it.
         phase = "impact"
     if mode in ("mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
-                "elastic-tiles", "orbit-imprints"):
+                "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens"):
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
                     "tail": 1 - _ease(p), "rejoin": 0.}[phase]
         depth = envelope * amount * strength
@@ -812,6 +897,10 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _elastic_tiles(plate, palette, seed, bands, controls, depth, pulse)
         if mode == "orbit-imprints":
             return _orbit_imprints(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "louver-flip":
+            return _louver_flip(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "pendulum-lens":
+            return _pendulum_lens(plate, palette, seed, bands, controls, depth, pulse)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
