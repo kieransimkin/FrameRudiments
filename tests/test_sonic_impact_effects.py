@@ -468,7 +468,7 @@ def test_paired_endpoints_reject_competing_durations_and_ambiguous_labels(fixtur
 @pytest.mark.parametrize("mode", ["mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom",
                                   "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
                                   "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
-                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic"])
+                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse"])
 def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     from PIL import Image
 
@@ -493,7 +493,7 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     assert still.tobytes() == render().tobytes()
     assert still.tobytes() != render(bands=(1, .4, 1)).tobytes()
     if mode in ("signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
-                "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic"):
+                "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse"):
         # Each band must have its own visible effect, not just the all-band mix.
         bass, mids, highs = (render(bands=tuple(1. if k == i else 0. for k in range(3))).tobytes()
                              for i in range(3))
@@ -506,7 +506,7 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
 
 @pytest.mark.parametrize("lead", [{"lead_beats": .5}, {"lead_seconds": .2}])
 @pytest.mark.parametrize("mode", ["turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
-                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic"])
+                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse"])
 def test_kinetic_artwork_cycles_on_variable_beats_without_carry_into_repeat(fixture, lead, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:02.700]Release\n[00:03.300]Clean\n")
     timing = paired_timing()

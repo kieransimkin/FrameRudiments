@@ -12,6 +12,7 @@ IMPACT_MODES = (
     "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
     "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
     "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic",
+    "spiral-tunnel", "halo-eclipse",
 )
 
 
@@ -20,7 +21,7 @@ GRID_REJOIN_IMPACT_MODES = frozenset({"chromatic-shatter", "tape-splice"})
 PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprints", "louver-flip",
                                  "pendulum-lens", "holographic-foil", "aurora-cutout",
                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
-                                 "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic"})
+                                 "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse"})
 
 
 def _ease(x):
@@ -1394,6 +1395,76 @@ def _facet_mosaic(plate, palette, seed, bands, controls, depth, pulse):
     return Image.fromarray(out)
 
 
+def _polar_artwork(mode, plate, palette, seed, bands, controls, depth, pulse):
+    """Treat the live image in polar coordinates without storing prior frames."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    cx, cy = (w-1)/2, (h-1)/2
+    x = (np.arange(w, dtype=np.float32)[None, :] - cx) / unit
+    turn = tau * (pulse + (seed % 277) / 277)
+    angle = tau * controls["phase"]
+    tunnel = mode == "spiral-tunnel"
+    source = np.asarray(plate.convert("RGBa")) if tunnel else None
+    ink, warm, cool, highlight = np.asarray([_colour(palette, i) for i in range(4)], dtype=np.float32)
+    out = np.array(plate)
+    for top in range(0, h, 64):
+        end = min(top+64, h)
+        y = (np.arange(top, end, dtype=np.float32)[:, None] - cy) / unit
+        radius = np.hypot(x, y)
+        theta = np.arctan2(y, x)
+        rgb = out[top:end, :, :3]
+        if tunnel:
+            # Integer angular winding keeps the spiral continuous at the
+            # atan2 seam. Log radius packs more turns towards the centre.
+            spiral = theta + tau*(1.3+2.2*controls["density"])*np.log1p(radius*5) - turn + angle
+            wall = .5 + .5*np.cos(spiral)
+            lead = controls["speed"] * (.29+.63*bands[0])
+            bearing = theta + lead*np.sin(spiral) + angle
+            donor_radius = .045 + (.29+.11*bands[0]) * wall
+            sample = _sample_artwork(source, cx+unit*donor_radius*np.cos(bearing),
+                                     cy+unit*donor_radius*np.sin(bearing))
+            opacity = sample[..., 3:4]/255
+            donor = sample[..., :3] + rgb*(1-opacity)
+            inner = np.clip(radius/.25, 0, 1)[..., None]
+            tint = warm*(1-inner) + cool*inner
+            wall_shade = .46+.54*wall
+            colour = donor*wall_shade[..., None] + (ink*.15+tint*.12)*(1-wall_shade[..., None])*opacity
+            edge = (.5+.5*np.cos(spiral+.48))**(9-5*bands[1])
+            colour += (highlight-colour)*((.09+.52*bands[2])*edge[..., None])*opacity
+            # The angular mapping is singular at the centre; close it with a
+            # dim aperture instead of taking an arbitrary donor at atan2(0,0).
+            opening = np.clip((radius-.018) * 28, 0, 1)[..., None]
+            treated = ink*.18 + (colour-ink*.18)*opening
+        else:
+            pitch = max(5.5, unit/(8.5+14*controls["density"]))
+            ring = radius*unit/pitch
+            ring_index = np.floor(ring+.5)
+            radial = np.abs(ring-ring_index)
+            direction = np.where(ring_index%2 == 0, 1., -1.)
+            segments = 3 + round(3*controls["speed"])
+            travel = segments*(theta-angle) - direction*turn + .74*ring_index
+            # Phase-shifted gaps rotate in opposite directions on adjacent rings.
+            arc = np.cos(travel)
+            radial_edge = (.19+.20*bands[1])-radial
+            angular_edge = arc - (.18-.76*bands[0])
+            ring_mask = np.clip(.5+pitch*radial_edge, 0, 1)
+            soft_arc = np.clip(.5+angular_edge*np.maximum(1.,radius*unit/(segments*1.6)), 0, 1)
+            coverage = (ring_mask*soft_arc)[..., None]
+            tint = np.where((direction > 0)[..., None], warm, cool)
+            umbra = rgb*.54 + ink*.21
+            plate_colour = rgb*.62+tint*.32
+            border = np.exp(-np.square(radial_edge*pitch/1.15))
+            rim = (.25+.61*bands[2])*border*soft_arc
+            treated = umbra + (plate_colour-umbra)*coverage
+            treated += (highlight-treated)*rim[..., None]
+            centre = np.clip(radius*unit/(pitch*.48), 0, 1)[..., None]
+            treated = rgb + (treated-rgb)*centre
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
 def _radial_punch(plate, palette, seed, bands, controls, depth):
     """Drive the image into a close focus with outward live-frame streaks."""
     import numpy as np
@@ -1533,6 +1604,8 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _wire_relief(plate, palette, seed, bands, controls, depth, pulse)
         if mode == "facet-mosaic":
             return _facet_mosaic(plate, palette, seed, bands, controls, depth, pulse)
+        if mode in ("spiral-tunnel", "halo-eclipse"):
+            return _polar_artwork(mode, plate, palette, seed, bands, controls, depth, pulse)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,

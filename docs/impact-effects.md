@@ -37,6 +37,8 @@ Thirty-three treatments for footage, cover artwork or the output of earlier laye
 | `prism-current` | Close-set ripples separate the live image into RGB channels locally. Bass increases the bend, mids increase colour separation, and highs light the crests. |
 | `wire-relief` | Artwork brightness lifts a wire grid into relief. Bass changes the height, mids strengthen the wires, and highs light the moving sweep. |
 | `facet-mosaic` | Alternating triangular facets sample the current image and catch a travelling light. Bass shifts the colour cast, mids darken the seams, and highs lift the glints. |
+| `spiral-tunnel` | The current image wraps around the walls of a spiral tunnel. Bass deepens the warp, mids widen the lit ridges, and highs brighten them. |
+| `halo-eclipse` | Broken concentric bands reveal the image through rotating gaps. Adjacent bands turn in opposite directions; bass opens the arcs, mids thicken them, and highs light their rims. |
 | `radial-punch` | The image surges inward on the impact, leaving streaks around the focus. Bass deepens the zoom, mids lengthen the streaks, and highs light the rays. |
 | `tape-splice` | A hit offsets short scan bands around a visible seam. Bass pushes them sideways, mids spread the tear, and highs brighten the seam. |
 
@@ -59,7 +61,7 @@ Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
 Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
 Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
 Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel,
-Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Radial Punch
+Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Radial Punch
 and Tape Splice require
 `pip install 'framerudiments[materials]'`.
 
@@ -149,6 +151,14 @@ sets the spacing, and `speed` changes how tightly the moving light is spaced
 across it. The light itself follows `pulse_period_beats`. Both preserve
 source alpha and return exactly to the original image at Clean.
 
+Spiral Tunnel samples the live image around a dim central aperture. Its
+`density` changes the number of visible turns, `speed` controls the angular
+warp, and `phase` turns the spiral. Halo Eclipse uses `density` for ring
+spacing, `speed` for the number of gaps per ring and `phase` to turn their
+initial alignment. Both cycle on the source beat clock while holding a cue,
+use the existing palette and spectrum inputs, and preserve source alpha.
+Nothing is sampled from earlier frames.
+
 ### Swing or shape the beat cycle
 
 Set `impact_timing.pulse_swing` to delay every other reset by that fraction of
@@ -165,7 +175,7 @@ recovery curves below. It shapes each pulse independently; for example,
 Frame reports give the scheduled `pulse_phase` and the shaped
 `render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
 Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack,
-Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief and Facet Mosaic use this
+Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel and Halo Eclipse use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).
