@@ -347,7 +347,7 @@ for backdrop effects such as Rain Glass and Risograph Bloom. They treat the prec
 within `bounds`, can count back from a recorded peak, beat subdivision or named
 cue, use later cues for the start and end of recovery, crossfade cue-selected looks,
 and animate settings with style cues inside a held look. Turbine Glass, Elastic
-Tiles, Orbit Imprints, Louver Flip and Pendulum Lens use `pulse_period_beats` for motion on the source tempo map;
+Tiles, Orbit Imprints, Louver Flip, Pendulum Lens and Holographic Foil use `pulse_period_beats` for motion on the source tempo map;
 `pulse_swing` and `pulse_curve` add swing or shape movement within each pulse.
 `pulse_rate_cues` can pause or change the ongoing rate without resetting phase,
 either instantly or over beats or up to another named cue. `pulse_pose_cues`

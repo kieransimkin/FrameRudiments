@@ -46,6 +46,8 @@ MODES = {
     "louver-flip": ("Louver Flip", "cue", "Artwork slats turn from face-on to edge-on at Pose Lock, then flip over."),
     "pendulum-lens": ("Pendulum Lens", "cue", "A strip of curved glass swings to the right at Pose Lock, then swings back."),
     "pose-route": ("Two Routes to One Pose", "cue", "Compare the shortest steering correction with a forward correction plus one full turn."),
+    "frost-bloom": ("Frost Bloom", "cue", "Six-sided ice branches spread across the live artwork, then melt back to a clean plate."),
+    "holographic-foil": ("Holographic Foil", "cue", "The artwork catches a rotating rainbow sweep synchronized to the half-beat."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
@@ -54,8 +56,9 @@ HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
 CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
 PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass", "cue-curves",
                 "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing",
-                "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route"}
-PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints"}
+                "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route",
+                "frost-bloom", "holographic-foil"}
+PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil"}
 POSE_COMPARISONS = {"pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route"}
 COMPARISONS = {
     "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),

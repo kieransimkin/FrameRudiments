@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Twenty-one treatments for footage, cover artwork or the output of earlier layers:
+Twenty-three treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -25,6 +25,8 @@ Twenty-one treatments for footage, cover artwork or the output of earlier layers
 | `orbit-imprints` | A staggered arc of coloured copies orbits the current plate. Bass pushes the copies outward, and highs brighten their edges. No previous video frames are needed. |
 | `louver-flip` | Hinged image slats turn edge-on and then reveal tinted, reversed backs. Bass bends the panels, mids light their faces and highs catch their hinges. |
 | `pendulum-lens` | A moving strip of curved glass refracts the live artwork. Bass widens the swing, mids spread the lens and highs light the rims. |
+| `frost-bloom` | Staggered crystals grow six arms and fine branches over the artwork. Bass lengthens the crystals, mids broaden the branches, and highs light them. |
+| `holographic-foil` | A rotating rainbow sweeps a grooved, embossed print. Bass shifts its hue and highs raise the specular highlights. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -43,7 +45,7 @@ existing saved spectrum, peaks and stage tracks are configured in the normal
 places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze,
 Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
 Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
-Orbit Imprints, Louver Flip and Pendulum Lens require
+Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom and Holographic Foil require
 `pip install 'framerudiments[materials]'`.
 
 Mirror Cascade and Photon Weave act on the current composite, not a frozen
@@ -79,6 +81,13 @@ with `density` setting the number of copies and `speed` increasing their spread.
 leaving live spectrum and other control inputs available. Both retain the
 plate's alpha coverage and clear to the untouched picture on the Clean cue.
 
+With Frost Bloom, `density` controls crystal spacing, `speed` controls
+branch fineness and `phase` turns the crystal arms. Holographic Foil uses the
+whole palette for the diffracted colours. Its `density` sets groove spacing,
+`speed` bends the grooves, and `phase` sets the starting angle. It rotates
+once per `pulse_period_beats`, or holds that angle with a period of zero.
+Both retain the source alpha and clear to the untouched artwork.
+
 ### Swing or shape the beat cycle
 
 Set `impact_timing.pulse_swing` to delay every other reset by that fraction of
@@ -93,7 +102,8 @@ An optional `pulse_curve` uses the same `[time, motion]` format as the lead and
 recovery curves below. It shapes each pulse independently; for example,
 `[[0,0],[0.5,0.15],[1,1]]` moves late without delaying the pulse reset.
 Frame reports give the scheduled `pulse_phase` and the shaped
-`render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip and Pendulum Lens use this
+`render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
+Pendulum Lens and Holographic Foil use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).

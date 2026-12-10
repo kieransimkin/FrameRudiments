@@ -9,11 +9,12 @@ IMPACT_MODES = (
     "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
     "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass", "contour-ink",
     "mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
-    "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens",
+    "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
 )
 
 
-PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens"})
+PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprints", "louver-flip",
+                                 "pendulum-lens", "holographic-foil"})
 
 
 def _ease(x):
@@ -863,6 +864,101 @@ def _pendulum_lens(plate, palette, seed, bands, controls, depth, pulse):
     return Image.fromarray(result)
 
 
+def _frost_bloom(plate, palette, seed, bands, controls, depth):
+    """Grow six-armed crystals with fine branches over the current plate."""
+    import numpy as np
+
+    w, h = plate.size
+    spacing = max(5., min(w, h) / (3.5 + 8*controls["density"]))
+    rng = Random(seed)
+    shape = (ceil(h/spacing)+2, ceil(w/spacing)+2)
+
+    def field(low, high):
+        return np.asarray([rng.uniform(low, high) for _ in range(shape[0]*shape[1])],
+                          dtype=np.float32).reshape(shape)
+
+    rotation = field(0, tau/6)
+    offsets_x, offsets_y = field(-.16, .16), field(-.10, .10)
+    sizes = field(.34, .51)
+    source = np.asarray(plate.convert("RGBa"))
+    result = np.array(plate)
+    cold = np.asarray(palette[0][:3], dtype=np.float32)
+    white = np.asarray(palette[2][:3], dtype=np.float32)*.45 + 255*.55
+    x = np.arange(w, dtype=np.float32)[None, :] / spacing
+    angle = tau * controls["phase"]
+    for top in range(0, h, 64):
+        end = min(top+64, h)
+        y = np.arange(top, end, dtype=np.float32)[:, None] / spacing
+        row = np.floor(y).astype(np.intp)
+        # Stagger alternate rows to avoid a visible square repetition.
+        u = x + (row % 2)*.5
+        col = np.floor(u).astype(np.intp)
+        dx = u-col-.5-offsets_x[row,col]
+        dy = y-row-.5-offsets_y[row,col]
+        radius = np.hypot(dx,dy)
+        a = np.arctan2(dy,dx) - angle - rotation[row,col]
+        a = (a+tau/12) % (tau/6) - tau/12
+        along, across = radius*np.cos(a), radius*np.abs(np.sin(a))
+        reach = sizes[row,col]*(.28+.67*depth+.16*bands[0])
+        taper = np.clip((reach-radius)*spacing*.53, 0, 1)
+        core = np.exp(-np.square(across * (22+27*controls["speed"])))
+        branch_pitch = .079 + .035*(1-controls["speed"])
+        branches = np.exp(-np.square((((along-.77*across) % branch_pitch)-branch_pitch*.5) * 94))
+        feather = np.clip(1-across/(.16+.07*bands[1]),0,1)
+        crystal = np.clip((.87*core+.65*branches*feather)*taper,0,1)
+        px, py = x*spacing, y*spacing
+        sample = _sample_artwork(source, px-dx*spacing*crystal*.20, py-dy*spacing*crystal*.20)
+        rgb = result[top:end, :, :3]
+        opacity = sample[..., 3:4] / 255
+        donor = sample[..., :3] + rgb*(1-opacity)
+        veil = (.038*taper + .29*crystal)[..., None] * opacity
+        ice = rgb + (cold-rgb)*veil
+        ink = (.47 + .45*bands[2])*crystal[..., None]*opacity
+        lit = donor*.36 + white*.64
+        treated = ice+(lit-ice)*ink
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
+def _holographic_foil(plate, palette, seed, bands, controls, depth, pulse):
+    """Sweep diffractive colour across the live plate on the source pulse."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w,h)
+    angle = tau*(pulse+controls["phase"])
+    ca, sa = cos(angle), sin(angle)
+    x = (np.arange(w, dtype=np.float32)[None, :]-(w-1)/2)/unit
+    accents = np.asarray(palette, dtype=np.float32)[:, :3]/255
+    alpha = plate.getchannel("A")
+    # Transparent hidden colour must not contribute to the apparent emboss.
+    luma = ImageChops.multiply(plate.convert("L"),alpha)
+    soft = np.asarray(luma.filter(ImageFilter.GaussianBlur(.7+unit*.012)), dtype=np.float32)/255
+    sharp = np.asarray(luma, dtype=np.float32)/255
+    result = np.array(plate)
+    seed_phase = (seed % 257)/257
+    for top in range(0,h,64):
+        end = min(top+64,h)
+        y = (np.arange(top,end,dtype=np.float32)[:, None]-(h-1)/2)/unit
+        u, v = x*ca+y*sa,-x*sa+y*ca
+        groove = u*(3.8+15*controls["density"]) + .40*np.sin(tau*v*(.8+1.5*controls["speed"]))
+        ridge = np.sin(tau*(groove+seed_phase))
+        relief = np.clip(6*(sharp[top:end]-soft[top:end]),-.8,.8)
+        spectrum = (groove*.18 + v*.73 + .22*ridge + .76*relief + .24*bands[0]) % 1
+        t = spectrum * len(accents)
+        index = t.astype(np.intp) % len(accents)
+        blend = (t-np.floor(t))[..., None]
+        tint = accents[index]*(1-blend)+accents[(index+1)%len(accents)]*blend
+        sweep = np.exp(-np.square((u-.14*np.sin(angle)+.07*ridge)*3.3))
+        highlights = np.clip(.32*sweep + .12*ridge + (.19+.33*bands[2])*np.maximum(0,relief),0,1)
+        brightness = np.clip(.23 + .50*soft[top:end] + highlights,.16,1)
+        metallic = brightness[..., None]*(.15+.85*tint)
+        metallic += (1-metallic)*np.square(highlights[..., None])*.69
+        rgb = result[top:end, :, :3]
+        rgb[:] = np.rint(np.clip(rgb + depth*(255*metallic-rgb),0,255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -882,8 +978,7 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
     if phase == "hold":
         # Hold the geometry/pose, not the source image underneath it.
         phase = "impact"
-    if mode in ("mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
-                "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens"):
+    if mode in PULSE_IMPACT_MODES or mode in ("mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom", "frost-bloom"):
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
                     "tail": 1 - _ease(p), "rejoin": 0.}[phase]
         depth = envelope * amount * strength
@@ -904,6 +999,10 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _louver_flip(plate, palette, seed, bands, controls, depth, pulse)
         if mode == "pendulum-lens":
             return _pendulum_lens(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "frost-bloom":
+            return _frost_bloom(plate, palette, seed, bands, controls, depth)
+        if mode == "holographic-foil":
+            return _holographic_foil(plate, palette, seed, bands, controls, depth, pulse)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
