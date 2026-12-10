@@ -76,6 +76,25 @@ with `density` setting the number of copies and `speed` increasing their spread.
 leaving live spectrum and other control inputs available. Both retain the
 plate's alpha coverage and clear to the untouched picture on the Clean cue.
 
+### Swing or shape the beat cycle
+
+Set `impact_timing.pulse_swing` to delay every other reset by that fraction of
+`pulse_period_beats`. It follows the same 0–0.49 convention as particle swing.
+With a half-beat period, `0.3333333333` gives 2:1 swing: the first reset is at
+two thirds of a beat, then both straight and swung versions reset at one beat.
+The pattern is relative to the impact, including pre-roll, and follows tempo
+changes rather than alternating lengths in seconds. A zero period still
+freezes the beat cycle.
+
+An optional `pulse_curve` uses the same `[time, motion]` format as the lead and
+recovery curves below. It shapes each pulse independently; for example,
+`[[0,0],[0.5,0.15],[1,1]]` moves late without delaying the pulse reset.
+Frame reports give the scheduled `pulse_phase` and the shaped
+`render_pulse_phase`. Turbine Glass, Elastic Tiles and Orbit Imprints use this
+motion phase without changing impact, release, clean frames or the soundtrack.
+
+[Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).
+
 ### Shape the motion without moving the cues
 
 Optional `impact_timing.lead_curve` and `impact_timing.recovery_curve` map the

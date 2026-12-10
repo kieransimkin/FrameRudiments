@@ -567,6 +567,70 @@ def test_bad_impact_curve_fails_project_validation(fixture, bad, error):
         Compositor(configured(fixture, "turbine-glass", timing={"recovery_curve": bad}))
 
 
+def test_pulse_swing_moves_the_offbeat_not_the_next_beat_on_variable_tempo(fixture):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:02.700]Release\n[00:03.300]Clean\n")
+    timing = paired_timing(pulse_period_beats=.5)
+    with (
+        closing(Compositor(configured(fixture, "elastic-tiles", timing=timing, **pins), scene=drawing)) as straight,
+        closing(Compositor(configured(fixture, "elastic-tiles", repeats=2,
+                                      timing=dict(timing, pulse_swing=1/3), **pins), scene=drawing)) as swung,
+    ):
+        for frame, phases in ((42, (0, 0)), (47, (1/9, 5/6)), (50, (7/9, 2/3)),
+                              (51, (0, 0)), (63, (0, .75)), (75, (0, 0))):
+            base, a = report(straight, frame)
+            moved, b = report(swung, frame)
+            assert a["phase"] == b["phase"]
+            assert (a["impact_frame"], a["release_frame"], a["clear_frame"]) == (
+                b["impact_frame"], b["release_frame"], b["clear_frame"]
+            )
+            for state, expected in zip((a, b), phases, strict=True):
+                phase = state["pulse_phase"]
+                assert min(abs(phase-expected), abs(phase-expected-1)) < 1e-9
+                assert state["render_pulse_phase"] == phase
+            assert (base.tobytes() == moved.tobytes()) == (phases[0] == phases[1])
+        first, second = report(swung, 47), report(swung, 167)
+        assert second[1]["pulse_phase"] == first[1]["pulse_phase"]
+        assert second[0].tobytes() == first[0].tobytes()
+
+
+def test_pulse_curve_changes_visual_phase_without_rescheduling_pulses(fixture):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:02.700]Release\n[00:03.300]Clean\n")
+    timing = paired_timing(pulse_swing=1/3, pulse_period_beats=1)
+    shaped = dict(timing, pulse_curve=[[0, 0], [.5, .1], [1, 1]])
+    with (
+        closing(Compositor(configured(fixture, "orbit-imprints", timing=timing, **pins), scene=drawing)) as base,
+        closing(Compositor(configured(fixture, "orbit-imprints", timing=shaped, **pins), scene=drawing)) as sculpted,
+    ):
+        for frame in (38, 42, 48, 75):
+            a, x = report(base, frame)
+            b, y = report(sculpted, frame)
+            assert x["phase"] == y["phase"] and x["pulse_phase"] == y["pulse_phase"]
+            assert (a.tobytes() == b.tobytes()) == (frame in (42, 75))
+            if frame == 48:
+                assert y["pulse_phase"] == pytest.approx(.5)
+                assert y["render_pulse_phase"] == pytest.approx(.1)
+
+
+def test_swing_pair_is_well_defined_on_both_sides_of_impact():
+    from framerudiments.sonic_impact_timing import _pulse_progress
+
+    assert _pulse_progress(-1/6, .5, 1/3) == pytest.approx(.5)
+    assert _pulse_progress(0, .5, 1/3) == 0
+    assert _pulse_progress(2/3, .5, 1/3) == pytest.approx(0)
+    assert _pulse_progress(5/6, .5, 1/3) == pytest.approx(.5)
+    assert _pulse_progress(1, .5, 1/3) == 0
+
+
+@pytest.mark.parametrize(("fields", "message"), [
+    ({"pulse_swing": .5}, "Impact pulse swing"),
+    ({"pulse_swing": -.01}, "Impact pulse swing"),
+    ({"pulse_curve": [[0, .25], [1, 1]]}, "start at"),
+])
+def test_invalid_pulse_movement_settings_are_rejected(fixture, fields, message):
+    with pytest.raises(ValueError, match=message):
+        Compositor(configured(fixture, "elastic-tiles", timing=fields))
+
+
 def test_impact_pulse_rejects_negative_period(fixture):
     with pytest.raises(ValueError, match="Impact pulse period beats"):
         Compositor(configured(fixture, "turbine-glass", timing={"pulse_period_beats": -1}))

@@ -38,6 +38,7 @@ MODES = {
     "risograph-bloom": ("Risograph Bloom", "cue", "Three ink screens misregister on bass, then clear back to the live artwork."),
     "elastic-tiles": ("Elastic Tiles", "cue", "A ripple of hinged image tiles travels diagonally across the artwork."),
     "orbit-imprints": ("Orbit Imprints", "cue", "Coloured copies of the live frame orbit in a staggered arc."),
+    "pulse-swing": ("Swung Artwork Pulses", "cue", "Straight half-beats versus a 2:1 swing on Elastic Tiles."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
@@ -45,8 +46,12 @@ MODES = {
 HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
 CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
 PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass", "cue-curves",
-                "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints"}
+                "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing"}
 PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints"}
+COMPARISONS = {
+    "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),
+    "pulse-swing": ("elastic-tiles", ("Straight", "2:1 swing")),
+}
 ALIGNMENTS = ("trigger", "impact")
 EFFECT = "timed-art"
 COLORS = {"anchor": "#fce5aa", "lead": "#66dcff", "impact": "#ff9bee", "release": "#a9f4bb", "clear": "#ffa96f"}
@@ -101,11 +106,14 @@ def projects_for(base, size, recording, mode, source_type):
     if mode in PAIRED_MODES:
         timing = dict(source=source_type, lead_beats=.55, release_cue_names=["Release"],
                       clear_cue_names=["Clean"], recovery_clock="beats")
-    comparison = mode == "cue-curves"
-    if mode in PULSE_MODES | {"cue-curves"}:
+    comparison = mode in COMPARISONS
+    if mode in PULSE_MODES or comparison:
         timing["pulse_period_beats"] = .5
     shaped = dict(lead_curve=[[0, 0], [.46, .05], [.68, .25], [1, 1]],
                   recovery_curve=[[0, 0], [.55, .04], [.78, .25], [1, 1]])
+    if mode == "pulse-swing":
+        shaped = dict(pulse_swing=1/3)
+    renderer = COMPARISONS[mode][0] if comparison else mode
     if source_type == "beat":
         timing.update(grid=dict(every_beats=2))
     elif source_type == "peak":
@@ -121,7 +129,7 @@ def projects_for(base, size, recording, mode, source_type):
             base,
             layers=[
                 dict(
-                    id=EFFECT, type="sonic-visualiser", mode="turbine-glass" if comparison else mode, bounds=[0, 0, *size],
+                    id=EFFECT, type="sonic-visualiser", mode=renderer, bounds=[0, 0, *size],
                     palette=palette, seed=24,
                     spectrum=dict(file=pin(recording), bands=[[35, 180], [180, 1500], [1500, 9000]], gain=1.4),
                     peaks=peaks,
@@ -170,8 +178,9 @@ def marker_strip(draw, w, y, frame, impacts, labels):
 
 def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
     panel_w, panel_h = size
-    comparison = path.parent.name == "cue-curves"
-    labels = ("Default motion", "Shaped motion") if comparison else ("Start on hit", "Land on hit")
+    mode = path.parent.name
+    comparison = mode in COMPARISONS
+    labels = COMPARISONS[mode][1] if comparison else ("Start on hit", "Land on hit")
     screen = (2 * panel_w + GAP, panel_h + LABEL + FOOTER)
     path.parent.mkdir(parents=True, exist_ok=True)
     command = [
@@ -243,7 +252,22 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
         matched = []
         for anchor in sorted(observed[0].keys() & observed[1].keys()):
             a, b = (obs[anchor] for obs in observed)
-            if comparison:
+            if mode == "pulse-swing":
+                require(a == b, "Swing changed an artwork cue landmark")
+                f, release, clear = (b[key] for key in ("impact_frame", "release_frame", "clear_frame"))
+                wraps = [[n for n in range(f+1, release)
+                          if rows[n][j]["pulse_phase"] < rows[n-1][j]["pulse_phase"]] for j in (0, 1)]
+                left, right = wraps
+                require(len(left) >= 2 and len(right) >= 2 and left[0] < right[0] < left[1] == right[1],
+                        "Swing did not delay the offbeat and rejoin on the next beat")
+                sample = left[0]
+                require(sample_hashes[sample][0] != sample_hashes[sample][1]
+                        and all(sample_hashes[k][0] == sample_hashes[k][1] for k in (f, clear)),
+                        "Swing must change intermediate poses, not the impact or clear pixels")
+                matched.append(dict(trigger=a, impact=b, differing_frame=sample,
+                                    pulse_wraps={"straight": left, "swung": right}))
+                continue
+            if mode == "cue-curves":
                 require(a == b, "A curve changed an artwork cue landmark")
                 f, release, clear = (b[key] for key in ("impact_frame", "release_frame", "clear_frame"))
                 proof = {"lead": (b["lead_frame"] + f) // 2, "tail": (release + clear) // 2}
@@ -389,7 +413,9 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                             draw.rectangle((off - 10, 0, off - 11 + panel_w, 2), fill=colors["impact"])
                         draw.text((off, 7), label, font=header, fill="#f0f6ff")
                         detail = f"F{frame:03d} · {now:06.3f}s · {phase.upper()}"
-                        if comparison and phase in ("lead", "tail"):
+                        if mode == "pulse-swing" and phase in ("lead", "hold", "release", "tail"):
+                            detail = f'F{frame:03d} · {phase.upper()} · {row["pulse_phase"]:.0%} cycle'
+                        if mode == "cue-curves" and phase in ("lead", "tail"):
                             detail = f'F{frame:03d} · {phase.upper()} · {row["render_progress"]:.0%} motion'
                         draw.text((off, 30), detail,
                                   font=info, fill=colors.get(phase, "#a1b7cb"))
@@ -429,7 +455,11 @@ def gallery_html(source, clips):
         recovery = (f' The right panel holds until Release (frame {wide_proof["release_verified_frame"]}) '
                     f'and returns to the original artwork at Clean (frame {wide_proof["clean_return_frame"]}).'
                     if mode in PAIRED_MODES else "")
-        if mode == "cue-curves":
+        if mode in COMPARISONS:
+            if mode == "pulse-swing":
+                wraps = wide_proof["pulse_wraps"]
+                recovery += (f' First reset: straight F{wraps["straight"][0]:03d}, swung F{wraps["swung"][0]:03d}.'
+                             f' Both reach the next beat at F{wraps["straight"][1]:03d}.')
             sections.append(f'<section id="{mode}"><h2>{heading}</h2><p>{description}</p>'
                             f'<p>Both panels land on frame {wide_proof["impact"]["impact_frame"]}.'
                             f'{recovery}</p>{players}</section>')

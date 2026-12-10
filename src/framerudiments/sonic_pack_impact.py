@@ -801,16 +801,17 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
         depth = envelope * amount * strength
         if not depth:
             return plate
+        pulse = timing.get("render_pulse_phase", timing.get("pulse_phase", 0.))
         if mode == "turbine-glass":
-            return _turbine_glass(plate, palette, seed, bands, controls, depth, timing.get("pulse_phase", 0.))
+            return _turbine_glass(plate, palette, seed, bands, controls, depth, pulse)
         if mode == "rain-glass":
             return _rain_glass(plate, palette, seed, bands, controls, depth)
         if mode == "risograph-bloom":
             return _risograph_bloom(plate, palette, seed, bands, controls, depth)
         if mode == "elastic-tiles":
-            return _elastic_tiles(plate, palette, seed, bands, controls, depth, timing.get("pulse_phase", 0.))
+            return _elastic_tiles(plate, palette, seed, bands, controls, depth, pulse)
         if mode == "orbit-imprints":
-            return _orbit_imprints(plate, palette, seed, bands, controls, depth, timing.get("pulse_phase", 0.))
+            return _orbit_imprints(plate, palette, seed, bands, controls, depth, pulse)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,

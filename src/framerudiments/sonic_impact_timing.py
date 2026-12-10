@@ -3,7 +3,7 @@
 from bisect import bisect_right
 from dataclasses import dataclass
 from fractions import Fraction
-from math import ceil
+from math import ceil, isfinite
 from pathlib import Path
 
 from .io import fields, number
@@ -67,6 +67,19 @@ class _ProgressCurve:
         return a + (b-a) * (progress-left) / (right-left)
 
 
+def _pulse_progress(offset, period, swing):
+    if not swing:
+        return (offset % period) / period
+    # Odd resets are delayed, just like BeatCells, but a pair always takes
+    # exactly two periods. Negative offsets use the same train during lead-in.
+    span = 2*period
+    pos = (offset % span) / period if isfinite(span) else (offset / period) % 2
+    hinge = 1+swing
+    if pos < hinge:
+        return pos / hinge
+    return min(1., (pos-hinge) / (1-swing))
+
+
 class ImpactTiming:
     """Precompute source targets. Draw any frame without playing earlier frames."""
 
@@ -75,12 +88,13 @@ class ImpactTiming:
             "source", "alignment", "lead_seconds", "tail_seconds", "nudge_seconds",
             "cue_names", "grid", "snap_to_grid", "rejoin_grid", "lead_beats", "tail_beats",
             "release_cue_names", "clear_cue_names", "recovery_clock", "handoff_seconds", "handoff_beats",
-            "pulse_period_beats", "lead_curve", "recovery_curve",
+            "pulse_period_beats", "pulse_swing", "pulse_curve", "lead_curve", "recovery_curve",
         }, "impact_timing")
         self.pulse_period_beats = number(config.get("pulse_period_beats", 1), "Impact pulse period beats", minimum=0)
-        self.lead_curve, self.recovery_curve = (
+        self.pulse_swing = number(config.get("pulse_swing", 0), "Impact pulse swing", minimum=0, maximum=.49)
+        self.lead_curve, self.recovery_curve, self.pulse_curve = (
             _ProgressCurve.parse(config[key], key) if key in config else None
-            for key in ("lead_curve", "recovery_curve")
+            for key in ("lead_curve", "recovery_curve", "pulse_curve")
         )
         self.source = config.get("source", "peak")
         if self.source not in ("peak", "beat", "cue"):
@@ -282,6 +296,7 @@ class ImpactTiming:
             handoff_seconds=self.handoff_seconds, handoff_beats=self.handoff_beats,
             source=self.source, alignment=self.alignment, pulse_period_beats=self.pulse_period_beats,
             lead_curve=config.get("lead_curve"), recovery_curve=config.get("recovery_curve"),
+            pulse_swing=self.pulse_swing, pulse_curve=config.get("pulse_curve"),
             lead_seconds=self.lead if self.lead_beats is None else None, lead_beats=self.lead_beats,
             tail_seconds=self.tail if self.tail_beats is None and not (self.locked_rejoin or paired) else None,
             tail_beats=self.tail_beats, rejoin_grid=config.get("rejoin_grid"),
@@ -341,14 +356,15 @@ class ImpactTiming:
                 anchor_beat = active.impact_beat
                 if anchor_beat is None:
                     anchor_beat = p.clock.beat_at(active.seconds)
-                pulse_phase = ((source_beat - anchor_beat) % period) / period
+                pulse_phase = _pulse_progress(source_beat - anchor_beat, period, self.pulse_swing)
+            render_pulse = self.pulse_curve.sample(pulse_phase) if self.pulse_curve else pulse_phase
             return dict(
                 activation_end_source_seconds=self.activation_end(active),
                 phase=phase, progress=progress, render_progress=curve.sample(progress) if curve else progress,
                 strength=active.strength, source=self.source,
                 anchor=active.anchor, source_anchor_seconds=active.anchor_seconds,
                 trigger_source_seconds=active.trigger, impact_source_seconds=active.seconds,
-                impact_source_beat=active.impact_beat, pulse_phase=pulse_phase,
+                impact_source_beat=active.impact_beat, pulse_phase=pulse_phase, render_pulse_phase=render_pulse,
                 impact_frame=frame(active.seconds), target_beat=active.target_beat,
                 rejoin_source_seconds=active.rejoin,
                 rejoin_frame=frame(active.rejoin) if active.rejoin < self.end else None,
