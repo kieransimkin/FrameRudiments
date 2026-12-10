@@ -342,6 +342,11 @@ kinetic artwork to the normal `sonic-visualiser` layer. Use existing pinned band
 peaks, alongside source cues and optional DanceRudiment control bindings. For
 time displacement behind a moving native mesh, see [Depth Echo](depth-echo.md).
 
+[Artwork impacts](impact-effects.md) add a `show_effect.impact_timing` track
+for Spectral Caustics Artwork, Chromatic Shatter and Drop Iris. These modes
+treat the preceding composite within `bounds` and can count back from a
+recorded peak, beat subdivision or named cue without changing audio timing.
+
 ## Visual performance suite
 
 See [Beat Prism](beat-prism.md) for masked source-frame timing,

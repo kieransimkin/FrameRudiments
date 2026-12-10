@@ -219,6 +219,19 @@ jobs:
               cp "$RUNNER_TEMP/show-effects/$name/$aspect."{mp4,png} "_site/show-effects/$name/"
             done
           done
+      - name: Verify and publish On the Hit timing comparisons
+        run: |
+          ruff check integration/qualify_impact_effects.py src/framerudiments/sonic_impact_timing.py src/framerudiments/sonic_pack_impact.py tests/test_sonic_impact_effects.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_impact_effects.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_impact_effects.py --output "$RUNNER_TEMP/impact-effects"
+          mkdir -p _site/impact-effects
+          cp "$RUNNER_TEMP/impact-effects/"{index.html,evidence.json} _site/impact-effects/
+          for name in spectral-caustics-artwork chromatic-shatter drop-iris; do
+            mkdir -p "_site/impact-effects/$name"
+            for aspect in widescreen portrait; do
+              cp "$RUNNER_TEMP/impact-effects/$name/$aspect."{mp4,png} "_site/impact-effects/$name/"
+            done
+          done
       - name: Verify and publish Phosphor Scope
         run: |
           ruff check src/framerudiments/sonic_scope.py integration/qualify_phosphor_scope.py tests/test_sonic_scope.py
@@ -551,6 +564,17 @@ jobs:
               assert item['native_drivers'] == ['circle', 'bounce']
               assert all((p / 'lab' / item['name'] / f'{i}.png').is_file() for i in range(len(data['frames'])))
           assert (p / 'index.html').is_file() and (p / '.nojekyll').exists()
+          assert 'impact-effects/' in (p / 'index.html').read_text(encoding='utf-8')
+          timing = p / 'impact-effects'
+          assert (timing / 'index.html').stat().st_size > 0
+          comparison = json.loads((timing / 'evidence.json').read_text())
+          assert comparison['status'] == 'passed'
+          assert set(comparison['clips']) == {'spectral-caustics-artwork', 'chromatic-shatter', 'drop-iris'}
+          for name, versions in comparison['clips'].items():
+              assert set(versions) == {'widescreen', 'portrait'}
+              for aspect, proof in versions.items():
+                  assert proof['verified_matches'] and proof['cold_and_backward_seek_verified']
+                  assert all((timing / name / (aspect + suffix)).stat().st_size > 0 for suffix in ('.mp4', '.png'))
           assert (p / 'scopes/index.html').is_file()
           assert (p / 'scopes/examples.json').is_file()
           assert len(list((p / 'scopes').glob('*/*.png'))) == 24

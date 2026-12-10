@@ -12,7 +12,7 @@ from .effects import alpha_scaled
 from .io import fields, integer, number, rectangle
 from .music_motion import AnalysisMotion, _recording
 from .note_view_support import text
-from .sonic_show_pack import MODES as SHOW_MODES, ShowEffect
+from .sonic_show_pack import IMPACT_MODES, MODES as ART_MODES, ShowEffect
 from .sonic_mix_inputs import MIX_FIELDS, MIX_MODES, PitchInputs, StereoRecording, WeatherInputs, tide_state
 
 SPECTRAL_MODES = ("spectral-caustics", "frequency-weather", "band-braid")
@@ -22,6 +22,8 @@ DROPLET_ART = ("droplet-glass", "droplet-fountain", "droplet-merger")
 DROPLET_MODES = ("droplet-crowns",) + DROPLET_ART
 FLUID_FLOW = ("ink-eddies", "laminar-currents")
 FLUID_MODES = FLUID_IMPACTS + FLUID_FLOW + DROPLET_ART
+SHOW_MODES = (*ART_MODES, *IMPACT_MODES)
+
 SONIC_MODES = (
     SPECTRAL_MODES
     + TRANSIENT_MODES
@@ -458,7 +460,7 @@ class SonicVisualiserLayer:
         self.show_effect = None
         if self.mode in SHOW_MODES:
             self.show_effect = ShowEffect(project, self.mode, config.get("show_effect", {}),
-                                          config.get("stage_track", {}), self.names)
+                                          config.get("stage_track", {}), self.names, self.events)
             self.evidence["show_effect"] = self.show_effect.evidence
         elif "show_effect" in config:
             raise ValueError("show_effect requires a show pack mode")
@@ -472,6 +474,10 @@ class SonicVisualiserLayer:
         ):
             raise ValueError("stage_track needs a supported scene visualiser")
         self.frame_report = None
+
+    @property
+    def reads_backdrop(self):
+        return self.show_effect is not None and self.show_effect.reads_backdrop
 
     def _spectrum(self, project, cfg):
         fields(cfg, {"file", "bands", "gain"}, "sonic spectrum")
@@ -617,8 +623,15 @@ class SonicVisualiserLayer:
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
         if self.show_effect is not None:
-            self.frame_report["show_effect"] = self.show_effect.draw(canvas, ctx, bands, active,
-                                                                      self.palette, self.seed)
+            plate = image.crop(self.bounds) if self.reads_backdrop else None
+            self.frame_report["show_effect"] = self.show_effect.draw(
+                canvas, ctx, bands, active, self.palette, self.seed, plate=plate,
+            )
+            if self.reads_backdrop:
+                if self.opacity:
+                    treatment = canvas if self.opacity == 1 else Image.blend(plate, canvas, self.opacity)
+                    image.paste(treatment, (left, top))
+                return self.bounds
         elif self.isf is not None:
             self.frame_report["isf_audio"] = self.isf.draw(canvas, ctx)
         elif self.echo is not None:

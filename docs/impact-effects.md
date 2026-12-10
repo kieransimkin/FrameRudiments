@@ -1,0 +1,95 @@
+# Artwork impacts on the music
+
+Three treatments for footage, cover artwork or the output of earlier layers:
+
+| Mode | Visual payoff |
+| --- | --- |
+| `spectral-caustics-artwork` | Bass bends broad refracted waves, highs add glints, and the scheduled impact accents the light. Also runs without impact markers. The existing procedural `spectral-caustics` mode is unchanged. |
+| `chromatic-shatter` | The plate fractures into seeded fragments with coloured edges. It is fully scattered at impact and returns to the original plate at the end of the tail. |
+| `drop-iris` | Mechanical-looking blades wind shut, hold, then pull back. The first impact frame is the clean, fully open plate. Use a nonzero lead to show the movement. |
+
+[Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
+on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
+Kick)*. The two panels share the same audio. Their ruler distinguishes the
+original anchor, the first visible lead frame and the impact frame. The example
+uses the demo's estimated beat grid, a filtered-master snare band (not an
+isolated snare stem), and an authored Drop cue.
+
+## Configure a treatment
+
+Put a `sonic-visualiser` layer after the artwork or footage it should treat
+and before any elements that must remain untouched. `bounds` is its sampling
+and rendering rectangle, and `opacity` crossfades the treatment with the
+original plate. The four [Show Effects controls](show-effects.md) and the
+existing saved spectrum, peaks and stage tracks are configured in the normal
+places. Spectral Caustics Artwork and Drop Iris require
+`pip install 'framerudiments[materials]'`.
+
+For instance, use the project's pinned cue file to close and open the iris:
+
+```json
+{
+  "id": "iris",
+  "type": "sonic-visualiser",
+  "mode": "drop-iris",
+  "bounds": [0, 0, 1920, 1080],
+  "show_effect": {
+    "amount": 1,
+    "impact_timing": {
+      "source": "cue",
+      "cue_names": ["Drop"],
+      "alignment": "impact",
+      "lead_seconds": 0.7,
+      "nudge_seconds": -0.016
+    }
+  }
+}
+```
+
+For the source, pick one:
+
+- **Recorded peaks** (`source: "peak"`, the default): choose configured
+  lanes through `show_effect.peak_lanes`. Peak times are left off-grid by
+  default, including groove and swing in the recording.
+- **Beat subdivisions** (`source: "beat"`): for example,
+  `"grid": {"every_beats": 1, "subdivision": 2, "swing": 0.20}` selects swung
+  eighths. It follows the project's tempo map when present, not a fixed
+  conversion from beats to seconds. Add `accents` to vary impact strength.
+- **Named cues** (`source: "cue"`): use exact `cue_names` from the pinned
+  LRC or CUE file. They are the authored source times, separate from any
+  stage-track cue quantisation.
+
+For peaks or cues, set `snap_to_grid: true` to opt into grid snapping. Use
+`grid.subdivision`, `phase_beats`, `swing`, `mode`
+(`nearest`, `previous` or `next`) and `window_beats` to choose how.
+Anchors outside the snap window keep their original timing.
+
+`alignment: "impact"` (default) counts back `lead_seconds` from the target.
+`alignment: "trigger"` instead starts the lead at the target. A positive
+`nudge_seconds` moves the visual later; negative moves it earlier, after
+optional grid snapping. `tail_seconds` sets recovery for shatter and the
+light accent; the iris stays open after its impact. On Chromatic Shatter, replace
+`tail_seconds` with `"rejoin_grid": {"every_beats": 2, "phase_beats": 1}`
+to hold visible fragments until the first selected beat after impact, then
+snap back to the clean plate. Choose the interval and phase to set which beat
+rejoins; if the next selected beat is beyond the excerpt the effect ends at the
+cut. These controls never
+move audio. `reactive: false` suppresses spectrum and recorded-peak timing
+but does not disable beat or named-cue targets.
+
+The payoff is drawn on the first native frame at or after its source target.
+If enabled, temporal shutter blending can mix that sample with its neighbours.
+Seeking does not need earlier frames. Schedule timing resets on each source
+repeat, even when its output duration is not a whole number of frames.
+Anticipation crossing an excerpt boundary is clipped rather than carried from
+the previous repeat. With overlapping events, the sampled impact has priority;
+otherwise a locked Shatter rejoin and its tail take priority over a new lead;
+without that lock, the closest active impact wins. Coincident target times use the
+strongest event; if distinct impacts share one video frame, the later one wins.
+Frame reports retain the original source anchor, scheduled start, exact impact
+time and sampled output frame.
+
+These are backdrop effects, not isolated RGBA generators. They support
+final-frame grading and effects on other ordinary layers, but cannot themselves
+be isolated element-effect, animation, mask or displacement targets, graph
+sources, or part of a project using isolated visualiser routing.

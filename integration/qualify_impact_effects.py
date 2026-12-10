@@ -1,0 +1,371 @@
+"""Compare starting on a musical anchor with landing an impact on it."""
+
+from argparse import ArgumentParser
+from collections import defaultdict
+from contextlib import ExitStack, closing
+from hashlib import sha256
+from html import escape
+from math import cos, pi, sin
+from pathlib import Path
+from subprocess import PIPE, Popen
+
+from PIL import Image, ImageDraw, ImageFont
+
+from framerudiments import Compositor, Project
+from framerudiments.encoding import binaries
+from framerudiments.preview_stream_profile import temporary_preflight
+from qualify_pressure_emblem import FPS, source_inputs
+from qualify_sonic_visualisers import pin, write
+from qualify_ukf_visual_suite import check_video, peak, require, template
+
+START, END = 19.0, 22.5
+LEAD, TAIL = 0.36, 0.31
+FRAMES = round((END - START) * FPS)
+CASES = {"widescreen": (384, 216), "portrait": (216, 384)}
+MODES = {
+    "spectral-caustics-artwork": ("Spectral Caustics", "beat", "Two-beat grid · Bass and treble control different bands of light."),
+    "chromatic-shatter": ("Chromatic Shatter", "peak", "Original snare-band peak · Fragments rejoin on the next beat."),
+    "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
+}
+ALIGNMENTS = ("trigger", "impact")
+EFFECT = "timed-art"
+COLORS = {"anchor": "#fce5aa", "lead": "#66dcff", "impact": "#ff9bee"}
+LABEL, GAP = 50, 8
+FOOTER = 84
+
+
+def demo_plate(root, aspect, size):
+    """Draw a new native release-style plate with detail across the distorted regions."""
+    w, h = size
+    image = Image.new("RGB", size, "#081528")
+    draw = ImageDraw.Draw(image)
+    u = min(w, h)
+    mx, my = w / 2, h * 0.47
+    for y in range(h):
+        z = (y / h) ** 1.6
+        draw.line((0, y, w, y), fill=(5 + int(19 * z), 21 + int(13 * z), 40 + int(41 * z)))
+    for k in range(18):
+        angle = k * pi / 9
+        draw.line((mx, my, mx + u * cos(angle), my + u * sin(angle)), fill="#284364", width=1)
+    for r, color, stroke in ((.41, "#346b94", 1), (.35, "#48a6b8", 2), (.30, "#25646f", 1), (.19, "#355e94", 1)):
+        r *= u
+        draw.ellipse((mx - r, my - r, mx + r, my + r), outline=color, width=stroke)
+    for radius, fill in ((.32, "#0d3a53"), (.27, "#124e64"), (.21, "#177484")):
+        r = radius * u
+        points = [
+            (mx + (r if j % 2 == 0 else r * .24) * sin(j * pi / 4),
+             my - (r if j % 2 == 0 else r * .24) * cos(j * pi / 4))
+            for j in range(8)
+        ]
+        draw.polygon(points, fill=fill, outline="#8feaff", width=1)
+    for i in range(72):
+        x, y = (13 + i * 109) % w, (5 + i * 53 + i * i * 13) % h
+        draw.point((x, y), fill="#a0c7dc" if i % 3 == 0 else "#6395b3")
+    draw.text((mx, h * .84), "STAR LIGHTS GLOW", anchor="mm", fill="#f0f9ff", font=ImageFont.load_default(size=16))
+    path = root / f"{aspect}-impact-plate.png"
+    image.save(path)
+    return dict(colour="#081528", image=pin(path), fit="contain")
+
+
+def projects_for(base, size, recording, mode, source_type):
+    peaks = []
+    timing = dict(source=source_type, lead_seconds=LEAD, tail_seconds=TAIL)
+    if source_type == "beat":
+        timing.update(grid=dict(every_beats=2))
+    elif source_type == "peak":
+        timing.pop("tail_seconds")
+        timing.update(rejoin_grid={"every_beats": 1})
+        lane = peak(recording, "Snare band", "snare_peak")
+        lane["minimum_gap_seconds"] = 1.05
+        peaks.append(lane)
+    else:
+        timing.update(cue_names=["Drop"])
+    return [
+        dict(
+            base,
+            layers=[
+                dict(
+                    id=EFFECT, type="sonic-visualiser", mode=mode, bounds=[0, 0, *size],
+                    palette=["#63d6ff", "#e97dff", "#fff1a9", "#77f8d4"], seed=24,
+                    spectrum=dict(file=pin(recording), bands=[[35, 180], [180, 1500], [1500, 9000]], gain=1.4),
+                    peaks=peaks,
+                    show_effect=dict(amount=.96, density=.59, beat_clock="source",
+                                     impact_timing=dict(timing, alignment=alignment)),
+                ),
+            ],
+        )
+        for alignment in ALIGNMENTS
+    ]
+
+
+def timing_at(comp):
+    return comp.frame_reports()[EFFECT]["show_effect"]["timing"]
+
+
+def marker_strip(draw, w, y, frame, impacts):
+    """A source-frame ruler with static verified anchors and live playhead."""
+    left, right = 14, w - 15
+    span = right - left
+    def xf(frame_index):
+        return round(left + span * frame_index / (FRAMES - 1))
+
+    draw.line((left, y + 31, right, y + 31), fill="#5e718e", width=1)
+    for row, keys in enumerate((("anchor",), ("lead", "impact"), ("lead", "impact"))):
+        row_y = y + 29 + 8 * row
+        events = impacts[max(0, row - 1)]
+        for event in events:
+            for key in keys:
+                value = event[f"{key}_frame"]
+                if value is not None and 0 <= value < FRAMES:
+                    x = xf(value)
+                    draw.line((x, row_y - 3, x, row_y + 3), fill=COLORS[key], width=2)
+    cursor = xf(frame)
+    draw.line((cursor, y + 24, cursor, y + 50), fill="#edf5ff", width=1)
+    legend_font = ImageFont.load_default(size=13)
+    lx = left
+    for key, label in (("anchor", "Anchor"), ("lead", "Effect start"), ("impact", "Impact")):
+        draw.rectangle((lx, y + 62, lx + 3, y + 69), fill=COLORS[key])
+        draw.text((lx + 9, y + 57), label, font=legend_font, fill="#c2d3e4")
+        lx += round(legend_font.getlength(label)) + 23
+    draw.text((left, y + 1), "Anchor   ·   Start on hit   ·   Land on hit",
+              font=ImageFont.load_default(size=14), fill="#edf5ff")
+
+
+def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
+    panel_w, panel_h = size
+    screen = (2 * panel_w + GAP, panel_h + LABEL + FOOTER)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    command = [
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "rawvideo", "-pixel_format", "rgb24",
+        "-video_size", f"{screen[0]}x{screen[1]}", "-framerate", str(FPS), "-i", "-", "-i", str(audio),
+        "-filter:a", f"atrim=start_sample={round(START*rate)}:end_sample={round(END*rate)},asetpts=PTS-STARTPTS",
+        "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-threads", "3", "-preset", "veryfast",
+        "-pix_fmt", "yuv420p", "-crf", "20", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(path),
+    ]
+    paths = []
+    for alignment, data in zip(ALIGNMENTS, projects, strict=True):
+        f = root / f"{path.parent.name}-{path.stem}-{alignment}.json"
+        write(f, data)
+        paths.append(f)
+    with ExitStack() as stack:
+        comps = [stack.enter_context(closing(Compositor(Project.load(f), layer_cache=False))) for f in paths]
+        observed = [defaultdict(dict) for _ in comps]
+        # Frame numbers follow the source-clock sampler: use the first actual
+        # renderable frame at or after each anchor, not floating-point rounding.
+        times = [comps[0].context(f).source_seconds for f in range(FRAMES)]
+        rows = []
+        anchor_neighbors = set()
+        # Pulse samples should include the frame immediately before, on,
+        # and after each independently scheduled anchor, plus the iris hold.
+        prior = None
+        sample_hashes = {}
+        panel_dir = root / f"{path.parent.name}-{path.stem}"
+        panel_dir.mkdir()
+        for frame, now in enumerate(times):
+            panels = [comp.frame(frame)[0].convert("RGB") for comp in comps]
+            reports = [timing_at(comp) for comp in comps]
+            rows.append(reports)
+            for j, report in enumerate(reports):
+                if not report:
+                    continue
+                source_anchor = report["source_anchor_seconds"]
+                hit = observed[j][source_anchor]
+                if not hit:
+                    hit.update(
+                        source_anchor_seconds=source_anchor, source=report["source"],
+                        anchor=report["anchor"], target_beat=report["target_beat"], strength=report["strength"],
+                        trigger_source_seconds=report["trigger_source_seconds"],
+                        impact_source_seconds=report["impact_source_seconds"],
+                        anchor_frame=next((f for f, sec in enumerate(times) if sec + 1e-9 >= source_anchor), None),
+                        lead_frame=None, impact_frame=None,
+                    )
+                hit.setdefault(f'{report["phase"]}_observed_frame', frame)
+                if report["phase"] == "lead" and hit["lead_frame"] is None:
+                    hit["lead_frame"] = frame
+                if report["phase"] == "impact":
+                    require(report["impact_frame"] == frame, "Reported impact frame differs from rendered frame")
+                    hit["impact_frame"] = frame
+            strip = Image.new("RGB", (screen[0], panel_h), "#071120")
+            for j, panel in enumerate(panels):
+                require(panel.size == size, "Native panel size changed")
+                strip.paste(panel, (j * (panel_w + GAP), 0))
+            row_hashes = [sha256(p.tobytes()).hexdigest() for p in panels]
+            if frame in anchor_neighbors or frame % 23 == 0:
+                sample_hashes[frame] = row_hashes
+            if any(row and row["phase"] == "impact" for row in reports):
+                sample_hashes[frame] = row_hashes
+                if prior is not None:
+                    sample_hashes.setdefault(frame - 1, prior)
+                anchor_neighbors.update((frame + 1, frame + round(LEAD * 0.65 * FPS)))
+            prior = row_hashes
+            strip.save(panel_dir / f"{frame:04d}.png", compress_level=1)
+        matched = []
+        for anchor in sorted(observed[0].keys() & observed[1].keys()):
+            a, b = (obs[anchor] for obs in observed)
+            if (a["impact_frame"] is not None and b["impact_frame"] is not None and b["lead_frame"] is not None
+                    and b["impact_frame"] == b["anchor_frame"] and a["lead_frame"] == a["anchor_frame"]
+                    and b["lead_frame"] < b["anchor_frame"] < a["impact_frame"]):
+                f = b["impact_frame"]
+                early = rows[f - 1][1]
+                late = rows[f + 1][1]
+                require(early and early["phase"] == "lead" and late and late["phase"] == "tail",
+                        "Impact did not occupy the single expected frame")
+                # The untouched source can appear on BOTH panels at the hit:
+                # the left iris has not closed yet, while the right has reopened.
+                visual_proof = f + round(LEAD * 0.65 * FPS) if path.parent.name == "drop-iris" else f
+                require(sample_hashes[visual_proof][0] != sample_hashes[visual_proof][1],
+                        "Timing comparison did not change native pixels")
+                matched.append(dict(trigger=a, impact=b, differing_frame=visual_proof))
+        require(matched, f"No frame-verified paired impact for {path.parent.name}")
+        # Prefer an unclipped anticipation and the strongest observed hit.
+        matched.sort(key=lambda pair: (pair["impact"]["trigger_source_seconds"] < START,
+                                       -pair["impact"]["strength"], pair["impact"]["impact_frame"]))
+        poster_frame = matched[0]["differing_frame"]
+        if path.parent.name == "drop-iris":
+            baseline_project = root / f"{path.stem}-iris-baseline.json"
+            write(baseline_project, dict(projects[0], layers=[]))
+            with closing(Compositor(Project.load(baseline_project), layer_cache=False)) as untreated:
+                for pair in matched:
+                    frame = pair["impact"]["impact_frame"]
+                    pixels = sha256(untreated.frame(frame)[0].convert("RGB").tobytes()).hexdigest()
+                    require(sample_hashes[frame][1] == pixels, "Impact iris did not reopen to the original artwork")
+            for pair in matched:
+                pair["full_open_matches_original"] = True
+        if path.parent.name == "chromatic-shatter":
+            baseline_project = root / f"{path.stem}-shatter-baseline.json"
+            write(baseline_project, dict(projects[0], layers=[]))
+            with closing(Compositor(Project.load(baseline_project), layer_cache=False)) as untreated:
+                for pair in matched:
+                    hit = pair["impact"]["impact_frame"]
+                    join = rows[hit][1]["rejoin_frame"]
+                    if join is None or not hit + 1 < join < FRAMES:
+                        continue
+                    state = rows[join][1]
+                    if state is None or state["phase"] != "rejoin":
+                        continue
+                    before = comps[1].frame(join - 1)[0].tobytes()
+                    after = comps[1].frame(join)[0].tobytes()
+                    require(before != untreated.frame(join - 1)[0].tobytes(),
+                            "No visible shatter immediately before the rejoin")
+                    require(after == untreated.frame(join)[0].tobytes(),
+                            "Shatter did not restore original artwork at rejoin")
+                    pair["clean_rejoin_frame"] = join
+            require(any("clean_rejoin_frame" in pair for pair in matched), "No verified beat rejoin")
+        for frame in sorted(sample_hashes, reverse=True)[::3]:
+            actual = [sha256(c.frame(frame)[0].convert("RGB").tobytes()).hexdigest() for c in comps]
+            require(actual == sample_hashes[frame], f"Backward seek at frame {frame} changed rendered pixels")
+        for f, expected in zip(paths, sample_hashes[poster_frame], strict=True):
+            with closing(Compositor(Project.load(f), layer_cache=False)) as cold:
+                actual = sha256(cold.frame(poster_frame)[0].convert("RGB").tobytes()).hexdigest()
+                require(actual == expected, "Cold seek changed rendered pixels")
+        plot = tuple(tuple(obs.values()) for obs in observed)
+        header = ImageFont.load_default(size=16)
+        info = ImageFont.load_default(size=13)
+        with Popen(command, stdin=PIPE) as encoder:
+            try:
+                for frame, now in enumerate(times):
+                    present = Image.new("RGB", screen, "#101e33")
+                    with Image.open(panel_dir / f"{frame:04d}.png") as strip:
+                        present.paste(strip, (0, LABEL))
+                    draw = ImageDraw.Draw(present)
+                    for j, label in enumerate(("Start on hit", "Land on hit")):
+                        off = 10 + j * (panel_w + GAP)
+                        row = rows[frame][j]
+                        phase = row["phase"] if row else "idle"
+                        colors = {"lead": COLORS["lead"], "impact": COLORS["impact"], "tail": "#a9f4bb", "rejoin": "#a9f4bb"}
+                        if phase == "impact":
+                            draw.rectangle((off - 10, 0, off - 11 + panel_w, 2), fill=colors["impact"])
+                        draw.text((off, 7), label, font=header, fill="#f0f6ff")
+                        draw.text((off, 30), f"F{frame:03d} · {now:06.3f}s · {phase.upper()}",
+                                  font=info, fill=colors.get(phase, "#a1b7cb"))
+                    marker_strip(draw, screen[0], LABEL + panel_h + 4, frame, plot)
+                    encoder.stdin.write(present.tobytes())
+                    if frame == poster_frame:
+                        present.save(path.with_suffix(".png"))
+            except BaseException:
+                encoder.kill()
+                raise
+            finally:
+                encoder.stdin.close()
+            require(encoder.wait() == 0, "Gallery FFmpeg encode failed")
+        for f in panel_dir.iterdir():
+            f.unlink()
+        panel_dir.rmdir()
+    return dict(
+        fps=FPS, frames=FRAMES, panel_size=size, composite_size=screen,
+        verified_matches=matched, native_samples=sample_hashes, cold_and_backward_seek_verified=True,
+        sha256=sha256(path.read_bytes()).hexdigest(),
+        decoded_pcm_sha256=check_video(ffmpeg, ffprobe, path, screen, rate, duration=END - START),
+    )
+
+
+def gallery_html(source, clips):
+    sections = []
+    for mode, visits in clips.items():
+        heading, _, description = MODES[mode]
+        wide_proof = visits["widescreen"]["verified_matches"][0]
+        players = "".join(
+            f'<figure class="{aspect}"><figcaption>{aspect.capitalize()} panels</figcaption>'
+            f'<video controls playsinline preload="none" aria-label="{heading}, {aspect}" '
+            f'poster="{mode}/{aspect}.png" src="{mode}/{aspect}.mp4"></video>'
+            f'<a href="{mode}/{aspect}.mp4">Open MP4</a></figure>'
+            for aspect in visits
+        )
+        sections.append(f'<section id="{mode}"><h2>{heading}</h2><p>{description}</p>'
+                        f'<p>Example: the right panel lands on frame {wide_proof["impact"]["impact_frame"]}; '
+                        f'the left panel lands on frame {wide_proof["trigger"]["impact_frame"]}.</p>{players}</section>')
+    return f"""<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>On the Hit | FrameRudiments</title>
+<style>
+body{{margin:auto;max-width:73rem;padding:1.5rem;background:#0b1122;color:#eaf0fd;font:1rem/1.55 system-ui}}
+section{{margin:2rem 0}} figure{{margin:1.5rem 0}} video{{display:block;width:100%;background:#070b15}}
+.portrait{{max-width:34rem}} a{{color:#9de7fa}}
+</style>
+<main><h1>On the Hit</h1>
+<p>Same effect and music. Left: start the animation when the cue or hit arrives.
+Right: start early and place the payoff on it. Follow the source-frame ruler and pink impact markers.</p>
+<p>Excerpt: <em>{escape(source["title"])}</em> by {escape(source["artist"])}.
+Native renders at 60 fps. Analysis uses the estimated beat grid and filtered master bands, not isolated
+stems. The Drop cue is authored for this comparison. Neither treatment shifts the audio.</p>
+{"".join(sections)}
+<p><a href="evidence.json">Frame verification</a> · <a href="../">All visualisations</a></p></main></html>
+"""
+
+
+def run(output, local_master):
+    ffmpeg, ffprobe = binaries()
+    temporary_preflight(output.parent)
+    output.mkdir()
+    root = output / "inputs"
+    audio, recording, _, _, clock, source = source_inputs(root, local_master, expanded_percussion=True)
+    cues = root / "impact-cues.lrc"
+    cues.write_text("[00:20.500]Drop\n", encoding="utf-8")
+    source.update(source_seconds=[START, END], cue_sha256=pin(cues)["sha256"],
+                  marker_policy="first sampled source video frame at or after event")
+    clips = {}
+    rate = source["sample_rate"]
+    for aspect, size in CASES.items():
+        base = template(size, source, audio, clock, cues)
+        base["audio"].update(start_sample=round(START * rate), end_sample=round(END * rate))
+        base["background"] = demo_plate(root, aspect, size)
+        for mode, (_, source_type, _) in MODES.items():
+            projects = projects_for(base, size, recording, mode, source_type)
+            clips.setdefault(mode, {})[aspect] = write_video(root, output / mode / f"{aspect}.mp4", projects,
+                                                            size, audio, rate, ffmpeg, ffprobe)
+    for mode, variants in clips.items():
+        ww, pp = (variants[aspect]["verified_matches"] for aspect in CASES)
+        require(ww == pp, f"{mode} timings changed across native aspect ratios")
+    hashes = {r["decoded_pcm_sha256"] for variants in clips.values() for r in variants.values()}
+    require(len(hashes) == 1, "Comparison soundtrack mismatch")
+    write(output / "evidence.json", dict(schema="framerudiments.impact-effects.v1", status="passed",
+                                         source=source, clips=clips))
+    (output / "index.html").write_text(gallery_html(source, clips), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--local-master", type=Path)
+    args = parser.parse_args()
+    run(args.output.resolve(), args.local_master)

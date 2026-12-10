@@ -4,6 +4,8 @@ from types import SimpleNamespace
 
 from .io import fields, number
 from .modulation import RudimentModulations
+from .sonic_impact_timing import ImpactTiming
+from .sonic_pack_impact import IMPACT_MODES, render_impact
 from .sonic_pack_matter import MATTER_MODES, render_matter
 from .sonic_pack_motion import MOTION_MODES, render_motion
 from .sonic_pack_optics import OPTICS_MODES, render_optics
@@ -27,11 +29,16 @@ PARAMETERS = {
 class ShowEffect:
     """Share cue, beat, spectrum, peak and DanceRudiment inputs across modes."""
 
-    def __init__(self, project, mode, config, stage, names):
-        fields(config, {"reactive", "band_gains", "peak_lanes", "beat_clock", "modulations", *PARAMETERS},
+    def __init__(self, project, mode, config, stage, names, events=()):
+        fields(config, {"reactive", "band_gains", "peak_lanes", "beat_clock", "modulations",
+                        "impact_timing", *PARAMETERS},
                "show effect")
         self.mode = mode
-        self.family, self.renderer = next((family, draw) for family, modes, draw in FAMILIES if mode in modes)
+        self.reads_backdrop = mode in IMPACT_MODES
+        if self.reads_backdrop:
+            self.family, self.renderer = "impact", render_impact
+        else:
+            self.family, self.renderer = next((family, draw) for family, modes, draw in FAMILIES if mode in modes)
         self.reactive = config.get("reactive", True)
         if type(self.reactive) is not bool:
             raise ValueError("show_effect.reactive must be a boolean")
@@ -47,6 +54,15 @@ class ShowEffect:
         self.clock = config.get("beat_clock", "continuous")
         if self.clock not in ("source", "continuous"):
             raise ValueError("Show effect beat_clock must be source or continuous")
+        self.timing = None
+        if "impact_timing" in config:
+            if not self.reads_backdrop:
+                raise ValueError("impact_timing needs a backdrop impact effect")
+            self.timing = ImpactTiming(project, config["impact_timing"], events, names, self.lanes)
+            if self.timing.locked_rejoin and mode != "chromatic-shatter":
+                raise ValueError("rejoin_grid applies only to Chromatic Shatter")
+        elif self.reads_backdrop and mode != "spectral-caustics-artwork":
+            raise ValueError(f"{mode} requires show_effect.impact_timing")
         self.project = project
         fields(stage, {"default", "cues"}, "show effect stage track")
         stage_defaults = stage.get("default", {})
@@ -67,13 +83,30 @@ class ShowEffect:
                              audio_response=self.reactive, stage_track=self.track.evidence,
                              modulations=self.modulations.evidence)
 
-    def draw(self, canvas, ctx, bands, active, palette, seed):
+        if self.reads_backdrop:
+            self.evidence.update(reads_backdrop=True, impact_timing=self.timing.evidence if self.timing else None)
+
+    def draw(self, canvas, ctx, bands, active, palette, seed, *, plate=None):
         stage = self.track.at(ctx.source_seconds)
         controls, _, modulation = self.modulations.apply(ctx, stage["state"], {})
         controls = {key: min(1., max(0., value)) for key, value in controls.items()}
         driven = tuple(v*g for v, g in zip(bands, self.gains, strict=True)) if self.reactive else (0., 0., 0.)
         peaks = tuple((age, value) for i, age, value in active if i in self.lanes) if self.reactive else ()
         beat = self.project.clock.beat_at(ctx.source_seconds) if self.clock == "source" else ctx.beat
+        if self.reads_backdrop:
+            timing = (self.timing.at(ctx) if self.timing and (self.reactive or self.timing.source != "peak")
+                      else None)
+            try:
+                tile = self.renderer(self.mode, canvas.size, plate, ctx.source_seconds, beat, driven,
+                                     tuple(c[:3] for c in palette), seed, controls, timing)
+            except ModuleNotFoundError as exc:
+                if exc.name == "numpy":
+                    raise ValueError("Install framerudiments[materials] to render this show effect") from exc
+                raise
+            canvas.paste(tile)
+            return dict(family=self.family, audio_response=self.reactive, beat=beat, bands=driven,
+                        peak_count=len(peaks), controls=controls, stage=stage, modulation=modulation,
+                        timing=timing)
         try:
             tile = self.renderer(self.mode, canvas.size, ctx.source_seconds, beat, driven, peaks,
                                  tuple(c[:3] for c in palette), seed, controls)

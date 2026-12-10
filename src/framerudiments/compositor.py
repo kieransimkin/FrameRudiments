@@ -521,6 +521,18 @@ class Compositor:
         self.layer_masks = LayerMasks(project.data.get("layer_masks", {}), mask_order)
         self.layer_animations = LayerAnimations(project.data.get("layer_animations", {}), mask_order)
         self.layer_displacement = LayerDisplacement(project.data.get("layer_displacement", {}), mask_order)
+        backdrop_keys = {f"layer:{layer.id}" for layer in self.layers if getattr(layer, "reads_backdrop", False)}
+        if backdrop_keys:
+            isolated_targets = (
+                self.composite_providers
+                | set(self.layer_animations.config)
+                | set(self.layer_displacement.config) | {v[0] for v in self.layer_displacement.config.values()}
+                | set(self.layer_masks.config) | {v["source"] for v in self.layer_masks.config.values()}
+                | (self.effect_graph.source_ids if self.effect_graph is not None else set())
+            )
+            if (backdrop_keys & isolated_targets or any(self.post_pipeline.affects(k) for k in backdrop_keys)
+                    or "visualiser_routing" in project.data):
+                raise ValueError("Backdrop impact effects cannot be isolated layer targets or routing providers")
         self._isolate_stage_injections = bool(
             project.data.get("visualiser_stage_injections") or self.composite_providers
         )
@@ -682,8 +694,18 @@ class Compositor:
             return actual
 
         for layer in self.layers:
-            bounds = paint(f"layer:{layer.id}", lambda canvas, layer=layer: layer.draw(canvas, ctx),
-                           getattr(layer, "blend_mode", "normal"))
+            key = f"layer:{layer.id}"
+            if getattr(layer, "reads_backdrop", False):
+                if self.layer_surfaces is not None:
+                    bounds = self.layer_surfaces.direct(
+                        image, key, ctx, lambda canvas, layer=layer: layer.draw(canvas, ctx),
+                        canvas_dependent=True,
+                    )
+                else:
+                    bounds = layer.draw(image, ctx)
+            else:
+                bounds = paint(key, lambda canvas, layer=layer: layer.draw(canvas, ctx),
+                               getattr(layer, "blend_mode", "normal"))
             if bounds:
                 previous = self.extents.get(layer.id, bounds)
                 self.extents[layer.id] = [
@@ -870,7 +892,8 @@ class Compositor:
                 raise ValueError("Custom scene hook must return frame-sized RGBA")
         for layer in self.layers:
             bounds = (self.layer_surfaces.direct(image, f"layer:{layer.id}", ctx,
-                        lambda canvas, layer=layer: layer.draw(canvas, ctx))
+                        lambda canvas, layer=layer: layer.draw(canvas, ctx),
+                        canvas_dependent=getattr(layer, "reads_backdrop", False))
                       if self.layer_surfaces is not None else layer.draw(image, ctx))
             if bounds:
                 previous = self.extents.get(layer.id, bounds)

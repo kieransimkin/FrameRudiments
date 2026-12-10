@@ -1,5 +1,10 @@
 # FrameRudiments
 
+[Artwork impacts on the music](docs/impact-effects.md) adds Spectral Caustics Artwork,
+Chromatic Shatter and Drop Iris. Start the motion early so the visual payoff hits
+a saved peak, beat subdivision or named cue.
+[Compare trigger and impact timing](https://kieransimkin.github.io/FrameRudiments/impact-effects/).
+
 [Show Effects Pack](docs/show-effects.md) adds twelve original optical, material and kinetic renderers
 plus moving native depth masks in [Depth Echo](docs/depth-echo.md).
 [Compare all four families on one StemLab excerpt](https://kieransimkin.github.io/FrameRudiments/show-effects/).

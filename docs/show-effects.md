@@ -27,6 +27,9 @@ authored clock, saved signal and stable seed. Afterimage Tiles reconstructs
 earlier poses; it does not feed previous compositor frames back into the layer.
 Glass Chimes uses frequency groups, not inferred MIDI notes.
 
+For image treatments that sample the artwork beneath them and time their
+payoff to music, see [Artwork impacts on the music](impact-effects.md).
+
 ## Configuration
 
 ```json
