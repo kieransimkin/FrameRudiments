@@ -200,7 +200,7 @@ jobs:
           NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_ukf_visual_suite.py --output "$RUNNER_TEMP/visual-performance-suite"
           mkdir -p _site/visual-performance-suite
           cp "$RUNNER_TEMP/visual-performance-suite/"{index.html,evidence.json} _site/visual-performance-suite/
-          for name in beat-prism relight type-choreography performance-score; do
+          for name in beat-prism relight type-choreography performance-score beat-ramp; do
             mkdir -p "_site/visual-performance-suite/$name"
             for aspect in widescreen portrait; do
               cp "$RUNNER_TEMP/visual-performance-suite/$name/$aspect."{mp4,png} "_site/visual-performance-suite/$name/"

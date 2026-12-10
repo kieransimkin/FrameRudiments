@@ -31,10 +31,11 @@ def _states(config):
     default = dict(_rows(config.get("default", {}), "performance score default"))
     rules = {}
     for name, rule in cues.items():
-        fields(rule, {"state", "transition_seconds"}, "performance score cue rule")
+        timing = {"transition_seconds", "transition_beats", "quantize_beats", "phase_beats"}
+        fields(rule, {"state"} | timing, "performance score cue rule")
         rules[name] = (
             dict(_rows(rule.get("state", {}), "performance score state")),
-            rule.get("transition_seconds", 0),
+            {key: rule[key] for key in sorted(timing & rule.keys())},
         )
     return default, rules
 
@@ -98,11 +99,12 @@ class ScoredEffectGraphControls:
             {
                 "default": remap(default),
                 "cues": {
-                    name: {"state": remap(state), "transition_seconds": duration}
-                    for name, (state, duration) in rules.items()
+                    name: {"state": remap(state), **timing}
+                    for name, (state, timing) in rules.items()
                 },
             },
             parameters,
+            musical=True,
         )
         # Admit each possible static state, including authored defaults and
         # an interrupted transition's starting value. Native render validates

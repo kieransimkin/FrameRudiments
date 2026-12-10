@@ -215,3 +215,13 @@ def load_beat_timeline(path, *, source_sha256, sample_rate, end_sample):
     return BeatTimelineClock(
         read_json(path), source_sha256=source_sha256, sample_rate=sample_rate, end_sample=end_sample
     )
+
+def snap_beat(beat, grid, phase, rounding):
+    # Use rational arithmetic for division, including fractional subdivisions.
+    # A near-grid observation due to beat-clock float conversion is on-grid.
+    phase = Fraction(str(phase))
+    grid = Fraction(str(grid))
+    coordinate = (Fraction(str(beat)) - phase) / grid
+    nearest = round(coordinate)
+    snapped = nearest if abs(coordinate - nearest) * grid <= Fraction(1, 10**9) else rounding(coordinate)
+    return float(phase + snapped * grid)

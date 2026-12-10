@@ -185,8 +185,22 @@ def qualified_video(root, audio, path, projects, size, rate, ffmpeg, ffprobe, *,
         project_file = root / f"{path.parent.name}-{path.stem}-{i}.json"
         write(project_file, data)
         loaded.append(Project.load(project_file))
+    cue_proof = {}
     with ExitStack() as stack:
         comps = [stack.enter_context(closing(Compositor(p, layer_cache=False))) for p in loaded]
+        if path.parent.name == "beat-ramp":
+            musical = comps[1]
+            timing = next(row for row in musical.evidence()["performance_score"]["cues"] if row["name"] == "Drop")
+            frame = ceil((timing["source_seconds"] - START) * FPS - 1e-8)
+            require(timing["snapped"] and timing["transition_beats"] == 0.5, "Expected a quantized half-beat fade")
+            require(timing["source_seconds"] > timing["authored_source_seconds"], "Expected audible grid after cue")
+            musical.frame(frame - 1)
+            require(musical.evidence()["performance_score"]["last_used"]["cue"] != "Drop", "Beat cue arrived early")
+            musical.frame(frame)
+            require(musical.evidence()["performance_score"]["last_used"]["cue"] == "Drop", "Beat cue arrived late")
+            cue_proof = dict(first_quantized_frame=frame, authored_source_seconds=timing["authored_source_seconds"],
+                             quantized_source_seconds=timing["source_seconds"], transition_beats=0.5)
+            sample_frames.update((frame - 1, frame, frame + 1))
         with subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
             try:
                 for i in range(FRAMES):
@@ -226,7 +240,7 @@ def qualified_video(root, audio, path, projects, size, rate, ffmpeg, ffprobe, *,
         source_frames=FRAMES, fps=FPS, panel_size=size, composite_size=screen,
         labels=[label for label, _ in projects],
         sha256=sha256(path.read_bytes()).hexdigest(), decoded_pcm_sha256=check_video(ffmpeg, ffprobe, path, screen, rate),
-        native_samples=sample_hashes, cold_and_backward_seek_verified=True, drop_frame=drop,
+        native_samples=sample_hashes, cold_and_backward_seek_verified=True, drop_frame=drop, **cue_proof,
     )
 
 
@@ -236,6 +250,7 @@ def gallery_html(source, clips, drop):
         "relight": ("Relight the Set", "Geometry-aware lighting with and without musical response."),
         "type-choreography": ("Type Choreography", "The lead title stays put; its echo reacts around it."),
         "performance-score": ("Performance Score", "One motif; compare file tempo, the song beat grid, and named section markers."),
+        "beat-ramp": ("Beat-clocked cues", "Watch the right-hand Drop cue wait for the next beat, then fade over half a beat."),
     }
     sections = []
     for slug, variants in clips.items():
@@ -297,11 +312,19 @@ def run(output, local_master):
         plate = clean_plate(root, aspect, size)
         lighting = relight_demo_layer([0, 0, *size], pin(recording), lanes, cue="Drop")
         unlit = relight_demo_layer([0, 0, *size], pin(recording), lanes, reactive=False, cue="Drop")
+        performance = performance_demo_projects(root, aspect, base, plate)
+        ordinary = performance[0][1]
+        beat_score = deepcopy(ordinary)
+        beat_score["performance_score"]["cues"]["Build"].pop("transition_seconds")
+        beat_score["performance_score"]["cues"]["Build"]["transition_beats"] = 1.5
+        beat_score["performance_score"]["cues"]["Drop"].pop("transition_seconds")
+        beat_score["performance_score"]["cues"]["Drop"].update(transition_beats=0.5, quantize_beats=1)
         treatments = {
             "beat-prism": beat_prism_projects(base, plate, snare_cues),
             "relight": [("Audio response off", dict(base, layers=[unlit])), ("Depth and normals", dict(base, layers=[lighting]))],
             "type-choreography": typography_demo_projects(base, plate, recording, anchors.index(target) % 4),
-            "performance-score": performance_demo_projects(root, aspect, base, plate),
+            "performance-score": performance,
+            "beat-ramp": [("Seconds", ordinary), ("Beat-clocked", beat_score)],
         }
         for slug, projects in treatments.items():
             clips.setdefault(slug, {})[aspect] = qualified_video(

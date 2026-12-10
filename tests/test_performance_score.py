@@ -287,3 +287,76 @@ def test_marker_alignment_rejects_ambiguous_or_invalid_maps(source, first, secon
     _marked_smf(midi, first, second)
     with pytest.raises(ValueError, match=message):
         import_midi_controls(score, _pin(midi), bindings=BINDINGS, cue_markers=True, lease_frames=1)
+
+
+def _beat_score(source, rules, *, beats=(.25, .4, .55, .75), samples=4):
+    import json
+
+    score = _score(source, factor=samples)
+    grid = score.base / "section-beat-grid.json"
+    grid.write_text(json.dumps({"beats": beats}), encoding="utf8")
+    data = deepcopy(score.data)
+    data["clock"] = {"beat_grid": _pin(grid), "authority": "synthetic", "status": "synthetic"}
+    data["performance_score"]["cues"] = rules
+    return Project(data, score.base)
+
+
+def test_beat_transition_changes_rate_with_grid_and_repeats(source):
+    project = _beat_score(source, {
+        "Build": {"state": {"gain": {"opacity": 1}}, "transition_beats": 2, "quantize_beats": 1}
+    })
+    with closing(Compositor(project, layer_cache=False)) as comp:
+        # .30 cue goes to .40 (frame 9). Beat intervals are .15s and .20s.
+        # At .55 (frame 18) half of the two-beat ramp is done, and .65
+        # (frame 24) is exactly 3/4 of it. Seconds interpolation differs.
+        expected = {8: .2, 9: .2, 18: .6, 24: .875}
+        for frame, value in expected.items():
+            assert _opacity(comp, frame) == pytest.approx(value)
+            assert _opacity(comp, frame + 30) == pytest.approx(value)
+        comp.frame(9)
+        key = comp.evidence()["performance_score"]["cues"][0]
+        assert key["authored_source_seconds"] == .30
+        assert key["source_seconds"] == pytest.approx(.40)
+        assert key["source_beat"] == 1
+        assert key["transition_beats"] == 2
+        assert "transition_seconds" not in key
+        observed = comp.frame(24)[0].tobytes()
+        comp.frame(1)
+        assert comp.frame(24)[0].tobytes() == observed
+    with closing(Compositor(project, layer_cache=False)) as cold:
+        assert cold.frame(24)[0].tobytes() == observed
+
+
+def test_beat_ramp_interrupts_into_seconds_and_shifted_grid_is_optional(source):
+    rules = {
+        "Build": {"state": {"gain": {"opacity": .8}}, "transition_beats": 2},
+        "Drop": {"state": {"gain": {"opacity": 1}}, "transition_seconds": .2,
+                 "quantize_beats": 1, "phase_beats": .25},
+    }
+    project = _beat_score(source, rules, beats=(.25, .4, .7, 1))
+    with closing(Compositor(project, layer_cache=False)) as comp:
+        # Drop is authored at .50, already past 1.25, so it waits for
+        # beat 2.25 at .775, outside the source excerpt.
+        assert [r["name"] for r in comp.evidence()["performance_score"]["cues"]] == ["Build"]
+    rules["Drop"].pop("phase_beats")
+    rules["Drop"].pop("quantize_beats")
+    project = _beat_score(source, rules, beats=(.25, .4, .7, 1))
+    with closing(Compositor(project, layer_cache=False)) as comp:
+        # From beat 1/3 at .30 to beat 4/3 at .50 takes exactly one beat.
+        assert _opacity(comp, 15) == pytest.approx(.5)
+        assert _opacity(comp, 21) == pytest.approx(.75)
+        assert _opacity(comp, 27) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(("rules", "error"), [
+    ({"Build": {"transition_seconds": 1, "transition_beats": 1}}, "not both"),
+    ({"Build": {"phase_beats": .5}}, "needs quantize_beats"),
+    ({"Build": {"quantize_beats": 0}}, "must be positive"),
+    ({"Build": {"quantize_beats": 1, "phase_beats": 1}}, "smaller than"),
+    ({"Build": {"quantize_beats": 2}, "Drop": {"quantize_beats": 2}}, "collide"),
+])
+def test_beat_score_rejects_ambiguous_or_invalid_timing(source, rules, error):
+    rules = {name: {"state": {"gain": {"opacity": .7}}, **opts} for name, opts in rules.items()}
+    project = _beat_score(source, rules, samples=1)
+    with pytest.raises(ValueError, match=error):
+        Compositor(project, layer_cache=False)

@@ -7,6 +7,7 @@ from math import ceil, floor
 
 from PIL import Image
 
+from .beat_timeline import snap_beat
 from .io import fields, number, rectangle
 
 _EPS = 1e-9
@@ -138,7 +139,7 @@ class BeatPrism:
                 grid = config["rejoin_grid_beats"]
                 phase = config["rejoin_phase_beats"]
                 when = project.clock.beat_at(max(start, cue["source_seconds"]))
-                downbeat = _snap(when, grid, phase, ceil)
+                downbeat = snap_beat(when, grid, phase, ceil)
                 self.rejoins[cycle].append((downbeat, name))
         if labels - found:
             raise ValueError(f"Beat Prism did not find cue names in the selected source: {sorted(labels - found)}")
@@ -183,7 +184,7 @@ class BeatPrism:
                 refs = () if index is None else ((index, Fraction(1)),)
             else:
                 if "snap_beats" in row:
-                    snapped = _snap(local_beat, row["snap_beats"], row["phase_beats"], floor)
+                    snapped = snap_beat(local_beat, row["snap_beats"], row["phase_beats"], floor)
                     target = beat + snapped - local_beat
                 else:
                     target = beat - row["delay_beats"]
@@ -233,14 +234,3 @@ class BeatPrism:
             output.paste(crop, box, matte)
             drawn.append(key)
         return drawn
-
-
-def _snap(beat, grid, phase, rounding):
-    # Use rational arithmetic for division, including fractional subdivisions.
-    # A near-grid observation due to beat-clock float conversion is on-grid.
-    phase = Fraction(str(phase))
-    grid = Fraction(str(grid))
-    coordinate = (Fraction(str(beat)) - phase) / grid
-    nearest = round(coordinate)
-    snapped = nearest if abs(coordinate - nearest) * grid <= Fraction(1, 10**9) else rounding(coordinate)
-    return float(phase + snapped * grid)

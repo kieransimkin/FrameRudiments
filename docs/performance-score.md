@@ -46,6 +46,40 @@ in effect before its first rendered sample. The score evaluates at each
 subframe, while a recorded take holds for its normal encoded-frame interval.
 A pinned absolute cue does not move if the beat grid changes.
 
+## Start on the grid or time a fade in beats
+
+Each Performance Score cue can keep `transition_seconds` or instead set
+`transition_beats`. Use `quantize_beats` independently to move **only the
+visual cue** forward onto the next grid point. For example:
+
+```json
+"Drop": {
+  "quantize_beats": 4,
+  "phase_beats": 0,
+  "transition_beats": 0.5,
+  "state": {"colour": {"progress": 1}, "motif": {"opacity": 0.99}}
+}
+```
+
+The example starts on the next point of the authored four-beat grid and
+completes after half a beat. An on-grid cue stays where it is. A fractional
+grid is allowed; `phase_beats` shifts the grid and must be less than the grid
+interval. These settings don't infer the song's bars or change its timing.
+At variable tempo, the interpolation advances by musical phase rather than
+elapsed seconds. A new cue that interrupts a fade starts at its current
+value, and an exact source repeat retains the same cue phase. A quantized cue
+that would cross the source cut is omitted; conflicting resolved cues are
+rejected instead of picking a winner.
+
+Existing seconds cues are unchanged. Neither the pinned cue file nor the
+audio moves. Imported `--cue-markers` still match the original cue time; if
+the MIDI gesture and the visual transition must share the same new start,
+author that time in the cue file. The render report lists the authored and
+resolved times of adjusted visual cues.
+
+[Compare seconds and beat-clocked fades](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/#beat-ramp).
+Both panels use the same excerpt and cue file.
+
 ## Add a saved performance
 
 Attach an existing [finite MIDI take](midi-controls-m15.md) or [finite OSC

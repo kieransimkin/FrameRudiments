@@ -1,10 +1,14 @@
 """Deterministic cue-to-style transitions for scene-based visualisers."""
 
 from bisect import bisect_right
+from collections.abc import Callable
 from dataclasses import dataclass
+from math import ceil
 from pathlib import Path
 
+from .beat_timeline import snap_beat
 from .io import fields, number
+from .particle_timing import seconds_for_beat
 from .note_view_support import text
 from .timeline import parse_cue, parse_lrc
 
@@ -19,9 +23,14 @@ class SceneKey:
     from_state: tuple
     to_state: tuple
     transition: float
+    beat_at: Callable[[float], float] | None = None
+    source_beat: float | None = None
 
     def phase(self, when):
-        return min(1.0, max(0.0, (when - self.source_seconds) / self.transition)) if self.transition else 1.0
+        if not self.transition:
+            return 1.0
+        elapsed = self.beat_at(when) - self.source_beat if self.beat_at else when - self.source_seconds
+        return min(1.0, max(0.0, elapsed / self.transition))
 
     def value(self, when):
         f = self.phase(when)
@@ -44,7 +53,7 @@ class SceneKey:
 class StageTrack:
     """Discrete source-time scene labels with interruptible numeric transitions."""
 
-    def __init__(self, project, config, parameters):
+    def __init__(self, project, config, parameters, *, musical=False):
         fields(config, {"default", "cues"}, "sonic stage track")
         self.names = tuple(parameters)
 
@@ -69,10 +78,28 @@ class StageTrack:
             label = text(name, "Scene cue label", 80)
             if label != name:
                 raise ValueError("Scene cue rule names cannot have leading/trailing whitespace")
-            fields(cfg, {"state", "transition_seconds"}, "scene cue rule")
+            extra = {"transition_beats", "quantize_beats", "phase_beats"} if musical else set()
+            fields(cfg, {"state", "transition_seconds"} | extra, "scene cue rule")
+            beat_ramp = "transition_beats" in cfg
+            if beat_ramp and "transition_seconds" in cfg:
+                raise ValueError("Specify scene transition in beats or seconds, not both")
+            if "phase_beats" in cfg and "quantize_beats" not in cfg:
+                raise ValueError("Scene phase_beats needs quantize_beats")
+            grid = cfg.get("quantize_beats")
+            phase = 0
+            if "quantize_beats" in cfg:
+                grid = number(grid, "Scene cue grid", minimum=0)
+                if grid == 0:
+                    raise ValueError("Scene cue grid must be positive")
+                phase = number(cfg.get("phase_beats", 0), "Scene cue phase", minimum=0)
+                if phase >= grid:
+                    raise ValueError("Scene cue phase must be smaller than its grid")
+            duration_name = "transition_beats" if beat_ramp else "transition_seconds"
             rules[name] = (
                 updated(self.default, cfg.get("state", {})),
-                number(cfg.get("transition_seconds", 0), "Scene transition", minimum=0, maximum=8),
+                number(cfg.get(duration_name, 0), "Scene transition", minimum=0,
+                       maximum=None if beat_ramp else 8),
+                beat_ramp, grid, phase,
             )
         if rules and "cues" not in project.data:
             raise ValueError("Scene cue rules require a pinned project cue file")
@@ -83,41 +110,62 @@ class StageTrack:
             parser = parse_cue if Path(path).suffix.lower() == ".cue" else parse_lrc
             timing = parser(path) if parser is parse_cue else parser(path, lyrics=False)
             end = project.end_sample / project.sample_rate
+            beat_at = project.clock.beat_at
+            end_beat = beat_at(end) if musical else None
             for event in timing:
-                if event.source_seconds < end and event.text in rules:
-                    selected[event.source_seconds] = event.text
+                authored, name = event.source_seconds, event.text
+                if authored >= end or name not in rules:
+                    continue
+                _, _, beat_ramp, grid, phase = rules[name]
+                when, beat = authored, None
+                if grid is not None:
+                    beat = snap_beat(beat_at(authored), grid, phase, ceil)
+                    if beat >= end_beat - EPSILON:
+                        continue  # Never activate a quantized cue in the next source repeat.
+                    when = seconds_for_beat(project.clock, beat, authored, end)
+                elif beat_ramp:
+                    beat = beat_at(when)
+                selected[authored] = (when, name, beat, grid is not None)
         if len(selected) > MAX_KEYS:
             raise ValueError("Scene track exceeds 256 matched cue changes")
-        keys = []
-        for when, name in sorted(selected.items()):
-            target, transition = rules[name]
+        keys, evidence = [], []
+        ordered = sorted((when, authored, name, beat, snapped)
+                         for authored, (when, name, beat, snapped) in selected.items())
+        for when, authored, name, beat, snapped in ordered:
+            target, transition, beat_ramp, _grid, _phase = rules[name]
+            if keys and abs(keys[-1].source_seconds - when) <= EPSILON and (snapped or evidence[-1].get("snapped")):
+                raise ValueError("Quantized scene cues collide; use different grid phases or cue times")
             prior = keys[-1].value(when) if keys else self.default
-            keys.append(SceneKey(when, name, prior, target, transition))
+            keys.append(SceneKey(when, name, prior, target, transition,
+                                 project.clock.beat_at if beat_ramp else None, beat))
+            row = dict(source_seconds=when, name=name, target=dict(zip(self.names, target)))
+            row["transition_beats" if beat_ramp else "transition_seconds"] = transition
+            if beat is not None:
+                row.update(source_beat=beat, authored_source_seconds=authored, snapped=snapped)
+            evidence.append(row)
         self.keys = tuple(keys)
         self.times = tuple(key.source_seconds for key in keys)
-        areas = [tuple(0.0 for _ in self.names)] if self.keys else []
-        for prev, key in zip(self.keys, self.keys[1:]):
-            areas.append(
-                tuple(value + prev.integral(i, key.source_seconds) for i, value in enumerate(areas[-1]))
-            )
-        self.areas = tuple(areas)
+        self.areas = None
+        if not any(k.beat_at is not None for k in keys):
+            areas = [tuple(0.0 for _ in self.names)] if self.keys else []
+            for prev, key in zip(self.keys, self.keys[1:]):
+                areas.append(
+                    tuple(value + prev.integral(i, key.source_seconds) for i, value in enumerate(areas[-1]))
+                )
+            self.areas = tuple(areas)
         self.evidence = dict(
             cue_file=ref,
             default=dict(zip(self.names, self.default)),
-            cues=[
-                dict(
-                    source_seconds=key.source_seconds,
-                    name=key.name,
-                    transition_seconds=key.transition,
-                    target=dict(zip(self.names, key.to_state)),
-                )
-                for key in keys
-            ],
-            policy="exact source cues; smooth numeric interpolation from the value at each change; same phase on repeats",
+            cues=evidence,
+            policy=("source cues with optional forward beat-grid quantisation and beat-duration transitions; "
+                    "start each transition from its actual preceding value; repeat on the source clock" if musical
+                    else "exact source cues; smooth numeric interpolation from the value at each change; same phase on repeats"),
         )
 
     def integral(self, name, start, end):
         """Integrate a scene parameter without accumulating per-frame state."""
+        if self.areas is None:
+            raise ValueError("Seconds-domain integration is not available for beat-duration stage tracks")
         index = self.names.index(name)
 
         def primitive(when):
