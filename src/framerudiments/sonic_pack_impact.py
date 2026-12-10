@@ -12,7 +12,7 @@ IMPACT_MODES = (
     "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
     "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
     "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic",
-    "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom",
+    "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print",
 )
 
 
@@ -22,7 +22,7 @@ PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprint
                                  "pendulum-lens", "holographic-foil", "aurora-cutout",
                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
                                  "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse",
-                                 "gravity-melt", "comet-bloom"})
+                                 "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print"})
 
 
 def _ease(x):
@@ -1564,6 +1564,77 @@ def _comet_bloom(plate, palette, seed, bands, controls, depth, pulse):
     return Image.fromarray(out)
 
 
+def _paper_impression(mode, plate, palette, seed, bands, controls, depth, pulse):
+    """Treat the current image as a crosshatched or mottled print on paper."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    px = np.arange(w, dtype=np.float32)[None, :]
+    x = (px-(w-1)/2)/unit
+    clock = tau*(pulse+(seed%503)/503)
+    theta = tau*controls["phase"]
+    ca, sa = cos(theta), sin(theta)
+    paper_press = mode == "crosshatch-press"
+    dark, mid, warm, paper = np.asarray([_colour(palette, j) for j in range(4)], dtype=np.float32)
+    pitch = max(3.1, unit/(24+47*controls["density"]))
+    out = np.array(plate)
+    for top in range(0, h, 64):
+        end = min(top+64, h)
+        py = np.arange(top, end, dtype=np.float32)[:, None]
+        y = (py-(h-1)/2)/unit
+        u, v = ca*x+sa*y, -sa*x+ca*y
+        rgb = out[top:end, :, :3]
+        luma = (rgb[...,0]*.2126+rgb[...,1]*.7152+rgb[...,2]*.0722)/255
+        grain = (np.sin((px*12.9898+py*78.233)+(seed%991)) * 4375.8545) % 1
+        reveal = .5+.5*np.cos(clock-tau*(u*(.61+controls["speed"])+.17*v))
+        if paper_press:
+            # Ink follows local image tone, not just one spectrum value
+            # across an entire screen. The crossing set starts in shadows.
+            shade = (1-luma)**1.8
+            row_a = (u*.7071+v*.7071)*unit/pitch
+            row_b = (u*.7071-v*.7071)*unit/(pitch*1.21)
+            wobble = (.06+.18*controls["speed"])*np.sin(tau*v*9+clock)
+            row_a += wobble
+            row_b -= .65*wobble
+            dist_a = np.abs(row_a-np.floor(row_a+.5))
+            dist_b = np.abs(row_b-np.floor(row_b+.5))
+            spread = (.13+.17*bands[0])*(.40+.60*shade)
+            hatch = np.clip(.5+(spread-dist_a)*pitch, 0, 1) * shade
+            crossing = np.clip(.5+(.78*spread-dist_b)*pitch, 0, 1)
+            crossing *= np.clip((shade-.30+.22*bands[1])*1.9, 0, 1)
+            ink = np.maximum(hatch, crossing*(.45+.40*reveal))
+            ground = warm+(paper-warm)*(.48+.52*luma[..., None])
+            ground *= (.91+.10*grain)[..., None]
+            body = mid+(dark-mid)*shade[..., None]
+            treated = ground+(body-ground)*np.clip(
+                (.22+.43*shade+.46*ink-.18*bands[2]*reveal)[..., None], 0, 1)
+            treated = .82*treated+.18*rgb
+        else:
+            # The broad mottling and the fixed fine grain are separate
+            # from the beat-driven exposure sweeping through the sheet.
+            density = controls["density"]
+            cloud = (.60*np.sin(tau*(u*(2.8+6*density)+v*1.3)+seed%59)
+                     *np.cos(tau*(v*(3.6+4*density)-u*1.9)-seed%113)
+                     +.25*np.sin(tau*(u*15.1+v*8.3)+seed%67))
+            exposure = (luma**(.82+.34*bands[0]) + .20*(reveal-.35)
+                        + cloud*(.10+.18*bands[1])*(.46+.54*reveal))
+            exposure = np.clip(.06+.94*exposure, 0, 1)
+            toe = np.clip(2.6*exposure, 0, 1)[..., None]
+            shoulder = np.clip((exposure-.34)*1.51, 0, 1)[..., None]
+            fixed = dark+(mid-dark)*toe
+            fixed += (warm-fixed)*shoulder
+            paper_mix = np.clip((exposure-.58)*2.38, 0, 1)[..., None]
+            fixed += (paper-fixed)*paper_mix
+            pitting = np.clip((grain-.83)*5.88, 0, 1)*(.19+.81*exposure)
+            crystals = pitting*(.10+.45*bands[2])*reveal
+            treated = fixed+(paper-fixed)*crystals[..., None]
+            treated *= (.92+.16*grain)[..., None]
+            treated = .90*treated+.10*rgb
+        rgb[:] = np.rint(np.clip(rgb+depth*(treated-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
 def _radial_punch(plate, palette, seed, bands, controls, depth):
     """Drive the image into a close focus with outward live-frame streaks."""
     import numpy as np
@@ -1709,6 +1780,8 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _gravity_melt(plate, palette, seed, bands, controls, depth, pulse)
         if mode == "comet-bloom":
             return _comet_bloom(plate, palette, seed, bands, controls, depth, pulse)
+        if mode in ("crosshatch-press", "salt-print"):
+            return _paper_impression(mode, plate, palette, seed, bands, controls, depth, pulse)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,

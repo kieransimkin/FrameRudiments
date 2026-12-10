@@ -41,6 +41,8 @@ Thirty-three treatments for footage, cover artwork or the output of earlier laye
 | `halo-eclipse` | Broken concentric bands reveal the image through rotating gaps. Adjacent bands turn in opposite directions; bass opens the arcs, mids thicken them, and highs light their rims. |
 | `gravity-melt` | Short liquid runs stretch the current image and travel along a gravity axis. Bass lengthens them, mids widen them, and highs light the rounded tips. |
 | `comet-bloom` | Bright detail throws light tails across the current image. Bass extends the fan, mids widen it, and highs strengthen the glow. |
+| `crosshatch-press` | The live image becomes crossing ink strokes on paper. Bass thickens the lines, mids open the second set of strokes, and highs bring out the paper. |
+| `salt-print` | The live image becomes a mottled photographic-style print. Bass changes tonal contrast, mids bring out the mottling, and highs brighten the fine grain. |
 | `radial-punch` | The image surges inward on the impact, leaving streaks around the focus. Bass deepens the zoom, mids lengthen the streaks, and highs light the rays. |
 | `tape-splice` | A hit offsets short scan bands around a visible seam. Bass pushes them sideways, mids spread the tear, and highs brighten the seam. |
 
@@ -63,7 +65,7 @@ Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
 Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
 Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
 Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel,
-Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Radial Punch
+Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Radial Punch
 and Tape Splice require
 `pip install 'framerudiments[materials]'`.
 
@@ -169,6 +171,14 @@ bright a detail must be to cast a tail. The trails come from bright areas in
 the **current** image, not from previous frames or motion vectors. Both use
 `pulse_period_beats` and keep the original alpha coverage.
 
+Crosshatch Press uses `phase` for the screen angle, `density` for line
+spacing, and `speed` for the spacing of the moving pressure wave and the
+amount of line wobble. Salt Print is a digital treatment, not a chemical
+simulation. Its grain stays on the sheet while exposure moves across it.
+Use `density` for mottling detail, `phase` for the angle of the sweep, and
+`speed` for its spacing. Both use the four colours as ink-to-paper tones,
+keep the source alpha, and follow `pulse_period_beats`.
+
 ### Swing or shape the beat cycle
 
 Set `impact_timing.pulse_swing` to delay every other reset by that fraction of
@@ -185,7 +195,7 @@ recovery curves below. It shapes each pulse independently; for example,
 Frame reports give the scheduled `pulse_phase` and the shaped
 `render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
 Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack,
-Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt and Comet Bloom use this
+Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press and Salt Print use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).

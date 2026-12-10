@@ -62,6 +62,8 @@ MODES = {
     "halo-eclipse": ("Halo Eclipse", "cue", "Broken rings reveal the image in bands that counter-rotate on the beat."),
     "gravity-melt": ("Gravity Melt", "cue", "The picture stretches into looping rivulets with rounded tips."),
     "comet-bloom": ("Comet Bloom", "cue", "Bright details in the live artwork cast a fan of sweeping light tails."),
+    "crosshatch-press": ("Crosshatch Press", "cue", "The live image is redrawn with crossed ink lines that build up in the shadows."),
+    "salt-print": ("Salt Print", "cue", "A mottled monochrome exposure sweeps through the live image on paper."),
     "radial-punch": ("Radial Punch", "cue", "A close zoom and live-frame streaks land on the Drop cue."),
     "tape-splice": ("Tape Splice", "peak", "A recorded snare-band peak kicks the image into offset strips; they snap clean on the beat."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
@@ -74,9 +76,9 @@ PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-
                 "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing",
                 "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route",
                 "frost-bloom", "holographic-foil", "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
-                "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom"}
+                "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print"}
 PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
-               "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom"}
+               "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print"}
 POSE_COMPARISONS = {"pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route"}
 COMPARISONS = {
     "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),
@@ -148,6 +150,8 @@ def projects_for(base, size, recording, mode, source_type):
         "halo-eclipse": ["#142346", "#ffb474", "#36a8a8", "#f4eaa7"],
         "gravity-melt": ["#142b47", "#f78f71", "#60e7d6", "#f7e5ae"],
         "comet-bloom": ["#543e79", "#85dfff", "#ed9fe3", "#fff3c1"],
+        "crosshatch-press": ["#201829", "#5a3850", "#b79172", "#fff0bf"],
+        "salt-print": ["#271c24", "#7e5649", "#cc9b79", "#f5dfae"],
         "prism-current": ["#68fff6", "#ea72ab", "#c4a5ff", "#e8e0a9"],
     }.get(mode, ["#63d6ff", "#e97dff", "#fff1a9", "#77f8d4"])
     timing = dict(source=source_type, lead_seconds=LEAD, tail_seconds=TAIL)

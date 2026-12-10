@@ -468,7 +468,7 @@ def test_paired_endpoints_reject_competing_durations_and_ambiguous_labels(fixtur
 @pytest.mark.parametrize("mode", ["mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom",
                                   "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
                                   "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
-                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom"])
+                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print"])
 def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     from PIL import Image
 
@@ -493,7 +493,7 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     assert still.tobytes() == render().tobytes()
     assert still.tobytes() != render(bands=(1, .4, 1)).tobytes()
     if mode in ("signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
-                "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom"):
+                "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print"):
         # Each band must have its own visible effect, not just the all-band mix.
         bass, mids, highs = (render(bands=tuple(1. if k == i else 0. for k in range(3))).tobytes()
                              for i in range(3))
@@ -506,7 +506,7 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
 
 @pytest.mark.parametrize("lead", [{"lead_beats": .5}, {"lead_seconds": .2}])
 @pytest.mark.parametrize("mode", ["turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
-                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom"])
+                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print"])
 def test_kinetic_artwork_cycles_on_variable_beats_without_carry_into_repeat(fixture, lead, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:02.700]Release\n[00:03.300]Clean\n")
     timing = paired_timing()
@@ -1581,3 +1581,26 @@ def test_comet_bloom_only_projects_bright_visible_donors_and_turns_with_phase():
     hidden = dark.copy()
     hidden.paste((255, 255, 255, 0), (57, 40, 72, 52))
     assert draw(hidden, 0).tobytes() == hidden.tobytes()
+
+
+@pytest.mark.parametrize("mode", ["crosshatch-press", "salt-print"])
+def test_print_responds_to_live_tones_without_flattening_them(mode):
+    from PIL import Image
+
+    size = (121, 93)
+    plate = Image.new("RGBA", size, (32, 32, 32, 255))
+    plate.paste((227, 227, 227, 255), (61, 0, size[0], size[1]))
+    palette = [(32, 24, 41), (90, 56, 80), (183, 145, 114), (255, 240, 191)]
+    timing = dict(phase="impact", progress=1, strength=1)
+    options = dict(amount=1, phase=.16, density=.48, speed=.65)
+
+    def render(pulse):
+        return render_impact(mode, size, plate, 0, 0, (.2, .3, .4), palette, 17,
+                             options, dict(timing, render_pulse_phase=pulse)).convert("L")
+
+    sample = render(0)
+    shadows = sample.crop((4, 4, 57, 88)).tobytes()
+    lights = sample.crop((65, 4, 117, 88)).tobytes()
+    assert len(set(shadows)) > 12 and len(set(lights)) > 8
+    assert sum(shadows)/len(shadows) + 36 < sum(lights)/len(lights)
+    assert sample.tobytes() != render(.5).tobytes()
