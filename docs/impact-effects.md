@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Twenty-nine treatments for footage, cover artwork or the output of earlier layers:
+Thirty-one treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -33,6 +33,8 @@ Twenty-nine treatments for footage, cover artwork or the output of earlier layer
 | `paper-shadow-stack` | The artwork becomes stacked paper cutouts. Bass lengthens their directional shadows, mids soften them, and highs light the bevels. |
 | `collage-peel` | A torn paper edge lifts over a second coloured print. Bass lifts it further, mids widen the curl, and highs light the fibres. |
 | `ink-drift` | The live image folds into flowing marbled pigment. Bass bends the flow, mids spread the veins, and highs catch their edges. |
+| `tidal-mirror` | The live image reflects below a waterline. Bass pushes the ripples sideways, mids reshape the reflection, and highs catch the wave crests. |
+| `prism-current` | Close-set ripples separate the live image into RGB channels locally. Bass increases the bend, mids increase colour separation, and highs light the crests. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -52,7 +54,8 @@ places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze,
 Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
 Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
 Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
-Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel and Ink Drift require
+Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel,
+Ink Drift, Tidal Mirror and Prism Current require
 `pip install 'framerudiments[materials]'`.
 
 Mirror Cascade and Photon Weave act on the current composite, not a frozen
@@ -116,6 +119,14 @@ and `phase` rotates the tear. Ink Drift uses the full palette for pigment;
 turns the flow. Both can cycle with `pulse_period_beats` and sample the
 current image directly, with no saved history or change to its alpha.
 
+Tidal Mirror uses `phase` to rotate the waterline, `density` to set the
+ripple spacing, and `speed` to change their sideways travel. The first
+palette colour is the wave crest and the second is the water tint.
+Prism Current uses `phase` to turn the current, `density` to set its spacing,
+`speed` for bending strength, and the third palette colour to tint the crests.
+Both use the current frame, preserve its alpha, and can cycle on the beat
+with `pulse_period_beats`.
+
 ### Swing or shape the beat cycle
 
 Set `impact_timing.pulse_swing` to delay every other reset by that fraction of
@@ -132,7 +143,7 @@ recovery curves below. It shapes each pulse independently; for example,
 Frame reports give the scheduled `pulse_phase` and the shaped
 `render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
 Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack,
-Collage Peel and Ink Drift use this
+Collage Peel, Ink Drift, Tidal Mirror and Prism Current use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).

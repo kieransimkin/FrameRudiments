@@ -11,12 +11,14 @@ IMPACT_MODES = (
     "mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
     "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
     "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
+    "tidal-mirror", "prism-current",
 )
 
 
 PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprints", "louver-flip",
                                  "pendulum-lens", "holographic-foil", "aurora-cutout",
-                                 "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift"})
+                                 "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
+                                 "tidal-mirror", "prism-current"})
 
 
 def _ease(x):
@@ -1214,6 +1216,92 @@ def _ink_drift(plate, palette, seed, bands, controls, depth, pulse):
     return Image.fromarray(out)
 
 
+def _tidal_mirror(plate, palette, seed, bands, controls, depth, pulse):
+    """Reflect the upper plate below a waterline with a perspective ripple field."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w,h)
+    theta = tau*controls["phase"]
+    ca,sa = cos(theta),sin(theta)
+    cx,cy = (w-1)/2,(h-1)/2
+    x = (np.arange(w,dtype=np.float32)[None,:]-cx)/unit
+    phase = tau*(pulse+(seed%251)/251)
+    source = np.asarray(plate.convert("RGBa"))
+    out = np.array(plate)
+    water = np.asarray(palette[1],dtype=np.float32)[:3]
+    foam = np.asarray(palette[0],dtype=np.float32)[:3]
+    for top in range(0,h,64):
+        end = min(top+64,h)
+        y = (np.arange(top,end,dtype=np.float32)[:,None]-cy)/unit
+        u,v = x*ca+y*sa,-x*sa+y*ca
+        tide = -.118+.035*np.sin(tau*u*1.4+phase)
+        below = np.maximum(0,v-tide)
+        field = np.clip((v-tide)*unit*.58+.5,0,1)
+        frequency = 6+21*controls["density"]
+        # Ripples spread further apart toward the foreground.
+        wave = np.sin(tau*(frequency*np.log1p(2.7*below)/2.7 + .62*u)+phase)
+        ripples = wave*(1-np.exp(-below*12))*(.012+.041*controls["speed"]+.058*bands[0])
+        reflected_u = u+ripples
+        reflected_v = tide-below*(.72+.28*bands[1])+.29*ripples
+        sx,sy = reflected_u*ca-reflected_v*sa,reflected_u*sa+reflected_v*ca
+        sample = _sample_artwork(source,sx*unit+cx,sy*unit+cy)
+        rgb = out[top:end,:, :3]
+        opacity = sample[..., 3:4]/255
+        donor = sample[..., :3]+rgb*(1-opacity)
+        distance = (1-np.exp(-below*(1.25+.35*bands[1])))[...,None]
+        reflected = donor + (water-donor)*(.17+.69*distance)
+        caustic = np.clip(wave,0,1)**6
+        shine = caustic * np.exp(-below*2.3) * (.074+.44*bands[2])
+        seam = np.exp(-np.square((v-tide)*unit/2.3))*(.21+.14*bands[2])
+        ink = rgb+(reflected-rgb)*field[...,None]
+        glint = (shine*field+seam)[...,None]
+        ink += (foam-ink)*glint
+        rgb[:] = np.rint(np.clip(rgb + depth*(ink-rgb),0,255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
+def _prism_current(plate, palette, seed, bands, controls, depth, pulse):
+    """Disperse live colour channels along local, flowing refractive currents."""
+    import numpy as np
+
+    w,h = plate.size
+    unit = min(w,h)
+    theta = tau*controls["phase"]
+    ca,sa = cos(theta),sin(theta)
+    cx,cy = (w-1)/2,(h-1)/2
+    x = (np.arange(w,dtype=np.float32)[None,:]-cx)/unit
+    phase = tau*(pulse+(seed%277)/277)
+    source = np.asarray(plate.convert("RGBa"))
+    out = np.array(plate)
+    crest = np.asarray(palette[2],dtype=np.float32)[:3]
+    motion = depth*(.017+.045*controls["speed"]+.066*bands[0])
+    spread = depth*(.012+.061*bands[1])
+    for top in range(0,h,64):
+        end = min(top+64,h)
+        y = (np.arange(top,end,dtype=np.float32)[:,None]-cy)/unit
+        u,v = x*ca+y*sa,-x*sa+y*ca
+        current = tau*(v*(2+6*controls["density"]) + .17*np.sin(tau*u*2.9+phase))+phase
+        bend = np.sin(current)
+        cross = .45*np.cos(tau*(u*2.7+.38*v)-phase)
+        rgb = out[top:end,:, :3]
+        channels = []
+        # Unlike a global RGB split, opposite colours spread on opposite sides of each local crest.
+        for j,sign in enumerate((-1,0,1)):
+            du = motion*bend + sign*spread*np.cos(current)
+            dv = motion*cross + sign*spread*.40*bend
+            sx = x+du*ca-dv*sa
+            sy = y+du*sa+dv*ca
+            sample = _sample_artwork(source,sx*unit+cx,sy*unit+cy)
+            channels.append(sample[...,j]+rgb[...,j]*(1-sample[...,3]/255))
+        dispersed = np.stack(channels,axis=2)
+        line = np.exp(-np.square(np.sin(current+.29)*(5+12*controls["density"])))
+        energy = (.055+.37*bands[2])*line*(.24+.76*dispersed.max(axis=2)/255)
+        treated = dispersed + (crest-dispersed)*energy[...,None]
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb),0,255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -1270,6 +1358,10 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _collage_peel(plate, palette, seed, bands, controls, depth, pulse)
         if mode == "ink-drift":
             return _ink_drift(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "tidal-mirror":
+            return _tidal_mirror(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "prism-current":
+            return _prism_current(plate, palette, seed, bands, controls, depth, pulse)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
