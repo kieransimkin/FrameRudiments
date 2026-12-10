@@ -198,9 +198,14 @@ class RelightSet:
         edge = (1 - np.abs(n[..., 2])) ** 2
         return n, valid, (1 - depth, depth, edge)
 
+    def camera_aov(self, source_seconds):
+        if self.still is not None:
+            return self.still
+        return self._native(max(0.0, source_seconds - self.start))
+
     def draw(self, canvas, ctx, bands, active):
         t = ctx.source_seconds
-        aov = self.still if self.still is not None else self._native(max(0.0, t - self.start))
+        aov = self.camera_aov(t)
         n, valid, weights = self.depth_cache if self.depth_cache is not None else self._surfaces(aov)
         phase = self.stage.at(t)
         rgb = aov.rgb.copy()

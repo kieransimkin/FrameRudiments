@@ -1,5 +1,9 @@
 # FrameRudiments
 
+[Show Effects Pack](docs/show-effects.md) adds twelve original optical, material and kinetic renderers
+plus moving native depth masks in [Depth Echo](docs/depth-echo.md).
+[Compare all four families on one StemLab excerpt](https://kieransimkin.github.io/FrameRudiments/show-effects/).
+
 [Visual Performance Suite](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/)
 compares four treatments on StemLab's pinned *Star Lights Glow*: [Beat Prism](docs/beat-prism.md)
 samples different times through masks, [Relight the Set](docs/relight-the-set.md) follows geometry,

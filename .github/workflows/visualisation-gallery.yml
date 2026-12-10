@@ -206,6 +206,19 @@ jobs:
               cp "$RUNNER_TEMP/visual-performance-suite/$name/$aspect."{mp4,png} "_site/visual-performance-suite/$name/"
             done
           done
+      - name: Verify and publish the Show Effects Pack
+        run: |
+          ruff check integration/qualify_show_effects.py src/framerudiments/sonic_show_pack.py src/framerudiments/sonic_pack_*.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_show_pack.py tests/test_sonic_pack_optics.py tests/test_sonic_pack_matter.py tests/test_sonic_pack_motion.py tests/test_depth_echo.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_show_effects.py --output "$RUNNER_TEMP/show-effects"
+          mkdir -p _site/show-effects
+          cp "$RUNNER_TEMP/show-effects/"{index.html,evidence.json} _site/show-effects/
+          for name in optics matter kinetic depth-echo; do
+            mkdir -p "_site/show-effects/$name"
+            for aspect in widescreen portrait; do
+              cp "$RUNNER_TEMP/show-effects/$name/$aspect."{mp4,png} "_site/show-effects/$name/"
+            done
+          done
       - name: Verify and publish Phosphor Scope
         run: |
           ruff check src/framerudiments/sonic_scope.py integration/qualify_phosphor_scope.py tests/test_sonic_scope.py

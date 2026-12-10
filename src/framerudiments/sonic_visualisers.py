@@ -12,6 +12,7 @@ from .effects import alpha_scaled
 from .io import fields, integer, number, rectangle
 from .music_motion import AnalysisMotion, _recording
 from .note_view_support import text
+from .sonic_show_pack import MODES as SHOW_MODES, ShowEffect
 from .sonic_mix_inputs import MIX_FIELDS, MIX_MODES, PitchInputs, StereoRecording, WeatherInputs, tide_state
 
 SPECTRAL_MODES = ("spectral-caustics", "frequency-weather", "band-braid")
@@ -26,6 +27,7 @@ SONIC_MODES = (
     + TRANSIENT_MODES
     + FLUID_MODES
     + MIX_MODES
+    + SHOW_MODES
     + (
         "stem-conversation",
         "section-energy-map",
@@ -129,6 +131,7 @@ class SonicVisualiserLayer:
                 "echo_map",
                 "isf_audio",
                 "stage_track",
+                "show_effect",
                 *MIX_FIELDS,
             },
             "sonic visualiser",
@@ -452,7 +455,15 @@ class SonicVisualiserLayer:
             self.evidence["club_lens"] = self.club_lens.evidence
         elif "club_lens" in config:
             raise ValueError("Club Lens settings apply only to club-lens")
+        self.show_effect = None
+        if self.mode in SHOW_MODES:
+            self.show_effect = ShowEffect(project, self.mode, config.get("show_effect", {}),
+                                          config.get("stage_track", {}), self.names)
+            self.evidence["show_effect"] = self.show_effect.evidence
+        elif "show_effect" in config:
+            raise ValueError("show_effect requires a show pack mode")
         if "stage_track" in config and self.mode not in (
+            *SHOW_MODES,
             "pressure-emblem",
             "infinity-shutters",
             "circuit-atlas",
@@ -605,7 +616,10 @@ class SonicVisualiserLayer:
         )
         left, top, right, bottom = self.bounds
         canvas = Image.new("RGBA", (right - left, bottom - top))
-        if self.isf is not None:
+        if self.show_effect is not None:
+            self.frame_report["show_effect"] = self.show_effect.draw(canvas, ctx, bands, active,
+                                                                      self.palette, self.seed)
+        elif self.isf is not None:
             self.frame_report["isf_audio"] = self.isf.draw(canvas, ctx)
         elif self.echo is not None:
             self.frame_report["echo_map"] = self.echo.draw(canvas, now, self.palette)

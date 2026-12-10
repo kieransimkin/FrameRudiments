@@ -145,38 +145,41 @@ def typography_demo_projects(base, plate, recording, phase_beats):
             ("Beat and band accents", dict(base, layers=[plate, layer]))]
 
 
-def fit_layout(size, count):
+def fit_layout(size, count, columns=None):
     width, height = size
-    cols = count
+    cols = columns or count
     rows = (count + cols - 1) // cols
     return (cols * (width + GAP) - GAP, rows * (height + LABEL + GAP) - GAP), [
         (i % cols * (width + GAP), i // cols * (height + LABEL + GAP)) for i in range(count)
     ]
 
 
-def check_video(ffmpeg, ffprobe, path, size, rate):
-    check_media(ffprobe, path, size, rate)
+def check_video(ffmpeg, ffprobe, path, size, rate, *, duration=END - START):
+    check_media(ffprobe, path, size, rate, duration=duration)
     subprocess.run([ffmpeg, "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"], check=True)
     return audio_digest(ffmpeg, path)
 
 
-def qualified_video(root, audio, path, projects, size, rate, ffmpeg, ffprobe, *, drop=None):
+def qualified_video(root, audio, path, projects, size, rate, ffmpeg, ffprobe, *,
+                    drop=None, interval=(START, END), columns=None):
+    clip_start, clip_end = interval
+    frames = round((clip_end - clip_start) * FPS)
     poster = path.with_suffix(".png")
-    screen, positions = fit_layout(size, len(projects))
+    screen, positions = fit_layout(size, len(projects), columns)
     font = ImageFont.load_default(size=16)
     labels = Image.new("RGB", screen, "#0c162b")
     for (x, y), (label, _) in zip(positions, projects, strict=True):
         ImageDraw.Draw(labels).text((x + 10, y + LABEL // 2), label, font=font, anchor="lm", fill="#aeecff")
     path.parent.mkdir(parents=True, exist_ok=True)
-    sample_frames = {0, *range(13, FRAMES, 24)}
+    sample_frames = {0, *range(13, frames, 24)}
     if drop is not None:
         sample_frames.update((drop - 1, drop, drop + 1))
     sample_hashes = {}
     command = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "rawvideo", "-pixel_format",
         "rgb24", "-video_size", f"{screen[0]}x{screen[1]}", "-framerate", str(FPS), "-i", "-",
-        "-i", str(audio), "-filter:a", f"atrim=start_sample={round(START * rate)}:"
-        f"end_sample={round(END * rate)},asetpts=PTS-STARTPTS",
+        "-i", str(audio), "-filter:a", f"atrim=start_sample={round(clip_start * rate)}:"
+        f"end_sample={round(clip_end * rate)},asetpts=PTS-STARTPTS",
         "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-threads", "3", "-preset", "veryfast",
         "-pix_fmt", "yuv420p", "-crf", "20", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(path),
     ]
@@ -236,14 +239,14 @@ def qualified_video(root, audio, path, projects, size, rate, ffmpeg, ffprobe, *,
             sample_frames.update((end - 1, end, end + 1))
         with subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
             try:
-                for i in range(FRAMES):
+                for i in range(frames):
                     panels = [comp.frame(i)[0].convert("RGB") for comp in comps]
                     present = labels.copy()
                     for (x, y), panel in zip(positions, panels, strict=True):
                         require(panel.size == size, "Unexpected native panel size")
                         present.paste(panel, (x, y + LABEL))
                     encoder.stdin.write(present.tobytes())
-                    if i == (drop - 6 if drop is not None else FRAMES // 2):
+                    if i == (drop - 6 if drop is not None else frames // 2):
                         present.save(poster)
                     if i in sample_frames:
                         hashes = [sha256(panel.tobytes()).hexdigest() for panel in panels]
@@ -270,9 +273,10 @@ def qualified_video(root, audio, path, projects, size, rate, ffmpeg, ffprobe, *,
         require(sample_hashes[drop][0] == sample_hashes[drop][2], "Beat Prism must rejoin at the drop")
         require(sample_hashes[drop + 1][0] == sample_hashes[drop + 1][2], "Beat Prism must hold the reunion")
     return dict(
-        source_frames=FRAMES, fps=FPS, panel_size=size, composite_size=screen,
+        source_frames=frames, fps=FPS, panel_size=size, composite_size=screen,
         labels=[label for label, _ in projects],
-        sha256=sha256(path.read_bytes()).hexdigest(), decoded_pcm_sha256=check_video(ffmpeg, ffprobe, path, screen, rate),
+        sha256=sha256(path.read_bytes()).hexdigest(),
+        decoded_pcm_sha256=check_video(ffmpeg, ffprobe, path, screen, rate, duration=clip_end - clip_start),
         native_samples=sample_hashes, cold_and_backward_seek_verified=True, drop_frame=drop, **cue_proof,
     )
 

@@ -335,6 +335,13 @@ leases and exact cleanup. See the [MIDI contract, actual frame comparison and
 60 fps native demonstration](midi-controls-m15.md).
 
 
+## Show effects pack
+
+The [Show Effects Pack](show-effects.md) adds original procedural optics, material and
+kinetic artwork to the normal `sonic-visualiser` layer. Use existing pinned bands and
+peaks, alongside source cues and optional DanceRudiment control bindings. For
+time displacement behind a moving native mesh, see [Depth Echo](depth-echo.md).
+
 ## Visual performance suite
 
 See [Beat Prism](beat-prism.md) for masked source-frame timing,

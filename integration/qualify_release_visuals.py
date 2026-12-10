@@ -70,7 +70,8 @@ def checked_receipts(site):
     return receipts, first
 
 
-def check_media(ffprobe, path, size, sample_rate):
+def check_media(ffprobe, path, size, sample_rate, *, duration=END - START):
+    frames = round(duration * FPS)
     raw = subprocess.check_output(
         [
             ffprobe,
@@ -95,16 +96,16 @@ def check_media(ffprobe, path, size, sample_rate):
     ticks = [frame["best_effort_timestamp"] for frame in info["frames"] if frame["media_type"] == "video"]
     step = Fraction(1, FPS) / Fraction(video["time_base"])
     require(
-        len(ticks) == FRAME_COUNT
+        len(ticks) == frames
         and all(t == i * step for i, t in enumerate(ticks))
-        and video["duration_ts"] == FRAME_COUNT * step,
+        and video["duration_ts"] == frames * step,
         f"{path}: unexpected video frame clock",
     )
     require(
         int(audio["sample_rate"]) == sample_rate
         and audio["channels"] == 2
         and audio["start_pts"] == 0
-        and audio["duration_ts"] * Fraction(audio["time_base"]) == END - START,
+        and audio["duration_ts"] * Fraction(audio["time_base"]) == Fraction(str(duration)),
         f"{path}: unexpected audio clock",
     )
 

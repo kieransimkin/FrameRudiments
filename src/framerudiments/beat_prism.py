@@ -8,6 +8,7 @@ from math import ceil, floor
 from PIL import Image
 
 from .beat_timeline import snap_beat
+from .depth_echo import depth_band, depth_config, depth_mask, validate_depth_source
 from .io import fields, number, rectangle
 
 _EPS = 1e-9
@@ -22,20 +23,20 @@ def _label(value, description):
 
 def settings(config):
     fields(config, {"regions", "rejoin_cues", "rejoin_grid_beats", "rejoin_phase_beats",
-                    "rejoin_hold_beats"}, "beat_prism")
+                    "rejoin_hold_beats", "depth_source"}, "beat_prism")
     rows = config.get("regions")
     if not isinstance(rows, (list, tuple)) or not rows:
         raise ValueError("beat_prism.regions needs at least one authored region")
     seen = set()
     regions = []
     for row in rows:
-        fields(row, {"id", "rect", "mask", "opacity", "phase_beats"} | _BEAT_FIELDS,
+        fields(row, {"id", "rect", "mask", "depth", "background", "opacity", "phase_beats"} | _BEAT_FIELDS,
                "beat_prism region")
         key = _label(row.get("id"), "Beat Prism region id")
         if key in seen:
             raise ValueError("Beat Prism region ids must be unique")
         seen.add(key)
-        if len({"rect", "mask"} & row.keys()) != 1 or len(_BEAT_FIELDS & row.keys()) != 1:
+        if len({"rect", "mask", "depth", "background"} & row.keys()) != 1 or len(_BEAT_FIELDS & row.keys()) != 1:
             raise ValueError("Beat Prism region needs one shape and one time selection rule")
         if "phase_beats" in row and "snap_beats" not in row:
             raise ValueError("Beat Prism phase_beats requires snap_beats")
@@ -43,6 +44,12 @@ def settings(config):
                                                minimum=0, maximum=1)}
         if "rect" in row:
             parsed["rect"] = rectangle(row["rect"], "Beat Prism normalized rectangle", 1, 1)
+        elif "depth" in row:
+            parsed["depth"] = depth_band(row["depth"])
+        elif "background" in row:
+            if row["background"] is not True:
+                raise ValueError("Depth Echo background selection must be true")
+            parsed["background"] = True
         else:
             fields(row["mask"], {"path", "sha256"}, "Beat Prism mask reference")
             if not all(isinstance(row["mask"].get(k), str) and row["mask"][k]
@@ -75,7 +82,11 @@ def settings(config):
     phase = number(config.get("rejoin_phase_beats", 0), "Beat Prism rejoin phase", minimum=0)
     if phase >= grid:
         raise ValueError("Beat Prism rejoin phase must be smaller than the rejoin grid")
-    return {"regions": tuple(regions), "rejoin_cues": cues, "rejoin_grid_beats": grid,
+    dynamic = any("depth" in row or "background" in row for row in regions)
+    if dynamic != ("depth_source" in config):
+        raise ValueError("Depth Echo needs both a depth_source and camera-depth regions")
+    sources = {"depth_source": depth_config(config["depth_source"])} if dynamic else {}
+    return {**sources, "regions": tuple(regions), "rejoin_cues": cues, "rejoin_grid_beats": grid,
             "rejoin_phase_beats": phase, "rejoin_hold_beats": number(
                 config.get("rejoin_hold_beats", 1), "Beat Prism hold", minimum=0)}
 
@@ -95,12 +106,18 @@ class BeatPrism:
         # Store masks only as 8-bit cropped coverage; advance retained preflight
         # accounting for the same allocated buffers in the native scheduler.
         self.mask_bytes = 0
+        self.depth_layer = config.get("depth_source", {}).get("layer")
+        if self.depth_layer:
+            validate_depth_source(project, self.depth_layer)
         for row in config["regions"]:
             width, height = self.size
             if "rect" in row:
                 x, y, x1, y1 = row["rect"]
                 self.rects[row["id"]] = (round(x * width), round(y * height),
                                          round(x1 * width), round(y1 * height))
+                continue
+            if "depth" in row or "background" in row:
+                self.rects[row["id"]] = (0, 0, width, height)
                 continue
             ref = project.ref(row["mask"])
             self.files.append(ref)
@@ -213,12 +230,20 @@ class BeatPrism:
             Fraction(str(high_beat)) - Fraction(str(low_beat)))
         return ((lo, 1 - weight), (hi, weight))
 
-    def overlay(self, output, sample):
+    def overlay(self, output, sample, *, depth=None, frame=None, roles=None):
         drawn = []
         for row in self.config["regions"]:
             key = row["id"]
             source = sample(f"prism:{key}")
             if source is None:
+                continue
+            if "depth" in row or "background" in row:
+                if depth is None:
+                    raise ValueError("Depth Echo requires native camera-depth samples")
+                matte = depth_mask(depth(frame), (depth(index) for index, _ in roles[f"prism:{key}"]), row)
+                if matte is not None:
+                    output.paste(source, (0, 0), matte)
+                    drawn.append(key)
                 continue
             if key in self.masks:
                 box, matte = self.masks[key]

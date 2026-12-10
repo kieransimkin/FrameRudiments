@@ -299,6 +299,9 @@ class NativeTemporalFX:
         size_bytes = retained_buffers * self.size[0] * self.size[1] * 3
         if self.prism is not None:
             size_bytes += self.prism.mask_bytes
+            if self.prism.depth_layer and rejoined is None:
+                # Retained float32 camera-depth surfaces and working mattes.
+                size_bytes += self.size[0] * self.size[1] * (4 * len(unique) + 8)
         if size_bytes > MAX_SOURCE_BYTES:
             raise ValueError('temporal_fx exceeds the 256 MiB retained native RGB budget')
         return TemporalFXPlan(frame, tuple(roles), unique,
@@ -311,7 +314,7 @@ class NativeTemporalFX:
             tuple((target, tuple(value.items())) for target, value in reports.items()),
             prism_rejoined=rejoined)
 
-    def apply(self, frame_images, plan, context):
+    def apply(self, frame_images, plan, context, *, depth=None):
         """Compose detached, identical-sized native frames without mutating inputs."""
         if not isinstance(plan, TemporalFXPlan):
             raise ValueError('temporal_fx requires its exact admitted plan')
@@ -399,9 +402,13 @@ class NativeTemporalFX:
             applied.append({'effect': 'slit_scan', 'strips': slit['strips'],
                             'axis': slit['axis'], 'strength': weight})
         if self.prism is not None:
-            drawn = [] if plan.prism_rejoined is not None else self.prism.overlay(output, sample)
-            applied.append({'effect': 'beat_prism', 'drawn_regions': drawn,
-                            'rejoin_cue': plan.prism_rejoined})
+            drawn = ([] if plan.prism_rejoined is not None else
+                     self.prism.overlay(output, sample, depth=depth, frame=plan.frame, roles=roles))
+            stage = {'effect': 'beat_prism', 'drawn_regions': drawn, 'rejoin_cue': plan.prism_rejoined}
+            if self.prism.depth_layer:
+                stage.update(effect='depth_echo', depth_source=self.prism.depth_layer,
+                             visibility='current_and_history_camera_z')
+            applied.append(stage)
         return output, {'schema': SCHEMA, 'frame': plan.frame,
             'ordered_stages': [key for key in _ORDER if key in self.config],
             'sources': list(plan.source_frames), 'roles': plan.document()['roles'],

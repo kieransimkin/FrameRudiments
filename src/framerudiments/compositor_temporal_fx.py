@@ -85,7 +85,20 @@ def render_temporal_fx_frame(compositor, frame, *, apply_quality=True,
         target_metadata = _metadata(compositor)
         target_schedule = deepcopy(getattr(compositor, '_last_temporal_schedule', None))
         check()
-        result, report = spec.apply(pixels, plan, context)
+        depth = None
+        if spec.prism is not None and spec.prism.depth_layer and plan.prism_rejoined is None:
+            relight = next(layer.relight for layer in compositor.layers if layer.id == spec.prism.depth_layer)
+            observed_depth = {}
+
+            def depth(index):
+                if index not in observed_depth:
+                    check()
+                    # Use the same source clock and native camera as the beauty
+                    # layer, not reconstructed depth from its RGB pixels.
+                    observed_depth[index] = relight.camera_aov(compositor.context(index).source_seconds).depth
+                return observed_depth[index]
+
+        result, report = spec.apply(pixels, plan, context, depth=depth)
         check()
         _restore(compositor, target_metadata)
         compositor.post_pipeline.last_report['temporal_fx'] = report
