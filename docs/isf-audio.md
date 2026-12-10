@@ -652,3 +652,32 @@ profile preserves the original first-positive-hit order and age colouring,
 while sharing a single distance calculation and merging equivalent exits.
 It can inspect all 32 positions within the ordinary full-size budget. With
 one saved point, it reads that texel directly instead of dividing by zero.
+
+### Reviewed exact-source desktop compatibility
+
+The catalogue recognises all 327 files at the pinned VIDVOX revision
+`395072d48b3ce7351ccb20a5fda54470591324df`: 308 guarded matches and 19
+reviewed profile matches. The latter are separate from the structural subset.
+These profiles select only exact fragment bytes, not a filename, and still
+require the project's explicit trust and SHA-256 pin. City Lights also requires
+the exact companion vertex pin. Any changed source goes back through the
+ordinary guard; an unfamiliar shader cannot select a reviewed profile.
+
+The compatibility layer keeps the author's ISF file untouched. It defines
+otherwise undefined paths where necessary, such as a transparent result outside
+a circle, a zero-initialized blur sum, or neutral hash input after overflow.
+Some of the reviewed shaders do more work than the ordinary subset allows.
+They retain their reviewed loop bounds and existing renderer allocation limits;
+none increases the limits for arbitrary shaders or adds a texture-memory cap.
+
+Run the [reviewed gallery](https://kieransimkin.github.io/FrameRudiments/isf-legacy/)
+qualification with a local checkout of the pinned VIDVOX revision:
+
+```sh
+python integration/qualify_isf_legacy.py --upstream /path/to/ISF-Files/ISF --output ./reviewed-isf
+```
+
+The catalogue labels this path `reviewed-profile-match` and includes the identity,
+maximum visits per loop and adaptation notes. Gallery qualification also checks
+real desktop GL rendering and exact cold seeks. It does not redistribute
+the upstream shader files in the website.

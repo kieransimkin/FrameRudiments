@@ -32,6 +32,7 @@ from .isf_palette import PALETTE_PREFIX
 from .isf_sort_network import lower_grid_gathers
 from .isf_truchet import lower_truchet
 from .isf_glyphs import COST_BODY, GLYPH_CALL, GLYPH_PREFIX, glyph_glsl, lower_glyph_decoder
+from .isf_legacy_profiles import CITY_FRAGMENT_SHA256, CITY_VERTEX_PROFILE, city_vertex, compile_reviewed
 from .isf_circle_trail import lower_circle_trail
 from .isf_cmyk_dots import lower_cmyk_dots
 from .isf_lattice import lower_lattice
@@ -195,6 +196,11 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None,
             WRAPPER,
         }
     )
+    native = compile_reviewed(
+        raw, scopes, fragment_result=FRAGMENT_RESULT, library=LIBRARY, vertex=vertex,
+    )
+    if native is not None:
+        return native
     clean, compatibility = desktop_fragment(text[text.index("*/") + 2 :], reserved=reserved)
     if compatibility.get("sorting_macros"):
         clean, compatibility["grid_gathers"] = lower_grid_gathers(clean,MAX_SOURCE_CHARS,MAX_ISF_SOURCE_TOKENS)
@@ -610,7 +616,16 @@ class TrustedISFAudio:
         bound_bytes = sum(x.size[0] * x.size[1] * 4 for x in self.images.values())
         bound_bytes += sum(c["texture_width"] * 2 * 4 for c in self.samplers)
         companion = None
-        if "vertex" in config:
+        reviewed_vertex = None
+        if ref["sha256"] == CITY_FRAGMENT_SHA256:
+            if "vertex" not in config:
+                raise ValueError("City Lights needs an explicit reviewed vertex companion")
+            vref = project.ref(config["vertex"])
+            with Path(vref["path"]).open("rb") as stream:
+                vraw = stream.read(MAX_BYTES + 1)
+            reviewed_vertex = city_vertex(vraw, vref["sha256"])
+            companion = dict(profile=CITY_VERTEX_PROFILE, sha256=vref["sha256"])
+        elif "vertex" in config:
             vref = project.ref(config["vertex"])
             companion = vertex_profile(vref["path"], vref["sha256"])
         self.source, report = compile_fragment(
@@ -632,7 +647,9 @@ class TrustedISFAudio:
             raise ValueError("ISF date_start_utc is only used by shaders that read DATE")
         self.uniform_aliases = report["uniform_aliases"]
         self.image_rects = report["image_rects"]
-        self.vertex = vertex_source(companion["profile"], report["varyings"]) if companion else VERTEX
+        self.vertex = reviewed_vertex if reviewed_vertex is not None else (
+            vertex_source(companion["profile"], report["varyings"]) if companion else VERTEX
+        )
         self.vertices = 6 if companion else 3
         self.pcm, pcm_hash = None, None
         if self.samplers:

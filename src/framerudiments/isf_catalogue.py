@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from .isf_metadata import AUDIO_TYPES, _metadata, check_input_count, event_names, extra_image_names, shader_inputs
+from .isf_legacy_profiles import CITY_FRAGMENT_SHA256, CITY_VERTEX_PROFILE, CITY_VERTEX_SHA256, city_vertex
 from .isf_vertex import vertex_profile
 
 LIMIT = 512
@@ -48,7 +49,14 @@ def inspect_bank(root, *, size=(512, 512)):
             companion = None
             sibling = path.with_suffix(".vs")
             # A companion is required when present, never silently ignored for a count.
-            if sibling.exists() or sibling.is_symlink():
+            if row["sha256"] == CITY_FRAGMENT_SHA256:
+                if sibling.is_symlink() or not sibling.is_file() or not sibling.resolve().is_relative_to(root):
+                    raise ValueError("City Lights requires its pinned sibling vertex file")
+                with sibling.open("rb") as stream:
+                    city_vertex(stream.read(MAX_BYTES + 1))
+                companion = dict(file=sibling.relative_to(root).as_posix(),
+                                 profile=CITY_VERTEX_PROFILE, sha256=CITY_VERTEX_SHA256)
+            elif sibling.exists() or sibling.is_symlink():
                 if (
                     sibling.is_symlink()
                     or not sibling.is_file()
@@ -62,7 +70,7 @@ def inspect_bank(root, *, size=(512, 512)):
             )
             layout = plans(metadata, size, pass_reads=control_flow["pass_reads"])
             row.update(
-                status="static-subset-match",
+                status="reviewed-profile-match" if "legacy_profile" in control_flow else "static-subset-match",
                 description=metadata.get("description", ""),
                 credit=metadata.get("credit", ""),
                 isf_version=metadata["isf_version"],
@@ -126,8 +134,8 @@ def inspect_bank(root, *, size=(512, 512)):
                         "expanded_steps",
                         "source_tokens",
                         "expanded_expression_tokens",
-                        "policy", "record_types",
-                    )
+                        "policy", "record_types", "legacy_profile",
+                    ) if key in control_flow
                 },
                 requires_controls=[
                     c["name"]
@@ -159,7 +167,9 @@ def inspect_bank(root, *, size=(512, 512)):
         "scope": "static-review-only; never executes; uses maximum pass-size controls; bound frame textures excluded",
         "probe_size": size,
         "total": len(rows),
-        "matches": sum(row["status"] == "static-subset-match" for row in rows),
+        "matches": sum(row["status"] in {"static-subset-match", "reviewed-profile-match"} for row in rows),
+        "guarded_matches": sum(row["status"] == "static-subset-match" for row in rows),
+        "reviewed_profile_matches": sum(row["status"] == "reviewed-profile-match" for row in rows),
         "files": rows,
     }
 

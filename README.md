@@ -2,11 +2,13 @@
 
 [Checked legacy headers and helpers, scoped values and palettes, bounded controls and pinned clocks](docs/isf-audio.md#upstream-compatibility) expand the checked upstream ISF subset.
 
+The [reviewed legacy ISF gallery](https://kieransimkin.github.io/FrameRudiments/isf-legacy/) covers the remaining 19 files from the [pinned VIDVOX collection](https://github.com/VIDVOX/ISF-Files/tree/395072d48b3ce7351ccb20a5fda54470591324df/ISF/). The catalogue recognises 327/327 files: 308 through the structural guard and 19 through exact-source compatibility profiles.
+
 [Timed ISF transitions](docs/isf-transitions.md) cut between two pinned stills or clips.
 [Watch eleven cuts, including Amber Zoom, Honeycomb Glass and magnetic tape](https://kieransimkin.github.io/FrameRudiments/isf-transitions/).
 
 [ISF image filters](docs/isf-filters.md) treat pinned PNG artwork and source-timed footage.
-[See Ink Register, Amber Repeater and Duotone Ember and ten-pass persistence with scheduled event resets](https://kieransimkin.github.io/FrameRudiments/isf-filters/).
+[See Ink Register, Amber Repeater, Duotone Ember and ten-pass feedback](https://kieransimkin.github.io/FrameRudiments/isf-filters/).
 
 [ISF Audio Bank](docs/isf-audio.md) includes 22 ready-to-render shaders (including Neon Breadcrumbs and Spectral Beacon), bounded control flow, and deterministic persistent feedback.
 [Watch them together with a feedback-off comparison](https://kieransimkin.github.io/FrameRudiments/isf-bank/).

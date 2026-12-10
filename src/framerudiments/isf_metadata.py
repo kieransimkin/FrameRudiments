@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 
+from .isf_legacy_profiles import CITY_FRAGMENT_SHA256, clean_city_metadata
 from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
 from .io import fields, integer, number, parse_json
 
@@ -364,7 +365,10 @@ def _metadata(source, *, report_invalid_defaults=False):
     if not text.startswith("/*") or end < 0 or not text[end + 2 :].strip():
         raise ValueError("ISF needs a leading JSON block comment followed by a fragment body")
     try:
-        data, legacy_description = _isf_header(text[2:end])
+        header = text[2:end]
+        if sha256(source).hexdigest() == CITY_FRAGMENT_SHA256:
+            header = clean_city_metadata(header)
+        data, legacy_description = _isf_header(header)
     except RecursionError as exc:
         raise ValueError("ISF metadata is nested too deeply") from exc
     fields(

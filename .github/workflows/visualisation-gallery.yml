@@ -298,6 +298,24 @@ jobs:
           for name in widescreen portrait; do
             cp "$RUNNER_TEMP/isf-transitions/$name/video.mp4" "_site/isf-transitions/$name/video.mp4"
           done
+      - name: Verify and publish the reviewed upstream ISF profiles
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '2'
+          FRAMERUDIMENTS_REQUIRE_ISF_GL: '1'
+          NUMBA_CACHE_DIR: ${{ runner.temp }}/stemlab-numba
+        run: |
+          ruff check src/framerudiments/isf_legacy_*.py integration/qualify_isf_legacy.py tests/test_isf_legacy_profiles.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_isf_legacy_profiles.py
+          upstream="$RUNNER_TEMP/reviewed-isf-source"
+          review=395072d48b3ce7351ccb20a5fda54470591324df
+          git init -q "$upstream"
+          git -C "$upstream" fetch --depth=1 https://github.com/VIDVOX/ISF-Files.git "$review"
+          git -C "$upstream" checkout --detach "$review"
+          python integration/qualify_isf_legacy.py --upstream "$upstream/ISF" --output "$RUNNER_TEMP/isf-legacy"
+          mkdir -p _site/isf-legacy/show
+          cp "$RUNNER_TEMP/isf-legacy/"{index.html,poster.png,evidence.json,catalogue.json} _site/isf-legacy/
+          cp "$RUNNER_TEMP/isf-legacy/show/video.mp4" _site/isf-legacy/show/
       - name: Verify and publish offline Stage Map
         run: |
           ruff check src/framerudiments/stage_surfaces.py integration/qualify_stage_surfaces.py tests/test_stage_surfaces.py
