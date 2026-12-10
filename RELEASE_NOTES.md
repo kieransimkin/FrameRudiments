@@ -1,3 +1,36 @@
+# FrameRudiments 1.0.0 — source-timed visual performance
+
+This release brings the work since 0.4.57 into one tested distribution. Existing
+source-audio clocks, checksum-pinned inputs, editable text and technical render
+QA remain the foundation. Project files retain `framerudiments.project.v1`.
+
+- Expand music-reactive rendering with optical, material and kinetic show
+  effects, artwork impacts and cue-to-cue handoffs, Beat Prism, Depth Echo,
+  Relight the Set, Type Choreography and authored Performance Score controls.
+- Add source-timed fluid, mix, scope and structural views, including beat-synced
+  droplets, Living Ink, Motion Paint, Song Echo Map, Circuit Atlas, Club Lens,
+  Infinity Shutters, Pressure Emblem and calibrated spectrum/phase views.
+- Extend trusted ISF audio generators, artwork/footage filters, transitions and
+  persistent feedback. The pinned legacy catalogue recognises 327 source files;
+  exact-source compatibility profiles and structural acceptance retain their
+  documented limits rather than promising arbitrary shader support.
+- Add MIDI instrument and practice views, generated stave/tab, spatial scores,
+  harmonic lattices, motif/groove analysis, voice-leading ribbons and calibrated
+  photo fretboards. Preserve actual MIDI pitches and source timing.
+- Add beat-synchronised sprite sheets, native sprite groups and behaviour
+  mixing, music-driven group controls and chained particle programmes.
+- Retain fractional transforms, deterministic seeks, bounded resume, five-minute
+  storage waits, rich lyric rendering and the existing caption/source ledgers.
+- Strengthen release archive checks and CI dependency setup. Optional native/GPU
+  engines and analysis extras remain separately installed; no model download is
+  required by the portable core wheel.
+
+See the [current feature guide](https://github.com/kieransimkin/FrameRudiments/tree/v1.0.0/docs),
+[actual artwork-impact demonstrations](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
+and the [visual performance comparison](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/).
+The galleries show real rendered examples; registry acceptance, native-host
+availability and artistic approval remain separate checks.
+
 # FrameRudiments 0.4.57 — wait for storage, then resume
 
 - Make low-space waiting standard: stop advancing source frames, check capacity
