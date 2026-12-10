@@ -32,13 +32,14 @@ MODES = {
     "chromatic-refocus": ("Chromatic Refocus", "cue", "Colour planes split at Drop, begin converging at Release, and resolve at Clean."),
     "mirror-cascade": ("Mirror Cascade", "cue", "The live plate folds into repeating reflections. Bass tilts the folds."),
     "photon-weave": ("Photon Weave", "cue", "Crossing ribbons weave the live plate together. Highs light the strands."),
+    "turbine-glass": ("Turbine Glass", "cue", "Curved glass blades advance one position per half beat, then clear."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
 }
 HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
 CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
-PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave"}
+PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass"}
 ALIGNMENTS = ("trigger", "impact")
 EFFECT = "timed-art"
 COLORS = {"anchor": "#fce5aa", "lead": "#66dcff", "impact": "#ff9bee", "release": "#a9f4bb", "clear": "#ffa96f"}
@@ -91,6 +92,8 @@ def projects_for(base, size, recording, mode, source_type):
     if mode in PAIRED_MODES:
         timing = dict(source=source_type, lead_beats=.55, release_cue_names=["Release"],
                       clear_cue_names=["Clean"], recovery_clock="beats")
+    if mode == "turbine-glass":
+        timing["pulse_period_beats"] = .5
     if source_type == "beat":
         timing.update(grid=dict(every_beats=2))
     elif source_type == "peak":
@@ -291,6 +294,13 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                                 and rows[end][1]["clear_cue"] == "Clean"
                                 and rows[end][1]["clear_source_seconds"] == 21.9,
                                 "The paired endpoint times do not match the authored cues")
+                    if path.parent.name == "turbine-glass":
+                        held = [(n, rows[n][1]["pulse_phase"]) for n in range(hit, release)]
+                        require(held[0] == (hit, 0.) and sum(b[1] < a[1] for a, b in zip(held, held[1:])) >= 2,
+                                "The half-beat pulse did not cycle during the hold")
+                        require(comps[1].frame(hit)[0].tobytes() != comps[1].frame(hit+5)[0].tobytes(),
+                                "The curved blades did not move during the hold")
+                        pair["hold_pulse_samples"] = held
                     midtail = (release + end) // 2
                     clean = untreated.frame(end)[0].tobytes()
                     require(rows[midtail][1]["phase"] == "tail"

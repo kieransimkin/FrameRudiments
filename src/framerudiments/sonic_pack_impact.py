@@ -8,7 +8,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 IMPACT_MODES = (
     "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
     "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass", "contour-ink",
-    "mirror-cascade", "photon-weave",
+    "mirror-cascade", "photon-weave", "turbine-glass",
 )
 
 
@@ -566,6 +566,44 @@ def _woven_artwork(mode, plate, palette, seed, bands, controls, depth):
     return Image.fromarray(result)
 
 
+def _turbine_glass(plate, palette, seed, bands, controls, depth, pulse_phase):
+    """Curved refractive blades advance exactly one cell per musical cycle."""
+    import numpy as np
+
+    w, h = plate.size
+    scale = min(w, h)
+    mx, my = (w-1)/2, (h-1)/2
+    blades = 4 + round(11 * controls["density"])
+    # The centre stays pinned. Twist and the cell root follow the same clock.
+    root = controls["phase"] * blades + (seed % 317)/317 - pulse_phase
+    curl = 1.0 + 2.2 * controls["speed"] + 1.1 * bands[0]
+    source = np.asarray(plate.convert("RGBa"))
+    result = np.array(plate)
+    colours = np.asarray(palette, dtype=np.float32)[:, :3]
+    x = (np.arange(w, dtype=np.float32)[None, :]-mx) / scale
+    for start in range(0, h, 64):
+        end = min(start+64, h)
+        y = (np.arange(start, end, dtype=np.float32)[:, None]-my) / scale
+        radius = np.hypot(x, y)
+        theta = np.arctan2(y, x)
+        cell = tau * (theta * blades / tau + radius * curl + root)
+        wave = np.sin(cell)
+        edge = ((1 + np.cos(cell)) * .5) ** 11
+        # Warp broad blades on the low band, with fine pale edges on highs.
+        twist = depth * (radius / (.08 + radius)) * (.06 + .26*controls["speed"] + .14*bands[0])
+        angle = theta + twist * (.58 + wave)
+        r = radius * (1 + depth * (.07 + .16*bands[1]) * wave)
+        sample = _sample_artwork(source, mx + r*np.cos(angle)*scale, my + r*np.sin(angle)*scale)
+        opacity = sample[..., 3:4] / 255
+        rgb = result[start:end, :, :3]
+        donor = sample[..., :3] + rgb * (1-opacity)
+        shade = (.13 * (1-wave) + edge * (.32 + .37*bands[2]))[..., None] * opacity
+        accent = colours[0] + (colours[2]-colours[0]) * np.clip(radius[..., None], 0, 1)
+        treated = donor + (accent-donor)*shade
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb), 0, 255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -585,11 +623,15 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
     if phase == "hold":
         # Hold the geometry/pose, not the source image underneath it.
         phase = "impact"
-    if mode in ("mirror-cascade", "photon-weave"):
+    if mode in ("mirror-cascade", "photon-weave", "turbine-glass"):
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
                     "tail": 1 - _ease(p), "rejoin": 0.}[phase]
         depth = envelope * amount * strength
-        return _woven_artwork(mode, plate, palette, seed, bands, controls, depth) if depth else plate
+        if not depth:
+            return plate
+        if mode == "turbine-glass":
+            return _turbine_glass(plate, palette, seed, bands, controls, depth, timing.get("pulse_phase", 0.))
+        return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
                     "tail": 1 - _ease(p), "rejoin": 0.}[phase]

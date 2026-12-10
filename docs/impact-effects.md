@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Fourteen treatments for footage, cover artwork or the output of earlier layers:
+Fifteen treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -18,6 +18,7 @@ Fourteen treatments for footage, cover artwork or the output of earlier layers:
 | `contour-ink` | The live plate becomes layered topographic ink bands, coloured by the cue's palette. |
 | `mirror-cascade` | Repeating strips fold into alternating mirrors. Bass tilts the fold field, mids broaden the reflected slice, and highs light its hinges. |
 | `photon-weave` | Crossing ribbons alternate over and under one another. Bass bends the fabric and highs light the exposed strands. |
+| `turbine-glass` | Curved glass blades rotate over the live plate. Bass deepens the twist, mids spread the refraction, and highs catch the edges. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -34,8 +35,8 @@ and rendering rectangle, and `opacity` crossfades the treatment with the
 original plate. The four [Show Effects controls](show-effects.md) and the
 existing saved spectrum, peaks and stage tracks are configured in the normal
 places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze,
-Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade
-and Photon Weave require
+Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
+Photon Weave and Turbine Glass require
 `pip install 'framerudiments[materials]'`.
 
 Mirror Cascade and Photon Weave act on the current composite, not a frozen
@@ -45,6 +46,16 @@ lighting depart from the original. Palette colours tint the hinge or ribbon
 highlights. Both keep the original alpha coverage and return the input pixels
 unchanged outside their cue envelope. In the comparison gallery the right
 panel lands on Drop, holds until Release and is clean at Clean.
+
+Turbine Glass keeps moving through the hold. Set
+`show_effect.impact_timing.pulse_period_beats` to the length of one blade step
+(default `1`, `0.5` for eighth-note motion, or `0` to stop the rotation).
+The cycle resets on the delivered impact frame, then uses beat distance from
+the scheduled impact on the source tempo map. It follows tempo changes and
+restarts on excerpt repeats. This does not change any cue, render timestamp,
+or soundtrack. The other impact looks do not use the pulse. `phase` sets the
+initial blade angle, `speed` controls refraction and curl, and `density` sets
+the number of blades. Spectrum and modulation remain active on the live plate.
 
 For instance, use the project's pinned cue file to close and open the iris:
 

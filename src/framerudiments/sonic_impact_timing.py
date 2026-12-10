@@ -45,7 +45,9 @@ class ImpactTiming:
             "source", "alignment", "lead_seconds", "tail_seconds", "nudge_seconds",
             "cue_names", "grid", "snap_to_grid", "rejoin_grid", "lead_beats", "tail_beats",
             "release_cue_names", "clear_cue_names", "recovery_clock", "handoff_seconds", "handoff_beats",
+            "pulse_period_beats",
         }, "impact_timing")
+        self.pulse_period_beats = number(config.get("pulse_period_beats", 1), "Impact pulse period beats", minimum=0)
         self.source = config.get("source", "peak")
         if self.source not in ("peak", "beat", "cue"):
             raise ValueError("impact_timing.source must be peak, beat or cue")
@@ -244,7 +246,7 @@ class ImpactTiming:
                              if self.source == "beat" else frozenset(names[i] for i in lanes))
         self.evidence = dict(
             handoff_seconds=self.handoff_seconds, handoff_beats=self.handoff_beats,
-            source=self.source, alignment=self.alignment,
+            source=self.source, alignment=self.alignment, pulse_period_beats=self.pulse_period_beats,
             lead_seconds=self.lead if self.lead_beats is None else None, lead_beats=self.lead_beats,
             tail_seconds=self.tail if self.tail_beats is None and not (self.locked_rejoin or paired) else None,
             tail_beats=self.tail_beats, rejoin_grid=config.get("rejoin_grid"),
@@ -282,25 +284,33 @@ class ImpactTiming:
         # The same native frame lattice drives the cue inspection report.
         cycle = self.cycle_at(ctx.frame)
         now = ctx.source_seconds
+        source_beat = p.clock.beat_at(now)
 
         def frame(seconds):
             return self.frame_at(seconds, cycle)
 
         def lead_progress(event):
-            return (1 - (event.impact_beat - p.clock.beat_at(now)) / self.lead_beats
+            return (1 - (event.impact_beat - source_beat) / self.lead_beats
                     if self.lead_beats else 1 - (event.seconds - now) / self.lead)
 
         def tail_progress(event):
-            return ((p.clock.beat_at(now) - event.release_beat) / event.tail_span_beats
+            return ((source_beat - event.release_beat) / event.tail_span_beats
                     if event.tail_span_beats else max(0., now - event.release) / (event.rejoin - event.release))
 
         def report(active, phase, progress):
+            period = self.pulse_period_beats
+            pulse_phase = 0.
+            if period and phase != "impact":
+                anchor_beat = active.impact_beat
+                if anchor_beat is None:
+                    anchor_beat = p.clock.beat_at(active.seconds)
+                pulse_phase = ((source_beat - anchor_beat) % period) / period
             return dict(
                 activation_end_source_seconds=self.activation_end(active),
                 phase=phase, progress=min(1., max(0., progress)), strength=active.strength, source=self.source,
                 anchor=active.anchor, source_anchor_seconds=active.anchor_seconds,
                 trigger_source_seconds=active.trigger, impact_source_seconds=active.seconds,
-                impact_source_beat=active.impact_beat,
+                impact_source_beat=active.impact_beat, pulse_phase=pulse_phase,
                 impact_frame=frame(active.seconds), target_beat=active.target_beat,
                 rejoin_source_seconds=active.rejoin,
                 rejoin_frame=frame(active.rejoin) if active.rejoin < self.end else None,

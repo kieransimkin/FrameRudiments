@@ -392,7 +392,7 @@ def paired_timing(**extra):
 
 
 @pytest.mark.parametrize(("clock", "fraction"), [("beats", .4), ("seconds", .2)])
-@pytest.mark.parametrize("mode", ["chromatic-refocus", "mirror-cascade", "photon-weave"])
+@pytest.mark.parametrize("mode", ["chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass"])
 def test_paired_cues_keep_three_anchors_and_choose_the_clock_between_them(fixture, clock, fraction, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.600]Release\n[00:02.100]Clean\n")
     with (
@@ -477,6 +477,41 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     assert still.tobytes() != render(live=plate.transpose(Image.Transpose.FLIP_TOP_BOTTOM)).tobytes()
     assert still.convert("RGBa").tobytes() == render(live=hidden).convert("RGBa").tobytes()
     assert render(timing=dict(impact, phase="clear")) is plate
+
+
+@pytest.mark.parametrize("lead", [{"lead_beats": .5}, {"lead_seconds": .2}])
+def test_turbine_glass_cycles_on_variable_beats_without_carry_into_repeat(fixture, lead):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:02.700]Release\n[00:03.300]Clean\n")
+    timing = paired_timing()
+    del timing["lead_beats"]
+    timing.update(lead)
+    with (
+        closing(Compositor(configured(fixture, "turbine-glass", repeats=2,
+                                      timing=dict(timing, pulse_period_beats=1), **pins), scene=drawing)) as moving,
+        closing(Compositor(configured(fixture, "turbine-glass",
+                                      timing=dict(timing, pulse_period_beats=0), **pins), scene=drawing)) as still,
+    ):
+        on_hit, hit = report(moving, 42)
+        assert hit["pulse_phase"] == 0
+        for frame, expected in ((46, 4/9), (51, 0), (63, .5), (75, 0)):
+            pixels, state = report(moving, frame)
+            phase = state["pulse_phase"]
+            assert min(abs(phase-expected), abs(phase-expected-1)) < 1e-9
+            assert state["phase"] == "hold"
+            frozen, frozen_state = report(still, frame)
+            assert frozen_state["pulse_phase"] == 0
+            if expected != 0:
+                assert pixels.tobytes() != frozen.tobytes()
+            else:
+                assert pixels.tobytes() == frozen.tobytes()
+        repeated, event = report(moving, 162)
+        assert event["pulse_phase"] == 0 and event["impact_frame"] == 162
+        assert repeated.tobytes() == on_hit.tobytes() == report(moving, 42)[0].tobytes()
+
+
+def test_impact_pulse_rejects_negative_period(fixture):
+    with pytest.raises(ValueError, match="Impact pulse period beats"):
+        Compositor(configured(fixture, "turbine-glass", timing={"pulse_period_beats": -1}))
 
 
 def test_refocus_focal_planes_extend_edge_pixels_without_rectangular_borders():
