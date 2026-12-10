@@ -360,3 +360,66 @@ def test_beat_score_rejects_ambiguous_or_invalid_timing(source, rules, error):
     project = _beat_score(source, rules, samples=1)
     with pytest.raises(ValueError, match=error):
         Compositor(project, layer_cache=False)
+
+
+def test_score_markers_follow_resolved_starts_and_keep_fades_editable(source, capsys):
+    import json
+    from framerudiments.midi_m15_cli import main
+
+    project = _beat_score(source, {
+        "Build": {"state": {"gain": {"opacity": .8}}, "transition_beats": 1, "quantize_beats": 1},
+        "Drop": {"state": {"gain": {"opacity": 1}}, "transition_beats": .5, "quantize_beats": 1},
+    }, samples=1)
+    midi = project.base / "score-marked.mid"
+    _marked_smf(midi)
+    path, binds, output = (project.base / n for n in ("scored.json", "binding.json", "sync-take.json"))
+    path.write_text(json.dumps(project.data), encoding="utf-8")
+    binds.write_text(json.dumps(BINDINGS), encoding="utf-8")
+    assert main(["import-controls", str(path), str(midi), "--bindings", str(binds), "--score-cue-markers",
+                 "--output", str(output), "--lease-frames", "1"]) == 0
+    readback = json.loads(capsys.readouterr().out)["take"]["capture"]
+    assert readback["kind"] == "standard_midi_score_markers"
+    assert [(r["label"], r["first_frame"]) for r in readback["cue_anchors"]] == [("Build", 9), ("Drop", 18)]
+    assert [r["authored_source_seconds"] for r in readback["cue_anchors"]] == [.3, .5]
+    assert [r["source_seconds"] for r in readback["cue_anchors"]] == pytest.approx([.4, .55])
+    stored = json.loads(output.read_text(encoding="utf-8"))
+    assert [v["frame"] for v in stored["events"]] == [9, 14, 18]
+    ordinary = import_midi_controls(project, _pin(midi), bindings=BINDINGS, cue_markers=True, lease_frames=1)
+    assert [v["frame"] for v in ordinary.document()["events"]][::2] == [3, 15]
+    midi.unlink()
+    data = dict(project.data, midi_control_take=_pin(output))
+    with closing(Compositor(Project(data, project.base), layer_cache=False)) as comp:
+        for f, cue in ((9, "Build"), (18, "Drop")):
+            comp.frame(f - 1)
+            assert comp.evidence()["performance_score"]["last_used"]["cue"] != cue
+            comp.frame(f)
+            evidence = comp.evidence()
+            assert evidence["performance_score"]["last_used"]["cue"] == cue
+            assert evidence["midi_controls"]["last_used"]["active_controls"] == ["/midi/cc/1/16"]
+        pixels = comp.frame(18)[0].tobytes()
+        comp.frame(2)
+        assert comp.frame(18)[0].tobytes() == pixels
+    edit = deepcopy(data)
+    edit["performance_score"]["cues"]["Drop"].update(transition_beats=.35, state={"gain": {"opacity": .6}})
+    with closing(Compositor(Project(edit, project.base), layer_cache=False)) as comp:
+        assert _opacity(comp, 18) == 0
+    edit["performance_score"]["cues"]["Drop"]["phase_beats"] = .9  # now snaps to a different frame
+    with pytest.raises(ValueError, match="cue start changed"):
+        Compositor(Project(edit, project.base), layer_cache=False)
+
+
+def test_score_markers_need_resolved_visual_cues(source):
+    score = _beat_score(source, {
+        "Build": {"state": {"gain": {"opacity": .8}}},
+        "Drop": {"state": {"gain": {"opacity": 1}}, "quantize_beats": 4},
+    }, samples=1)
+    midi = score.base / "missing-scored-drop.mid"
+    _marked_smf(midi)
+    with pytest.raises(ValueError, match="active Performance Score cue"):
+        import_midi_controls(score, _pin(midi), bindings=BINDINGS, score_cue_markers=True, lease_frames=1)
+    bare = _score(source)
+    data = dict(bare.data)
+    data.pop("performance_score")
+    with pytest.raises(ValueError, match="needs named Performance Score cues"):
+        import_midi_controls(Project(data, bare.base), _pin(midi), bindings=BINDINGS,
+                             score_cue_markers=True, lease_frames=1)

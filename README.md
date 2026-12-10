@@ -4,7 +4,7 @@
 compares four treatments on StemLab's pinned *Star Lights Glow*: [Beat Prism](docs/beat-prism.md)
 samples different times through masks, [Relight the Set](docs/relight-the-set.md) follows geometry,
 [Type Choreography](docs/type-choreography.md) animates playable accents around a steady title, and
-[Performance Score](docs/performance-score.md) layers an authored control take over cue states, with optional StemLab beat-map or named cue-marker alignment, and supports cue fades measured in beats.
+[Performance Score](docs/performance-score.md) layers an authored control take over cue states, with optional StemLab beat-map or named cue-marker alignment, and supports beat-duration fades and MIDI alignment to the resolved visual cues.
 
 [Checked legacy headers and helpers, scoped values and palettes, bounded controls and pinned clocks](docs/isf-audio.md#upstream-compatibility) expand the checked upstream ISF subset.
 

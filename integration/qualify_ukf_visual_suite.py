@@ -201,6 +201,28 @@ def qualified_video(root, audio, path, projects, size, rate, ffmpeg, ffprobe, *,
             cue_proof = dict(first_quantized_frame=frame, authored_source_seconds=timing["authored_source_seconds"],
                              quantized_source_seconds=timing["source_seconds"], transition_beats=0.5)
             sample_frames.update((frame - 1, frame, frame + 1))
+        if path.parent.name == "cue-sync":
+            raw, aligned = comps
+            marker = next(row for row in aligned.evidence()["midi_controls"]["capture"]["cue_anchors"]
+                          if row["label"] == "Drop")
+            frame = marker["first_frame"]
+            raw_frame = ceil((marker["authored_source_seconds"] - START) * FPS - 1e-8)
+            require(raw_frame < frame, "Expected the visual cue after the authored cue")
+            aligned.frame(frame - 1)
+            require(aligned.evidence()["performance_score"]["last_used"]["cue"] != "Drop",
+                    "Visual Drop arrived before its resolved marker")
+            aligned.frame(frame)
+            report = aligned.evidence()
+            require(report["performance_score"]["last_used"]["cue"] == "Drop"
+                    and "/midi/cc/1/16" in report["midi_controls"]["last_used"]["active_controls"],
+                    "Expected MIDI and visual Drop on the same frame")
+            raw.frame(raw_frame)
+            raw_report = raw.evidence()
+            require(raw_report["performance_score"]["last_used"]["cue"] != "Drop"
+                    and "/midi/cc/1/16" in raw_report["midi_controls"]["last_used"]["active_controls"],
+                    "Expected original-cue MIDI to lead the quantized visual Drop")
+            cue_proof = dict(raw_midi_frame=raw_frame, resolved_midi_and_visual_frame=frame)
+            sample_frames.update((raw_frame, frame - 1, frame, frame + 1))
         with subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
             try:
                 for i in range(FRAMES):
@@ -251,6 +273,7 @@ def gallery_html(source, clips, drop):
         "type-choreography": ("Type Choreography", "The lead title stays put; its echo reacts around it."),
         "performance-score": ("Performance Score", "One motif; compare file tempo, the song beat grid, and named section markers."),
         "beat-ramp": ("Beat-clocked cues", "Watch the right-hand Drop cue wait for the next beat, then fade over half a beat."),
+        "cue-sync": ("MIDI plus visual cues", "The left-hand MIDI follows the original cue. On the right it waits for the visual Drop."),
     }
     sections = []
     for slug, variants in clips.items():
@@ -283,7 +306,7 @@ The cue names and MIDI controller moves were authored for this demo.</p>
 
 def run(output, local_master):
     from relight_suite_demo import relight_demo_layer
-    from performance_score_suite_demo import performance_demo_projects
+    from performance_score_suite_demo import performance_demo_projects, score_synced_demo_projects
 
     ffmpeg, ffprobe = binaries()
     temporary_preflight(output.parent)
@@ -325,6 +348,7 @@ def run(output, local_master):
             "type-choreography": typography_demo_projects(base, plate, recording, anchors.index(target) % 4),
             "performance-score": performance,
             "beat-ramp": [("Seconds", ordinary), ("Beat-clocked", beat_score)],
+            "cue-sync": score_synced_demo_projects(root, aspect, beat_score),
         }
         for slug, projects in treatments.items():
             clips.setdefault(slug, {})[aspect] = qualified_video(

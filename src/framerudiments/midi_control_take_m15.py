@@ -97,10 +97,15 @@ class MIDIControlTake(FiniteControlTake):
     def __init__(self, document, project, graph):
         super().__init__(document, project, graph)
         capture = document["capture"]
-        if capture.get("kind") == "standard_midi_cue_markers":
+        kind = capture.get("kind")
+        if kind in ("standard_midi_cue_markers", "standard_midi_score_markers"):
             cue_file = project.data.get("cues")
             if not cue_file or project.ref(cue_file)["sha256"] != capture.get("cue_sha256"):
                 raise ValueError("Cue-aligned MIDI take needs its original cue pin; re-import after cue edits")
+        if kind == "standard_midi_score_markers":
+            from .midi_cue_alignment import validate_score_marker_timing
+
+            validate_score_marker_timing(project, capture)
 
     def validate_event(self, row, binding):
         if binding.map_raw(row['raw']) != row['value']:

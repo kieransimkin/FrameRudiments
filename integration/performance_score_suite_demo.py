@@ -124,3 +124,19 @@ def performance_demo_projects(root, aspect, base, plate):
                 raise ValueError("Every authored marker needs a control event on its matching cue frame")
         result.append((label, dict(deepcopy(cue_only), midi_control_take=take.write(root / f"take-{mode}.json"))))
     return result
+
+
+def score_synced_demo_projects(root, aspect, data):
+    """Same beat-clocked score with raw-cue and resolved-score MIDI timing."""
+    root = Path(root)
+    assets = root / f"performance-{aspect}"
+    project = Project(data, root)
+    bindings = [{"message": "cc", "channel": 1, "controller": 16, "node": "performance-amount",
+                 "property": "opacity", "minimum": 0, "maximum": 1}]
+    return [
+        (label, dict(data, midi_control_take=import_midi_controls(
+            project, _pin(assets / "gesture.mid"), bindings=bindings, lease_frames=10, **{option: True},
+        ).write(assets / f"{option}.json")))
+        for label, option in [("MIDI follows original cue", "cue_markers"),
+                              ("MIDI follows visual cue", "score_cue_markers")]
+    ]

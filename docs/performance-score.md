@@ -72,10 +72,9 @@ that would cross the source cut is omitted; conflicting resolved cues are
 rejected instead of picking a winner.
 
 Existing seconds cues are unchanged. Neither the pinned cue file nor the
-audio moves. Imported `--cue-markers` still match the original cue time; if
-the MIDI gesture and the visual transition must share the same new start,
-author that time in the cue file. The render report lists the authored and
-resolved times of adjusted visual cues.
+audio moves. Imported `--cue-markers` still match the original cue time.
+Use `--score-cue-markers` to follow the resolved visual start instead. The
+render report retains both the authored and resolved times.
 
 [Compare seconds and beat-clocked fades](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/#beat-ramp).
 Both panels use the same excerpt and cue file.
@@ -174,3 +173,27 @@ are dropped. The anchors refer to the first source cycle. Tail events can
 continue through a repeat, but the importer does not duplicate a gesture.
 Audio and structural cues are never moved. Cue-aligned takes pin the cue file
 as well as the project clock. Re-import after editing cues or the beat map.
+
+
+## Start MIDI and the visual cue together
+
+Choose `--score-cue-markers` instead of `--cue-markers` or either offset
+to have `FR:` markers follow **resolved Performance Score starts**. Each
+marked name must match a single authored cue within the excerpt and be used
+by the score. If its visual cue is snapped forward, the attached MIDI
+gesture follows. The time warp between marked positions is still measured
+in musical beats. The audio, original cue file, and existing fade durations
+don't move.
+
+```shell
+framerudiments-midi import-controls scene.json gesture.mid \
+  --score-cue-markers --bindings cc-bindings.json --lease-frames 18 \
+  --output performance-take.json
+```
+
+Replay checks the source clock, cue file and the specific visual starts in
+the take. Re-import if you change a matched start; edits to fade durations
+or scored values alone don't require re-import. The original
+`--cue-markers` mode remains unchanged.
+
+[Compare original versus resolved cue alignment](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/#cue-sync).
