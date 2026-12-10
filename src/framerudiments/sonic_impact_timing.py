@@ -37,6 +37,36 @@ def cue_names(config, field):
     return set(labels)
 
 
+@dataclass(frozen=True, slots=True)
+class _ProgressCurve:
+    """An optional renderer-only time warp, with exact fixed endpoints."""
+
+    stops: tuple[float, ...]
+    values: tuple[float, ...]
+
+    @classmethod
+    def parse(cls, raw, name):
+        if not isinstance(raw, list) or len(raw) < 2 or any(
+            not isinstance(point, list) or len(point) != 2 for point in raw
+        ):
+            raise ValueError(f"impact_timing.{name} needs a list of [time, progress] pairs")
+        field = f"impact_timing.{name}"
+        stops, values = zip(*(tuple(number(v, field, minimum=0, maximum=1) for v in point) for point in raw))
+        if (stops[0], values[0], stops[-1], values[-1]) != (0., 0., 1., 1.):
+            raise ValueError(f"{field} must start at [0, 0] and end at [1, 1]")
+        if any(b <= a for a, b in zip(stops, stops[1:])):
+            raise ValueError(f"{field} time fractions must be strictly increasing")
+        return cls(stops, values)
+
+    def sample(self, progress):
+        if progress == 0. or progress == 1.:
+            return progress
+        i = bisect_right(self.stops, progress)
+        left, right = self.stops[i-1], self.stops[i]
+        a, b = self.values[i-1], self.values[i]
+        return a + (b-a) * (progress-left) / (right-left)
+
+
 class ImpactTiming:
     """Precompute source targets. Draw any frame without playing earlier frames."""
 
@@ -45,9 +75,13 @@ class ImpactTiming:
             "source", "alignment", "lead_seconds", "tail_seconds", "nudge_seconds",
             "cue_names", "grid", "snap_to_grid", "rejoin_grid", "lead_beats", "tail_beats",
             "release_cue_names", "clear_cue_names", "recovery_clock", "handoff_seconds", "handoff_beats",
-            "pulse_period_beats",
+            "pulse_period_beats", "lead_curve", "recovery_curve",
         }, "impact_timing")
         self.pulse_period_beats = number(config.get("pulse_period_beats", 1), "Impact pulse period beats", minimum=0)
+        self.lead_curve, self.recovery_curve = (
+            _ProgressCurve.parse(config[key], key) if key in config else None
+            for key in ("lead_curve", "recovery_curve")
+        )
         self.source = config.get("source", "peak")
         if self.source not in ("peak", "beat", "cue"):
             raise ValueError("impact_timing.source must be peak, beat or cue")
@@ -247,6 +281,7 @@ class ImpactTiming:
         self.evidence = dict(
             handoff_seconds=self.handoff_seconds, handoff_beats=self.handoff_beats,
             source=self.source, alignment=self.alignment, pulse_period_beats=self.pulse_period_beats,
+            lead_curve=config.get("lead_curve"), recovery_curve=config.get("recovery_curve"),
             lead_seconds=self.lead if self.lead_beats is None else None, lead_beats=self.lead_beats,
             tail_seconds=self.tail if self.tail_beats is None and not (self.locked_rejoin or paired) else None,
             tail_beats=self.tail_beats, rejoin_grid=config.get("rejoin_grid"),
@@ -298,6 +333,8 @@ class ImpactTiming:
                     if event.tail_span_beats else max(0., now - event.release) / (event.rejoin - event.release))
 
         def report(active, phase, progress):
+            progress = min(1., max(0., progress))
+            curve = self.lead_curve if phase == "lead" else self.recovery_curve if phase == "tail" else None
             period = self.pulse_period_beats
             pulse_phase = 0.
             if period and phase != "impact":
@@ -307,7 +344,8 @@ class ImpactTiming:
                 pulse_phase = ((source_beat - anchor_beat) % period) / period
             return dict(
                 activation_end_source_seconds=self.activation_end(active),
-                phase=phase, progress=min(1., max(0., progress)), strength=active.strength, source=self.source,
+                phase=phase, progress=progress, render_progress=curve.sample(progress) if curve else progress,
+                strength=active.strength, source=self.source,
                 anchor=active.anchor, source_anchor_seconds=active.anchor_seconds,
                 trigger_source_seconds=active.trigger, impact_source_seconds=active.seconds,
                 impact_source_beat=active.impact_beat, pulse_phase=pulse_phase,

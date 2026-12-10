@@ -509,6 +509,61 @@ def test_turbine_glass_cycles_on_variable_beats_without_carry_into_repeat(fixtur
         assert repeated.tobytes() == on_hit.tobytes() == report(moving, 42)[0].tobytes()
 
 
+@pytest.mark.parametrize("clock,fraction", [("beats", .4), ("seconds", .2)])
+def test_lead_and_recovery_curves_move_artwork_not_cue_frames(fixture, clock, fraction):
+    pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.600]Release\n[00:02.100]Clean\n")
+    timing = paired_timing(recovery_clock=clock)
+    shaped = dict(timing, lead_curve=[[0, 0], [.5, .1], [1, 1]],
+                  recovery_curve=[[0, 0], [.5, .1], [1, 1]])
+    with (
+        closing(Compositor(configured(fixture, "turbine-glass", timing=timing, **pins), scene=drawing)) as default,
+        closing(Compositor(configured(fixture, "turbine-glass", timing=shaped, **pins), scene=drawing)) as altered,
+        closing(Compositor(clean(fixture, **pins), scene=drawing)) as untreated,
+    ):
+        for frame, phase in [(38, "lead"), (42, "impact"), (45, "hold"),
+                             (48, "release"), (51, "tail"), (63, "clear")]:
+            left, a = report(default, frame)
+            right, b = report(altered, frame)
+            assert a["phase"] == b["phase"] == phase
+            assert (a["progress"], a["pulse_phase"]) == (b["progress"], b["pulse_phase"])
+            assert a["render_progress"] == a["progress"]
+            assert (b["impact_frame"], b["release_frame"], b["clear_frame"]) == (42, 48, 63)
+            if phase in ("lead", "tail"):
+                assert 0 < b["render_progress"] < b["progress"] < 1
+                assert left.tobytes() != right.tobytes()
+                if phase == "tail":
+                    assert b["progress"] == pytest.approx(fraction)
+                    assert b["render_progress"] == pytest.approx(fraction * .2)
+            else:
+                assert a["render_progress"] == b["render_progress"]
+                assert left.tobytes() == right.tobytes()
+            if phase == "clear":
+                assert right.tobytes() == untreated.frame(frame)[0].tobytes()
+        assert report(altered, 51)[1]["render_progress"] == pytest.approx(fraction * .2)
+
+
+def test_progress_curve_allows_pause_and_reversal_between_fixed_endpoints():
+    from framerudiments.sonic_impact_timing import _ProgressCurve
+
+    curve = _ProgressCurve.parse([[0, 0], [.2, .7], [.4, .7], [.6, .4], [1, 1]], "lead_curve")
+    assert curve.sample(0) == 0
+    assert curve.sample(.3) == pytest.approx(.7)
+    assert curve.sample(.5) == pytest.approx(.55)
+    assert curve.sample(1) == 1
+
+
+@pytest.mark.parametrize("bad,error", [
+    (None, "time, progress"),
+    ([[0, 0], [1, .9]], "start at"),
+    ([[0, 0], [.5, .4], [.5, .5], [1, 1]], "strictly increasing"),
+    ([[0, 0], [.5, 1.1], [1, 1]], "outside"),
+    ([[0, 0], [.5, False], [1, 1]], "finite"),
+])
+def test_bad_impact_curve_fails_project_validation(fixture, bad, error):
+    with pytest.raises(ValueError, match=error):
+        Compositor(configured(fixture, "turbine-glass", timing={"recovery_curve": bad}))
+
+
 def test_impact_pulse_rejects_negative_period(fixture):
     with pytest.raises(ValueError, match="Impact pulse period beats"):
         Compositor(configured(fixture, "turbine-glass", timing={"pulse_period_beats": -1}))

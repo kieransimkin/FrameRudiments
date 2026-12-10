@@ -33,13 +33,14 @@ MODES = {
     "mirror-cascade": ("Mirror Cascade", "cue", "The live plate folds into repeating reflections. Bass tilts the folds."),
     "photon-weave": ("Photon Weave", "cue", "Crossing ribbons weave the live plate together. Highs light the strands."),
     "turbine-glass": ("Turbine Glass", "cue", "Curved glass blades advance one position per half beat, then clear."),
+    "cue-curves": ("Shaped Cue Motion", "cue", "Same Turbine Glass cues; the right panel delays the wind-up and holds longer before clearing."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
 }
 HOLD_MODES = {"orbital-squeeze", "relief-stamp"}
 CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
-PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass"}
+PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass", "cue-curves"}
 ALIGNMENTS = ("trigger", "impact")
 EFFECT = "timed-art"
 COLORS = {"anchor": "#fce5aa", "lead": "#66dcff", "impact": "#ff9bee", "release": "#a9f4bb", "clear": "#ffa96f"}
@@ -92,8 +93,11 @@ def projects_for(base, size, recording, mode, source_type):
     if mode in PAIRED_MODES:
         timing = dict(source=source_type, lead_beats=.55, release_cue_names=["Release"],
                       clear_cue_names=["Clean"], recovery_clock="beats")
-    if mode == "turbine-glass":
+    comparison = mode == "cue-curves"
+    if mode in ("turbine-glass", "cue-curves"):
         timing["pulse_period_beats"] = .5
+    shaped = dict(lead_curve=[[0, 0], [.46, .05], [.68, .25], [1, 1]],
+                  recovery_curve=[[0, 0], [.55, .04], [.78, .25], [1, 1]])
     if source_type == "beat":
         timing.update(grid=dict(every_beats=2))
     elif source_type == "peak":
@@ -109,12 +113,13 @@ def projects_for(base, size, recording, mode, source_type):
             base,
             layers=[
                 dict(
-                    id=EFFECT, type="sonic-visualiser", mode=mode, bounds=[0, 0, *size],
+                    id=EFFECT, type="sonic-visualiser", mode="turbine-glass" if comparison else mode, bounds=[0, 0, *size],
                     palette=["#63d6ff", "#e97dff", "#fff1a9", "#77f8d4"], seed=24,
                     spectrum=dict(file=pin(recording), bands=[[35, 180], [180, 1500], [1500, 9000]], gain=1.4),
                     peaks=peaks,
                     show_effect=dict(amount=.96, density=.59, beat_clock="source",
-                                     impact_timing=dict(timing, alignment=alignment)),
+                                     impact_timing=dict(timing, alignment=alignment) if not comparison else
+                                     dict(timing, alignment="impact", **(shaped if alignment == "impact" else {}))),
                 ),
             ],
         )
@@ -126,7 +131,7 @@ def timing_at(comp):
     return comp.frame_reports()[EFFECT]["show_effect"]["timing"]
 
 
-def marker_strip(draw, w, y, frame, impacts):
+def marker_strip(draw, w, y, frame, impacts, labels):
     """A source-frame ruler with static verified anchors and live playhead."""
     left, right = 14, w - 15
     span = right - left
@@ -151,12 +156,14 @@ def marker_strip(draw, w, y, frame, impacts):
         draw.rectangle((lx, y + 62, lx + 3, y + 69), fill=COLORS[key])
         draw.text((lx + 9, y + 57), label, font=legend_font, fill="#c2d3e4")
         lx += round(legend_font.getlength(label)) + 23
-    draw.text((left, y + 1), "Anchor   ·   Start on hit   ·   Land on hit",
+    draw.text((left, y + 1), "Anchor   ·   " + "   ·   ".join(labels),
               font=ImageFont.load_default(size=14), fill="#edf5ff")
 
 
 def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
     panel_w, panel_h = size
+    comparison = path.parent.name == "cue-curves"
+    labels = ("Default motion", "Shaped motion") if comparison else ("Start on hit", "Land on hit")
     screen = (2 * panel_w + GAP, panel_h + LABEL + FOOTER)
     path.parent.mkdir(parents=True, exist_ok=True)
     command = [
@@ -216,7 +223,7 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                 require(panel.size == size, "Native panel size changed")
                 strip.paste(panel, (j * (panel_w + GAP), 0))
             row_hashes = [sha256(p.tobytes()).hexdigest() for p in panels]
-            if frame in anchor_neighbors or frame % 23 == 0:
+            if comparison or frame in anchor_neighbors or frame % 23 == 0:
                 sample_hashes[frame] = row_hashes
             if any(row and row["phase"] == "impact" for row in reports):
                 sample_hashes[frame] = row_hashes
@@ -228,6 +235,24 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
         matched = []
         for anchor in sorted(observed[0].keys() & observed[1].keys()):
             a, b = (obs[anchor] for obs in observed)
+            if comparison:
+                require(a == b, "A curve changed an artwork cue landmark")
+                f, release, clear = (b[key] for key in ("impact_frame", "release_frame", "clear_frame"))
+                proof = {"lead": (b["lead_frame"] + f) // 2, "tail": (release + clear) // 2}
+                for phase, sample in proof.items():
+                    left, right = rows[sample]
+                    require(left["phase"] == right["phase"] == phase and left["progress"] == right["progress"]
+                            and left["render_progress"] == left["progress"]
+                            and right["render_progress"] < right["progress"]
+                            and sample_hashes[sample][0] != sample_hashes[sample][1],
+                            f"The {phase} curve was not visible between matching cues")
+                require(all(sample_hashes[k][0] == sample_hashes[k][1] for k in (f, release, clear)),
+                        "Curve endpoints did not retain the same pixels")
+                matched.append(dict(trigger=a, impact=b, differing_frame=proof["tail"], shaped_samples=[
+                    dict(phase=phase, frame=k, time_progress=rows[k][1]["progress"],
+                         motion_progress=rows[k][1]["render_progress"]) for phase, k in proof.items()
+                ]))
+                continue
             if (a["impact_frame"] is not None and b["impact_frame"] is not None and b["lead_frame"] is not None
                     and b["impact_frame"] == b["anchor_frame"] and a["lead_frame"] == a["anchor_frame"]
                     and b["lead_frame"] < b["anchor_frame"] < a["impact_frame"]):
@@ -346,7 +371,7 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                     with Image.open(panel_dir / f"{frame:04d}.png") as strip:
                         present.paste(strip, (0, LABEL))
                     draw = ImageDraw.Draw(present)
-                    for j, label in enumerate(("Start on hit", "Land on hit")):
+                    for j, label in enumerate(labels):
                         off = 10 + j * (panel_w + GAP)
                         row = rows[frame][j]
                         phase = row["phase"] if row else "idle"
@@ -355,9 +380,12 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                         if phase == "impact":
                             draw.rectangle((off - 10, 0, off - 11 + panel_w, 2), fill=colors["impact"])
                         draw.text((off, 7), label, font=header, fill="#f0f6ff")
-                        draw.text((off, 30), f"F{frame:03d} · {now:06.3f}s · {phase.upper()}",
+                        detail = f"F{frame:03d} · {now:06.3f}s · {phase.upper()}"
+                        if comparison and phase in ("lead", "tail"):
+                            detail = f'F{frame:03d} · {phase.upper()} · {row["render_progress"]:.0%} motion'
+                        draw.text((off, 30), detail,
                                   font=info, fill=colors.get(phase, "#a1b7cb"))
-                    marker_strip(draw, screen[0], LABEL + panel_h + 4, frame, plot)
+                    marker_strip(draw, screen[0], LABEL + panel_h + 4, frame, plot, labels)
                     encoder.stdin.write(present.tobytes())
                     if frame == poster_frame:
                         present.save(path.with_suffix(".png"))
@@ -393,6 +421,11 @@ def gallery_html(source, clips):
         recovery = (f' The right panel holds until Release (frame {wide_proof["release_verified_frame"]}) '
                     f'and returns to the original artwork at Clean (frame {wide_proof["clean_return_frame"]}).'
                     if mode in PAIRED_MODES else "")
+        if mode == "cue-curves":
+            sections.append(f'<section id="{mode}"><h2>{heading}</h2><p>{description}</p>'
+                            f'<p>Both panels land on frame {wide_proof["impact"]["impact_frame"]}.'
+                            f'{recovery}</p>{players}</section>')
+            continue
         sections.append(f'<section id="{mode}"><h2>{heading}</h2><p>{description}</p>'
                         f'<p>Example: the right panel lands on frame {wide_proof["impact"]["impact_frame"]}; '
                         f'the left panel lands on frame {wide_proof["trigger"]["impact_frame"]}.{recovery}</p>{players}</section>')

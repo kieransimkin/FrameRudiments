@@ -57,6 +57,33 @@ or soundtrack. The other impact looks do not use the pulse. `phase` sets the
 initial blade angle, `speed` controls refraction and curl, and `density` sets
 the number of blades. Spectrum and modulation remain active on the live plate.
 
+### Shape the motion without moving the cues
+
+Optional `impact_timing.lead_curve` and `impact_timing.recovery_curve` map the
+fraction of the respective time window to the fraction of motion the renderer
+sees. They replace neither the source clock nor the renderer's own easing.
+For example:
+
+```json
+{
+  "lead_curve": [[0, 0], [0.5, 0.1], [1, 1]],
+  "recovery_curve": [[0, 0], [0.55, 0.04], [0.78, 0.25], [1, 1]]
+}
+```
+
+The renderer winds up late and stays near the impact pose for the first half of
+recovery. Both curves are optional, start at `[0, 0]` and finish at `[1, 1]`.
+Time fractions must increase strictly, while motion can pause or briefly
+reverse; all values stay between zero and one. Motion between points is
+interpolated linearly. Frame reports expose the original `progress` and the
+shaped `render_progress`. A curve follows the existing seconds or beat window,
+and does not move the impact, hold, release or clean frames, change Turbine
+Glass's beat phase, or alter a separate handoff's crossfade weight.
+
+[Compare default and shaped motion on the same cues](https://kieransimkin.github.io/FrameRudiments/impact-effects/#cue-curves).
+
+### Choose a timing source
+
 For instance, use the project's pinned cue file to close and open the iris:
 
 ```json

@@ -614,7 +614,7 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
     if amount <= 0:
         return plate
     phase, p, strength = ("off", 0, 0) if timing is None else (
-        timing["phase"], timing["progress"], timing["strength"]
+        timing["phase"], timing.get("render_progress", timing["progress"]), timing["strength"]
     )
     if phase == "clear":
         phase, p, strength = "off", 0, 0
