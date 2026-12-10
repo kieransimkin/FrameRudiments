@@ -297,6 +297,9 @@ For the source, pick one:
 - **Named cues** (`source: "cue"`): use exact `cue_names` from the pinned
   LRC or CUE file. They are the authored source times, separate from any
   stage-track cue quantisation.
+- **Named cues and recorded peaks** (`source: "cue+peak"`): use
+  `impact_timing.cue_names` and `show_effect.peak_lanes` together on one layer.
+  The two kinds share the same timing settings and can lead into one another.
 
 For peaks or cues, set `snap_to_grid: true` to opt into grid snapping. Use
 `grid.subdivision`, `phase_beats`, `swing`, `mode`
@@ -443,6 +446,38 @@ alongside the blend weight, so you can see the effective controls, palette
 and seed for both sides.
 
 [Watch a direct switch and beat-spaced handoff on the same music](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).
+
+### Hand an authored look to recorded percussion
+
+Use one timeline instead of stacking the two backdrop effects. For example,
+configure a pinned cue named Drop and a configured peak lane named Snare:
+
+```json
+"show_effect": {
+  "peak_lanes": ["Snare"],
+  "cue_looks": {"Drop": "radial-punch", "Snare": "tape-splice"},
+  "impact_timing": {
+    "source": "cue+peak",
+    "cue_names": ["Drop"],
+    "lead_beats": 0.65,
+    "tail_seconds": 0.4,
+    "handoff_beats": 0.5
+  }
+}
+```
+
+Peaks stay at their recorded times unless you opt into snapping or nudging.
+The most recent impact takes over; the optional handoff blends the outgoing
+look into the next lead only while both are active. If two targets have
+exactly the same time, the authored cue wins. If two different target times
+round up to the same output frame, the later target still wins. Use distinct
+names for selected peak lanes and impact cues. `reactive: false` leaves the
+authored impacts enabled and skips peak impacts and spectrum modulation.
+Frame reports identify each event as `"cue"` or `"peak"`, including during
+a handoff, and the cue inspection report retains that origin for each mark.
+
+[Compare a direct cut with a blend from Radial Punch into Tape Splice](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/#cue-to-snare).
+
 
 ### Change a look while it is still active
 

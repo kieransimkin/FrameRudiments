@@ -1406,3 +1406,81 @@ def test_cue_stills_require_a_matching_export_before_creating_a_folder(fixture):
     with pytest.raises(ValueError, match="matching the native frame grid"):
         inspect_artwork_cues(project, video=export, ffprobe=ffprobe, cue_stills=folder, cue_names=["Release"])
     assert not folder.exists()
+
+
+def mixed_project(fixture, *, labels="[00:00.250]Drop\n", blend=.25, reactive=True, **changes):
+    config = dict(source="cue+peak", cue_names=["Drop"], lead_seconds=.22, tail_seconds=.55,
+                  handoff_seconds=blend)
+    project = configured(fixture, "radial-punch", timing=dict(config, **changes), repeats=2,
+                         **tempo_fixture(fixture, labels))
+    project.data["layers"][0]["show_effect"].update(
+        reactive=reactive, cue_looks={"Drop": "radial-punch", "Snare": "tape-splice"})
+    return project
+
+
+def test_cues_handoff_to_unsnapped_peak_on_one_live_plate(fixture):
+    import json
+
+    from framerudiments.sonic_cue_inspection import inspect_artwork_cues
+
+    project = mixed_project(fixture)
+    audit_path = fixture[3] / "mixed.json"
+    audit_path.write_text(json.dumps(project.data), encoding="utf-8")
+    audit = inspect_artwork_cues(audit_path)["layers"][0]["marks"]
+    assert [(r["anchor_source"], r["frame"], r["look"], r["status"])
+            for r in audit if r["kind"] == "impact"] == [
+                ("cue", 8, "radial-punch", "landed"), ("peak", 16, "tape-splice", "landed"),
+            ]
+    with (
+        closing(Compositor(project, scene=drawing, layer_cache=False)) as mix,
+        closing(Compositor(mixed_project(fixture, blend=0), scene=drawing, layer_cache=False)) as cut,
+        closing(Compositor(mixed_project(fixture, reactive=False), scene=drawing, layer_cache=False)) as no_peaks,
+    ):
+        for f, source, anchor, seconds in [(8, "cue", "Drop", .25), (16, "peak", "Snare", .53125)]:
+            image, row = report(mix, f)
+            assert (row["phase"], row["source"], row["anchor"], row["impact_source_seconds"]) == (
+                "impact", source, anchor, seconds)
+            assert row["source_anchor_seconds"] == seconds
+            assert mix.frame(f + 120)[0].tobytes() == image.tobytes() == cut.frame(f)[0].tobytes()
+        image, row = report(mix, 13)
+        handoff = row["handoff"]
+        assert row["source"] == "cue" and handoff["incoming"]["source"] == "peak"
+        assert handoff["incoming_look"] == "tape-splice" and 0 < handoff["mix"] < 1
+        assert image.tobytes() != cut.frame(13)[0].tobytes()
+        assert report(no_peaks, 8)[1]["phase"] == "impact"
+        assert report(no_peaks, 16)[1]["source"] == "cue" and report(no_peaks, 16)[1]["phase"] == "tail"
+        assert report(mix, 16)[1]["source"] == "peak"
+        assert mix.frame(13)[0].tobytes() == image.tobytes()
+
+
+def test_mixed_collisions_keep_authored_exact_hit_but_latest_distinct_sample(fixture):
+    with closing(Compositor(mixed_project(fixture, labels="[00:00.53125]Drop\n"), scene=drawing)) as c:
+        timing = c.layers[0].show_effect.timing
+        assert [(p.anchor, p.seconds) for p in timing.impacts] == [("Drop", .53125)]
+        assert report(c, 16)[1]["source"] == "cue"
+    with closing(Compositor(mixed_project(fixture, labels="[00:00.530]Drop\n"), scene=drawing)) as c:
+        timing = c.layers[0].show_effect.timing
+        assert [(p.anchor, p.seconds) for p in timing.impacts] == [("Drop", .53), ("Snare", .53125)]
+        assert report(c, 16)[1]["source"] == "peak"
+
+
+@pytest.mark.parametrize(("labels", "names", "error"), [
+    ("[00:00.250]Drop\n", ["Snare"], "must be distinct"),
+    ("[00:00.250]Drop\n", ["Other"], "must exist"),
+])
+def test_mixed_source_validates_cue_and_peak_names(fixture, labels, names, error):
+    with pytest.raises(ValueError, match=error):
+        Compositor(mixed_project(fixture, labels=labels, cue_names=names))
+
+
+def test_rejoin_allows_tape_splice_variant_but_checks_every_look(fixture):
+    project = configured(fixture, "chromatic-shatter", timing=dict(source="peak", rejoin_grid={}))
+    config = project.data["layers"][0]["show_effect"]
+    config["cue_looks"] = {"Snare": "tape-splice"}
+    with closing(Compositor(project, scene=drawing)) as c:
+        _, state = report(c, 16)
+        assert state["locked_rejoin"]
+        assert c.frame_reports()["sonic"]["show_effect"]["look"] == "tape-splice"
+    config["cue_looks"] = {"Snare": "radial-punch"}
+    with pytest.raises(ValueError, match="including cue looks"):
+        Compositor(project)

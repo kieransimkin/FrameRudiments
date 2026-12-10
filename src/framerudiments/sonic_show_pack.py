@@ -92,7 +92,10 @@ class ShowEffect:
         if "impact_timing" in config:
             if not self.reads_backdrop:
                 raise ValueError("impact_timing needs a backdrop impact effect")
-            self.timing = ImpactTiming(project, config["impact_timing"], events, names, self.lanes)
+            timing_config = config["impact_timing"]
+            if isinstance(timing_config, dict) and timing_config.get("source") == "cue+peak" and not self.reactive:
+                events = ()
+            self.timing = ImpactTiming(project, timing_config, events, names, self.lanes)
             if self.timing.locked_rejoin and mode not in GRID_REJOIN_IMPACT_MODES:
                 raise ValueError("rejoin_grid applies only to Chromatic Shatter and Tape Splice")
         elif self.reads_backdrop and mode != "spectral-caustics-artwork":
@@ -112,9 +115,9 @@ class ShowEffect:
                                                    PARAMETERS, len(variant.get("palette", palette)),
                                                    parse_sonic_palette)
         if self.timing and self.timing.locked_rejoin and any(
-            row.get("mode", self.mode) != "chromatic-shatter" for row in self.variants.values()
+            row.get("mode", self.mode) not in GRID_REJOIN_IMPACT_MODES for row in self.variants.values()
         ):
-            raise ValueError("rejoin_grid requires every cue look to use Chromatic Shatter")
+            raise ValueError("rejoin_grid applies only to Chromatic Shatter and Tape Splice, including cue looks")
         self.project = project
         fields(stage, {"default", "cues"}, "show effect stage track")
         stage_defaults = stage.get("default", {})

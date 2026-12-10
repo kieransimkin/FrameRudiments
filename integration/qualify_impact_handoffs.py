@@ -15,9 +15,10 @@ from framerudiments.sonic_cue_inspection import inspect_artwork_cues
 from qualify_impact_effects import CASES, END, FRAMES, FPS, START, demo_plate
 from qualify_pressure_emblem import source_inputs
 from qualify_sonic_visualisers import pin, write
-from qualify_ukf_visual_suite import check_video, require, template
+from qualify_ukf_visual_suite import check_video, peak, require, template
 
 ANCHORS = ((19.62, "Wash"), (20.50, "Glass"), (21.30, "Release"), (21.9, "Clean"))
+MIXED_CUES = ((20.18, "Drop"), (22.3, "Quiet"))
 LABEL, FOOTER = 47, 59
 
 
@@ -52,12 +53,30 @@ def project(base, size, recording, *, blend, styles, scripted=False):
     return dict(base, layers=[effect])
 
 
-def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffprobe, aspect, *, styles=False, scripted=False):
+def mixed_project(base, size, recording, *, blend):
+    lane = peak(recording, "Snare band", "snare_peak")
+    lane["minimum_gap_seconds"] = 1.05
+    return dict(base, layers=[dict(
+        id="art", type="sonic-visualiser", mode="radial-punch", bounds=[0, 0, *size],
+        spectrum=dict(file=pin(recording)), peaks=[lane],
+        show_effect=dict(
+            amount=.96, density=.59, beat_clock="source", peak_lanes=["Snare band"],
+            cue_looks={"Drop": {"mode": "radial-punch", "seed": 24},
+                       "Snare band": {"mode": "tape-splice", "seed": 39, "density": .7}},
+            impact_timing=dict(source="cue+peak", cue_names=["Drop"], lead_beats=.65,
+                               tail_seconds=.4, clear_cue_names=["Quiet"],
+                               handoff_beats=.5 if blend else 0.),
+        ),
+    )])
+
+
+def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffprobe, aspect, *, styles=False, scripted=False, mixed=False):
     panel_w, panel_h = size
     screen = (2*panel_w + 8, panel_h + LABEL + FOOTER)
     paths = [root / f"{output.name}-{aspect}-{kind}.json" for kind in ("cut", "blend", "clean")]
-    write(paths[0], project(base, size, recording, blend=False, styles=styles, scripted=scripted))
-    write(paths[1], project(base, size, recording, blend=True, styles=styles, scripted=scripted))
+    for path, blend in zip(paths[:2], (False, True), strict=True):
+        write(path, mixed_project(base, size, recording, blend=blend) if mixed else
+              project(base, size, recording, blend=blend, styles=styles, scripted=scripted))
     write(paths[2], dict(base, layers=[]))
     rate = source["sample_rate"]
     command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "rawvideo", "-pixel_format",
@@ -69,17 +88,27 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
                str(output / f"{aspect}.mp4")]
     observed, hits, sampled = [], {}, {}
     best = None
-    cue_styles = {}
+    cue_styles, mixed_impacts = {}, []
     style_samples = []
     incoming_look = "contour-ink" if styles else "stained-glass"
     with ExitStack() as stack:
         cut, blend, clean = [stack.enter_context(closing(Compositor(Project.load(path), layer_cache=False)))
                              for path in paths]
+        anchors = MIXED_CUES if mixed else ANCHORS
         aligned = {name: next(f for f in range(FRAMES) if blend.context(f).source_seconds + 1e-9 >= sec)
-                   for sec, name in ANCHORS}
+                   for sec, name in anchors}
         shift_frame = next(f for f in range(FRAMES) if blend.context(f).source_seconds + 1e-9 >= STYLE_SHIFT[0])
         lock_frame = next(f for f in range(FRAMES) if blend.context(f).source_seconds + 1e-9 >= STYLE_LOCK[0])
         marks = dict(aligned)
+        if mixed:
+            audit = inspect_artwork_cues(paths[1])
+            landed = [r for r in audit["layers"][0]["marks"] if r["status"] == "landed" and r["kind"] == "impact"]
+            mixed_impacts = [{key: r[key] for key in ("frame", "anchor", "anchor_source", "anchor_source_seconds", "look")}
+                             for r in landed]
+            require([r["anchor_source"] for r in mixed_impacts] == ["peak", "cue", "peak", "peak"],
+                    "Expected three original peaks and one authored Drop in the demo")
+            for n, row in enumerate((r for r in mixed_impacts if r["anchor_source"] == "peak"), start=1):
+                marks[f"Snare {n}"] = row["frame"]
         if scripted:
             marks.update({STYLE_SHIFT[1]: shift_frame, STYLE_LOCK[1]: lock_frame})
         labels = (("Static cue style", cut, 0), ("Mid-hold style cue", blend, panel_w + 8)) if scripted else (
@@ -109,7 +138,8 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
                 if styles and timing and timing["phase"] != "clear":
                     state = "Cool ink" if timing["anchor"] == "Wash" else "Warm ink"
                 if transition:
-                    destination = "Warm ink" if styles else "Stained Glass"
+                    destination = (transition["incoming_look"].replace("-", " ").title() if mixed
+                                   else "Warm ink" if styles else "Stained Glass")
                     state = f'{transition["mix"]:.0%} toward {destination}'
                 shift = result["look_style"]["style_cues"].get("palette")
                 if scripted and shift:
@@ -143,6 +173,34 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
                     first, second = reports
                     state = second["timing"] or {}
                     handoff = state.get("handoff")
+                    if mixed:
+                        # Neither a blend nor look selection should move any
+                        # impact. Prove the audible band's target is original time.
+                        impact = next((row for row in mixed_impacts if row["frame"] == f), None)
+                        if impact is not None:
+                            for picture, result in zip(renders, reports, strict=True):
+                                timing = result["timing"]
+                                require(timing["phase"] == "impact" and timing["source"] == impact["anchor_source"]
+                                        and timing["impact_source_seconds"] == impact["anchor_source_seconds"]
+                                        and result["look"] == impact["look"]
+                                        and picture.tobytes() != clean.frame(f)[0].convert("RGB").tobytes(),
+                                        "A mixed-source impact moved or did not render")
+                            require(renders[0].tobytes() == renders[1].tobytes(), "Blend changed an impact frame")
+                        if handoff and state["source"] == "cue" and handoff["incoming"]["source"] == "peak":
+                            require(state["anchor"] == "Drop" and handoff["incoming_look"] == "tape-splice",
+                                    "Unexpected renderer in the Drop-to-snare handoff")
+                            if renders[0].tobytes() != renders[1].tobytes():
+                                observed.append((f, handoff["mix"], True))
+                                distance = abs(handoff["mix"] - .5)
+                                if best is None or distance < best:
+                                    best = distance
+                                    page.save(output / f"{aspect}.png")
+                                    sampled["centre"] = [f, sha256(renders[1].tobytes()).hexdigest()]
+                        if f == aligned["Quiet"]:
+                            require(all(r["timing"]["phase"] == "clear" for r in reports)
+                                    and all(p.tobytes() == clean.frame(f)[0].convert("RGB").tobytes() for p in renders),
+                                    "Quiet cue did not restore the original artwork")
+                        continue
                     if handoff and not scripted:
                         same = renders[0].tobytes() == renders[1].tobytes()
                         require(first["timing"]["anchor"] == "Wash" and state["anchor"] == "Wash"
@@ -207,7 +265,9 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
             finally:
                 encoder.stdin.close()
             require(encoder.wait() == 0, "Gallery encode failed")
-        require(hits == aligned and best is not None, "Cue coverage incomplete")
+        if mixed:
+            hits = marks
+        require((mixed or hits == aligned) and best is not None, "Cue coverage incomplete")
         if scripted:
             require(len(style_samples) >= 5 and style_samples[0][1] == 0 and style_samples[-1][1] == 1
                     and style_samples[-1][2] == SHIFT_RULE["amount"], "The style cue failed to reach its endpoint")
@@ -239,6 +299,7 @@ def run_variant(root, output, base, size, recording, audio, source, ffmpeg, ffpr
         write(output / f"{aspect}-cues.json", audit)
 
     return dict(frames=FRAMES, fps=FPS, at_cues=hits, handoff=observed, midpoint_frame=sampled["centre"][0],
+                **({"impacts": mixed_impacts, "backward_seek_verified": True} if mixed else {}),
                 cue_styles=cue_styles, style_samples=style_samples, style_lock_frame=lock_frame if scripted else None,
                 decoded_pcm_sha256=check_video(ffmpeg, ffprobe, clip, screen, rate, duration=END - START))
 
@@ -248,15 +309,17 @@ def run(output, local_master):
     output.mkdir()
     root = output / "inputs"
     ffmpeg, ffprobe = binaries()
-    audio, recording, _, _, clock, source = source_inputs(root, local_master)
+    audio, recording, _, _, clock, source = source_inputs(root, local_master, expanded_percussion=True)
     cues = root / "handoff-cues.lrc"
-    cues.write_text("".join(f"[00:{sec:06.3f}]{label}\n" for sec, label in sorted((*ANCHORS, STYLE_SHIFT, STYLE_LOCK))),
+    cues.write_text("".join(f"[00:{sec:06.3f}]{label}\n" for sec, label in sorted((*ANCHORS, STYLE_SHIFT, STYLE_LOCK, *MIXED_CUES))),
                     encoding="utf-8")
-    clips, variant_clips, choreography_clips = {}, {}, {}
+    clips, variant_clips, choreography_clips, mixed_clips = {}, {}, {}, {}
     variant_dir = output / "styles"
     variant_dir.mkdir()
     choreography_dir = output / "choreography"
     choreography_dir.mkdir()
+    mixed_dir = output / "cue-to-snare"
+    mixed_dir.mkdir()
     for aspect, size in CASES.items():
         base = template(size, source, audio, clock, cues)
         base["audio"].update(start_sample=round(START*source["sample_rate"]),
@@ -267,15 +330,20 @@ def run(output, local_master):
                                             ffprobe, aspect, styles=True)
         choreography_clips[aspect] = run_variant(root, choreography_dir, base, size, recording, audio, source,
                                                  ffmpeg, ffprobe, aspect, styles=True, scripted=True)
-    for group in (clips, variant_clips, choreography_clips):
+        mixed_clips[aspect] = run_variant(root, mixed_dir, base, size, recording, audio, source,
+                                          ffmpeg, ffprobe, aspect, mixed=True)
+    for group in (clips, variant_clips, choreography_clips, mixed_clips):
         a, b = group.values()
         require(a["at_cues"] == b["at_cues"] and a["handoff"] == b["handoff"]
-                and a["cue_styles"] == b["cue_styles"] and a["style_samples"] == b["style_samples"],
+                and a["cue_styles"] == b["cue_styles"] and a["style_samples"] == b["style_samples"]
+                and a.get("impacts") == b.get("impacts"),
                 "Aspect changed cue timing or settings")
-    require(len({c["decoded_pcm_sha256"] for c in (*clips.values(), *variant_clips.values(), *choreography_clips.values())}) == 1,
+    require(len({c["decoded_pcm_sha256"] for c in (*clips.values(), *variant_clips.values(),
+                                                           *choreography_clips.values(), *mixed_clips.values())}) == 1,
             "Soundtrack mismatch")
     write(output/"evidence.json", dict(status="passed", clips=clips, cue_style_clips=variant_clips,
-                                        choreography_clips=choreography_clips, cue_sha256=pin(cues)["sha256"]))
+                                        choreography_clips=choreography_clips, mixed_source_clips=mixed_clips,
+                                        source=source, cue_sha256=pin(cues)["sha256"]))
 
     def players(group, path=""):
         sections = []
@@ -320,7 +388,12 @@ a cool, sparse print to a warm, denser print, with a different palette, strength
 <h2>Land a new style inside a held effect</h2><p>Everything matches until Ink Shift. The right panel
 changes colour, intensity and detail on the tempo map, reaching the new settings exactly at Ink Lock.
 The held Contour Ink impact and release stay in place.</p>
-{players(choreography_clips, "choreography/")}<p><a href="evidence.json">Frame verification</a> · <a href="../">Back to On the Hit</a></p>
+{players(choreography_clips, "choreography/")}
+<h2 id="cue-to-snare">Cue to snare: Radial Punch into Tape Splice</h2>
+<p>A named Drop drives the zoom, while unquantised peaks from a filtered snare band drive the
+tape cuts. The right panel blends the zoom into the next tape hit. Both land on the same source
+frames and return to the original art on Quiet. The snare-band analysis uses the master, not an isolated stem.</p>
+{players(mixed_clips, "cue-to-snare/")}<p><a href="evidence.json">Frame verification</a> · <a href="../">Back to On the Hit</a></p>
 <script>
 document.addEventListener("click", event => {{
   const link = event.target.closest("a[data-player]");

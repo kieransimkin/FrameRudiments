@@ -67,7 +67,8 @@ def _inspect_layer(project, layer, cycle):
 
     for impact in timing.impacts:
         for role, cue, expected, prop, valid, pose_key in _landmarks(show, impact):
-            row = dict(kind=role, cue=cue, anchor=impact.anchor, anchor_source_seconds=impact.anchor_seconds,
+            row = dict(kind=role, cue=cue, anchor=impact.anchor, anchor_source=impact.source,
+                       anchor_source_seconds=impact.anchor_seconds,
                        impact_source_seconds=impact.seconds, target_source_seconds=expected, frame=None)
             if prop is not None:
                 row["property"] = prop

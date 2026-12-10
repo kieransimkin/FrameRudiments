@@ -3,6 +3,7 @@
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import chain
 from math import ceil, isfinite
 from pathlib import Path
 
@@ -26,6 +27,7 @@ class Impact:
     release_beat: float | None
     tail_span_beats: float | None
     clear_name: str | None
+    source: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,8 +241,11 @@ class ImpactTiming:
             for key in ("lead_curve", "recovery_curve", "pulse_curve")
         )
         self.source = config.get("source", "peak")
-        if self.source not in ("peak", "beat", "cue"):
-            raise ValueError("impact_timing.source must be peak, beat or cue")
+        if self.source not in ("peak", "beat", "cue", "cue+peak"):
+            raise ValueError("impact_timing.source must be peak, beat or cue, or cue+peak")
+        mixed = self.source == "cue+peak"
+        uses_cues = self.source == "cue" or mixed
+        uses_peaks = self.source == "peak" or mixed
         self.alignment = config.get("alignment", "impact")
         if self.alignment not in ("impact", "trigger"):
             raise ValueError("impact_timing.alignment must be impact or trigger")
@@ -287,8 +292,8 @@ class ImpactTiming:
         if "grid" in config and self.source != "beat" and not snap:
             raise ValueError("impact_timing.grid requires beat source or snap_to_grid")
         grid = BeatCells(config.get("grid", {}), snap=snap) if self.source == "beat" or snap else None
-        if "cue_names" in config and self.source != "cue":
-            raise ValueError("impact_timing.cue_names requires cue source")
+        if "cue_names" in config and not uses_cues:
+            raise ValueError("impact_timing.cue_names requires cue or cue+peak source")
         self.project = project
         self.start = project.start_sample / project.sample_rate
         self.end = project.end_sample / project.sample_rate
@@ -300,24 +305,29 @@ class ImpactTiming:
         def seconds(beat):
             return seconds_for_beat(project.clock, beat, self.start, self.end)
 
-        wanted = cue_names(config, "cue_names") if self.source == "cue" else set()
+        wanted = cue_names(config, "cue_names") if uses_cues else set()
         cues = ()
-        if self.source == "cue" or self.hold or pulse_rates or poses:
+        if uses_cues or self.hold or pulse_rates or poses:
             if "cues" not in project.data:
                 raise ValueError("Impact cues require a pinned project cue file")
             cue_ref = project.ref(project.data["cues"])
             path = cue_ref["path"]
             cues = parse_cue(path) if Path(path).suffix.lower() == ".cue" else parse_lrc(path, lyrics=False)
-        if self.source == "cue":
-            anchors = ((c.source_seconds, c.text, 1., None) for c in cues if c.text in wanted)
-        elif self.source == "beat":
-            anchors = ((seconds(beat), "Beat grid", strength, beat) for beat, strength in grid.grid(b0, b1))
-        else:
-            if not lanes:
-                raise ValueError("Peak impact timing needs a configured peak lane")
-            anchors = ((when, names[lane], strength, None) for when, lane, strength in events if lane in lanes)
-
+        peak_names = frozenset(names[i] for i in lanes) if uses_peaks else frozenset()
         authored = {c.text for c in cues}
+        if uses_peaks and not lanes:
+            raise ValueError("Peak impact timing needs a configured peak lane")
+        if mixed and wanted & peak_names:
+            raise ValueError("Mixed impact cue and peak lane names must be distinct")
+        if mixed and wanted - authored:
+            raise ValueError("Mixed impact cue names must exist in the pinned cue file")
+        cue_anchors = ((c.source_seconds, c.text, 1., None, "cue") for c in cues if c.text in wanted)
+        peak_anchors = ((when, names[lane], strength, None, "peak")
+                        for when, lane, strength in events if lane in lanes) if uses_peaks else ()
+        if self.source == "beat":
+            anchors = ((seconds(beat), "Beat grid", strength, beat, "beat") for beat, strength in grid.grid(b0, b1))
+        else:
+            anchors = chain(cue_anchors, peak_anchors)
 
         def cue_track(labels, field):
             if labels - authored:
@@ -341,7 +351,7 @@ class ImpactTiming:
         rejoin_times = {}
 
         targets = {}
-        for raw, anchor, strength, beat in anchors:
+        for raw, anchor, strength, beat, source in anchors:
             if not self.start <= raw < self.end or not strength:
                 continue
             when = raw
@@ -424,10 +434,12 @@ class ImpactTiming:
                 else:
                     rejoin = release if self.tail_beats == 0 or release == self.end else release + self.tail
             candidate = Impact(impact, raw, anchor, strength, beat, rejoin, trigger, impact_beat,
-                               release, release_name, release_beat, tail_span_beats, clear_name)
+                               release, release_name, release_beat, tail_span_beats, clear_name, source)
             incumbent = targets.get(impact)
-            if incumbent is None or (-strength, raw, anchor) < (
-                -incumbent.strength, incumbent.anchor_seconds, incumbent.anchor,
+            # When exact targets coincide (including after snapping), preserve
+            # the authored hit. Within either source retain the usual ranking.
+            if incumbent is None or (source != "cue", -strength, raw, anchor) < (
+                incumbent.source != "cue", -incumbent.strength, incumbent.anchor_seconds, incumbent.anchor,
             ):
                 targets[impact] = candidate
         self.times = tuple(sorted(targets))
@@ -489,8 +501,7 @@ class ImpactTiming:
                                             start, finish, from_offset, settled, step, target, ease, direction, turns))
                 if points:
                     self.pose_tracks[impact.seconds] = tuple(p.seconds for p in points), tuple(points)
-        self.anchor_names = (frozenset(wanted) if self.source == "cue" else frozenset({"Beat grid"})
-                             if self.source == "beat" else frozenset(names[i] for i in lanes))
+        self.anchor_names = frozenset({"Beat grid"}) if self.source == "beat" else frozenset(wanted) | peak_names
         self.evidence = dict(
             handoff_seconds=self.handoff_seconds, handoff_beats=self.handoff_beats,
             source=self.source, alignment=self.alignment, pulse_period_beats=self.pulse_period_beats,
@@ -514,6 +525,8 @@ class ImpactTiming:
                             "cue holds, locked clears and first release frames outrank anticipation; otherwise closest active wins"),
             time_policy="source clock; original peaks and cue timestamps retained; no repeat carry",
         )
+        if mixed:
+            self.evidence["coincident_target_policy"] = "named cues outrank recorded peaks at the same target time"
 
     def cycle_at(self, frame):
         p = self.project
@@ -589,7 +602,7 @@ class ImpactTiming:
             return dict(
                 activation_end_source_seconds=self.activation_end(active),
                 phase=phase, progress=progress, render_progress=curve.sample(progress) if curve else progress,
-                strength=active.strength, source=self.source,
+                strength=active.strength, source=active.source,
                 anchor=active.anchor, source_anchor_seconds=active.anchor_seconds,
                 trigger_source_seconds=active.trigger, impact_source_seconds=active.seconds,
                 impact_source_beat=active.impact_beat, pulse_phase=pulse_phase, render_pulse_phase=motion,
