@@ -6,6 +6,7 @@ from random import Random
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from .sonic_artwork_encores import ENCORE_MODES, render_encore
+from .sonic_artwork_studio import STUDIO_MODES, render_studio
 
 IMPACT_MODES = (
     "spectral-caustics-artwork", "chromatic-shatter", "drop-iris", "light-relay", "accordion-fold",
@@ -15,7 +16,7 @@ IMPACT_MODES = (
     "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
     "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic",
     "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts",
-) + ENCORE_MODES
+) + ENCORE_MODES + STUDIO_MODES
 
 
 GRID_REJOIN_IMPACT_MODES = frozenset({"chromatic-shatter", "tape-splice"})
@@ -25,7 +26,7 @@ PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprint
                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
                                  "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse",
                                  "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print",
-                                 "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts"}) | frozenset(ENCORE_MODES)
+                                 "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts"}) | frozenset(ENCORE_MODES + STUDIO_MODES)
 
 
 def _ease(x):
@@ -1948,6 +1949,8 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _lens_ghosts(plate, palette, seed, bands, controls, depth, pulse)
         if mode in ENCORE_MODES:
             return render_encore(mode, plate, palette, seed, bands, controls, depth, pulse, _sample_artwork)
+        if mode in STUDIO_MODES:
+            return render_studio(mode, plate, palette, seed, bands, controls, depth, pulse, _sample_artwork)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,

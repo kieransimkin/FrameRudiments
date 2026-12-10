@@ -4,11 +4,11 @@
 peak, beat or authored cue without moving the soundtrack. Shape the lead and
 recovery, steer the beat cycle, and hand off between looks on one artwork layer.
 
-[Watch the eight new looks](https://kieransimkin.github.io/FrameRudiments/impact-effects/#chroma-dial):
-Chroma Dial, Lens Ghosts, Hex Portal, Ribbon Slalom, Thermal Wake, Contact Sheet
-Pulse, Moiré Screen and Diamond Split. The gallery compares starting an effect
-on the hit with landing its strongest pose on the hit. For cue-by-cue review,
-see the [artwork handoffs and decoded cue stills](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).
+[Watch the latest eight looks](https://kieransimkin.github.io/FrameRudiments/impact-effects/#interference-pool):
+Interference Pool, Banner Wave, Split Exposure, Radar Sweep, Slit Stretch,
+Lens Array, Ember Wash and Silhouette Cast. The gallery compares starting an
+effect on the hit with landing its strongest pose on the hit. For cue-by-cue
+review, see the [artwork handoffs and decoded cue stills](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).
 
 [Show Effects Pack](docs/show-effects.md) adds twelve original optical, material and kinetic renderers
 plus moving native depth masks in [Depth Echo](docs/depth-echo.md).

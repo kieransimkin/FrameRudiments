@@ -53,6 +53,14 @@ Thirty-three treatments for footage, cover artwork or the output of earlier laye
 | `contact-sheet-pulse` | Four same-frame exposures take turns moving and catching light. Bass deepens their zoom, mids widen the matte, and highs strengthen the spotlight. |
 | `moire-screen` | Two fine ink screens produce a rolling interference pattern. Bass changes colour spacing, mids tighten the screen, and highs lift the sheen. |
 | `diamond-split` | Four mirrors turn the image into a diamond-shaped composition. Bass spreads their view, mids shape the reflections, and highs outline the joins. |
+| `interference-pool` | Two moving ripple sources cross and refract the artwork. Bass deepens refraction, mids widen the bands, and highs catch their crests. |
+| `banner-wave` | The image billows as cloth with a held edge. Bass lifts the free edge, mids spread the sheen, and highs light the folds. |
+| `split-exposure` | A cool negative and warm positive share a moving seam. Bass increases their displacement, mids feather the join, and highs light it. |
+| `radar-sweep` | A phosphor fan and moving range rings reveal the live image. Bass widens the fan, mids soften its edge, and highs brighten the rings. |
+| `slit-stretch` | A moving slit drags a strip of the **same frame** sideways as a smear. Bass widens the slit, mids bend the trail, and highs light its edges. |
+| `lens-array` | A grid of square lenslets samples the live picture under moving glints. Bass deepens the bend, mids broaden the seams, and highs light each lens. |
+| `ember-wash` | A hot edge sweeps across the live colours, shading the area behind it. Bass widens it, mids harden its boundary, and highs light brief sparks. |
+| `silhouette-cast` | Bright source features cast two offset silhouettes onto a lit screen. Bass pushes the shadows farther, mids soften them, and highs lift the visible detail. |
 | `radial-punch` | The image surges inward on the impact, leaving streaks around the focus. Bass deepens the zoom, mids lengthen the streaks, and highs light the rays. |
 | `tape-splice` | A hit offsets short scan bands around a visible seam. Bass pushes them sideways, mids spread the tear, and highs brighten the seam. |
 
@@ -76,7 +84,8 @@ Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
 Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
 Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel,
 Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split, Cylinder Roll, Chroma Dial, Lens Ghosts, Hex Portal, Ribbon Slalom, Thermal Wake,
-Contact Sheet Pulse, Moiré Screen, Diamond Split, Radial Punch
+Contact Sheet Pulse, Moiré Screen, Diamond Split, Interference Pool, Banner Wave,
+Split Exposure, Radar Sweep, Slit Stretch, Lens Array, Ember Wash, Silhouette Cast, Radial Punch
 and Tape Splice require
 `pip install 'framerudiments[materials]'`.
 
@@ -220,7 +229,25 @@ footage, and Thermal Wake is a colour map rather than a temperature reading.
 | Moiré Screen | Screen angle | Line spacing | Angle between the two screens |
 | Diamond Split | Mirror axis | Width of the sampled view | Reflection spread |
 
-[Jump to the latest artwork effects](https://kieransimkin.github.io/FrameRudiments/impact-effects/#chroma-dial).
+### Sweeps, folds and projected light
+
+These treatments use the current composite and retain its alpha. Slit Stretch
+is not the [temporal slit scan](project-format.md): it doesn't use other frames.
+Radar Sweep's trailing fan is a shape on the pulse, not stored echoes. Ember
+Wash is a colour and light effect, not a fire simulation.
+
+| Look | `phase` | `density` | `speed` |
+| --- | --- | --- | --- |
+| Interference Pool | Ripple axis | Ring spacing | Distortion reach |
+| Banner Wave | Held-edge angle | Fold spacing | Lift at the free edge |
+| Split Exposure | Join angle | Bend of the seam | Detail along the seam |
+| Radar Sweep | Initial sweep angle | Range-ring spacing | Fan width |
+| Slit Stretch | Slit angle | Scan-line spacing and slit width | How far the smear stretches |
+| Lens Array | Grid angle | Lens spacing | Refraction depth |
+| Ember Wash | Travel direction | Frontier detail | Depth of the wavering edge |
+| Silhouette Cast | Initial light angle | Background light spacing | Shadow throw |
+
+[Jump to the latest artwork effects](https://kieransimkin.github.io/FrameRudiments/impact-effects/#interference-pool).
 
 ### Swing or shape the beat cycle
 
@@ -238,7 +265,8 @@ recovery curves below. It shapes each pulse independently; for example,
 Frame reports give the scheduled `pulse_phase` and the shaped
 `render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
 Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack,
-Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split, Cylinder Roll, Chroma Dial, Lens Ghosts, Hex Portal, Ribbon Slalom, Thermal Wake, Contact Sheet Pulse, Moiré Screen and Diamond Split use this
+Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split, Cylinder Roll, Chroma Dial, Lens Ghosts, Hex Portal, Ribbon Slalom, Thermal Wake, Contact Sheet Pulse, Moiré Screen, Diamond Split, Interference Pool, Banner Wave,
+Split Exposure, Radar Sweep, Slit Stretch, Lens Array, Ember Wash and Silhouette Cast use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).

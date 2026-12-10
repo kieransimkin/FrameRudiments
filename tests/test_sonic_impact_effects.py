@@ -8,6 +8,7 @@ import pytest
 
 from framerudiments import Compositor, Project
 from framerudiments.sonic_artwork_encores import ENCORE_MODES
+from framerudiments.sonic_artwork_studio import STUDIO_MODES
 from framerudiments.sonic_pack_impact import render_impact
 import test_sonic_visualisers as shared
 
@@ -469,7 +470,7 @@ def test_paired_endpoints_reject_competing_durations_and_ambiguous_labels(fixtur
 @pytest.mark.parametrize("mode", ["mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom",
                                   "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
                                   "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
-                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts", *ENCORE_MODES])
+                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts", *ENCORE_MODES, *STUDIO_MODES])
 def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     from PIL import Image
 
@@ -494,7 +495,7 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     assert still.tobytes() == render().tobytes()
     assert still.tobytes() != render(bands=(1, .4, 1)).tobytes()
     if mode in ("signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
-                "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts", *ENCORE_MODES):
+                "tidal-mirror", "prism-current", "radial-punch", "tape-splice", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts", *ENCORE_MODES, *STUDIO_MODES):
         # Each band must have its own visible effect, not just the all-band mix.
         bass, mids, highs = (render(bands=tuple(1. if k == i else 0. for k in range(3))).tobytes()
                              for i in range(3))
@@ -507,7 +508,7 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
 
 @pytest.mark.parametrize("lead", [{"lead_beats": .5}, {"lead_seconds": .2}])
 @pytest.mark.parametrize("mode", ["turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
-                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts", *ENCORE_MODES])
+                                  "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts", *ENCORE_MODES, *STUDIO_MODES])
 def test_kinetic_artwork_cycles_on_variable_beats_without_carry_into_repeat(fixture, lead, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:02.700]Release\n[00:03.300]Clean\n")
     timing = paired_timing()
@@ -1669,6 +1670,7 @@ def test_lens_ghosts_reflect_visible_highlights_not_hidden_rgb():
     assert draw(lit).crop((74, 31, 131, 76)).tobytes() != untouched
 
 
+@pytest.mark.filterwarnings("error:invalid value encountered:RuntimeWarning")
 def test_new_artwork_batch_uses_visibly_distinct_current_frame_treatments():
     from PIL import Image
 
@@ -1681,7 +1683,7 @@ def test_new_artwork_batch_uses_visibly_distinct_current_frame_treatments():
     timing = dict(phase="hold", progress=1, strength=1, render_pulse_phase=.32)
     palette = [(25, 32, 58), (255, 77, 101), (73, 207, 232), (246, 224, 160)]
     options = dict(amount=1, phase=.095, density=.59, speed=.60)
-    modes = ("chroma-dial", "lens-ghosts", *ENCORE_MODES)
+    modes = ("chroma-dial", "lens-ghosts", *ENCORE_MODES, *STUDIO_MODES)
     pixels = {render_impact(mode, size, plate, 2, 6, (.6, .4, .5), palette, 19, options, timing).tobytes()
               for mode in modes}
-    assert len(pixels) == 8 and plate.tobytes() not in pixels
+    assert len(pixels) == len(modes) == 16 and plate.tobytes() not in pixels

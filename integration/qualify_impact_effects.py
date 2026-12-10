@@ -74,6 +74,14 @@ MODES = {
     "contact-sheet-pulse": ("Contact Sheet Pulse", "cue", "Four same-frame exposures take turns catching the light."),
     "moire-screen": ("Moiré Screen", "cue", "Two fine printed screens interfere as one of them moves on the beat."),
     "diamond-split": ("Diamond Split", "cue", "Four mirrored views meet on the seams of a tilting diamond."),
+    "interference-pool": ("Interference Pool", "cue", "Two moving ripple sources intersect and refract the live artwork."),
+    "banner-wave": ("Banner Wave", "cue", "The live artwork ripples across a banner with its near edge held in place."),
+    "split-exposure": ("Split Exposure", "cue", "A cool negative and a warm positive slide across the same frame."),
+    "radar-sweep": ("Radar Sweep", "cue", "A rotating phosphor sweep reveals the artwork behind expanding range lines."),
+    "slit-stretch": ("Slit Stretch", "cue", "A scanning slit stretches a strip of the current image into a trail."),
+    "lens-array": ("Lens Array", "cue", "A sheet of square lenses bends the live artwork and lights each cell in turn."),
+    "ember-wash": ("Ember Wash", "cue", "A hot-edged colour band moves across the artwork and leaves a darker grade behind."),
+    "silhouette-cast": ("Silhouette Cast", "cue", "The image throws two moving shadows onto a lit screen."),
     "radial-punch": ("Radial Punch", "cue", "A close zoom and live-frame streaks land on the Drop cue."),
     "tape-splice": ("Tape Splice", "peak", "A recorded snare-band peak kicks the image into offset strips; they snap clean on the beat."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
@@ -87,11 +95,13 @@ PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-
                 "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route",
                 "frost-bloom", "holographic-foil", "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
                 "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts",
-                "hex-portal", "ribbon-slalom", "thermal-wake", "contact-sheet-pulse", "moire-screen", "diamond-split"}
-SPOTLIGHT = ("chroma-dial", "lens-ghosts", "hex-portal", "ribbon-slalom", "thermal-wake", "contact-sheet-pulse", "moire-screen", "diamond-split")
+                "hex-portal", "ribbon-slalom", "thermal-wake", "contact-sheet-pulse", "moire-screen", "diamond-split",
+                "interference-pool", "banner-wave", "split-exposure", "radar-sweep", "slit-stretch", "lens-array", "ember-wash", "silhouette-cast"}
+SPOTLIGHT = ("interference-pool", "banner-wave", "split-exposure", "radar-sweep", "slit-stretch", "lens-array", "ember-wash", "silhouette-cast")
 PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
                "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "wire-relief", "facet-mosaic", "spiral-tunnel", "halo-eclipse", "gravity-melt", "comet-bloom", "crosshatch-press", "salt-print", "zipper-split", "cylinder-roll", "chroma-dial", "lens-ghosts",
-                "hex-portal", "ribbon-slalom", "thermal-wake", "contact-sheet-pulse", "moire-screen", "diamond-split"}
+                "hex-portal", "ribbon-slalom", "thermal-wake", "contact-sheet-pulse", "moire-screen", "diamond-split",
+                "interference-pool", "banner-wave", "split-exposure", "radar-sweep", "slit-stretch", "lens-array", "ember-wash", "silhouette-cast"}
 POSE_COMPARISONS = {"pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route"}
 COMPARISONS = {
     "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),
@@ -175,6 +185,14 @@ def projects_for(base, size, recording, mode, source_type):
         "contact-sheet-pulse": ["#231e35", "#c59e85", "#6cbad8", "#fef5c5"],
         "moire-screen": ["#232450", "#ae437a", "#8aeed9", "#e9c7a5"],
         "diamond-split": ["#191733", "#bd91e5", "#41c9bb", "#f4e9bf"],
+        "interference-pool": ["#0a1c34", "#5c5bf7", "#4fe0ef", "#baf8df"],
+        "banner-wave": ["#210e27", "#e17867", "#71c7eb", "#ffe8b6"],
+        "split-exposure": ["#150f43", "#c44642", "#68dce7", "#fff2bd"],
+        "radar-sweep": ["#102235", "#3fba8c", "#77e8b2", "#9affca"],
+        "slit-stretch": ["#181631", "#ffac6f", "#328dc0", "#fff4b0"],
+        "lens-array": ["#221b37", "#ea7e83", "#65c9ef", "#fff1b4"],
+        "ember-wash": ["#2b152a", "#fa774b", "#f5b338", "#ffefa5"],
+        "silhouette-cast": ["#181127", "#633451", "#cea779", "#ffdfaa"],
         "prism-current": ["#68fff6", "#ea72ab", "#c4a5ff", "#e8e0a9"],
     }.get(mode, ["#63d6ff", "#e97dff", "#fff1a9", "#77f8d4"])
     timing = dict(source=source_type, lead_seconds=LEAD, tail_seconds=TAIL)
