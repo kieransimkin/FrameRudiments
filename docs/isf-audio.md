@@ -471,8 +471,12 @@ prototypes and overloads keep their normal costs. Linear Blur fits the
 unchanged per-draw work limits through this lowering.
 The driver evaluates the same draw-uniform selector for all fragments, so
 conditions are summed and only the heaviest arm is charged per draw.
-Each arm is still checked, the former 256-step/384-call/8192-token limits
-still apply per draw, and separate whole-source caps are 1024/1536/32768.
+Each arm is still checked. Ordinary draws retain the 256-step, 384-call and
+8192-expression-token limits, with separate whole-source caps. A recognised
+host-pass arm on a named target with a literal raster of one or two pixels
+can scan up to 256 fixed integer iterations. Those arms are metered separately
+and share a pixel-weighted work budget. A screen pass, a computed size, or a
+pixel-dependent selector cannot use this allowance.
 All other branches (including selectors depending on pixel data) retain
 the conservative summed cost. This admits the reviewed six-pass Auto Levels
 with its pinned vertex companion. The checker proves no implicit fallthrough when every

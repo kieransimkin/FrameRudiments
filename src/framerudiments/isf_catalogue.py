@@ -12,7 +12,7 @@ LIMIT = 512
 
 
 def inspect_bank(root, *, size=(512, 512)):
-    from .sonic_isf import MAX_BYTES, _working_texture_bytes, compile_fragment, plans
+    from .sonic_isf import MAX_BYTES, _working_texture_bytes, compile_fragment, micro_pass_sizes, plans
 
     # Reject an invalid probe even for an empty bank.
     plans({"pass_plan": [{}]}, size)
@@ -58,7 +58,7 @@ def inspect_bank(root, *, size=(512, 512)):
                 companion = dict(file=sibling.relative_to(root).as_posix(), **vertex_profile(sibling))
             _, control_flow = compile_fragment(
                 raw, shader_inputs(metadata), targets, vertex=companion["profile"] if companion else None,
-                pass_count=len(metadata["pass_plan"]),
+                pass_count=len(metadata["pass_plan"]), micro_passes=micro_pass_sizes(metadata["pass_plan"]),
             )
             layout = plans(metadata, size, pass_reads=control_flow["pass_reads"])
             row.update(
@@ -141,7 +141,7 @@ def inspect_bank(root, *, size=(512, 512)):
                 row["legacy_blank_description"] = True
             if "legacy_radial_size" in metadata:
                 row["legacy_radial_size"] = metadata["legacy_radial_size"]
-            for form in ("product_macros", "sorting_macros", "grid_gathers", "packed_glyphs", "packed_glyph_clock", "truchet_tiles", "early_pass_return"):
+            for form in ("product_macros", "sorting_macros", "grid_gathers", "packed_glyphs", "packed_glyph_clock", "truchet_tiles", "early_pass_return", "micro_pass_work"):
                 if form in control_flow:
                     row["control_flow"][form] = control_flow[form]
             invalid_defaults = {

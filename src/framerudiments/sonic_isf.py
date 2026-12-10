@@ -142,7 +142,19 @@ def _integer_control_bounds(controls):
     return bounds
 
 
-def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None):
+def micro_pass_sizes(plan):
+    """Use only immutable named raster sizes, not estimates or uniform bounds."""
+    result = {}
+    for index, row in enumerate(plan):
+        if row.get("target") is None:
+            continue
+        width, height = (str(row.get(axis)) for axis in ("width", "height"))
+        if width in {"1", "2"} and height in {"1", "2"} and int(width) * int(height) <= 2:
+            result[index] = int(width) * int(height)
+    return result
+
+
+def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None, micro_passes=None):
     """Translate the one ISF output assignment into the existing guarded grammar."""
     text = raw.decode("utf-8-sig").lstrip()
     input_types = {c["name"]: GLSL_TYPES[c["type"]] for c in controls}
@@ -274,7 +286,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         translated, dict(scopes, **constants), HELPERS, functions=functions,
         loop_constants=loop_constants, pass_targets=targets,
         local_controls=local_controls, control_bounds=control_bounds, control_choices=control_choices,
-        float_bounds=float_bounds, records=records,
+        float_bounds=float_bounds, records=records, micro_passes=micro_passes,
         local_callables={name for name, report in functions.items() if "global_alias_type" not in report},
     )
     report = checker.inspect(complete_output=partial_output)
@@ -311,6 +323,12 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         + f"\nvoid main() {{ {FRAGMENT_RESULT} = {WRAPPER}(isf_FragNormCoord); }}"
     )
     total_steps, total_calls, total_work = checker._pass_budget()
+    if checker.micro_work:
+        compatibility["micro_pass_work"] = {
+            str(index): dict(zip(("steps", "calls", "expression_tokens"), work, strict=True),
+                             pixels=checker.micro_passes[index])
+            for index, work in checker.micro_work.items()
+        }
     return fragment, dict(
         report,
         helpers=sum(row["implementations"] for row in functions.values()) - aliases,
@@ -320,7 +338,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None)
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-pass-return-v50",
+        policy="trusted-isf-micro-passes-v51",
         record_types={name: list(fields) for name, fields in records.items()},
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,
@@ -581,6 +599,7 @@ class TrustedISFAudio:
             shader_inputs(meta),
             [p["target"] for p in meta["pass_plan"] if "target" in p],
             vertex=companion["profile"] if companion else None, pass_count=len(meta["pass_plan"]),
+            micro_passes=micro_pass_sizes(meta["pass_plan"]),
         )
         self.pass_reads = report["pass_reads"]
         self.passes = plans(meta, size, controls=self.controls, pass_reads=self.pass_reads)

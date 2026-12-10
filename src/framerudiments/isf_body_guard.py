@@ -32,6 +32,11 @@ MAX_IF_ARMS = 20
 MAX_LOOP_DEPTH = 2
 MAX_TRIPS = 16
 MAX_CONTROL_TRIPS = 32
+# At most two destinations ever run these statistics. Their combined
+# expanded-work ceiling is 32 ordinary invocations per destination, not
+# a relaxation for any full-size or dynamically sized pass.
+MAX_MICRO_TRIPS = 256
+MICRO_WORK_FACTOR = 32
 MAX_HELPERS = 16
 OVERLOAD_VECTOR_TYPES = frozenset({"vec2", "vec3", "vec4"})
 # A call selects one implementation. Independently take the maximum for
@@ -176,6 +181,7 @@ class ISFBodyChecker(_Checker):
     def __init__(
         self, source, uniforms, helpers, *, functions=None, reserved=(), loop_constants=None, pass_targets=(),
         local_controls=(), local_callables=(), control_bounds=None, control_choices=None, float_bounds=None, records=None,
+        micro_passes=None,
     ):
         self.functions = {} if functions is None else functions
         self.records = {} if records is None else records
@@ -195,6 +201,10 @@ class ISFBodyChecker(_Checker):
         self.bounded_float_loops = 0
         self.control_choices = control_choices or {}
         self.exhaustive_choice_chains = 0
+        self.micro_passes = micro_passes or {}
+        self.micro_active = False
+        self.micro_fixed_loops = 0
+        self.micro_work = {}
         self.pass_budget_chains = 0
         self.pass_read_scopes = []
         self.pass_budget_extra = (0, 0, 0)
@@ -261,7 +271,8 @@ class ISFBodyChecker(_Checker):
     def _charge(self, multiplier, calls=0, *, steps=1):
         self.expanded_steps += multiplier * steps
         self.expanded_calls += multiplier * calls
-        if self.expanded_steps > MAX_STEPS or self.expanded_calls > MAX_EXPANDED_CALLS:
+        factor = MICRO_WORK_FACTOR if self.micro_active else 1
+        if self.expanded_steps > MAX_STEPS * factor or self.expanded_calls > MAX_EXPANDED_CALLS * factor:
             raise ValueError("ISF expanded control-flow work exceeds its static budget")
 
     def _value_components(self, kind):
@@ -458,7 +469,7 @@ class ISFBodyChecker(_Checker):
                 calls += helper["expanded_calls"]
                 work += helper["expanded_expression_tokens"]
         self.expanded_expression_tokens += multiplier * work
-        if self.expanded_expression_tokens > MAX_EXPRESSION_WORK:
+        if self.expanded_expression_tokens > MAX_EXPRESSION_WORK * (MICRO_WORK_FACTOR if self.micro_active else 1):
             raise ValueError("ISF expanded expression tokens exceed the static budget")
         self._charge(multiplier, calls, steps=steps)
         if isinstance(stop, str):
@@ -615,9 +626,27 @@ class ISFBodyChecker(_Checker):
         def arm(arm_pending=pending, *, pass_index=None):
             start_index = self.index
             before = self._work() if pass_chain else ()
-            flow = self._arm(visible, readonly, arm_pending, scale, depth + 1, loop_depth, helper)
+            tiny = pass_chain and pass_index in self.micro_passes
+            loops_before = self.micro_fixed_loops
+            was_active = self.micro_active
+            self.micro_active = tiny or was_active
+            if tiny:
+                self._set_work((0, 0, 0))
+            try:
+                flow = self._arm(visible, readonly, arm_pending, scale, depth + 1, loop_depth, helper)
+            finally:
+                self.micro_active = was_active
             if pass_chain:
-                arm_costs.append(tuple(a - b for a, b in zip(self._work(), before, strict=True)))
+                charge = self._work() if tiny else tuple(a - b for a, b in zip(self._work(), before, strict=True))
+                ordinary = (MAX_STEPS, MAX_EXPANDED_CALLS, MAX_EXPRESSION_WORK)
+                if tiny and (
+                    self.micro_fixed_loops != loops_before
+                    or any(x > cap for x, cap in zip(charge, ordinary, strict=True))
+                ):
+                    previous = self.micro_work.get(pass_index, (0, 0, 0))
+                    self.micro_work[pass_index] = tuple(a + b for a, b in zip(previous, charge, strict=True))
+                    charge = (0, 0, 0)
+                arm_costs.append(charge)
                 pass_reads[pass_index] = self._named_reads(self.tokens[start_index:self.index])
                 self._set_work(before)
             return flow
@@ -853,7 +882,10 @@ class ISFBodyChecker(_Checker):
                 raise ValueError("ISF bounded float loop needs 1..16 iterations across the declared range")
             self.bounded_float_loops += 1
         elif interval is None:
-            if not radial and not 1 <= trips <= MAX_TRIPS:
+            micro_loop = self.micro_active and not whole_float and loop_depth == 0 and 1 <= trips <= MAX_MICRO_TRIPS
+            if micro_loop and trips > MAX_TRIPS:
+                self.micro_fixed_loops += 1
+            if not radial and not micro_loop and not 1 <= trips <= MAX_TRIPS:
                 raise ValueError("ISF for loop needs 1..16 fixed iterations")
         else:
             if not 1 <= minimum_trips <= trips <= MAX_CONTROL_TRIPS:
@@ -981,6 +1013,12 @@ class ISFBodyChecker(_Checker):
         self.compatibility_edits.extend([(start, start, "if (false) { "), (end, end, " } ")])
 
     def _check_whole_work(self):
+        frame_micro = tuple(sum(charge[i] * self.micro_passes[index] for index, charge in self.micro_work.items())
+                            for i in range(len(WORK_FIELDS)))
+        if any(x > cap * MICRO_WORK_FACTOR * 2 for x, cap in zip(
+            frame_micro, (MAX_STEPS, MAX_EXPANDED_CALLS, MAX_EXPRESSION_WORK), strict=True
+        )):
+            raise ValueError("ISF fixed micro passes exceed their shared work budget")
         gross = tuple(a + b for a, b in zip(self._pass_budget(), self.unevaluated_work, strict=True))
         if any(cost > cap for cost, cap in zip(
             gross, (MAX_PASS_CHAIN_STEPS, MAX_PASS_CHAIN_CALLS, MAX_PASS_CHAIN_EXPRESSION_WORK), strict=True

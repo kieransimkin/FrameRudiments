@@ -39,6 +39,7 @@ ROWS = (
     ("afterdark-rays", "AFTERDARK RAYS"),
     ("silver-median", "SILVER MEDIAN"),
     ("utc-beacon", "UTC BEACON"),
+    ("histogram-lantern", "HISTOGRAM LANTERN"),
 )
 
 
@@ -69,7 +70,7 @@ def ink_pattern(path):
     texture.save(path)
 
 
-def project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, source):
+def project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, hist_pin, clock, source):
     w, h = size
     bg = Image.new("RGB", size, "#0e1528")
     ink = ImageDraw.Draw(bg)
@@ -109,6 +110,8 @@ def project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, sour
                 ),
             )
         )
+        if key == "histogram-lantern":
+            layers[-1]["isf_audio"]["images"] = {"sourceHistogram": {"footage": {"manifest": hist_pin, "edge": "error"}}}
         if key == "utc-beacon":
             layers[-1]["isf_audio"]["date_start_utc"] = BEACON_START
         if key == "tidal-lens":
@@ -159,8 +162,19 @@ def qualify(output, local_master):
     audio, _, _, _, clock, source = source_inputs(inputs, local_master)
     frames = inputs / "footage"
     frames.mkdir()
+    histograms = inputs / "histograms"
+    histograms.mkdir()
     for index in range(round((END - START) * PLATE_FPS)):
-        dancer(index).save(frames / f"{index:08d}.png")
+        plate = dancer(index)
+        name = f"{index:08d}.png"
+        plate.save(frames / name)
+        histogram = plate.convert("L").histogram()
+        peak = max(histogram)
+        bins = Image.new("RGB", (256, 16))
+        bins.putdata([(round(255 * n / peak),) * 3 for n in histogram] * 16)
+        bins.save(histograms / name)
+    hist_manifest = write_footage_manifest(histograms, PLATE_FPS)
+    hist_pin = dict(path="histograms/frames.json", sha256=hist_manifest["sha256"])
     ref = write_footage_manifest(frames, PLATE_FPS)
     frame_pin = dict(path="footage/frames.json", sha256=ref["sha256"])
     masks = inputs / "masks"
@@ -184,8 +198,8 @@ def qualify(output, local_master):
     )
     shapes = {}
     ffmpeg, ffprobe = binaries()
-    for name, size in (("widescreen", (1920, 1012)), ("portrait", (504, 2020))):
-        p = project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, clock, source)
+    for name, size in (("widescreen", (1920, 1012)), ("portrait", (504, 2200))):
+        p = project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, hist_pin, clock, source)
         with closing(Compositor(p, layer_cache=False)) as comp:
             for index in (0, 6, 46, 125, 126, 228, 294, 295, 375, 419):
                 image = comp.frame(index)[0]
@@ -198,6 +212,9 @@ def qualify(output, local_master):
                 prism = comp.frame_reports()["feedback-prism"]["isf_audio"]
                 assert prism["passes"] == 10
                 assert prism["active_events"] == (["resetPrism"] if index in (125, 294) else [])
+                assert comp.frame_reports()["histogram-lantern"]["isf_audio"]["image_frames"]["sourceHistogram"] == (
+                    index * PLATE_FPS // FPS
+                )
                 assert comp.frame_reports()["texture-ink"]["isf_audio"]["image_frames"]["inkTexture"] == 0
                 assert comp.frame_reports()["mask-afterglow"]["isf_audio"]["image_frames"] == {
                     "inputImage": index * PLATE_FPS // FPS,
@@ -209,6 +226,9 @@ def qualify(output, local_master):
             assert comp.frame(i)[0].tobytes() == expected.tobytes()
             expected.save(output / f"{name}.png")
             backend = comp.layers[0].isf.evidence["gl_renderer"]
+            histogram = next(layer.isf for layer in comp.layers if layer.id == "histogram-lantern")
+            assert histogram.evidence["guard"]["micro_pass_work"]["0"]["pixels"] == 2
+            assert histogram.passes[0]["size"] == (2, 1)
             beacon = next(layer.isf for layer in comp.layers if layer.id == "utc-beacon")
             assert beacon.evidence["guard"]["packed_glyph_clock"]
             assert beacon.evidence["date_start_utc"] == BEACON_START
@@ -257,6 +277,7 @@ def qualify(output, local_master):
             footage_fps=PLATE_FPS,
             filters=len(ROWS),
             feedback_prism_passes=10,
+            histogram_manifest=hist_pin,
             feedback_prism_reset_frames=[125, 294],
             imported_texture=ink_pin,
             additional_image=dict(name="maskImage", fps=MASK_FPS, manifest_sha256=mask_pin["sha256"]),
