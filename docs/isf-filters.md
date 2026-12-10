@@ -1,7 +1,7 @@
 # ISF image and footage filters
 
 Trusted ISF generators can still draw from audio, and a reviewed ISF filter can
-now sample a pinned `inputImage` texture. [Compare twenty-two footage treatments](https://kieransimkin.github.io/FrameRudiments/isf-filters/):
+now sample a pinned `inputImage` texture. [Compare twenty-three footage treatments](https://kieransimkin.github.io/FrameRudiments/isf-filters/):
 untreated footage (a [legacy-header example](isf-metadata.md)), a stereo
 FFT-driven colour split, halftone, a ten-pass
 feedback prism with ten flat pass branches and two [scheduled pulse resets](isf-audio.md#schedule-momentary-events), an independently timed mask with persistent afterglow, ink from an imported still texture, and Split-Dye Print
@@ -10,7 +10,7 @@ Kaleido Aperture, a morph between round, diamond and clover masks, and
 Chromatic Bloom Plate, a soft copper/cyan glow made in three half-resolution passes,
 Silhouette Bloom, a configurable pink-and-cyan halo around bright shapes,
 Harbour Chromatone, a six-tone grade that drifts from amber to violet, Three-Ink Register, whose moving colour plates drift out of register over time, Tidal Lens, a shifting water-glass distortion with an explicit bend, Neon Newsprint, an animated ordered screen in cyan and rose, Prism Foundry, five independent foil ribbons over the same footage, Sunburst Print, a copper grade rendered into a floating-point final plate, Tape Bloom’s rolling band and offset colours, Afterdark Rays’ magenta and gold light trails, and Silver Median’s split-screen median-of-medians treatment. The original two-pass afterimage is still available. The halftone example reads its ink coefficients from a three-entry constant palette in a reverse loop whose index is proved in range. It also uses the checked legacy two-argument
-`distance` helper to draw round halftone dots. Texture Ink uses a read-only global offset driven by `TIME`, applies a 2 × 2 matrix inside a scoped block, calls a helper declared by a prototype and defined after `main`, and uses a constant declared between a helper and `main`. The twenty-two panels use the same prepared original animation and
+`distance` helper to draw round halftone dots. Texture Ink uses a read-only global offset driven by `TIME`, applies a 2 × 2 matrix inside a scoped block, calls a helper declared by a prototype and defined after `main`, and uses a constant declared between a helper and `main`. The twenty-three panels use the same prepared original animation and
 an unchanged excerpt of *Star Lights Glow (Mystery Liquid Kick)*.
 Reviewed upstream blur, glow, light-leak and geometry filters that use a companion file can bind
 it through the [fixed vertex profiles](isf-audio.md#desktop-directives-and-fixed-vertex-profiles).
@@ -180,3 +180,9 @@ scan uses no more than 128 bins and leaves their order and absolute coordinates
 unchanged. This profile admits upstream Duotone From Histogram with a pinned
 `sourceHistogram`. The full-size render uses the two measured tones, not a
 per-pixel histogram scan.
+
+Amber Repeater stacks drifting copies of the original plate on a padded tile
+lattice. The checked Replicate adapter combines identical scalar operations on
+the two UV components and folds an immediately clamped affine opacity into its
+initializer. Sample order, layer count, edge tests and alpha accumulation stay
+unchanged. The ordinary full-resolution work limits still apply.

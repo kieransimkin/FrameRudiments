@@ -32,6 +32,7 @@ from .isf_palette import PALETTE_PREFIX
 from .isf_sort_network import lower_grid_gathers
 from .isf_truchet import lower_truchet
 from .isf_glyphs import COST_BODY, GLYPH_CALL, GLYPH_PREFIX, glyph_glsl, lower_glyph_decoder
+from .isf_lattice import lower_lattice
 from .isf_histogram_window import lower_histogram_window
 from .isf_pass_return import lower_pass_return
 from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
@@ -215,6 +216,11 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None,
         clean, histogram_window = lower_histogram_window(clean, controls)
         if histogram_window:
             compatibility["bounded_histogram_window"] = True
+    if input_types.get("inputImage") == "sampler2D":
+        clean, wraps, folded = lower_lattice(clean)
+        if wraps:
+            compatibility["vector_lattice_helpers"] = wraps
+            compatibility["folded_lattice_opacity"] = folded
     # Do not rename actual builtin calls. No admitted swizzle can be
     # named length, but excluding dotted identifiers keeps the split clear.
     for name, alias in uniform_aliases.items():
@@ -343,7 +349,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None,
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-histogram-windows-v52",
+        policy="trusted-isf-lattice-v53",
         record_types={name: list(fields) for name, fields in records.items()},
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,

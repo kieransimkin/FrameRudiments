@@ -41,6 +41,7 @@ ROWS = (
     ("utc-beacon", "UTC BEACON"),
     ("histogram-lantern", "HISTOGRAM LANTERN"),
     ("duotone-ember", "DUOTONE EMBER"),
+    ("amber-repeater", "AMBER REPEATER"),
 )
 
 
@@ -199,7 +200,7 @@ def qualify(output, local_master):
     )
     shapes = {}
     ffmpeg, ffprobe = binaries()
-    for name, size in (("widescreen", (1920, 1012)), ("portrait", (504, 2200))):
+    for name, size in (("widescreen", (1920, 1012)), ("portrait", (504, 2380))):
         p = project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, hist_pin, clock, source)
         with closing(Compositor(p, layer_cache=False)) as comp:
             for index in (0, 6, 46, 125, 126, 228, 294, 295, 375, 419):
@@ -228,6 +229,9 @@ def qualify(output, local_master):
             assert comp.frame(i)[0].tobytes() == expected.tobytes()
             expected.save(output / f"{name}.png")
             backend = comp.layers[0].isf.evidence["gl_renderer"]
+            repeater = next(layer.isf for layer in comp.layers if layer.id == "amber-repeater")
+            assert repeater.evidence["guard"]["vector_lattice_helpers"] == 1
+            assert repeater.evidence["guard"]["folded_lattice_opacity"] == 1
             duotone = next(layer.isf for layer in comp.layers if layer.id == "duotone-ember")
             assert duotone.evidence["guard"]["bounded_histogram_window"]
             assert duotone.evidence["guard"]["micro_pass_work"]["0"]["pixels"] == 2
