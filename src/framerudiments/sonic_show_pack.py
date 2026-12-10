@@ -12,6 +12,7 @@ from .sonic_pack_matter import MATTER_MODES, render_matter
 from .sonic_pack_motion import MOTION_MODES, render_motion
 from .sonic_pack_optics import OPTICS_MODES, render_optics
 from .sonic_stage_track import StageTrack
+from .sonic_style_cues import StyleCues, pinned_style_events
 
 
 FAMILIES = (
@@ -42,7 +43,7 @@ def parse_sonic_palette(palette, label="Sonic palette"):
 def cue_style(value):
     if isinstance(value, str):
         value = {"mode": value}
-    fields(value, {"mode", "palette", "seed", *PARAMETERS}, "show effect cue look")
+    fields(value, {"mode", "palette", "seed", "style_cues", *PARAMETERS}, "show effect cue look")
     result = {}
     if "mode" in value:
         if value["mode"] not in IMPACT_MODES:
@@ -52,6 +53,8 @@ def cue_style(value):
         result["palette"] = parse_sonic_palette(value["palette"], "Cue look palette")
     if "seed" in value:
         result["seed"] = integer(value["seed"], "Cue look seed")
+    if "style_cues" in value:
+        result["style_cues"] = value["style_cues"]
     result["controls"] = {k: number(value[k], f"Cue look {k}", minimum=0, maximum=1)
                           for k in PARAMETERS if k in value}
     return result
@@ -60,7 +63,7 @@ def cue_style(value):
 class ShowEffect:
     """Share cue, beat, spectrum, peak and DanceRudiment inputs across modes."""
 
-    def __init__(self, project, mode, config, stage, names, events=()):
+    def __init__(self, project, mode, config, stage, names, events=(), *, palette=()):
         fields(config, {"reactive", "band_gains", "peak_lanes", "beat_clock", "modulations",
                         "impact_timing", "cue_looks", *PARAMETERS},
                "show effect")
@@ -100,6 +103,14 @@ class ShowEffect:
                 raise ValueError("show_effect.cue_looks requires impact_timing")
             fields(self.cue_looks, self.timing.anchor_names, "show effect cue_looks")
         self.variants = {name: cue_style(value) for name, value in self.cue_looks.items()}
+        style_cue_ref = None
+        if any("style_cues" in v for v in self.variants.values()):
+            style_cue_ref, entries = pinned_style_events(project)
+            for variant in self.variants.values():
+                if "style_cues" in variant:
+                    variant["program"] = StyleCues(project.clock, entries, variant.pop("style_cues"),
+                                                   PARAMETERS, len(variant.get("palette", palette)),
+                                                   parse_sonic_palette)
         if self.timing and self.timing.locked_rejoin and any(
             row.get("mode", self.mode) != "chromatic-shatter" for row in self.variants.values()
         ):
@@ -127,7 +138,8 @@ class ShowEffect:
         if self.reads_backdrop:
             self.evidence.update(reads_backdrop=True, impact_timing=self.timing.evidence if self.timing else None,
                                  cue_looks=self.cue_looks,
-                                 cue_control_order="stage track, then cue overrides, then live rudiment modulation")
+                                 style_cue_file=style_cue_ref,
+                                 cue_control_order="stage, cue overrides, style cues, live rudiment modulation")
 
     def draw(self, canvas, ctx, bands, active, palette, seed, *, plate=None):
         stage = self.track.at(ctx.source_seconds)
@@ -140,11 +152,25 @@ class ShowEffect:
                 variant = {}
             else:
                 variant = self.variants.get(event["anchor"], {})
-            controls, modulation = driven_controls(variant.get("controls", {}))
-            colours = tuple(c[:3] for c in variant.get("palette", palette))
+            colours = variant.get("palette", palette)
+            controls = variant.get("controls", {})
+            readings = {}
+            if "program" in variant and event is not None and event["phase"] != "lead":
+                def base_at(prop, seconds):
+                    if prop == "palette":
+                        return colours
+                    return controls[prop] if prop in controls else self.track.at(seconds)["state"][prop]
+
+                updates, readings = variant["program"].at(
+                    event["impact_source_seconds"], ctx.source_seconds, base_at,
+                )
+                colours = updates.pop("palette", colours)
+                controls = {**controls, **updates}
+            controls, modulation = driven_controls(controls)
             look = variant.get("mode", self.mode)
             local_seed = variant.get("seed", seed)
-            return dict(mode=look, palette=colours, seed=local_seed, controls=controls, modulation=modulation)
+            return dict(mode=look, palette=tuple(c[:3] for c in colours), seed=local_seed, controls=controls,
+                        modulation=modulation, style_cues=readings)
 
         driven = tuple(v*g for v, g in zip(bands, self.gains, strict=True)) if self.reactive else (0., 0., 0.)
         peaks = tuple((age, value) for i, age, value in active if i in self.lanes) if self.reactive else ()

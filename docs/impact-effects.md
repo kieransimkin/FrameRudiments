@@ -214,6 +214,46 @@ and seed for both sides.
 
 [Watch a direct switch and beat-spaced handoff on the same music](https://kieransimkin.github.io/FrameRudiments/impact-effects/handoffs/).
 
+### Change a look while it is still active
+
+Add `style_cues` to an object in `show_effect.cue_looks`. This makes the
+named cue change parameters on the current effect, not trigger another one:
+
+```json
+"cue_looks": {
+  "Glass": {
+    "mode": "contour-ink",
+    "palette": ["#501521", "#b34030", "#ea8f48", "#ffebac"],
+    "amount": 0.96,
+    "style_cues": {
+      "Ink Shift": {
+        "palette": ["#101b3c", "#486eba", "#6bcfc0", "#eaffda"],
+        "amount": 0.72,
+        "transition_beats": 0.55
+      }
+    }
+  }
+}
+```
+
+The style cue names must exist in the pinned project cue file. The style
+cue applies only if it is strictly after that effect's impact and the look
+is still active. A new impact starts from its own base style. Release and
+clear timing do not move. The operating order is stage track, cue settings,
+style cue ramps, then live Rudiment modulation.
+
+Use `transition_beats` to follow the current tempo map or
+`transition_seconds` for a fixed length. Omit both to switch immediately.
+Ramps use `easing: "smoothstep"` by default, or use `"linear"`. Each property
+continues on its own ramp; a later cue targeting the same property picks up
+at the value already on screen. Untouched properties keep their prior behavior.
+Palette ramps preserve the number and order of swatches, interpolating matching
+RGB channels. Style cues can change palette, amount, speed, density and phase,
+but not the renderer or seed. While a handoff overlaps the existing activation,
+its outgoing style can keep animating; incoming style cues wait for their
+own impact. The frame report's `style_cues` lists the current cue and ramp
+progress by property.
+
 The payoff is drawn on the first native frame at or after its source target.
 If enabled, temporal shutter blending can mix that sample with its neighbours.
 Seeking does not need earlier frames. Schedule timing resets on each source

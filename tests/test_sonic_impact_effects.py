@@ -587,3 +587,62 @@ def test_cue_style_rejects_invalid_overrides(fixture, look, error):
     p.data["layers"][0]["show_effect"]["cue_looks"]["Glass"] = look
     with pytest.raises(ValueError, match=error):
         Compositor(Project(p.data, fixture[3]))
+
+
+def choreography(fixture, changes):
+    pins = tempo_fixture(fixture, "[00:00.200]Early\n[00:00.800]Drop\n[00:01.000]Wash\n"
+                                  "[00:01.200]Turn\n[00:01.700]Release\n[00:02.100]Clean\n")
+    timing = dict(source="cue", cue_names=["Drop"], release_cue_names=["Release"], clear_cue_names=["Clean"])
+    p = configured(fixture, "contour-ink", timing=timing, repeats=2, **pins)
+    p.data["layers"][0]["show_effect"]["cue_looks"] = {"Drop": {
+        "palette": ["#000000", "#204064", "#4090ad", "#e5feff"], "amount": .30, "density": .20,
+        "seed": 42, "style_cues": changes,
+    }}
+    return Project(p.data, fixture[3])
+
+
+def test_held_style_cues_interrupt_by_property_and_follow_tempo(fixture):
+    style = {
+        "Early": {"amount": .99},
+        "Wash": {"amount": .80, "density": .90, "transition_seconds": .4, "easing": "linear",
+                 "palette": ["#640000", "#603060", "#bd6070", "#ffe5d2"]},
+        "Turn": {"amount": .95, "transition_beats": .5, "easing": "linear",
+                 "palette": ["#006400", "#406044", "#94af72", "#ecf9ba"]},
+    }
+    with closing(Compositor(choreography(fixture, style), scene=drawing)) as c:
+        def sample(frame):
+            image, phase = report(c, frame)
+            return image, phase, c.frame_reports()["sonic"]["show_effect"]["look_style"]
+
+        _, hit, initial = sample(24)
+        assert hit["phase"] == "impact" and initial["controls"]["amount"] == .30
+        assert initial["style_cues"] == {}
+        _, phase, switched = sample(36)
+        assert phase["phase"] == "hold" and phase["impact_frame"] == 24
+        assert switched["palette"][0] == (50, 0, 0)
+        assert switched["controls"]["amount"] == pytest.approx(.55)
+        assert switched["style_cues"]["amount"]["name"] == "Turn"
+        assert switched["style_cues"]["density"]["name"] == "Wash"
+        image, phase, advanced = sample(42)
+        assert phase["phase"] == "hold" and advanced["seed"] == 42
+        assert advanced["palette"][0] == (17, 67, 0)
+        assert advanced["controls"]["amount"] == pytest.approx(.55 + (.95-.55)*2/3)
+        assert advanced["controls"]["density"] == pytest.approx(.90)
+        assert advanced["style_cues"]["amount"]["progress"] == pytest.approx(2/3)
+        assert sample(51)[1]["phase"] == "release"
+        _, clear, idle = sample(63)
+        assert clear["phase"] == "clear" and idle["style_cues"] == {} and idle["seed"] == 0
+        assert sample(144)[2]["style_cues"] == {}
+        assert sample(162)[0].tobytes() == image.tobytes() == sample(42)[0].tobytes()
+
+
+@pytest.mark.parametrize(("row", "error"), [
+    ({"mode": "drop-iris"}, "Unknown cue look style cue"),
+    ({"seed": 4}, "Unknown cue look style cue"),
+    ({"amount": .4, "transition_beats": 1, "transition_seconds": .4}, "Choose transition"),
+    ({"amount": .4, "easing": "springs"}, "linear or smoothstep"),
+    ({"palette": ["#000", "#111", "#222", "#333", "#444"]}, "keep the cue look's number of colours"),
+])
+def test_style_cue_configs_fail_early(fixture, row, error):
+    with pytest.raises(ValueError, match=error):
+        Compositor(choreography(fixture, {"Wash": row}))

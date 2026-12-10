@@ -234,11 +234,12 @@ jobs:
           done
       - name: Verify and publish artwork handoffs
         run: |
-          ruff check integration/qualify_impact_handoffs.py src/framerudiments/sonic_show_pack.py
+          ruff check integration/qualify_impact_handoffs.py src/framerudiments/sonic_show_pack.py src/framerudiments/sonic_style_cues.py
           NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_impact_handoffs.py --output "$RUNNER_TEMP/impact-handoffs"
-          mkdir -p _site/impact-effects/handoffs/styles
+          mkdir -p _site/impact-effects/handoffs/{styles,choreography}
           cp "$RUNNER_TEMP/impact-handoffs/"{index.html,evidence.json,widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/
           cp "$RUNNER_TEMP/impact-handoffs/styles/"{widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/styles/
+          cp "$RUNNER_TEMP/impact-handoffs/choreography/"{widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/choreography/
       - name: Verify and publish Phosphor Scope
         run: |
           ruff check src/framerudiments/sonic_scope.py integration/qualify_phosphor_scope.py tests/test_sonic_scope.py
@@ -600,6 +601,11 @@ jobs:
               assert set(clip['cue_styles']) == {'Wash', 'Glass'} and len(clip['handoff']) >= 5
               assert clip['cue_styles']['Wash']['palette'] != clip['cue_styles']['Glass']['palette']
               assert all((handoffs / 'styles' / (aspect + suffix)).stat().st_size > 0
+                         for suffix in ('.mp4', '.png'))
+          assert set(handoff_result['choreography_clips']) == {'widescreen', 'portrait'}
+          for aspect, clip in handoff_result['choreography_clips'].items():
+              assert clip['style_samples'][0][1] == 0 and clip['style_samples'][-1][1] == 1
+              assert all((handoffs / 'choreography' / (aspect + suffix)).stat().st_size > 0
                          for suffix in ('.mp4', '.png'))
           assert (p / 'scopes/index.html').is_file()
           assert (p / 'scopes/examples.json').is_file()

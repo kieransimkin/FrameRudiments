@@ -453,7 +453,7 @@ class SonicVisualiserLayer:
         self.show_effect = None
         if self.mode in SHOW_MODES:
             self.show_effect = ShowEffect(project, self.mode, config.get("show_effect", {}),
-                                          config.get("stage_track", {}), self.names, self.events)
+                                          config.get("stage_track", {}), self.names, self.events, palette=self.palette)
             self.evidence["show_effect"] = self.show_effect.evidence
         elif "show_effect" in config:
             raise ValueError("show_effect requires a show pack mode")
