@@ -32,6 +32,7 @@ from .isf_palette import PALETTE_PREFIX
 from .isf_sort_network import lower_grid_gathers
 from .isf_truchet import lower_truchet
 from .isf_glyphs import COST_BODY, GLYPH_CALL, GLYPH_PREFIX, glyph_glsl, lower_glyph_decoder
+from .isf_histogram_window import lower_histogram_window
 from .isf_pass_return import lower_pass_return
 from .isf_pass_size import MAX_PASS_SIDE, pass_dimension
 from .isf_image_input import ISFImageInput
@@ -210,6 +211,10 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None,
         clean, pass_return = lower_pass_return(clean)
         if pass_return:
             compatibility["early_pass_return"] = True
+    if micro_passes:
+        clean, histogram_window = lower_histogram_window(clean, controls)
+        if histogram_window:
+            compatibility["bounded_histogram_window"] = True
     # Do not rename actual builtin calls. No admitted swizzle can be
     # named length, but excluding dotted identifiers keeps the split clear.
     for name, alias in uniform_aliases.items():
@@ -338,7 +343,7 @@ def compile_fragment(raw, controls, targets=(), *, vertex=None, pass_count=None,
         source_tokens=source_tokens,
         constants=len(constants),
         uniforms=sorted(scopes),
-        policy="trusted-isf-micro-passes-v51",
+        policy="trusted-isf-histogram-windows-v52",
         record_types={name: list(fields) for name, fields in records.items()},
         pass_reads=checker.checked_pass_reads(pass_count, helpers),
         pass_budget_chains=checker.pass_budget_chains,

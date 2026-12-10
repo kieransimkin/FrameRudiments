@@ -40,6 +40,7 @@ ROWS = (
     ("silver-median", "SILVER MEDIAN"),
     ("utc-beacon", "UTC BEACON"),
     ("histogram-lantern", "HISTOGRAM LANTERN"),
+    ("duotone-ember", "DUOTONE EMBER"),
 )
 
 
@@ -82,8 +83,8 @@ def project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, hist_pin, c
         font=ImageFont.load_default(size=13),
     )
     wide = name == "widescreen"
-    side, columns = (224, 7) if wide else (160, 2)
-    step_x, step_y = (258, 272) if wide else (222, 185)
+    side, columns = (208, 8) if wide else (160, 2)
+    step_x, step_y = (230, 272) if wide else (222, 185)
     positions = []
     for first in range(0, len(ROWS), columns):
         count = min(columns, len(ROWS) - first)
@@ -110,7 +111,7 @@ def project(inputs, name, size, audio, frame_pin, mask_pin, ink_pin, hist_pin, c
                 ),
             )
         )
-        if key == "histogram-lantern":
+        if key in {"histogram-lantern", "duotone-ember"}:
             layers[-1]["isf_audio"]["images"] = {"sourceHistogram": {"footage": {"manifest": hist_pin, "edge": "error"}}}
         if key == "utc-beacon":
             layers[-1]["isf_audio"]["date_start_utc"] = BEACON_START
@@ -212,9 +213,10 @@ def qualify(output, local_master):
                 prism = comp.frame_reports()["feedback-prism"]["isf_audio"]
                 assert prism["passes"] == 10
                 assert prism["active_events"] == (["resetPrism"] if index in (125, 294) else [])
-                assert comp.frame_reports()["histogram-lantern"]["isf_audio"]["image_frames"]["sourceHistogram"] == (
-                    index * PLATE_FPS // FPS
-                )
+                for key in ("histogram-lantern", "duotone-ember"):
+                    assert comp.frame_reports()[key]["isf_audio"]["image_frames"]["sourceHistogram"] == (
+                        index * PLATE_FPS // FPS
+                    )
                 assert comp.frame_reports()["texture-ink"]["isf_audio"]["image_frames"]["inkTexture"] == 0
                 assert comp.frame_reports()["mask-afterglow"]["isf_audio"]["image_frames"] == {
                     "inputImage": index * PLATE_FPS // FPS,
@@ -226,6 +228,9 @@ def qualify(output, local_master):
             assert comp.frame(i)[0].tobytes() == expected.tobytes()
             expected.save(output / f"{name}.png")
             backend = comp.layers[0].isf.evidence["gl_renderer"]
+            duotone = next(layer.isf for layer in comp.layers if layer.id == "duotone-ember")
+            assert duotone.evidence["guard"]["bounded_histogram_window"]
+            assert duotone.evidence["guard"]["micro_pass_work"]["0"]["pixels"] == 2
             histogram = next(layer.isf for layer in comp.layers if layer.id == "histogram-lantern")
             assert histogram.evidence["guard"]["micro_pass_work"]["0"]["pixels"] == 2
             assert histogram.passes[0]["size"] == (2, 1)
