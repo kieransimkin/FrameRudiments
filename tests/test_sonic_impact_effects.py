@@ -171,11 +171,11 @@ def test_isolated_provider_configuration_refuses_to_duplicate_backdrop(fixture):
         Compositor(project)
 
 
-def test_shatter_rejoins_cleanly_on_chosen_beat_not_a_fixed_tail(fixture):
+@pytest.mark.parametrize("mode", ["chromatic-shatter", "tape-splice"])
+def test_peak_artwork_rejoins_cleanly_on_chosen_beat_not_a_fixed_tail(fixture, mode):
     timing = dict(source="peak", lead_seconds=.2, rejoin_grid={"every_beats": 2})
     with (
-        closing(Compositor(configured(fixture, "chromatic-shatter", timing=timing),
-                            scene=drawing)) as shatter,
+        closing(Compositor(configured(fixture, mode, timing=timing), scene=drawing)) as shatter,
         closing(Compositor(clean(fixture), scene=drawing)) as plain,
     ):
         before, hit = report(shatter, 29)
@@ -185,6 +185,11 @@ def test_shatter_rejoins_cleanly_on_chosen_beat_not_a_fixed_tail(fixture):
         joined, hit = report(shatter, 30)
         assert hit["phase"] == "rejoin" and hit["rejoin_frame"] == 30
         assert joined.tobytes() == plain.frame(30)[0].tobytes()
+
+
+def test_beat_rejoin_still_rejects_other_impact_modes(fixture):
+    with pytest.raises(ValueError, match="applies only to Chromatic Shatter and Tape Splice"):
+        Compositor(configured(fixture, "pendulum-lens", timing={"source": "peak", "rejoin_grid": {}}))
 
 
 def tempo_fixture(fixture, labels="[00:01.400]Drop\n"):
@@ -403,7 +408,7 @@ def paired_timing(**extra):
                                   "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints",
                                   "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
                                   "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
-                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current"])
+                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch"])
 def test_paired_cues_keep_three_anchors_and_choose_the_clock_between_them(fixture, clock, fraction, mode):
     pins = tempo_fixture(fixture, "[00:01.400]Drop\n[00:01.600]Release\n[00:02.100]Clean\n")
     with (
@@ -463,7 +468,7 @@ def test_paired_endpoints_reject_competing_durations_and_ambiguous_labels(fixtur
 @pytest.mark.parametrize("mode", ["mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom",
                                   "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
                                   "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
-                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current"])
+                                  "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch", "tape-splice"])
 def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     from PIL import Image
 
@@ -488,7 +493,7 @@ def test_sampled_artwork_responds_to_spectrum_and_keeps_alpha(mode):
     assert still.tobytes() == render().tobytes()
     assert still.tobytes() != render(bands=(1, .4, 1)).tobytes()
     if mode in ("signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
-                "tidal-mirror", "prism-current"):
+                "tidal-mirror", "prism-current", "radial-punch", "tape-splice"):
         # Each band must have its own visible effect, not just the all-band mix.
         bass, mids, highs = (render(bands=tuple(1. if k == i else 0. for k in range(3))).tobytes()
                              for i in range(3))

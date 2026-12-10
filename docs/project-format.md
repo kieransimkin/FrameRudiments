@@ -343,7 +343,7 @@ peaks, alongside source cues and optional DanceRudiment control bindings. For
 time displacement behind a moving native mesh, see [Depth Echo](depth-echo.md).
 
 [Artwork impacts](impact-effects.md) add a `show_effect.impact_timing` track
-for backdrop effects such as Rain Glass and Risograph Bloom. They treat the preceding composite
+for backdrop effects such as Radial Punch and Tape Splice. They treat the preceding composite
 within `bounds`, can count back from a recorded peak, beat subdivision or named
 cue, use later cues for the start and end of recovery, crossfade cue-selected looks,
 and animate settings with style cues inside a held look. Turbine Glass, Elastic

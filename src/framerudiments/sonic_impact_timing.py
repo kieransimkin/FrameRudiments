@@ -510,7 +510,7 @@ class ImpactTiming:
             grid=config.get("grid", {}) if grid is not None else None, cue_names=config.get("cue_names"),
             target_count=len(self.times),
             frame_policy="first sampled frame at or after impact; latest impact wins same sampled frame",
-            overlap_policy=("sampled impacts win; locked shatter tails and rejoin frames outrank anticipation; "
+            overlap_policy=("sampled impacts win; locked grid-rejoin tails and rejoin frames outrank anticipation; "
                             "cue holds, locked clears and first release frames outrank anticipation; otherwise closest active wins"),
             time_policy="source clock; original peaks and cue timestamps retained; no repeat carry",
         )

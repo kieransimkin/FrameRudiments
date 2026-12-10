@@ -56,6 +56,8 @@ MODES = {
     "ink-drift": ("Ink Drift", "cue", "The live colours fold into flowing marbled veins, then resolve back to the original."),
     "tidal-mirror": ("Tidal Mirror", "cue", "A reflected image shimmers below a moving waterline."),
     "prism-current": ("Prism Current", "cue", "Ripples pull the live image's colour channels apart locally, then bring them back together."),
+    "radial-punch": ("Radial Punch", "cue", "A close zoom and live-frame streaks land on the Drop cue."),
+    "tape-splice": ("Tape Splice", "peak", "A recorded snare-band peak kicks the image into offset strips; they snap clean on the beat."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
@@ -66,7 +68,7 @@ PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-
                 "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing",
                 "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route",
                 "frost-bloom", "holographic-foil", "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack",
-                "collage-peel", "ink-drift", "tidal-mirror", "prism-current"}
+                "collage-peel", "ink-drift", "tidal-mirror", "prism-current", "radial-punch"}
 PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout",
                "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift", "tidal-mirror", "prism-current"}
 POSE_COMPARISONS = {"pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route"}
@@ -495,8 +497,8 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                             "The projected look did not clear to the original pixels")
                     pair["clean_return_frame"] = end
                     pair["release_verified_frame"] = release
-        if path.parent.name == "chromatic-shatter":
-            baseline_project = root / f"{path.stem}-shatter-baseline.json"
+        if path.parent.name in {"chromatic-shatter", "tape-splice"}:
+            baseline_project = root / f"{path.parent.name}-{path.stem}-rejoin-baseline.json"
             write(baseline_project, dict(projects[0], layers=[]))
             with closing(Compositor(Project.load(baseline_project), layer_cache=False)) as untreated:
                 for pair in matched:
@@ -510,9 +512,9 @@ def write_video(root, path, projects, size, audio, rate, ffmpeg, ffprobe):
                     before = comps[1].frame(join - 1)[0].tobytes()
                     after = comps[1].frame(join)[0].tobytes()
                     require(before != untreated.frame(join - 1)[0].tobytes(),
-                            "No visible shatter immediately before the rejoin")
+                            "The artwork went clean too early before the rejoin")
                     require(after == untreated.frame(join)[0].tobytes(),
-                            "Shatter did not restore original artwork at rejoin")
+                            "The renderer did not restore original artwork at rejoin")
                     pair["clean_rejoin_frame"] = join
             require(any("clean_rejoin_frame" in pair for pair in matched), "No verified beat rejoin")
         for frame in sorted(sample_hashes, reverse=True)[::3]:

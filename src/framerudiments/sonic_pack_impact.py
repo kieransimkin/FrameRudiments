@@ -11,9 +11,11 @@ IMPACT_MODES = (
     "mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
     "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
     "signal-stitches", "aurora-cutout", "gobo-orbit", "paper-shadow-stack", "collage-peel", "ink-drift",
-    "tidal-mirror", "prism-current",
+    "tidal-mirror", "prism-current", "radial-punch", "tape-splice",
 )
 
+
+GRID_REJOIN_IMPACT_MODES = frozenset({"chromatic-shatter", "tape-splice"})
 
 PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprints", "louver-flip",
                                  "pendulum-lens", "holographic-foil", "aurora-cutout",
@@ -1302,6 +1304,81 @@ def _prism_current(plate, palette, seed, bands, controls, depth, pulse):
     return Image.fromarray(out)
 
 
+def _radial_punch(plate, palette, seed, bands, controls, depth):
+    """Drive the image into a close focus with outward live-frame streaks."""
+    import numpy as np
+
+    w,h = plate.size
+    unit = min(w,h)
+    turn = tau*(controls["phase"] + (seed%353)/353)
+    cx,cy = (w-1)/2+.14*unit*cos(turn),(h-1)/2+.14*unit*sin(turn)
+    x = np.arange(w,dtype=np.float32)[None,:]-cx
+    source = np.asarray(plate.convert("RGBa"))
+    out = np.array(plate)
+    colour = np.asarray(palette[0],dtype=np.float32)[:3]
+    zoom = depth*(.18+.41*controls["speed"]+.20*bands[0])
+    length = depth*(.17+.42*bands[1])
+    rays = 11+round(32*controls["density"])
+    for top in range(0,h,64):
+        end = min(top+64,h)
+        y = np.arange(top,end,dtype=np.float32)[:,None]-cy
+        radius = np.hypot(x,y)/unit
+        rgb = out[top:end, :, :3]
+        mixed = 0.
+        # Each tap is from this frame, with a shorter trail near the focus.
+        for along,weight in ((0,.61),(.40,.24),(1,.15)):
+            scale = (1-along*length*np.minimum(1,radius))/(1+zoom)
+            sample = _sample_artwork(source,cx+x*scale,cy+y*scale)
+            mixed += weight*(sample[..., :3]+rgb*(1-sample[...,3:4]/255))
+        ray = np.clip(np.cos(rays*(np.arctan2(y,x)-turn))*.5+.5,0,1)**6
+        outskirts = np.clip((radius-.15)*2.8,0,1)
+        sheen = ray*outskirts*(.032+.26*bands[2])*np.clip(mixed.max(axis=2)/170,0,1)
+        treated = mixed+(colour-mixed)*sheen[...,None]
+        rgb[:] = np.rint(np.clip(rgb+depth*(treated-rgb),0,255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
+def _tape_splice(plate, palette, seed, bands, controls, depth):
+    """Displace short scan bands around a visible splicing seam."""
+    import numpy as np
+
+    w,h = plate.size
+    unit = min(w,h)
+    theta = tau*controls["phase"]
+    ca,sa = cos(theta),sin(theta)
+    cx,cy = (w-1)/2,(h-1)/2
+    x = (np.arange(w,dtype=np.float32)[None,:]-cx)/unit
+    key = (seed%691)/691
+    source = np.asarray(plate.convert("RGBa"))
+    out = np.array(plate)
+    glint = np.asarray(palette[2],dtype=np.float32)[:3]
+    throw = depth*(.025+.10*controls["speed"]+.13*bands[0])
+    spacing = 11+37*controls["density"]
+    for top in range(0,h,64):
+        end = min(top+64,h)
+        y = (np.arange(top,end,dtype=np.float32)[:,None]-cy)/unit
+        u,v = x*ca+y*sa,-x*sa+y*ca
+        cells = v*spacing+key
+        band = np.floor(cells)
+        centre = -.04+.17*cos(tau*key)
+        distance = v-centre
+        coverage = .27 + .73*np.exp(-np.square(distance/(.13+.20*bands[1])))
+        # Each narrow band has a repeatable displacement and a contrasting thin edge.
+        displacement = throw*np.sin(tau*(band*.3819+key))*coverage
+        sx,sy = x+displacement*ca,y+displacement*sa
+        donor = _sample_artwork(source,sx*unit+cx,sy*unit+cy)
+        rgb = out[top:end, :, :3]
+        shifted = donor[..., :3]+rgb*(1-donor[...,3:4]/255)
+        edge = np.exp(-np.square((cells%1-.13)*21))
+        seam = np.exp(-np.square(distance*unit/2.4))
+        glare = np.clip(edge*coverage*.25+seam*.59,0,1)*(.19+.55*bands[2])
+        grain = .93+.07*np.sin(tau*(u*119+band*.17+key))
+        ink = shifted*grain[...,None]
+        treated = ink+(glint-ink)*glare[...,None]
+        rgb[:] = np.rint(np.clip(rgb+depth*(treated-rgb),0,255)).astype(np.uint8)
+    return Image.fromarray(out)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -1399,12 +1476,21 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
         attack = .18 * _ease(p) if phase == "lead" else (1 - _ease(p)) if phase == "tail" else 1
         # Source or continuous beat selects the wave phase along with seconds.
         return _caustics(plate, seconds + .06 * beat, bands, palette, seed, controls, strength * attack)
-    if mode == "chromatic-shatter":
+    if mode in GRID_REJOIN_IMPACT_MODES:
         pulse = {"off": 0, "lead": .26 * _ease(p), "impact": 1, "tail": (1 - _ease(p)) ** 1.2, "rejoin": 0}[phase]
         if phase == "tail" and timing.get("locked_rejoin"):
             pulse = .38 + .62 * pulse
         fracture = amount * strength * pulse
-        return _shatter(plate, bands, palette, seed, controls, fracture) if fracture > 0 else plate
+        if not fracture:
+            return plate
+        if mode == "tape-splice":
+            return _tape_splice(plate, palette, seed, bands, controls, fracture)
+        return _shatter(plate, bands, palette, seed, controls, fracture)
+    if mode == "radial-punch":
+        envelope = {"off": 0., "lead": .40*_ease(p)**1.7, "impact": 1.,
+                    "tail": (1-_ease(p))**1.35, "rejoin": 0.}[phase]
+        depth = envelope * amount * strength
+        return _radial_punch(plate, palette, seed, bands, controls, depth) if depth else plate
     if mode == "light-relay":
         if phase in ("off", "rejoin") or not strength:
             return plate

@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Thirty-one treatments for footage, cover artwork or the output of earlier layers:
+Thirty-three treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -35,6 +35,8 @@ Thirty-one treatments for footage, cover artwork or the output of earlier layers
 | `ink-drift` | The live image folds into flowing marbled pigment. Bass bends the flow, mids spread the veins, and highs catch their edges. |
 | `tidal-mirror` | The live image reflects below a waterline. Bass pushes the ripples sideways, mids reshape the reflection, and highs catch the wave crests. |
 | `prism-current` | Close-set ripples separate the live image into RGB channels locally. Bass increases the bend, mids increase colour separation, and highs light the crests. |
+| `radial-punch` | The image surges inward on the impact, leaving streaks around the focus. Bass deepens the zoom, mids lengthen the streaks, and highs light the rays. |
+| `tape-splice` | A hit offsets short scan bands around a visible seam. Bass pushes them sideways, mids spread the tear, and highs brighten the seam. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -55,7 +57,7 @@ Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
 Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
 Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
 Signal Stitches, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel,
-Ink Drift, Tidal Mirror and Prism Current require
+Ink Drift, Tidal Mirror, Prism Current, Radial Punch and Tape Splice require
 `pip install 'framerudiments[materials]'`.
 
 Mirror Cascade and Photon Weave act on the current composite, not a frozen
@@ -126,6 +128,14 @@ Prism Current uses `phase` to turn the current, `density` to set its spacing,
 `speed` for bending strength, and the third palette colour to tint the crests.
 Both use the current frame, preserve its alpha, and can cycle on the beat
 with `pulse_period_beats`.
+
+Radial Punch uses `density` for the number of streak rays, `speed` for zoom
+strength, and `phase` to turn the focus offset. The first palette colour
+tints the highlights. Tape Splice uses `density` for the number of scan bands,
+`speed` for the sideways travel, and `phase` for the band angle. The third
+palette colour tints the seam. Tape Splice can use recorded peaks and
+`rejoin_grid` to keep the displaced image visible until a clean beat.
+Both treatments use the current image without moving the source soundtrack.
 
 ### Swing or shape the beat cycle
 
@@ -297,7 +307,7 @@ Anchors outside the snap window keep their original timing.
 `alignment: "trigger"` instead starts the lead at the target. A positive
 `nudge_seconds` moves the visual later; negative moves it earlier, after
 optional grid snapping. `tail_seconds` sets recovery for shatter and the
-light accent; the iris stays open after its impact. On Chromatic Shatter, replace
+light accent; the iris stays open after its impact. On Chromatic Shatter or Tape Splice, replace
 `tail_seconds` with `"rejoin_grid": {"every_beats": 2, "phase_beats": 1}`
 to hold visible fragments until the first selected beat after impact, then
 snap back to the clean plate. Choose the interval and phase to set which beat
@@ -568,7 +578,7 @@ Seeking does not need earlier frames. Schedule timing resets on each source
 repeat, even when its output duration is not a whole number of frames.
 Anticipation crossing an excerpt boundary is clipped rather than carried from
 the previous repeat. With overlapping events, the sampled impact has priority;
-otherwise a locked Shatter rejoin and its tail take priority over a new lead;
+otherwise a locked beat rejoin and its tail take priority over a new lead;
 without that lock, the closest active impact wins. Coincident target times use the
 strongest event; if distinct impacts share one video frame, the later one wins.
 Frame reports retain the original source anchor, scheduled start, exact impact
