@@ -48,6 +48,8 @@ MODES = {
     "pose-route": ("Two Routes to One Pose", "cue", "Compare the shortest steering correction with a forward correction plus one full turn."),
     "frost-bloom": ("Frost Bloom", "cue", "Six-sided ice branches spread across the live artwork, then melt back to a clean plate."),
     "holographic-foil": ("Holographic Foil", "cue", "The artwork catches a rotating rainbow sweep synchronized to the half-beat."),
+    "signal-stitches": ("Signal Stitches", "cue", "The artwork turns into satin stitchwork. Bass thickens the threads; highs catch their sheen."),
+    "aurora-cutout": ("Aurora Cutout", "cue", "The artwork lights up in drifting curtains, with bright detail picked out by the highs."),
     "drop-iris": ("Drop Iris", "cue", "Named Drop cue · The iris closes, holds, then opens."),
     "light-relay": ("Light Relay", "beat", "A light sweep crosses the centre on the beat."),
     "accordion-fold": ("Accordion Fold", "cue", "Art folds into slats on a cue, then opens in beat time."),
@@ -57,8 +59,8 @@ CLEAR_MODES = {"darkroom-sweep", "prismatic-outline"}
 PAIRED_MODES = {"chromatic-refocus", "mirror-cascade", "photon-weave", "turbine-glass", "cue-curves",
                 "rain-glass", "risograph-bloom", "elastic-tiles", "orbit-imprints", "pulse-swing",
                 "pulse-rate-cues", "pulse-rate-ramp", "pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route",
-                "frost-bloom", "holographic-foil"}
-PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil"}
+                "frost-bloom", "holographic-foil", "signal-stitches", "aurora-cutout"}
+PULSE_MODES = {"turbine-glass", "elastic-tiles", "orbit-imprints", "holographic-foil", "aurora-cutout"}
 POSE_COMPARISONS = {"pulse-pose-lock", "louver-flip", "pendulum-lens", "pose-route"}
 COMPARISONS = {
     "cue-curves": ("turbine-glass", ("Default motion", "Shaped motion")),
@@ -115,8 +117,11 @@ def demo_plate(root, aspect, size):
 
 def projects_for(base, size, recording, mode, source_type):
     peaks = []
-    palette = (["#126d91", "#db3f87", "#e19e20", "#ffe8c6"] if mode == "risograph-bloom"
-               else ["#63d6ff", "#e97dff", "#fff1a9", "#77f8d4"])
+    palette = {
+        "risograph-bloom": ["#126d91", "#db3f87", "#e19e20", "#ffe8c6"],
+        "signal-stitches": ["#69d9ec", "#df9a75", "#ffe0b2", "#86674f"],
+        "aurora-cutout": ["#69fdab", "#48e9fb", "#8879ff", "#f784e8"],
+    }.get(mode, ["#63d6ff", "#e97dff", "#fff1a9", "#77f8d4"])
     timing = dict(source=source_type, lead_seconds=LEAD, tail_seconds=TAIL)
     if mode in ("light-relay", "accordion-fold"):
         timing = dict(source=source_type, lead_beats=.55, tail_beats=.48)

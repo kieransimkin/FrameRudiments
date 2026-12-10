@@ -1,6 +1,6 @@
 # Artwork impacts on the music
 
-Twenty-three treatments for footage, cover artwork or the output of earlier layers:
+Twenty-five treatments for footage, cover artwork or the output of earlier layers:
 
 | Mode | Visual payoff |
 | --- | --- |
@@ -27,6 +27,8 @@ Twenty-three treatments for footage, cover artwork or the output of earlier laye
 | `pendulum-lens` | A moving strip of curved glass refracts the live artwork. Bass widens the swing, mids spread the lens and highs light the rims. |
 | `frost-bloom` | Staggered crystals grow six arms and fine branches over the artwork. Bass lengthens the crystals, mids broaden the branches, and highs light them. |
 | `holographic-foil` | A rotating rainbow sweeps a grooved, embossed print. Bass shifts its hue and highs raise the specular highlights. |
+| `signal-stitches` | Satin stitches sample the colours of the live image. Bass thickens the thread, mids lengthen stitches, and highs bring out the sheen. |
+| `aurora-cutout` | Drifting, tinted light curtains reveal the artwork. Bass widens and bends the curtains, mids open the glowing mask, and highs trace bright edges. |
 
 [Compare start-on-hit and land-on-hit renders](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
 on one 60 fps excerpt from StemLab's built-in *Star Lights Glow (Mystery Liquid
@@ -45,7 +47,8 @@ existing saved spectrum, peaks and stage tracks are configured in the normal
 places. Spectral Caustics Artwork, Drop Iris, Light Relay, Orbital Squeeze,
 Relief Stamp, Darkroom Sweep, Prismatic Outline, Contour Ink, Mirror Cascade,
 Photon Weave, Turbine Glass, Rain Glass, Risograph Bloom, Elastic Tiles,
-Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom and Holographic Foil require
+Orbit Imprints, Louver Flip, Pendulum Lens, Frost Bloom, Holographic Foil,
+Signal Stitches and Aurora Cutout require
 `pip install 'framerudiments[materials]'`.
 
 Mirror Cascade and Photon Weave act on the current composite, not a frozen
@@ -88,6 +91,13 @@ whole palette for the diffracted colours. Its `density` sets groove spacing,
 once per `pulse_period_beats`, or holds that angle with a period of zero.
 Both retain the source alpha and clear to the untouched artwork.
 
+Signal Stitches uses the live image for thread colour, the third palette
+colour for the thread sheen and the fourth for the cloth. Aurora Cutout
+colours the curtains from its full palette. Both expose `density` for pattern
+spacing, `speed` for thread weight or curtain bend, and `phase` for orientation.
+Aurora Cutout can also drift on the source beat using `pulse_period_beats`.
+These are live-plate effects: neither freezes the image or changes its alpha.
+
 ### Swing or shape the beat cycle
 
 Set `impact_timing.pulse_swing` to delay every other reset by that fraction of
@@ -103,7 +113,7 @@ recovery curves below. It shapes each pulse independently; for example,
 `[[0,0],[0.5,0.15],[1,1]]` moves late without delaying the pulse reset.
 Frame reports give the scheduled `pulse_phase` and the shaped
 `render_pulse_phase`. Turbine Glass, Elastic Tiles, Orbit Imprints, Louver Flip,
-Pendulum Lens and Holographic Foil use this
+Pendulum Lens, Holographic Foil and Aurora Cutout use this
 motion phase without changing impact, release, clean frames or the soundtrack.
 
 [Compare straight and swung tiles](https://kieransimkin.github.io/FrameRudiments/impact-effects/#pulse-swing).

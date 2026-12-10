@@ -10,11 +10,13 @@ IMPACT_MODES = (
     "orbital-squeeze", "relief-stamp", "darkroom-sweep", "prismatic-outline", "chromatic-refocus", "stained-glass", "contour-ink",
     "mirror-cascade", "photon-weave", "turbine-glass", "rain-glass", "risograph-bloom",
     "elastic-tiles", "orbit-imprints", "louver-flip", "pendulum-lens", "frost-bloom", "holographic-foil",
+    "signal-stitches", "aurora-cutout",
+    "signal-stitches", "aurora-cutout",
 )
 
 
 PULSE_IMPACT_MODES = frozenset({"turbine-glass", "elastic-tiles", "orbit-imprints", "louver-flip",
-                                 "pendulum-lens", "holographic-foil"})
+                                 "pendulum-lens", "holographic-foil", "aurora-cutout"})
 
 
 def _ease(x):
@@ -959,6 +961,91 @@ def _holographic_foil(plate, palette, seed, bands, controls, depth, pulse):
     return Image.fromarray(result)
 
 
+def _signal_stitches(plate, palette, seed, bands, controls, depth):
+    """Transfer the live image into rows of soft, dyed satin stitches."""
+    import numpy as np
+
+    w, h = plate.size
+    unit = min(w, h)
+    pitch = max(2., unit/(18 + 41*controls["density"]))
+    cx, cy = (w-1)/2, (h-1)/2
+    theta = tau*controls["phase"]
+    ca, sa = cos(theta), sin(theta)
+    x = (np.arange(w, dtype=np.float32)[None, :] - cx)/pitch
+    source = np.asarray(plate.convert("RGBa"))
+    result = np.array(plate)
+    fabric = np.asarray(palette[3][:3], dtype=np.float32)*.34
+    gold = np.asarray(palette[2][:3], dtype=np.float32)
+    seed_phase = (seed % 233)/233
+    for top in range(0, h, 64):
+        end = min(top+64,h)
+        y = (np.arange(top,end,dtype=np.float32)[:,None]-cy)/pitch
+        u, v = x*ca + y*sa + seed_phase, -x*sa+y*ca + seed_phase*.61
+        row = np.floor(v)
+        shift = .5*(row % 2)
+        dx, dy = (u+shift)%1-.5, v%1-.5
+        base_u = u-dx-seed_phase
+        base_v = v-dy-seed_phase*.61
+        dye = _sample_artwork(source, (base_u*ca-base_v*sa)*pitch+cx, (base_u*sa+base_v*ca)*pitch+cy)
+        opacity = dye[..., 3:4]/255
+        tone = np.max(dye[..., :3],axis=2)/255
+        slope = .44*np.where(row%2, 1, -1)
+        # Soft capsule stitches, long along the cloth grain and offset between rows.
+        cross = dy + dx*slope
+        ends = np.clip((.31 + .16*bands[1]-np.abs(dx))*pitch+.4,0,1)
+        width = .079 + .11*bands[0] + .051*controls["speed"] + .10*tone
+        stitch = np.clip((width-np.abs(cross))*pitch+.4,0,1)*ends
+        grain = .82 + .13*np.cos(tau*u*3)*np.cos(tau*v*3)
+        ground = fabric*grain[...,None]
+        gleam = stitch*np.exp(-np.square((cross+.04)/(width*.48))) * (.18+.62*bands[2])
+        thread = dye[..., :3] + gold*(.09 + .33*gleam[...,None])*opacity
+        rgb = result[top:end, :, :3]
+        toned = ground + (np.clip(thread,0,255)-ground)*stitch[...,None]
+        # Modulate the fibre texture with the live tonal detail, but never its alpha.
+        treated = toned*.82 + rgb*.18
+        rgb[:] = np.rint(np.clip(rgb + depth*(treated-rgb),0,255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
+def _aurora_cutout(plate, palette, seed, bands, controls, depth, pulse):
+    """Light up the edges of a live image with drifting, colour-graded aurora curtains."""
+    import numpy as np
+
+    w,h = plate.size
+    unit = min(w,h)
+    angle = tau * controls["phase"]
+    ca,sa = cos(angle),sin(angle)
+    x = (np.arange(w,dtype=np.float32)[None,:]-(w-1)/2)/unit
+    phase = tau*(pulse+(seed%281)/281)
+    colours = np.asarray(palette,dtype=np.float32)[:, :3]/255
+    alpha = plate.getchannel("A")
+    luma = ImageChops.multiply(plate.convert("L"),alpha)
+    sharp = np.asarray(luma,dtype=np.float32)/255
+    glow = np.asarray(luma.filter(ImageFilter.GaussianBlur(.68+unit*.027)),dtype=np.float32)/255
+    result = np.array(plate)
+    for top in range(0,h,64):
+        end = min(top+64,h)
+        y = (np.arange(top,end,dtype=np.float32)[:,None]-(h-1)/2)/unit
+        u,v = x*ca+y*sa,-x*sa+y*ca
+        flow = u + (.07+.21*controls["speed"]+.14*bands[0])*np.sin(tau*v+phase)
+        drapes = .5+.5*np.cos(tau*flow*(3+12*controls["density"]) + .6*np.sin(6*v-phase))
+        drapes = drapes**(1.9-.77*bands[0])
+        edge = np.clip((sharp[top:end]-glow[top:end])*3.,0,1)
+        gates = np.clip(glow[top:end]*(1.8+2.1*bands[1]) + edge*.7,0,1)
+        hue = ((flow*.9-v*.49+.13*np.sin(phase))%1)*len(colours)
+        index = hue.astype(np.intp)%len(colours)
+        mix = (hue-np.floor(hue))[...,None]
+        curtain = colours[index]*(1-mix)+colours[(index+1)%len(colours)]*mix
+        fine = (.5+.5*np.sin(tau*(86*flow-12*v)))**5
+        sparkle = edge*fine*drapes*(.08+.60*bands[2])
+        emission = np.clip(.14*drapes + drapes*gates*.84,0,1)
+        rgb = result[top:end, :, :3]
+        ink = rgb*.45 + (255-rgb*.45)*curtain*emission[...,None]
+        ink += (255-ink)*sparkle[...,None]
+        rgb[:] = np.rint(np.clip(rgb + depth*(ink-rgb),0,255)).astype(np.uint8)
+    return Image.fromarray(result)
+
+
 def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, controls, timing):
     """Treat a lower composite crop; return unchanged RGBA at neutral endpoints."""
     if plate.size != size:
@@ -978,7 +1065,7 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
     if phase == "hold":
         # Hold the geometry/pose, not the source image underneath it.
         phase = "impact"
-    if mode in PULSE_IMPACT_MODES or mode in ("mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom", "frost-bloom"):
+    if mode in PULSE_IMPACT_MODES or mode in ("mirror-cascade", "photon-weave", "rain-glass", "risograph-bloom", "frost-bloom", "signal-stitches"):
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
                     "tail": 1 - _ease(p), "rejoin": 0.}[phase]
         depth = envelope * amount * strength
@@ -1003,6 +1090,10 @@ def render_impact(mode, size, plate, seconds, beat, bands, palette, seed, contro
             return _frost_bloom(plate, palette, seed, bands, controls, depth)
         if mode == "holographic-foil":
             return _holographic_foil(plate, palette, seed, bands, controls, depth, pulse)
+        if mode == "signal-stitches":
+            return _signal_stitches(plate, palette, seed, bands, controls, depth)
+        if mode == "aurora-cutout":
+            return _aurora_cutout(plate, palette, seed, bands, controls, depth, pulse)
         return _woven_artwork(mode, plate, palette, seed, bands, controls, depth)
     if mode == "contour-ink":
         envelope = {"off": 0., "lead": _ease(p), "impact": 1.,
