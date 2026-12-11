@@ -1,5 +1,8 @@
 # FrameRudiments
 
+Use `interpolate-video` to play lower-rate footage at normal speed in a higher-rate
+render. See [motion-interpolated footage](docs/project-format.md#motion-interpolated-footage).
+
 Version **1.0.0** brings source-timed visual performance, trusted ISF shaders,
 MIDI instrument views, sprite groups and chained particle programmes into one
 release. See the [release notes](RELEASE_NOTES.md) for the changes since 0.4.57,

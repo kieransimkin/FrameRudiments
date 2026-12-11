@@ -1,5 +1,24 @@
 # Project format v1
 
+## Motion-interpolated footage
+
+[Play the 60 fps comparison](media/video-interpolation.mp4). The upper ball holds each 15 fps source picture for four frames. The lower ball uses motion interpolation between those same pictures.
+
+Prepare the clip once at the project rate. These commands turn a lower-rate clip
+into a 60 fps prepared sequence and encode a standalone video-only MP4:
+
+```sh
+framerudiments interpolate-video input.mp4 --sha256 SOURCE_SHA256 --fps 60 --output smooth
+framerudiments encode-video smooth/footage/frames.json --output smooth.mp4
+```
+
+For a music render, use the printed manifest path and hash in a Club Lens
+footage reference. The project supplies the soundtrack. FFmpeg's minterpolate
+filter estimates motion in both directions and detects scene changes. Fast
+occlusion, fine detail and missed cuts can produce visible errors. The last
+picture holds through its display interval. Rational rates such as 60000/1001
+are supported. The prepared sequence limit is 12,000 frames and 2 GiB of PNGs.
+
 ## Particle raster scaling
 
 Emitter layers accept optional `raster_scale`, a finite number from 0.125 to 8
