@@ -58,7 +58,7 @@ def test_emission_key_unpremultiplies_without_black_fringe():
     assert key_black(Image.new("RGB", (2, 2))).getbbox() is None
 
 
-@pytest.mark.parametrize("method", ("footage", "sprites", "fluid_2d", "mantaflow", "stylized"))
+@pytest.mark.parametrize("method", ("footage", "sprites", "fluid_2d", "mantaflow", "stylized", "alcohol"))
 def test_real_methods_seek_motion_alpha_and_cleanup(method):
     f = FireRenderer(
         (96, 72),

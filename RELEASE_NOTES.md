@@ -1,3 +1,19 @@
+# FrameRudiments 1.1.0 — blue alcohol flames and procedural palettes
+
+Add the CPU `alcohol` fire method: sparse translucent blue filaments rise from
+an authored normalized `surface_curve`, with no flame alpha below the curve.
+Broad roots taper quickly into fine wisps; independent fast brightness and
+shape changes give the flame brisk, uneven flicker. Source-time sampling,
+seeds, existing bounded fields, layer masks, modulation,
+implementation hashes and normal compositor cleanup remain in use. This is an
+optical treatment, not a chemical combustion simulation. No new asset download,
+GPU or model is required.
+
+Explicit palettes now recolour `stylized`, `fluid_2d` and `volume` fire instead
+of being accepted but ignored. The colour mapping preserves alpha. Existing
+default fire output and atlas colour-grade semantics stay unchanged.
+See [the actual 60 fps comparison and usage](docs/alcohol-fire.md).
+
 # FrameRudiments 1.0.3 — motion-interpolated footage
 
 Use interpolate-video to prepare lower-frame-rate footage for normal-speed

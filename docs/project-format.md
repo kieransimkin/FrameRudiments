@@ -234,6 +234,15 @@ DanceRudiment modulators can target validated numeric `style.*` or `visual.*`
 settings. See [particle and smoke](particle-smoke.md) for the full schema,
 selection patterns, repeat/excerpt behaviour and safety limits.
 
+## CPU fire materials
+
+For CPU blue flames, use `type: "material", kind: "fire", method: "alcohol"`.
+Put a normalized `surface_curve` of 2–33 increasing `[x,y]` pairs in `style`;
+it must span x=0 through x=1. Flame alpha stays above this curve. Existing
+source-time gates, layer masks and finite material modulations apply. See the
+[actual 60 fps example and full contract](alcohol-fire.md). The six earlier
+fire methods and their default appearance remain available.
+
 ## GPU water and rain materials
 
 `type: "material", kind: "water"` supports explicit `method: "gerstner"`

@@ -1,7 +1,8 @@
 # Music-driven rain, fog, snow and fire
 
 FrameRudiments 0.4.51 extends the [wave bindings](water-and-rain.md#wave-modulation)
-to rain, fog, snow and all six fire methods. Up to 32 independent `modulations`
+to rain, fog, snow and fire. Version 1.1.0 adds the seventh fire method,
+[`alcohol`](alcohol-fire.md), on the same contract. Up to 32 independent `modulations`
 can combine saved StemLab FFT dimensions, peak recordings and native
 DanceRudiments motions on the same effect.
 
@@ -61,8 +62,8 @@ sampled layer envelopes. Final values must be finite and within their range.
 | Snow | `density` 0–1, `particle_size` 0.25–4, `blur` 0–20 CSS pixels, `contrast` 0–4 |
 | All fire methods | `flame_height` 0.05–1.5, `glow` 0–2 |
 | Fire `footage`, `sprites`, `mantaflow` | Also `warmth` 0–1 |
-| Fire `stylized` | Also `scale` 0.25–8, `turbulence` 0–2 |
-| Fire with a fixed three-colour palette, except `stylized` | Also `palette_vertical` 0–1 |
+| Fire `stylized`, `alcohol` | Also `scale` 0.25–8, `turbulence` 0–2 |
+| Fire with a fixed three-colour palette, except `alcohol` | Also `palette_vertical` 0–1 |
 | All five modulated material kinds, including water | `drive`, `progress`, `opacity` 0–1 each |
 
 `progress` scales material visibility; `opacity` scales the resulting layer
@@ -82,6 +83,7 @@ Fire uses a detached view of continuous appearance settings. Footage and
 Mantaflow change flame placement/height using the pinned atlas; stylized fire
 changes its existing density field. Sprites, fluid and volume use a bounded,
 front-anchored height transform relative to the authored height reference.
+Alcohol changes filament height and drift above its fixed authored curve.
 Native particle/fluid/volume/atlas clocks and source history stay fixed. These
 appearance controls do not alter baked combustion or inject fuel/heat.
 

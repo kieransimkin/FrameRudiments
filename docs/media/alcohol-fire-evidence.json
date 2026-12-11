@@ -1,0 +1,31 @@
+{
+  "scope": "Actual native output on synthetic artwork and tone; no campaign assets",
+  "encoded": {
+    "width": 1440,
+    "height": 810,
+    "fps": "60/1",
+    "frames": 240,
+    "duration_seconds": 4
+  },
+  "full_distinct_decoded_frames": 240,
+  "alcohol_panel_distinct_decoded_frames": 240,
+  "video_sha256": "f8c50a493498807c342f61acb95637d1c542c74dfab98d3d09eff2094c199159",
+  "source_time": "Original synthetic 220 Hz tone clock, no copied frames for output cadence",
+  "candidate_note": "Development output of the 1.1.0 alcohol/palette implementation: broad roots taper into wisps with brisk uneven flicker",
+  "code": {
+    "alcohol_fire.py": "b94291c978bc13f3ffa7316839fd32f8e137d1a194de41ed61789679dd4f8b3a",
+    "fire_renderer.py": "d064703594fd36720c75b56054fc64dc273aba4f7837477d046a54ea2cc08651",
+    "material_controls.py": "dc7ef0aed5fe96137f8625f4d3de9d433458aab4aeb476c45c02c00f0b3418ca"
+  },
+  "native_verification": {
+    "full_decode": "passed",
+    "decoded_timestamps": "CFR from zero; all frames checked",
+    "audio_duration_error_seconds": 0.0,
+    "mp4_atoms": [
+      "ftyp",
+      "moov",
+      "free",
+      "mdat"
+    ]
+  }
+}

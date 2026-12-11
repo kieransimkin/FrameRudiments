@@ -1,7 +1,9 @@
-# Five fire methods and ice
+# Fire methods and ice
 
-For FFT, peak and DanceRudiments appearance bindings across all six fire methods
-including stylized fire, see [material modulation](material-modulation.md).
+For FFT, peak and DanceRudiments appearance bindings across the seven fire methods,
+see [material modulation](material-modulation.md). Version 1.1.0 adds
+[blue alcohol flames above curved surfaces](alcohol-fire.md), including an actual
+60 fps comparison. Existing defaults retain their appearance.
 
 For the source-faithful GPU `fog` and `snow` material layers added in 0.4.41,
 see [flowing fog and depth snow](weather.md), with actual rendered media and
@@ -35,6 +37,7 @@ separate from any artist's campaign, listening approval or public endorsement.
 | `volume` | Original 3D advected density field and emission/absorption ray marching | Explicit `[gpu]` extra and actual OpenGL 3.3; 16–96 steps. Procedural volume, not fluid simulation. GPU pixels may vary. |
 | `mantaflow` | Transparent frame atlas from an actual Blender gas-domain bake | Bundled original bake, or the maintained bounded Blender script plus a reviewed imported atlas. Blender is needed only for a new bake. |
 | `stylized` | Original advected multiscale noise field | Fast compatibility / graphic treatment; not described as realistic fire. |
+| `alcohol` | Sparse source-time blue filaments above an authored `surface_curve` | CPU NumPy; low-opacity optical appearance, no photographed jets or opaque body band. Not chemical combustion. |
 
 The two synthetic simulation routes use a three-wavelength Planck-inspired
 colour approximation with fixed exposure. This is not measured temperature,
@@ -99,7 +102,7 @@ Shared controls are `seed`, `speed`, `glow` and `opacity`. `resolution` declares
 the synthetic working tile scale (0.1–1). Atlas detail remains bounded by its
 actual cell resolution. The footage route deterministically varies jet scale, playback rate, phase, mirroring, angle and placement so wide surfaces do not expose an evenly repeated source silhouette. `flame_height` controls the overlapping footage/bake layout;
 sprite shape and simulation shape are owned by their respective backends.
-The legacy noise `scale`/`turbulence` controls apply to `stylized`, and to the
+The `scale`/`turbulence` controls apply to `stylized`, `alcohol`, and to the
 shared scorched burn mask, rather than altering recorded motion. `warmth`
 (0–1) grades only atlas-based methods, preserves alpha and is a creative colour
 grade, never a new source or temperature observation. It can blend the original
@@ -109,6 +112,12 @@ are retained in renderer evidence; the palette changes RGB only and preserves
 the source alpha silhouette. `palette_vertical` (0–1) optionally biases the
 shadow colour into higher flame tongues while retaining the energy-led body and
 core grade; it is useful when art direction calls for coloured flame tips.
+
+For `stylized`, `fluid_2d` and `volume`, an explicit palette now applies at full
+strength, preserving alpha; earlier versions accepted it but ignored its base
+colour mapping. Their default colours remain unchanged. `alcohol` has its own
+blue default ramp, accepts a replacement palette directly, and rejects
+`palette_vertical`. Its `surface_curve` is structural, not a moving mask.
 
 Simulation controls are explicit `backend_settings`: `fluid_2d` accepts
 `simulation_hz`, `resolution` and `warmup`; `volume` accepts `steps`. Atlas
