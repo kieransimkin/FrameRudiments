@@ -186,6 +186,8 @@ class WordTrack:
     def __init__(self, events):
         self.events = events
         self.frames = [row["frame"] for row in events]
+        self._nonempty = [row for row in events if row["text"]]
+        self._nonempty_frames = [row["frame"] for row in self._nonempty]
 
     def at(self, frame, line=None):
         index = bisect_right(self.frames, frame) - 1
@@ -200,8 +202,33 @@ class WordTrack:
             return None
         return word if word["text"] else None
 
-    def state(self, frame, line=None):
+    def _bridged_word(self, frame, line):
+        """Hold a display highlight between consecutive observed words only."""
+        if line is None or not line.get("text"):
+            return None
+        index = bisect_right(self._nonempty_frames, frame) - 1
+        if not 0 <= index < len(self._nonempty) - 1:
+            return None
+        previous, following = self._nonempty[index:index + 2]
+        if not all(
+            word.get("line_frame") == line["frame"]
+            and word.get("line_order") == line["source_order"]
+            and word["cycle"] == line["cycle"]
+            for word in (previous, following)
+        ):
+            return None
+        active = previous.get("word_index")
+        if active is None or following.get("word_index") != active + 1:
+            # Missing alignment is not evidence about an intervening word.
+            return None
+        return previous
+
+    def state(self, frame, line=None, *, gap_policy="hide"):
+        if not isinstance(gap_policy, str) or gap_policy not in {"hide", "bridge"}:
+            raise ValueError("Word state gap_policy must be hide or bridge")
         current = self.at(frame, line)
+        if current is None and gap_policy == "bridge":
+            current = self._bridged_word(frame, line)
         if current is None:
             return dict(text="", active=None, completed=())
         active = current.get("word_index")

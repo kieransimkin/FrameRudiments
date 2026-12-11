@@ -1,0 +1,35 @@
+{
+  "version": "1.0.2",
+  "source": "Authored synthetic words and three tone pulses; no private media",
+  "comparison": "Same acoustic ledger and audio; only captions.word_gap_policy differs",
+  "source_audio_sha256": "cb87d45dc50d1220a6c26d7b7aed6216fd3025388997e7262fe0fe5228d525fb",
+  "lyric_sha256": "45b13a4202e9103e2dc1039f62015c87f0f0b52c7b6c0f6ad4e47c2c38b84711",
+  "word_sha256": "efca9912e08c063c31cb101a94e943bc2abbb122a10f79a43c5d68092c0053f5",
+  "font_sha256": "427a4d3bdddbc57eab6ee9c88b278408141acb01d86fd8ca71f2c3a806118ecd",
+  "decoded_audio_identical": true,
+  "outputs": {
+    "hide": {
+      "video_sha256": "d054242710d951ce2bbd4f549a1780278665c50725dc56531311666fdc91a404",
+      "frame_sha256": "cc3b5597447bb71343c47eee257f9f4912617ba5148108a5065f453c8731df2a",
+      "fps": 60,
+      "frames": 240,
+      "dimensions": [
+        480,
+        270
+      ]
+    },
+    "bridge": {
+      "video_sha256": "4d7e5d71b864a976a6f23b814c12ea2d895e0805e7c5c52fe938ec2ea2cb73d8",
+      "frame_sha256": "710b40b236b63527ade05624bde4bc3f0fa9f3e9cff85ae3d256cf223e40c9ce",
+      "fps": 60,
+      "frames": 240,
+      "dimensions": [
+        480,
+        270
+      ]
+    }
+  },
+  "comparison_frame": 72,
+  "comparison_source_seconds": 1.2,
+  "image_sha256": "2482e52b727aa5271cdf1e931bed9af461074f8d7cfcee66ee8562884697699d"
+}

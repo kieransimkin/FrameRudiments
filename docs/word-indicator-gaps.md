@@ -9,6 +9,11 @@ FrameRudiments 0.4.49 separates the decorative position from the acoustic state.
 The next word still lands on its exact encoded onset. Highlights, source audio,
 word releases, line clears and the native beat clock remain unchanged.
 
+The marker policy itself does not extend a highlight. From 1.0.2, caption
+highlight continuity has its own independent
+[`word_gap_policy`](word-highlight-gaps.md); its display hold does not alter
+the acoustic state or marker/particle triggers described here.
+
 ```json
 {
   "word_indicator": {

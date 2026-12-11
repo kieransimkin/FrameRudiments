@@ -97,6 +97,16 @@ box, stroke, colour and panel contract, so scoped post-effects may target
 `caption` and `word-caption` independently. With word-only LRC, set a
 `captions` block to render each word, or provide only `word_captions`.
 
+Highlight/progressive captions default to `word_gap_policy: "bridge"`: the
+previous observed word stays highlighted through an acoustic release gap until
+the next consecutive observed word begins in the same visible line. This is a
+display choice; the acoustic word state and exported intervals still clear at
+their exact source events. Choose `"hide"` for the previous acoustic-only
+appearance. Current-word and standalone word lanes default to `hide`; explicit
+bridging requires an active matching line. Line clears, cycles, first/last
+boundaries and missing intermediate word alignment are never bridged.
+See [highlight-gap examples and actual media](word-highlight-gaps.md).
+
 Supported source layouts:
 
 ```text

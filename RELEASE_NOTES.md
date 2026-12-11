@@ -1,3 +1,15 @@
+# FrameRudiments 1.0.2 — continuous word highlighting
+
+- Keep the current karaoke highlight visible during a release gap before the
+  next consecutive timed word in the same displayed line. This fixes first-word
+  flashes back to the base text colour and lost progressive colours.
+- Add `captions.word_gap_policy: bridge|hide`; highlight/progressive default to
+  `bridge`, while word-only/current modes retain acoustic hiding by default.
+- Keep acoustic `WordTrack.at()`/default `state()`, source word/line ledgers,
+  subtitle export intervals and marker/particle event timing unchanged.
+- Never bridge before the first onset, after the final release, across a line
+  clear or repeat, or over an unaligned intervening word. Both plain and rich
+  captions use the same display policy.
 # FrameRudiments 1.0.1 — 4K word-marker sizing
 
 Allow 2–256px native word-following markers in both fixed configuration and

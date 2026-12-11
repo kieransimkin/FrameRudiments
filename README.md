@@ -1,5 +1,11 @@
 # FrameRudiments
 
+Version **1.0.2** keeps karaoke highlights visible through short release gaps
+between consecutive words in the same lyric line. `captions.word_gap_policy`
+defaults to `bridge` for highlight/progressive modes; `hide` retains acoustic
+release visibility. Sung-word timings, exports and marker triggers are unchanged.
+See the [native before/after demonstration](docs/word-highlight-gaps.md).
+
 Version **1.0.1** supports word-following markers up to 256 native pixels,
 including a 180px cursor in a 3840×2160 composition. Configuration and native
 modulation now share the existing bounded sprite-raster size. See the
@@ -9,7 +15,7 @@ Version **1.0.0** brought source-timed visual performance, trusted ISF shaders,
 MIDI instrument views, sprite groups and chained particle programmes into one
 release. See the [release notes](RELEASE_NOTES.md) for the changes since 0.4.57,
 and the actual rendered demonstrations below. Install the published core with
-`python -m pip install framerudiments==1.0.1`; native engines and optional
+`python -m pip install framerudiments==1.0.2`; native engines and optional
 analysis features keep their documented extras and host requirements.
 
 [Artwork impacts](docs/impact-effects.md) land a visual change on a recorded
