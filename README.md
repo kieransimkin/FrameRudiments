@@ -9,7 +9,7 @@ Version **1.0.0** brought source-timed visual performance, trusted ISF shaders,
 MIDI instrument views, sprite groups and chained particle programmes into one
 release. See the [release notes](RELEASE_NOTES.md) for the changes since 0.4.57,
 and the actual rendered demonstrations below. Install the published core with
-`python -m pip install framerudiments==1.0.1`; native engines and optional
+`python -m pip install framerudiments==1.0.3`; native engines and optional
 analysis features keep their documented extras and host requirements.
 
 [Artwork impacts](docs/impact-effects.md) land a visual change on a recorded
