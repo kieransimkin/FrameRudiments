@@ -63,7 +63,10 @@ the renderer does not infer an object's surface from its image.
 
 Sampling uses original source seconds, including excerpts and repeats; there
 is no wall clock, mutable simulation history or atlas download. `speed=0`
-holds the field. The existing output limit is four megapixels and the working
+holds the field. At speed 1, independent approximately 5/8 Hz brightness
+components and faster upward drift produce uneven flicker rather than a slow
+breathing loop. Speed scales this source-time motion. The existing output limit
+is four megapixels and the working
 field limit is one megapixel. The native catalogue exposes `flame_height`,
 `glow`, `scale`, `turbulence`, `drive`, `progress` and `opacity` controls;
 `surface_curve`, seed, speed, resolution and palette remain fixed. Use measured

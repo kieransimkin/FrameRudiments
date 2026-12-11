@@ -2,7 +2,9 @@
 
 Add the CPU `alcohol` fire method: sparse translucent blue filaments rise from
 an authored normalized `surface_curve`, with no flame alpha below the curve.
-Source-time sampling, seeds, existing bounded fields, layer masks, modulation,
+Broad roots taper quickly into fine wisps; independent fast brightness and
+shape changes give the flame brisk, uneven flicker. Source-time sampling,
+seeds, existing bounded fields, layer masks, modulation,
 implementation hashes and normal compositor cleanup remain in use. This is an
 optical treatment, not a chemical combustion simulation. No new asset download,
 GPU or model is required.

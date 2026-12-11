@@ -52,19 +52,22 @@ def render_alcohol(renderer, seconds, *, front=.96, amount=1):
         unit = (code % 997) / 996
         phase = ((code >> 10) % 997) / 157
         anchor = .12 + index * .126 + (unit - .5) * .035
-        height = (.29 + .23 * unit) * renderer.flame_height
+        height = (.29 + .23 * unit) * renderer.flame_height * (.88 + .12 * math.sin(t * 8.3 + phase))
         q = np.clip(above / max(.01, height), 0, 1)
-        sway = (.007 * math.sin(t * .91 + phase)
-                + .021 * q * np.sin(t * 1.73 - q * (4 + renderer.scale) + phase)
+        sway = (.004 * math.sin(t * 7.1 + phase)
+                + .021 * q * np.sin(t * 12.3 - q * (7 + renderer.scale) + phase)
                 * renderer.turbulence)
         # Alcohol flames open over the fuel surface, then narrow rapidly to
         # a filament. A uniform narrow tube looks like a row of blue hairs.
-        root_width = .04 + .015 * unit
+        root_width = (.04 + .015 * unit) * (.82 + .18 * math.sin(t * 17 + phase * .83))
         wisp_width = (.0028 + .0014 * unit) * (1 - .55 * q)
         width = wisp_width + (root_width - wisp_width) * np.exp(-12 * q)
         ribbon = np.exp(-.5 * ((u - anchor - sway) / width) ** 2)
         tip = (1 - q) ** 1.15
-        flicker = .77 + .23 * np.sin(t * 2.1 + phase - q * 4)
+        # Independent 5/8 Hz components avoid a slow synchronized breathing
+        # loop. The spatial phase carries brightness changes up each tongue.
+        flicker = (.65 + .22 * np.sin(t * 31 + phase - q * 5)
+                   + .13 * np.sin(t * 53 + phase * .73 - q * 9))
         local = ribbon * tip * flicker * (.32 + .15 * unit)
         local *= (above >= 0) & (above <= height)
         density = np.maximum(density, local)

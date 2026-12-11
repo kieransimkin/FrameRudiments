@@ -60,6 +60,20 @@ def test_roots_are_broad_and_taper_quickly_to_wisps():
         renderer.close()
 
 
+def test_visible_flicker_is_faster_than_a_slow_breathing_loop():
+    renderer = FireRenderer((160, 100), "alcohol", resolution=1)
+    try:
+        signal = np.asarray([np.asarray(renderer.render(n / 60))[87:92, 8:34, 3].mean()
+                             for n in range(120)])
+        spectrum = np.abs(np.fft.rfft(signal - signal.mean()))
+        frequencies = np.fft.rfftfreq(len(signal), 1 / 60)
+        peak = frequencies[1 + np.argmax(spectrum[1:])]
+        assert peak >= 3
+        assert signal.max() - signal.min() > signal.mean() * .3
+    finally:
+        renderer.close()
+
+
 def test_stylized_default_is_unchanged_and_explicit_palette_changes_rgb_only():
     settings = dict(seed=4, glow=.2, opacity=.7, resolution=.7)
     original = NaturalMaterial((96, 72), "fire", **settings)
