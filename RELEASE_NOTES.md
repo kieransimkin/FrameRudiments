@@ -1,3 +1,13 @@
+# FrameRudiments 1.0.3 — motion-interpolated footage
+
+Use interpolate-video to prepare lower-frame-rate footage for normal-speed
+playback at a higher rational frame rate. It generates intermediate pictures
+with FFmpeg motion compensation and writes a SHA-256-pinned RGB frame
+manifest for Club Lens or the existing standalone MP4 encoder. The music
+project supplies its soundtrack. Tests measure interpolated positions, the
+final picture hold and decoded timing at both integer and fractional rates.
+See the project format guide for commands and the rendered comparison.
+
 # FrameRudiments 1.0.1 — 4K word-marker sizing
 
 Allow 2–256px native word-following markers in both fixed configuration and

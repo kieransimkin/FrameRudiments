@@ -75,6 +75,13 @@ def main(argv=None):
     video.add_argument("--sha256", required=True, help="Required source video SHA-256")
     video.add_argument("--ffprobe")
     video.add_argument("--frames", action="store_true", help="Print all decoded frame times")
+    interp = commands.add_parser("interpolate-video", help="Prepare motion-interpolated footage at higher FPS")
+    interp.add_argument("source")
+    interp.add_argument("--sha256", required=True)
+    interp.add_argument("--fps", required=True, help="Exact output rate, e.g. 60 or 60000/1001")
+    interp.add_argument("--output", required=True, help="A new directory for the PNG sequence and manifest")
+    interp.add_argument("--ffmpeg")
+    interp.add_argument("--ffprobe")
     frame = commands.add_parser("extract-video-frame", help="Decode one pinned video frame to PNG")
     frame.add_argument("source")
     frame.add_argument("--sha256", required=True)
@@ -283,6 +290,12 @@ def main(argv=None):
 
             video = VideoInput.open(args.source, sha256=args.sha256, ffprobe=args.ffprobe)
             print(json.dumps(video.document(include_frames=args.frames), indent=2, allow_nan=False))
+        elif args.command == "interpolate-video":
+            from .video_interpolation import interpolate_video
+
+            result = interpolate_video(args.source, args.output, sha256=args.sha256, fps=args.fps,
+                                       ffmpeg=args.ffmpeg, ffprobe=args.ffprobe)
+            print(json.dumps(result, sort_keys=True))
         elif args.command == "extract-video-frame":
             from .video_adapters import extract_png
 
