@@ -1,11 +1,13 @@
 """Prepare motion-compensated footage on an exact output clock."""
 
+from contextlib import ExitStack
 from fractions import Fraction
 import math
 import os
 from pathlib import Path
+import shutil
 import subprocess
-import tempfile
+from uuid import uuid4
 
 from .encoding import binaries, probe
 from .preview_stream_profile import temporary_preflight
@@ -42,8 +44,13 @@ def interpolate_video(source, output, *, sha256, fps, ffmpeg=None, ffprobe=None)
     # the final source picture's display interval, independently of filter delay.
     filters = (f"setpts=PTS-STARTPTS,tpad=stop=-1:stop_mode=clone,"
                f"minterpolate=fps={rate}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:scd=fdiff")
-    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".fr-interpolation-") as temp:
-        frames = Path(temp) / "frames"
+    # On Windows tempfile directories can impose an owner-only ACL on PNGs
+    # even after moving them. Stage with the destination parent's inherited ACL.
+    stage = output.parent / f".fr-interpolation-{uuid4().hex}"
+    with ExitStack() as cleanup:
+        stage.mkdir()
+        cleanup.callback(shutil.rmtree, stage)
+        frames = stage / "frames"
         frames.mkdir()
         cmd = [ffmpeg, "-nostdin", "-v", "error", "-noautorotate", "-i", str(video.path),
                "-map", f"0:{video.stream_index}", "-vf", filters, "-frames:v", str(count),
