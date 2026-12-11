@@ -1,5 +1,7 @@
 # FrameRudiments
 
+Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
+
 Version **1.1.1** adds an explicit, bounded retained-RGB allowance for native
 temporal effects at UHD resolutions. Existing projects keep the 256 MiB default;
 authors can declare 64–2048 MiB and inspect admission before drawing pixels.

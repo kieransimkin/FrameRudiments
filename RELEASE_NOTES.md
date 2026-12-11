@@ -1,3 +1,7 @@
+# FrameRudiments 1.2.0
+
+Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
+
 # FrameRudiments 1.1.1 — explicit UHD temporal-effect memory admission
 
 Native temporal effects can now declare `retained_rgb_budget_mib` (integer

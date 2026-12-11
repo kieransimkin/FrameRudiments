@@ -7,11 +7,14 @@ from PIL import Image
 import pytest
 
 from framerudiments.effect_graph import EffectGraph, KINDS
+from framerudiments.bundled_gl_transitions import shader_catalogue
 
 
 def make(kind, **settings):
+    if kind == 'gl_transition':
+        settings.setdefault('shader', shader_catalogue()[0])
     count = (0 if kind == 'source' else 3 if kind == 'transition' and settings.get('transition_style') == 'matte'
-             else 2 if kind in {'matte', 'composite', 'transition'} or
+             else 2 if kind in {'matte', 'composite', 'transition', 'gl_transition'} or
              kind == 'spatial_warp' and settings.get('warp_type') == 'displacement' or
              kind == 'layer_style' and settings.get('pattern_kind') == 'texture' else 1)
     sources = [{'id': f's{index}', 'type': 'source'} for index in range(count)]
@@ -23,7 +26,7 @@ def make(kind, **settings):
 
 
 @pytest.mark.parametrize('kind', sorted(KINDS))
-def test_all_fourteen_kinds_have_detached_native_descriptors_and_editable_values(kind):
+def test_all_graph_kinds_have_detached_native_descriptors_and_editable_values(kind):
     graph = make(kind)
     original = deepcopy(graph.nodes['effect'].config)
     rows = graph.control_descriptors('effect')

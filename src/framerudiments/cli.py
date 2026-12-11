@@ -70,6 +70,7 @@ def main(argv=None):
     isf = commands.add_parser("inspect-isf", help="Read declared ISF shader inputs without running GLSL")
     isf.add_argument("shader", help="Local ISF fragment file")
     isf.add_argument("--expect-sha256", help="Require a matching SHA-256 for the entire file")
+    commands.add_parser("gl-transitions", help="List bundled GL Transitions shaders and project pins")
     video = commands.add_parser("inspect-video", help="Inspect exact decoded video presentation times")
     video.add_argument("source")
     video.add_argument("--sha256", required=True, help="Required source video SHA-256")
@@ -285,6 +286,10 @@ def main(argv=None):
 
             print(json.dumps(inspect_isf(args.shader, expected_sha256=args.expect_sha256),
                              indent=2, allow_nan=False))
+        elif args.command == "gl-transitions":
+            from .bundled_gl_transitions import shader_catalogue
+
+            print(json.dumps(shader_catalogue(), indent=2))
         elif args.command == "inspect-video":
             from .video_adapters import VideoInput
 
