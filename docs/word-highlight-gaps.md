@@ -6,7 +6,7 @@ colour during that gap. A short first word followed by a longer pause made the
 highlight appear to flash off. Progressive captions also lost their completed
 word colours during these gaps.
 
-From 1.0.2, highlight/progressive captions keep the previous observed word
+From 1.2.0, highlight/progressive captions keep the previous observed word
 coloured until the next consecutive timed word begins in the same visible line:
 
 ```json
