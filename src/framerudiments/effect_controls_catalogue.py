@@ -6,7 +6,8 @@ audio analysis, native motion or optional engine and opens no media.
 from copy import deepcopy
 
 from . import __version__
-from .effect_graph import EffectGraph, KINDS, TRANSITION_STYLES
+from .bundled_gl_transitions import shader_catalogue
+from .effect_graph import EffectGraph, KINDS, TRANSITION_KINDS, TRANSITION_STYLES
 from .effect_graph_fields import FIELD_TYPES
 from .effect_graph_filter import FILTER_TYPES
 from .effect_graph_layer_styles import STYLE_TYPES
@@ -26,12 +27,12 @@ SECTIONS = ('renderers', 'graph', 'materials', 'visual', 'temporal', 'particles'
 def _graph_entry(kind, config=None):
     config = {} if config is None else config
     inputs = (['a', 'b', 'mask'] if config.get('transition_style') == 'matte' else
-              ['a', 'b'] if kind in {'transition', 'composite', 'matte'} or
+              ['a', 'b'] if kind in {'transition', 'gl_transition', 'composite', 'matte'} or
               config.get('warp_type') == 'displacement' else ['a'])
     node = {'id': 'effect', 'type': kind, 'inputs': inputs, **config}
     if kind == 'source':
         node.pop('inputs')
-    if kind in {'transition', 'layer_transition'}:
+    if kind in TRANSITION_KINDS:
         node['timing'] = {'repeat': 'loop', 'duration_beats': 4, 'period_beats': 4}
     if kind == 'spectral_displacement' or config.get('transition_style') == 'spectral':
         node['bands'] = [{'id': 'band', 'source_color': '#ff0000'}]
@@ -57,7 +58,10 @@ def _graph_catalogue():
         'layer_transition': ('transition_style', ('shatter', 'tear')),
     }
     for kind in sorted(KINDS):
-        if kind in variants:
+        if kind == 'gl_transition':
+            for shader in shader_catalogue():
+                rows[f'{kind}/{shader["id"]}'] = _graph_entry(kind, {'shader': shader})
+        elif kind in variants:
             key, values = variants[kind]
             for value in sorted(values):
                 rows[f'{kind}/{value}'] = _graph_entry(kind, {key: value})
