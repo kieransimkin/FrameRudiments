@@ -1,4 +1,7 @@
 .venv/
+.test-deps/
+.build-smoke/
+.cache/
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -12,6 +15,12 @@ dist/
 !docs/media/beat-alignment.mp4
 !docs/media/rangoli.mp4
 !docs/media/natural-materials.mp4
+!docs/media/weather.mp4
+!docs/media/water-weather.mp4
+!docs/media/water-modulation.mp4
+!docs/media/material-modulation.mp4
+!docs/media/shooting-star.mp4
+!docs/media/word-indicator-gaps.mp4
 !docs/media/visualiser-underlay.mp4
 !docs/media/julia-fractal-motion.mp4
 !docs/media/raindrop-ripples.mp4
@@ -30,3 +39,7 @@ local/
 
 # Project-owned model weights and framework caches
 models/
+
+# Per-project native layer pixel caches are private working data
+.layer-cache/
+.task-tmp/

@@ -15,6 +15,7 @@ import random
 
 from PIL import Image, ImageDraw, ImageFilter
 
+from .sprite_animation import SpriteSheet
 from .io import fields, integer, number
 from .motion import Motion
 from .modulation import RudimentModulations
@@ -98,6 +99,7 @@ class WordIndicator:
             config,
             {
                 "sprite",
+                "sprite_animation",
                 "glyph",
                 "size",
                 "colour",
@@ -109,6 +111,7 @@ class WordIndicator:
                 "travel_frames",
                 "travel_mode",
                 "travel_arc",
+                "gap_policy",
                 "bounce",
                 "rotation",
                 "particles",
@@ -128,15 +131,19 @@ class WordIndicator:
         if self.glyph not in {"spark", "orb", "star", "diamond", "ring"}:
             raise ValueError("Unknown indicator glyph")
         self.sprite_ref = project.ref(config["sprite"]) if "sprite" in config else None
+        self.sprite = self.sheet = None
         if self.sprite_ref:
             with Image.open(self.sprite_ref["path"]) as source:
-                if source.width > 1024 or source.height > 1024 or source.width < 2 or source.height < 2:
-                    raise ValueError("Indicator sprite dimensions must be between 2 and 1024")
-                self.sprite = source.convert("RGBA")
-            if self.sprite.getchannel("A").getbbox() is None:
-                raise ValueError("Word indicator sprite must have visible pixels")
-        else:
-            self.sprite = None
+                if "sprite_animation" in config:
+                    self.sheet = SpriteSheet(source, config["sprite_animation"], min_cell=2, max_cell=1024)
+                else:
+                    if not all(2 <= side <= 1024 for side in source.size):
+                        raise ValueError("Indicator sprite dimensions must be between 2 and 1024")
+                    self.sprite = source.convert("RGBA")
+                    if self.sprite.getchannel("A").getbbox() is None:
+                        raise ValueError("Word indicator sprite must have visible pixels")
+        elif "sprite_animation" in config:
+            raise ValueError("Indicator sprite_animation requires sprite")
         self.position = config.get("position", "above")
         if self.position not in {"above", "below", "on"}:
             raise ValueError("Indicator position must be above, below or on")
@@ -147,6 +154,11 @@ class WordIndicator:
         self.travel_mode = config.get("travel_mode", "after_hit")
         if self.travel_mode not in {"after_hit", "between_words"}:
             raise ValueError("Indicator travel_mode must be after_hit or between_words")
+        self.gap_policy = config.get(
+            "gap_policy", "bridge" if self.travel_mode == "between_words" else "hide"
+        )
+        if not isinstance(self.gap_policy, str) or self.gap_policy not in {"bridge", "hide"}:
+            raise ValueError("Indicator gap_policy must be bridge or hide")
         self.travel_arc = number(
             config.get("travel_arc", 0), "indicator travel arc", minimum=0, maximum=250
         )
@@ -154,6 +166,8 @@ class WordIndicator:
         timed_words = [
             row for row in project.words if row.get("text") and row.get("word_index") is not None
         ]
+        self._position_words = timed_words
+        self._position_frames = [row["frame"] for row in timed_words]
         for current, following in zip(timed_words, timed_words[1:]):
             if (
                 current.get("cycle") == following.get("cycle")
@@ -164,7 +178,7 @@ class WordIndicator:
                 key = (current["frame"], current.get("source_order"), current.get("cycle"))
                 self._next_words[key] = following
         self.style = dict(
-            indicator_size=number(config.get("size", 18), "indicator size", minimum=2, maximum=128),
+            indicator_size=number(config.get("size", 18), "indicator size", minimum=2, maximum=256),
             indicator_glow=number(config.get("glow", 4), "indicator glow", minimum=0, maximum=24),
             indicator_opacity=number(config.get("opacity", 1), "indicator opacity", minimum=0, maximum=1),
             offset_x=number(config.get("offset_x", 0), "indicator offset x", minimum=-300, maximum=300),
@@ -227,9 +241,23 @@ class WordIndicator:
                 "cue_labels",
                 "cue_file",
                 "trail",
+                "sprite",
+                "sprite_animation",
             },
             "word indicator particles",
         )
+        self.particle_sheet = self.particle_sprite = self.particle_ref = None
+        if "sprite" in particle:
+            self.particle_ref = project.ref(particle["sprite"])
+            with Image.open(self.particle_ref["path"]) as source:
+                if "sprite_animation" in particle:
+                    self.particle_sheet = SpriteSheet(source, particle["sprite_animation"], min_cell=2, max_cell=1024)
+                else:
+                    if not all(2 <= side <= 1024 for side in source.size):
+                        raise ValueError("Indicator particle sprite dimensions must be between 2 and 1024")
+                    self.particle_sprite = source.convert("RGBA")
+        elif "sprite_animation" in particle:
+            raise ValueError("Indicator particle sprite_animation requires sprite")
         self.particle_mode = particle.get("mode", "off")
         if self.particle_mode not in {"off", "continuous", "word", "cue", "hybrid"}:
             raise ValueError("Particles mode must be off/continuous/word/cue/hybrid")
@@ -300,6 +328,9 @@ class WordIndicator:
         self.frame_report = None
         self.evidence = dict(
             sprite=self.sprite_ref,
+            sprite_animation=config.get("sprite_animation"),
+            particle_sprite=self.particle_ref,
+            particle_sprite_animation=particle.get("sprite_animation"),
             font=self.font_ref,
             glyph=self.glyph,
             mode=self.particle_mode,
@@ -308,6 +339,7 @@ class WordIndicator:
                 "mode": self.travel_mode,
                 "frames": self.travel,
                 "arc_pixels": self.travel_arc,
+                "gap_policy": self.gap_policy,
                 "landing_authority": "next encoded word frame" if self.travel_mode == "between_words" else None,
             },
             bounce=self.bounce.evidence if self.bounce else None,
@@ -322,7 +354,7 @@ class WordIndicator:
         ctx = self.context_at(frame)
         numeric, _, report = self.modulations.apply(ctx, self.style, {})
         bounds = {
-            "indicator_size": (2, 128),
+            "indicator_size": (2, 256),
             "indicator_glow": (0, 24),
             "indicator_opacity": (0, 1),
             "offset_x": (-300, 300),
@@ -339,10 +371,32 @@ class WordIndicator:
             numeric[key] = number(numeric[key], f"modulated {key}", minimum=lo, maximum=hi)
         return numeric, report
 
+    def _position_word(self, ctx):
+        """Decorative position only; never extend the acoustic/highlight state."""
+        if ctx.word is not None or self.gap_policy == "hide":
+            return ctx.word
+        line = ctx.lyric
+        if not line or not line.get("text"):
+            return None
+        index = bisect_right(self._position_frames, ctx.frame) - 1
+        if index < 0:
+            return None
+        word = self._position_words[index]
+        key = (word["frame"], word.get("source_order"), word.get("cycle"))
+        following = self._next_words.get(key)
+        if (
+            following is not None
+            and word.get("line_frame") == line.get("frame")
+            and word.get("cycle") == line.get("cycle")
+            and word["frame"] <= ctx.frame < following["frame"]
+        ):
+            return word
+        return None
+
     @lru_cache(maxsize=4096)
     def _centre(self, frame):
         ctx = self.context_at(frame)
-        word, line = ctx.word, ctx.lyric
+        word, line = self._position_word(ctx), ctx.lyric
         if not word or not line or not line.get("text") or word.get("word_index") is None:
             return None
         positions = word_centres(self.block, line["text"])
@@ -409,10 +463,12 @@ class WordIndicator:
                         state[key] = profile[key]
         return state
 
-    def _symbol(self, size, colour, rotation):
-        size = max(2, min(256, round(size)))
-        if self.sprite is not None:
-            tile = self.sprite.resize((size, size), Image.Resampling.LANCZOS)
+    def _symbol(self, size, colour, rotation, sprite=None):
+        desired_size = max(2, min(256, size))
+        size = math.ceil(desired_size)
+        sprite = self.sprite if sprite is None else sprite
+        if sprite is not None:
+            tile = sprite.resize((size, size), Image.Resampling.LANCZOS)
             tint = Image.new("RGBA", tile.size, colour)
             mixed = Image.blend(tile, tint, 0.35)
             mixed.putalpha(tile.getchannel("A"))
@@ -441,11 +497,16 @@ class WordIndicator:
                 draw.line((size / 2, pad, size / 2, size - pad), fill=colour, width=max(2, size // 5))
                 draw.line((pad, size / 2, size - pad, size / 2), fill=colour, width=max(2, size // 5))
                 draw.ellipse((size * 0.36, size * 0.36, size * 0.64, size * 0.64), fill="#ffffff")
-        return tile.rotate(rotation, Image.Resampling.BICUBIC, expand=True) if rotation else tile
+        from .transforms import transform_rgba
+        angle = math.radians(rotation)
+        extent = math.ceil(desired_size*(abs(math.cos(angle))+abs(math.sin(angle))))
+        return transform_rgba(tile, scale=desired_size/size, rotation=rotation, size=(extent, extent))
 
-    def _particles(self, canvas, frame):
+    def _particles(self, canvas, frame, context=None):
         if self.particle_mode == "off":
             return 0, 0
+        loop = self.particle_sheet.loop if self.particle_sheet else None
+        beat = loop.beat(context if context is not None else self.context_at(frame), self.project.clock) if loop else None
         born, count = 0, 0
         first = max(0, frame - self.particle_lifetime + 1)
         for n in range(first, frame + 1):
@@ -493,11 +554,9 @@ class WordIndicator:
                     1,
                     min(
                         128,
-                        round(
-                            parameters["particle_size"]
-                            * effects["size_multiplier"]
-                            * (0.7 + rng.random() * 0.6)
-                        ),
+                        parameters["particle_size"]
+                        * effects["size_multiplier"]
+                        * (0.7 + rng.random() * 0.6),
                     ),
                 )
                 a = _unit(parameters["particle_opacity"] * effects["opacity"] * fade)
@@ -514,22 +573,27 @@ class WordIndicator:
                     shape = "streak"
                 else:
                     shape = "star"
-                shape_mask = _shape_mask(shape, max(3, 2 * size + 1), 70 if shape == "soft" else 10)
-                tile = Image.new("RGBA", shape_mask.size, colour)
-                tile.putalpha(shape_mask.point(lambda value: round(value * a)))
+                desired_size = max(3, 2*size+1)
+                shape_mask = _shape_mask(shape, math.ceil(desired_size), 70 if shape == "soft" else 10)
+                source = self.particle_sprite
+                if loop:
+                    slot = ident % 1000
+                    cell = loop.index(beat, slot=slot, birth=n, seed=self.seed + ident-slot)
+                    source = self.particle_sheet.cell(cell)
+                if source is not None:
+                    tile = source.resize(shape_mask.size, Image.Resampling.LANCZOS)
+                    alpha = tile.getchannel("A")
+                else:
+                    tile = Image.new("RGBA", shape_mask.size, colour)
+                    alpha = shape_mask
+                tile.putalpha(alpha.point(lambda value: round(value * a)))
+                from .transforms import stroke_rgba, transform_rgba
+                tile = transform_rgba(tile, scale=desired_size/tile.width)
                 if self.particle_trail:
-                    trail = ImageDraw.Draw(canvas)
-                    trail.line(
-                        (
-                            px,
-                            py,
-                            px - math.cos(theta) * self.particle_trail,
-                            py - math.sin(theta) * self.particle_trail,
-                        ),
-                        fill=(*colour[:3], round(a * 90)),
-                        width=max(1, size // 3),
-                    )
-                x0, y0 = round(px - tile.width / 2), round(py - tile.height / 2)
+                    stroke_rgba(canvas, (px, py),
+                        (px-math.cos(theta)*self.particle_trail, py-math.sin(theta)*self.particle_trail),
+                        colour=(*colour[:3], round(a*90)), width=max(1, size/3))
+                x0, y0 = px - tile.width / 2, py - tile.height / 2
                 glow = parameters["particle_glow"] + effects["glow"]
                 if glow:
                     margin = min(72, math.ceil(glow * 2))
@@ -543,10 +607,13 @@ class WordIndicator:
 
     @staticmethod
     def _clip_tile(canvas, tile, x, y):
-        x0, y0 = max(0, x), max(0, y)
-        x1, y1 = min(canvas.width, x + tile.width), min(canvas.height, y + tile.height)
-        if x1 > x0 and y1 > y0:
-            canvas.alpha_composite(tile.crop((x0 - x, y0 - y, x1 - x, y1 - y)), (x0, y0))
+        from .transforms import place_rgba
+        place_rgba(canvas, tile, (x, y))
+
+    def close(self):
+        for asset in (self.sprite, self.sheet, self.particle_sprite, self.particle_sheet):
+            if asset is not None:
+                asset.close()
 
     def draw(self, image, ctx):
         self.frame_report = None
@@ -555,13 +622,19 @@ class WordIndicator:
         centre = self._centre(ctx.frame)
         if centre is None:
             return None
+        position_word = self._position_word(ctx)
         x, y, parameters = centre
         effects = self._profile_at(ctx.frame)
         layer = Image.new("RGBA", image.size)
-        born, active = self._particles(layer, ctx.frame)
+        born, active = self._particles(layer, ctx.frame, ctx)
         colour = effects["indicator_colour"] or self.colour
         size = parameters["indicator_size"] * effects["indicator_scale"]
-        tile = self._symbol(size, colour, parameters["rotation"])
+        cell = None
+        if self.sheet:
+            loop = self.sheet.loop
+            cell = loop.index(loop.beat(ctx, self.project.clock))
+        tile = self._symbol(size, colour, parameters["rotation"],
+                            self.sheet.cell(cell) if self.sheet is not None else None)
         opacity = parameters["indicator_opacity"] * effects["opacity"]
         tile.putalpha(tile.getchannel("A").point(lambda a: round(a * opacity)))
         glow = parameters["indicator_glow"] + effects["glow"]
@@ -571,21 +644,24 @@ class WordIndicator:
             padded.alpha_composite(tile, (margin, margin))
             blurred = padded.filter(ImageFilter.GaussianBlur(glow))
             self._clip_tile(
-                layer, blurred, round(x - tile.width / 2 - margin), round(y - tile.height / 2 - margin)
+                layer, blurred, x - tile.width / 2 - margin, y - tile.height / 2 - margin
             )
-        self._clip_tile(layer, tile, round(x - tile.width / 2), round(y - tile.height / 2))
+        self._clip_tile(layer, tile, x - tile.width / 2, y - tile.height / 2)
         image.alpha_composite(layer)
         self.frame_report = dict(
             kind="word-indicator",
+            animation_cell=cell,
             frame=ctx.frame,
-            word=ctx.word["text"],
-            word_index=ctx.word["word_index"],
+            word=position_word["text"],
+            word_index=position_word["word_index"],
             center=[round(x, 3), round(y, 3)],
             particles_births=born,
             particles_active=active,
             cue_trigger=ctx.frame in self._events["cue"],
             word_trigger=ctx.frame in self._events["word"],
             travel_mode=self.travel_mode,
-            landed=ctx.frame == ctx.word["frame"],
+            landed=bool(ctx.word and ctx.frame == ctx.word["frame"]),
         )
+        if ctx.word is None:
+            self.frame_report.update(bridged_gap=True, sung_word_active=False)
         return layer.getchannel("A").getbbox()

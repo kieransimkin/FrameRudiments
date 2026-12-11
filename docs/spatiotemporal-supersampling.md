@@ -49,7 +49,16 @@ These are deliberately different from the older **temporal history shutter**,
 which combines *previous encoded frames* (and may be enabled independently).
 When both are enabled, each source frame in the historical shutter is computed
 from distinct subframes before the historical blend. At repeat boundaries, the
-original shutter still prevents history leaking from a previous excerpt.
+historical shutter prevents history leaking from a previous excerpt by exact
+half-open repeat identity, including excerpts shorter than its sampling window.
+
+[M11.1 temporal scheduling](temporal-scheduling-m11-1.md) represents each native
+sample as an exact rational position on the encoded-frame ruler. The same
+bounded plan is inspectable and executed by `Compositor.frame`. At the final
+programme boundary, clamped repeated sample ports retain their blend weights
+while their shared native source task executes once. Subframe sampling uses the
+existing programme grid, which can cross an internal repeat boundary; the
+history shutter's encoded-frame taps remain local to their source cycle.
 
 Word-indicator motion and particle timing use the same source timestamp ledger;
 their authored frame durations are scaled with the internal sampling rate so
@@ -68,9 +77,11 @@ For a conventional output frame:
 2. Repeat the composition at distinct subframe source-clock positions and
    integrate the samples in linear light.
 3. Optionally apply original-frame temporal history blur (if requested).
-4. Run any configured full-frame Butterchurn/projectM feedback **once** per
+4. Apply optional [M11.2 delayed native feedback](feedback-history-m11-2.md)
+   **once** per encoded frame, storing its pre-AA result in the bounded history.
+5. Run any configured full-frame Butterchurn/projectM feedback **once** per
    encoded frame; these engines are not sampled at 8× subframe FPS.
-5. Run final edge-aware raster AA (three passes), then emit QA stills/FFmpeg.
+6. Run final edge-aware raster AA (three passes), then emit QA stills/FFmpeg.
 
 The codec frame rate, audio, source hashes and event timestamps do not change.
 The plan/manifest records `render_quality` including its exact sample counts.

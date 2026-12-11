@@ -11,24 +11,24 @@ from collections.abc import Mapping
 from math import isfinite
 from PIL import Image, ImageColor
 
+from .effect_graph_parameters import GENERIC_DEFAULTS, generic_control_bounds, graph_parameter_descriptors
+
 from .effect_graph_fields import (
     FIELD_CONTROLS, FIELD_ENUMS, FIELD_FIELDS, field_capabilities,
     field_control_apply, field_control_base, field_control_valid,
-    field_parameter_descriptors, render_procedural_field, validate_field,
+    render_procedural_field, validate_field,
 )
 from .effect_graph_raster import (
     RASTER_CONTROLS, RASTER_ENUMS, RASTER_FIELDS, raster_capabilities,
-    raster_control_apply, raster_control_base, raster_parameter_descriptors,
-    render_raster_with_alpha, validate_raster,
+    raster_control_apply, raster_control_base, render_raster_with_alpha, validate_raster,
 )
 from .effect_graph_spatial import (
     WARP_CONTROLS, WARP_ENUMS, WARP_FIELDS, spatial_capabilities,
-    spatial_control_apply, spatial_control_base, spatial_parameter_descriptors,
-    render_spatial_warp_with_alpha, spatial_is_identity, validate_spatial,
+    spatial_control_apply, spatial_control_base, render_spatial_warp_with_alpha, spatial_is_identity, validate_spatial,
 )
 from .effect_graph_blend import COMPOSITE_MODES, composite_blend
 from .effect_graph_style_contract import (
-    completed_style_report, graph_style_manifest, style_control_schema, style_node_report,
+    completed_style_report, graph_style_manifest, style_node_report,
 )
 from .effect_graph_layer_styles import (
     STYLE_CONTROLS, STYLE_ENUMS, STYLE_FIELDS, render_layer_style,
@@ -37,11 +37,15 @@ from .effect_graph_layer_styles import (
 )
 from .effect_graph_filter import (
     FILTER_FIELDS, FILTER_CONTROLS, FILTER_ENUMS, filter_capabilities,
-    filter_control_apply, filter_control_base, filter_parameter_descriptors,
-    render_filter, validate_filter,
+    filter_control_apply, filter_control_base, render_filter, validate_filter,
 )
 from .effect_graph_transitions import render_transition
-from .gl_transitions import validate_gl_transition
+from .layer_transitions import (
+    LAYER_TRANSITION_FIELDS, SHARD_CONTROL_RANGES, TEAR_CONTROL_RANGES,
+    layer_transition_control_ranges, validate_layer_transition, render_layer_transition,
+)
+from .gl_transitions import GL_TRANSITION_FIELDS, validate_gl_transition
+from .bundled_gl_transitions import validate_gl_transition as validate_bundled_gl_transition
 from .effect_graph_transition_chains import expand_transition_chains
 from .effect_graph_transition_timing import (
     TIMING_DEFAULTS, TIMING_ENUMS, TIMING_RANGES,
@@ -51,6 +55,7 @@ from .effect_graph_transition_geometry import (
     GEOMETRIC_STYLES, GEOMETRY_DEFAULTS, GEOMETRY_RANGES, validate_transition_geometry,
 )
 from .effect_graph_ripples import RIPPLE_VARIANTS
+from .effect_graph_transition_meteor import METEOR_FIELDS, METEOR_RANGES, validate_meteor
 from .effect_graph_transition_mattes import MATTE_TRANSITION_CHANNELS, validate_transition_matte
 from .effect_graph_transition_spectral import (
     control_apply as spectral_transition_control_apply,
@@ -69,13 +74,13 @@ from .effect_graph_spectral import (
 
 MAX_NODES = 256
 MAX_INPUTS = 32
-TRANSITION_KINDS = {'transition', 'gl_transition'}
+TRANSITION_KINDS = {'transition', 'gl_transition', 'layer_transition'}
 KINDS = {'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
-         'spectral_displacement', 'composite', 'layer_style', 'spatial_warp',
-         'raster_effect', 'procedural_field', 'filter', *TRANSITION_KINDS}
-TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', *GEOMETRIC_STYLES}
+         'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter'}
+TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', *GEOMETRIC_STYLES}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
+    'layer_transition': {'progress', *SHARD_CONTROL_RANGES, *TEAR_CONTROL_RANGES},
     'filter': set(FILTER_CONTROLS),
     'procedural_field': set(FIELD_CONTROLS),
     'raster_effect': set(RASTER_CONTROLS),
@@ -89,10 +94,10 @@ CONTROL_TARGETS = {
     'chromatic_displacement': {f'{c}_offset.{axis}' for c in ('red', 'green', 'blue') for axis in ('x', 'y')},
     'spectral_displacement': {'mix', 'spectral_mode', 'alpha_mode'},
     'gl_transition': {'progress'},
-    'transition': {'progress', 'feather', 'center.x', 'center.y', 'transition_style', 'direction',
+    'transition': {'progress', 'time_seconds', 'time_delta_seconds', 'feather', 'center.x', 'center.y', 'transition_style', 'direction',
                    'threshold', 'mask_gamma', 'matte_channel', 'invert', 'key_color.r',
                    'key_color.g', 'key_color.b', 'key_space', 'tolerance', 'softness',
-                   'wash_variant', *GEOMETRY_RANGES},
+                   'wash_variant', *GEOMETRY_RANGES, *METEOR_RANGES},
 }
 # Every image-processing node has an independent output-opacity control.
 for _targets in CONTROL_TARGETS.values():
@@ -150,13 +155,17 @@ class EffectGraph:
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
-                               'shader', 'timing', 'wash_variant', *GEOMETRY_RANGES, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *FILTER_FIELDS}:
+                               'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
+            if kind != 'transition' and METEOR_FIELDS.intersection(entry):
+                raise ValueError('star parameters require a shooting_star transition')
             if not isinstance(key, str) or not key or len(key) > 128 or key in self.nodes:
                 raise ValueError('duplicate or invalid node id')
             if kind not in KINDS:
                 raise ValueError(f'unsupported node type: {kind}')
+            if kind != 'transition' and GL_TRANSITION_FIELDS.intersection(entry):
+                raise ValueError('GL transition fields require a transition node')
             if 'alpha_source' in entry and kind not in {'matte', 'chroma_key', 'layer_style'}:
                 raise ValueError('alpha_source is only supported on matte, chroma_key and layer_style nodes')
             if kind != 'layer_style' and (STYLE_FIELDS - {'alpha_source'}) & entry.keys():
@@ -171,19 +180,25 @@ class EffectGraph:
                 raise ValueError('raster properties require a raster_effect node')
             if kind != 'filter' and FILTER_FIELDS & entry.keys():
                 raise ValueError('filter properties require a filter node')
-            if 'timing' in entry and kind not in TRANSITION_KINDS:
-                raise ValueError('timing is only supported on transition nodes')
             if 'shader' in entry and kind != 'gl_transition':
                 raise ValueError('shader is only supported on gl_transition nodes')
+            if kind != 'layer_transition' and LAYER_TRANSITION_FIELDS & entry.keys():
+                raise ValueError('layer-transition properties require a layer_transition node')
+            if kind == 'layer_transition':
+                validate_layer_transition(entry)
+            if 'timing' in entry and kind not in TRANSITION_KINDS:
+                raise ValueError('timing is only supported on transition or layer_transition nodes')
+            if 'timing' in entry and kind == 'layer_transition':
+                validate_transition_timing(entry['timing'])
             inputs = entry.get('inputs', [])
             if not isinstance(inputs, list) or len(inputs) > MAX_INPUTS or not all(isinstance(i, str) for i in inputs):
                 raise ValueError('invalid inputs')
-            if (kind == 'source' and inputs) or (kind in {'copy', 'opacity', 'chroma_key', 'chromatic_displacement', 'spectral_displacement', 'filter'} and len(inputs) != 1) or (kind == 'matte' and not 2 <= len(inputs) <= 9) or (kind == 'composite' and len(inputs) < 2) or (kind == 'transition' and len(inputs) != (3 if entry.get('transition_style') == 'matte' else 2)):
+            if (kind == 'source' and inputs) or (kind in {'copy', 'opacity', 'chroma_key', 'chromatic_displacement', 'spectral_displacement', 'filter', 'layer_transition'} and len(inputs) != 1) or (kind == 'matte' and not 2 <= len(inputs) <= 9) or (kind == 'composite' and len(inputs) < 2) or (kind == 'transition' and len(inputs) != (3 if entry.get('transition_style') == 'matte' else 2)):
                 raise ValueError(f'wrong input count for {kind}')
             if kind == 'layer_style':
                 validate_style_inputs(entry, len(inputs))
             if kind == 'gl_transition':
-                validate_gl_transition(entry, len(inputs))
+                validate_bundled_gl_transition(entry, len(inputs))
             if kind == 'filter':
                 validate_filter(entry, len(inputs))
             if kind == 'procedural_field':
@@ -211,9 +226,11 @@ class EffectGraph:
             if kind == 'transition':
                 if entry.get('transition_style', 'dissolve') not in TRANSITION_STYLES:
                     raise ValueError('unsupported transition style')
+                validate_gl_transition(entry)
                 validate_transition_matte(entry)
                 validate_transition_spectral(entry)
                 validate_transition_geometry(entry)
+                validate_meteor(entry)
                 if 'timing' in entry:
                     validate_transition_timing(entry['timing'])
                 if entry.get('direction', 'right') not in TRANSITION_DIRECTIONS:
@@ -269,6 +286,17 @@ class EffectGraph:
 
     def validate_control_target(self, node_id, property_name):
         node = self.nodes.get(node_id)
+        if (node is not None and node.kind == 'transition' and property_name in METEOR_RANGES
+                and node.config.get('transition_style') != 'shooting_star'):
+            raise ValueError('star controls require shooting_star transition')
+        if (node is not None and node.kind == 'layer_transition'
+                and property_name in SHARD_CONTROL_RANGES.keys() | TEAR_CONTROL_RANGES.keys()
+                and property_name not in layer_transition_control_ranges(node.config)):
+            raise ValueError('unknown or inapplicable layer transition control target')
+        if (node is not None and node.kind == 'transition'
+                and property_name in {'time_seconds', 'time_delta_seconds'}
+                and node.config.get('transition_style') != 'gl_transition'):
+            raise ValueError('GL time controls require gl_transition style')
         if node is not None and node.kind == 'procedural_field':
             if property_name == 'opacity' or field_control_valid(node.config, property_name):
                 return
@@ -325,6 +353,9 @@ class EffectGraph:
     def validate_control_choices(self, node_id, property_name, choices):
         self.validate_control_target(node_id, property_name)
         node = self.nodes[node_id]
+        if (node.kind == 'transition' and node.config.get('transition_style') == 'shooting_star'
+                and property_name == 'direction' and any(value not in {'left', 'right'} for value in choices)):
+            raise ValueError('shooting_star direction choices must be left or right')
         accepted = ENUM_CONTROLS.get(node.kind, {}).get(property_name)
         if node.kind in TRANSITION_KINDS and property_name.startswith('timing.'):
             accepted = TIMING_ENUMS.get(property_name.removeprefix('timing.'))
@@ -351,6 +382,13 @@ class EffectGraph:
         # A transition's input arity is immutable; categorical style changes
         # cannot swap a two-input effect into a three-input matte node.
         if node.kind == 'transition' and property_name == 'transition_style':
+            for style in choices:
+                validate_meteor({**node.config, 'transition_style': style})
+            if METEOR_FIELDS.intersection(node.config) and any(style != 'shooting_star' for style in choices):
+                raise ValueError('star settings require shooting_star transition')
+            if any((style == 'gl_transition') !=
+                   (node.config.get('transition_style') == 'gl_transition') for style in choices):
+                raise ValueError('GL shader transition cannot switch to or from native styles')
             if any((style == 'matte') != (len(node.inputs) == 3) for style in choices):
                 raise ValueError('transition style choice changes input count')
             if any((style == 'spectral') != ('bands' in node.config) for style in choices):
@@ -361,20 +399,26 @@ class EffectGraph:
             if 'wash_variant' in node.config and any(style != 'wash' for style in choices):
                 raise ValueError('wash transition settings require wash style')
 
-    def control_descriptors(self, node_id):
-        """Typed M6/M7 controls for authoring; other node descriptors remain separate."""
-        node = self.nodes.get(node_id)
-        if node is not None and node.kind == 'procedural_field':
-            return field_parameter_descriptors(node.config, input_count=len(node.inputs))
-        if node is not None and node.kind == 'raster_effect':
-            return raster_parameter_descriptors(node.config, input_count=len(node.inputs))
-        if node is not None and node.kind == 'spatial_warp':
-            return spatial_parameter_descriptors(node.config, input_count=len(node.inputs))
-        if node is not None and node.kind == 'filter':
-            return filter_parameter_descriptors(node.config)
-        if node is None or node.kind != 'layer_style':
-            raise ValueError('descriptor discovery requires a style, spatial, raster or procedural node')
-        return style_control_schema(node.config, input_count=len(node.inputs))
+    def control_descriptors(self, node_id, *, active_only=False):
+        """Detached native parameter metadata for every supported node kind."""
+        return graph_parameter_descriptors(self, node_id, active_only=active_only)
+
+    def apply_control_values(self, parameter_values):
+        """Apply native parameter paths to a new, fully validated static graph.
+
+        This uses the rendering resolver without a frame context, preserving
+        authored timing. Input configurations and nested fields remain untouched.
+        Transition chains retain their expanded addresses and discovery mapping;
+        authoring adapters own projection back to the original shorthand.
+        """
+        if not isinstance(parameter_values, Mapping):
+            raise ValueError('parameter_values must be a mapping')
+        configs = self._resolved_configs(parameter_values)
+        result = EffectGraph({'nodes': [deepcopy(configs.get(key, node.config))
+                                       for key, node in self.nodes.items()],
+                              'output': self.output})
+        result.chain_expansions = deepcopy(self.chain_expansions)
+        return result
 
     def field_manifest(self):
         """Detached M7.5 capabilities and controls for reachable generated fields."""
@@ -456,12 +500,7 @@ class EffectGraph:
             return ImageColor.getrgb(primary)[{'r': 0, 'g': 1, 'b': 2}[property_name[-1]]]
         if self.nodes[node_id].kind == 'transition' and property_name in GEOMETRY_RANGES:
             return config.get(property_name, 0 if property_name == 'wash_seed' else GEOMETRY_DEFAULTS[property_name])
-        return config.get(property_name, {'opacity': 1, 'mix': 1, 'feather': 0, 'tolerance': .1,
-                                          'softness': .1, 'despill': 0,
-                                          'progress': 0, 'threshold': .5, 'mask_gamma': 1,
-                                          'expand': 0, 'mask_opacity': 1,
-                                          'edge_expand': 0, 'edge_feather': 0, 'edge_decontaminate': 0,
-                                          'edge_radius': 3}.get(property_name, 0))
+        return config.get(property_name, GENERIC_DEFAULTS.get(property_name, 0))
 
     def backend_plan(self, source_surfaces, **kwargs):
         """Allocation-free, sample-specific backend/resource preflight (M8.1).
@@ -534,24 +573,7 @@ class EffectGraph:
                 continue
             if type(value) not in (float, int) or not isfinite(value):
                 raise ValueError('graph control must be finite numeric')
-            if node.kind == 'transition' and property_name in GEOMETRY_RANGES:
-                bounds = GEOMETRY_RANGES[property_name]
-            elif property_name.startswith('center.'):
-                bounds = (0, 1)
-            elif property_name.endswith(('.x', '.y')):
-                bounds = (-4096, 4096)
-            elif property_name.startswith(('key_color.', 'key_colors.')):
-                bounds = (0, 255)
-            elif property_name in {'expand', 'edge_expand'}:
-                bounds = (-64, 64)
-            elif property_name == 'feather' and node.kind == 'matte' or property_name == 'edge_feather':
-                bounds = (0, 128)
-            elif property_name == 'edge_radius':
-                bounds = (0.5, 16)
-            elif property_name == 'mask_gamma':
-                bounds = (0.1, 8)
-            else:
-                bounds = (0, 1)
+            bounds = generic_control_bounds(node.kind, property_name)
             if not bounds[0] <= value <= bounds[1]:
                 raise ValueError('graph control out of range')
             config = configs.setdefault(node_id, dict(node.config))
@@ -600,6 +622,8 @@ class EffectGraph:
                 )
                 configs.setdefault(key, dict(node.config))['progress'] = progress
         for key, config in configs.items():
+            if self.nodes[key].kind == 'layer_transition':
+                validate_layer_transition(config)
             if self.nodes[key].kind == 'filter':
                 validate_filter(config, len(self.nodes[key].inputs))
             if self.nodes[key].kind == 'procedural_field':
@@ -611,6 +635,7 @@ class EffectGraph:
                 validate_style_inputs(config, len(self.nodes[key].inputs))
             if self.nodes[key].kind == 'transition':
                 validate_transition_geometry(config)
+                validate_gl_transition(config)
         return configs
 
     def validate_required_backend(self, gpu_backend):
@@ -841,13 +866,26 @@ class EffectGraph:
                     )
                     if 0 < config.get('progress', 0) < 1:
                         gpu_backend.last_dispatch['gpu_nodes'] += 1
+                elif kind == 'layer_transition':
+                    if gpu_backend is not None:
+                        from .effect_graph_gpu import GPUUnsupported
+                        if gpu_strict:
+                            raise GPUUnsupported('layer_transition uses the CPU reference')
+                        gpu_backend.last_dispatch['cpu_fallbacks'] += 1
+                    result = render_layer_transition(inputs[0], config)
                 elif kind == 'transition':
                     # Revalidate after resolving DanceRudiment overrides.
                     validate_transition_matte(config)
                     validate_transition_spectral(config)
                     validate_transition_geometry(config)
+                    validate_meteor(config)
                     style = config.get('transition_style', 'dissolve')
-                    if gpu_backend is not None and 0 < config.get('progress', 0) < 1:
+                    if style == 'gl_transition':
+                        from .gl_transitions import render_gl_transition
+                        result = render_gl_transition(gpu_backend, inputs[0], inputs[1], config)
+                        if gpu_backend is not None and 0 < config.get('progress', 0) < 1:
+                            gpu_backend.last_dispatch['gpu_nodes'] += 1
+                    elif gpu_backend is not None and 0 < config.get('progress', 0) < 1:
                         if style not in {'dissolve', 'wipe', 'radial'}:
                             from .effect_graph_gpu import GPUUnsupported
                             if gpu_strict:
@@ -907,7 +945,7 @@ class EffectGraph:
                 original_alphas[key] = raster_alpha
             elif kind == 'spatial_warp':
                 original_alphas[key] = warped_alpha
-            elif kind in {'source', 'composite', 'procedural_field', *TRANSITION_KINDS}:
+            elif kind in {'source', 'composite', 'procedural_field', 'transition', 'gl_transition'}:
                 original_alphas[key] = result.getchannel('A')
             else:
                 original_alphas[key] = original_alphas[node.inputs[0]]

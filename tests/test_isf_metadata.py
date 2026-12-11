@@ -68,9 +68,10 @@ def test_transition_metadata_with_normalized_progress(tmp_path, progress):
     ({"NAME": "gl_color", "TYPE": "color"}, "NAME"),
     ({"NAME": "inputImage", "TYPE": "float"}, "NAME"),
     ({"NAME": "leading space", "TYPE": "float"}, "NAME"),
-    ({"NAME": "sound", "TYPE": "audioFFT"}, "TYPE"),
-    ({"NAME": "sound", "TYPE": "audio"}, "TYPE"),
-    ({"NAME": "hit", "TYPE": "event"}, "TYPE"),
+    ({"NAME": "sound", "TYPE": "audioFFT", "MAX": 0}, "MAX"),
+    ({"NAME": "sound", "TYPE": "audio", "DEFAULT": 0}, "fields"),
+    ({"NAME": "hit", "TYPE": "event", "DEFAULT": True}, "fields"),
+    ({"NAME": "hit", "TYPE": "event", "MAX": 1}, "fields"),
     ({"NAME": "image", "TYPE": "image", "DEFAULT": "local.png"}, "Unknown"),
     ({"NAME": "value", "TYPE": "float", "MAX": True}, "finite"),
     ({"NAME": "value", "TYPE": "float", "MAX": 10**400}, "finite shader"),
@@ -92,10 +93,10 @@ def test_rejects_invalid_control_metadata(tmp_path, entry, message):
 @pytest.mark.parametrize(("data", "message"), [
     ({}, "ISFVSN"),
     ({"ISFVSN": "2.1"}, "ISFVSN"),
-    ({"ISFVSN": "2", "IMPORTED": {"still": {"PATH": "missing.png"}}}, "imported resources"),
-    ({"ISFVSN": "2", "PASSES": [{"TARGET": "buffer"}, {}]}, "single pass"),
-    ({"ISFVSN": "2", "PASSES": [{"PERSISTENT": True}]}, "single pass"),
-    ({"ISFVSN": "2", "PASSES": [{"WIDTH": "$WIDTH / 2"}]}, "single pass"),
+    ({"ISFVSN": "2", "IMPORTED": {"still": {"PATH": "../missing.png"}}}, "imported resources"),
+    ({"ISFVSN": "2", "PASSES": [{"TARGET": "PASSINDEX"}, {}]}, "non-reserved"),
+    ({"ISFVSN": "2", "PASSES": [{"PERSISTENT": True}]}, "target"),
+    ({"ISFVSN": "2", "PASSES": [{"WIDTH": "$WIDTH / 2"}]}, "target"),
     ({"ISFVSN": "2", "INPUTS": {}}, "INPUTS must be an array"),
     ({"ISFVSN": "2", "INPUTS": [{}] * 65}, "up to 64"),
     ({"ISFVSN": "2", "CATEGORIES": "test"}, "CATEGORIES"),
@@ -149,3 +150,53 @@ def test_cli_inspects_without_mutating_source_and_fails_on_hash_mismatch(capsys)
     result = capsys.readouterr()
     assert not result.out and "SHA-256 mismatch" in result.err
     assert EXAMPLE.read_bytes() == raw
+
+
+@pytest.mark.parametrize(("fields", "version", "explicit"), [
+    ({"ISFVSN": 2}, "2", True),
+    ({"ISFVSN": 2.0}, "2", True),
+    ({}, "1.0", False),
+])
+def test_checked_legacy_version_provenance_and_boolean_bounds(tmp_path, fields, version, explicit):
+    report = inspect_isf(shader(tmp_path, {
+        **fields,
+        "KEYWORDS": ["Retro", "Feedback"],
+        "INPUTS": [
+            {"NAME": "inputImage", "TYPE": "image", "DEFAULT": None},
+            {"NAME": "flip", "TYPE": "bool", "MIN": False, "MAX": True, "DEFAULT": 0},
+        ],
+    }))
+    assert report["isf_version"] == version and report["isf_version_declared"] is explicit
+    assert report["inputs"][0] == {"name": "inputImage", "type": "image"}
+    assert report["inputs"][1]["default"] is False and report["keywords"] == ["Retro", "Feedback"]
+
+
+@pytest.mark.parametrize(("data", "message"), [
+    ({"ISFVSN": None, "INPUTS": []}, "ISFVSN"),
+    ({"ISFVSN": 2.1}, "ISFVSN"),
+    ({"INPUTS": [], "PASSES": [{}]}, "single screen pass"),
+    ({"INPUTS": [], "IMPORTED": {}}, "single screen pass"),
+    ({"ISFVSN": 2, "KEYWORDS": ["Valid", False]}, "KEYWORDS"),
+    ({"ISFVSN": 2, "KEYWORDS": ["x"] * 65}, "KEYWORDS"),
+    ({"ISFVSN": 2, "PASSES": [{"NAME": "Legacy", "MAIN": "doOtherThing"}]}, "checked main"),
+    ({"ISFVSN": 2, "PASSES": [{"NAME": 4, "MAIN": "main"}]}, "NAME"),
+    ({"ISFVSN": 2, "INPUTS": [{"NAME": "on", "TYPE": "bool", "MIN": True}]}, "false to true"),
+    ({"ISFVSN": 2, "INPUTS": [{"NAME": "inputImage", "TYPE": "image", "DEFAULT": "read-this.png"}]}, "DEFAULT"),
+    ({"ISFVSN": 2, "INPUTS": [{"NAME": "vv_FragNormCoord", "TYPE": "point2D"}]}, "reserved"),
+])
+def test_legacy_metadata_does_not_bypass_version_resource_or_entry_point_checks(tmp_path, data, message):
+    with pytest.raises(ValueError, match=message):
+        inspect_isf(shader(tmp_path, data))
+
+
+def test_pass_labels_are_inert_and_entry_point_cannot_change(tmp_path):
+    from framerudiments.sonic_isf import plans
+
+    report = inspect_isf(shader(tmp_path, {"ISFVSN": 2, "PASSES": [
+        {"TARGET": "history", "NAME": "Save feedback", "MAIN": "main", "PERSISTENT": True},
+        {"NAME": "Show colour", "MAIN": "main"},
+    ]}))
+    layout = plans(report, (32, 24))
+    assert [(p["label"], p["target"], p["size"]) for p in layout] == [
+        ("Save feedback", "history", (32, 24)), ("Show colour", None, (32, 24)),
+    ]

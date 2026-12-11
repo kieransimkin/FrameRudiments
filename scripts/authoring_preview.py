@@ -15,14 +15,21 @@ import json
 import mimetypes
 from pathlib import Path
 import re
+import socket
 import wave
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
+from time import perf_counter_ns
 from urllib.parse import urlsplit, unquote
+
+from framerudiments.preview_stream_contract import PreviewTelemetry
+from framerudiments.preview_stream_s2 import PreviewStreamAPI, get_route, post_route
 
 
 MAX_BODY = 2 * 1024 * 1024
 PREVIEW_SLOTS = BoundedSemaphore(2)
+GRAPH_VALIDATION_SLOTS = BoundedSemaphore(1)
+PREVIEW_TELEMETRY = PreviewTelemetry()
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "authoring" / "dist"
 
@@ -39,6 +46,41 @@ def refs(tree):
             yield from refs(value)
 
 
+def _shader_admissions(document):
+    """Authored shader authority is immutable during graph editing.
+
+    GL pins use shader_path/shader_sha256 rather than the ordinary file-ref
+    shape. Check them before native Project preparation can open any path.
+    """
+    from framerudiments.gl_transitions import GL_TRANSITION_FIELDS
+
+    graph = document.get('effect_graph')
+    if not isinstance(graph, dict) or not isinstance(graph.get('nodes'), list):
+        return {}
+    result = {}
+    for node in graph['nodes']:
+        if not isinstance(node, dict):
+            continue
+        entries = [(None, node)]
+        if node.get('type') == 'transition_chain' and isinstance(node.get('stages'), list):
+            entries.extend(enumerate(node['stages']))
+        for stage, entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get('transition_style') != 'gl_transition' and not GL_TRANSITION_FIELDS.intersection(entry):
+                continue
+            name = node.get('id')
+            if not isinstance(name, str) or (name, stage) in result:
+                raise ValueError('Invalid shader admission identity')
+            # These two declared numeric uniforms are native graph parameters;
+            # shader trust, source pins, passes, frame identity and budgets are
+            # still immutable authority, not parameter-editing capabilities.
+            authority = GL_TRANSITION_FIELDS - {'time_seconds', 'time_delta_seconds'}
+            result[name, stage] = {'transition_style': entry.get('transition_style'),
+                                  **{key: deepcopy(entry[key]) for key in authority if key in entry}}
+    return result
+
+
 def check_draft(original, draft):
     """Presentation-only edits may not substitute any pinned input or source clock."""
     if not isinstance(draft, dict) or draft.get("schema") != "framerudiments.project.v1":
@@ -46,7 +88,7 @@ def check_draft(original, draft):
     allowed_top = {"layers", "layer_animations", "layer_masks", "layer_displacement",
                    "visualiser_routing", "visualiser_stage_injections", "post_effects",
                    "effects", "captions", "word_captions", "word_indicator", "identity",
-                   "lyric_art", "background", "render_quality"}
+                   "lyric_art", "background", "render_quality", "effect_graph", "effect_graph_controls"}
     for key in set(original) | set(draft):
         if key not in allowed_top and draft.get(key) != original.get(key):
             raise ValueError(f"Read-only source field changed: {key}")
@@ -55,10 +97,28 @@ def check_draft(original, draft):
     for ref in refs(draft):
         if ref not in trusted:
             raise ValueError("Edited project introduces an unpinned or changed input reference")
+    from framerudiments.graph_authoring_controls import check_control_sources
+    check_control_sources(original, draft)
+    admitted = _shader_admissions(original)
+    for location, descriptor in _shader_admissions(draft).items():
+        if admitted.get(location) != descriptor:
+            raise ValueError('Shader trust, source pins and execution settings are read-only in the graph editor')
     if set(draft) - set(original) - allowed_top:
         raise ValueError("Unknown draft project field")
     if len(json.dumps(draft)) > MAX_BODY:
         raise ValueError("Draft exceeds maximum request size")
+
+
+def validate_preview_graph(project_file, draft, sidecars, *, temp_parent=None):
+    """Admit one complete stream snapshot before creating a worker or cache."""
+    if 'effect_graph' not in draft and not draft.get('effect_graph_controls'):
+        return
+    from framerudiments.graph_authoring import validate_graph_draft
+
+    result = validate_graph_draft(project_file, draft, sidecars=sidecars,
+        validate_draft=check_draft, temp_parent=temp_parent or ROOT / '.tmp' / 'authoring-graph')
+    if not result['valid']:
+        raise ValueError(result['errors'][0]['message'])
 
 
 def lrc_at(events):
@@ -89,10 +149,12 @@ def render_preview(project_file, draft, frame, *, quality="fast", sidecars=None)
     from framerudiments.project import Project
     from framerudiments.compositor import Compositor
     from framerudiments.io import sha256 as file_sha
+    from framerudiments.graph_authoring_preview import check_preview_size, check_preview_png
     from PIL import Image
 
     original = Project.load(project_file)
     check_draft(original.data, draft)
+    check_preview_size(original.width, original.height)
     if type(frame) is not int or frame < 0 or frame >= original.frame_count:
         raise ValueError("Preview frame outside programme")
     if quality not in ("fast", "full"):
@@ -117,15 +179,27 @@ def render_preview(project_file, draft, frame, *, quality="fast", sidecars=None)
         if quality == "fast":
             contents["render_quality"] = {"enabled": False}
         candidate = Project(contents, original.base)
+        check_preview_size(candidate.width, candidate.height)
         # Independent source refs are always rechecked before paint.
         candidate.verify_inputs()
-        image, _ = Compositor(candidate).frame(frame, apply_quality=quality == "full")
+        if 'effect_graph' in contents or contents.get('effect_graph_controls'):
+            from framerudiments.graph_authoring import validate_authoring_graph
+            validation = validate_authoring_graph(candidate)
+            if not validation['valid']:
+                raise ValueError(validation['errors'][0]['message'])
+        compositor = Compositor(candidate)
+        try:
+            image, _ = compositor.frame(frame, apply_quality=quality == "full")
+        finally:
+            compositor.close()
         candidate.verify_inputs()
         if not isinstance(image, Image.Image) or image.size != (candidate.width, candidate.height):
             raise RuntimeError("Preview renderer returned an invalid frame")
         stream = io.BytesIO()
         image.save(stream, format="PNG")
-        return stream.getvalue()
+        encoded = stream.getvalue()
+        check_preview_png(encoded)
+        return encoded
 
 
 
@@ -189,8 +263,35 @@ class AuthoringHandler(BaseHTTPRequestHandler):
     session_data = None
     server_version = "FrameRudimentsAuthoring/1"
 
+    def finish(self):
+        try:
+            super().finish()  # Flush the complete reply before transport cleanup.
+        finally:
+            if getattr(self, '_rejected_post', False):
+                # RFC 9112 section 9.6: unread upload bytes can otherwise reset
+                # the connection and erase an early rejection on Windows.
+                # Discard only after replying; never parse or admit that body.
+                deadline = perf_counter_ns() + 250_000_000
+                remaining = MAX_BODY
+                try:
+                    self.connection.shutdown(socket.SHUT_WR)
+                    while remaining:
+                        wait = (deadline - perf_counter_ns()) / 1e9
+                        if wait <= 0:
+                            break
+                        self.connection.settimeout(wait)
+                        part = self.connection.recv(min(65536, remaining))
+                        if not part:
+                            break
+                        remaining -= len(part)
+                except OSError:
+                    pass  # The peer closed/reset, or the bounded linger expired.
+
     def _send(self, status, data, mime):
         self.send_response(status)
+        if getattr(self, 'command', None) == 'POST' and status >= 400:
+            self._rejected_post = self.close_connection = True
+            self.send_header('Connection', 'close')
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
@@ -211,7 +312,13 @@ class AuthoringHandler(BaseHTTPRequestHandler):
         return origin in allowed
 
     def do_GET(self):
+        if get_route(self):
+            return
         target = urlsplit(self.path).path
+        if target == "/api/preview-telemetry":
+            if self.headers.get("Origin") and not self._origin_ok():
+                return self._json(403, {"error":"Same-origin local metrics only"})
+            return self._json(200, PREVIEW_TELEMETRY.snapshot())
         if target == "/api/project":
             data = {k: v for k, v in self.session_data.items() if k != "audioPath"}
             return self._json(200, data)
@@ -262,10 +369,20 @@ class AuthoringHandler(BaseHTTPRequestHandler):
         self._send(200, data, mimetypes.guess_type(target_file.name)[0] or "application/octet-stream")
 
     def do_POST(self):
+        if post_route(self):
+            return
+        if urlsplit(self.path).path == '/api/graph/validate':
+            return self._validate_graph()
+        if urlsplit(self.path).path in {'/api/graph/catalog', '/api/graph/edit'}:
+            return self._graph_controls()
+        if urlsplit(self.path).path == '/api/graph/preview':
+            return self._transition_preview()
         if urlsplit(self.path).path != "/api/preview":
             return self._json(404, {"error":"Unknown endpoint"})
         if not self._origin_ok():
             return self._json(403, {"error":"Same-origin local previews only"})
+        from framerudiments.graph_authoring_preview import AuthoringPreviewError
+
         try:
             size = int(self.headers.get("Content-Length", "-1"))
             if not 1 <= size <= MAX_BODY:
@@ -274,15 +391,154 @@ class AuthoringHandler(BaseHTTPRequestHandler):
             if not isinstance(body, dict) or set(body) - {"project", "frame", "quality", "sidecars"}:
                 raise ValueError("Unexpected preview payload")
             if not PREVIEW_SLOTS.acquire(blocking=False):
+                PREVIEW_TELEMETRY.record_rejection()
                 return self._json(429, {"error":"Preview busy; retry after completion"})
             try:
+                started_ns = perf_counter_ns()
                 image = render_preview(self.project_file, body.get("project"), body.get("frame"),
                                        quality=body.get("quality", "fast"), sidecars=body.get("sidecars"))
+                PREVIEW_TELEMETRY.record_render(render_ms=(perf_counter_ns() - started_ns) / 1e6)
             finally:
                 PREVIEW_SLOTS.release()
             self._send(200, image, "image/png")
+        except AuthoringPreviewError as exc:
+            PREVIEW_TELEMETRY.record_rejection(failure=True)
+            self._json(400, {'error': str(exc), 'code': exc.code})
         except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+            PREVIEW_TELEMETRY.record_rejection(failure=True)
             self._json(400, {"error": str(exc)})
+
+    def _read_graph_request(self, extra_fields=()):
+        """Shared strict, bounded framing for every native graph endpoint."""
+        if urlsplit(self.path).query or self.headers.get('Transfer-Encoding'):
+            raise ValueError('unexpected request framing')
+        lengths = self.headers.get_all('Content-Length', [])
+        if len(lengths) != 1 or not lengths[0].isdigit():
+            raise ValueError('invalid body length')
+        size = int(lengths[0])
+        if not 1 <= size <= MAX_BODY:
+            raise ValueError('invalid body size')
+        if self.headers.get('Content-Type', '').split(';', 1)[0].strip().lower() != 'application/json':
+            raise ValueError('invalid content type')
+        self.connection.settimeout(10)
+        def nonfinite(_value):
+            raise ValueError('nonfinite JSON')
+        encoded = self.rfile.read(size)
+        if len(encoded) != size:
+            raise ValueError('incomplete body')
+        body = json.loads(encoded, parse_constant=nonfinite)
+        if (not isinstance(body, dict) or set(body) - {'project', 'sidecars', *extra_fields}
+                or not isinstance(body.get('project'), dict)
+                or not isinstance(body.get('sidecars', {}), dict)):
+            raise ValueError('invalid payload')
+        if set(body.get('sidecars', {})) - {'lines', 'words', 'cues'}:
+            raise ValueError('invalid sidecars')
+        return body
+
+    def _validate_graph(self):
+        """Native graph/schema/source/binding check, with no frame or GPU work."""
+        from framerudiments.graph_authoring import validate_graph_draft
+
+        if not self._origin_ok():
+            return self._json(403, {'error': 'Same-origin graph validation only', 'code': 'request_invalid'})
+        try:
+            body = self._read_graph_request()
+            sidecars = body.get('sidecars', {})
+        except (ValueError, TypeError, OSError, RecursionError):
+            return self._json(400, {'error': 'Invalid graph validation request', 'code': 'request_invalid'})
+        try:
+            check_draft(self.session_data['project'], body['project'])
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return self._json(400, {'error': 'Draft changes a read-only source, pin or shader admission',
+                                    'code': 'draft_rejected'})
+        if not GRAPH_VALIDATION_SLOTS.acquire(blocking=False):
+            return self._json(429, {'error': 'Graph validation busy; retry after completion', 'code': 'busy'})
+        try:
+            result = validate_graph_draft(self.project_file, body['project'], sidecars=sidecars,
+                validate_draft=check_draft,
+                temp_parent=getattr(self.server, 'graph_temp_parent', ROOT / '.tmp' / 'authoring-graph'))
+            return self._json(200, result)
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError, RecursionError):
+            return self._json(400, {'error': 'Native graph validation could not complete', 'code': 'request_invalid'})
+        finally:
+            GRAPH_VALIDATION_SLOTS.release()
+
+    def _graph_controls(self):
+        """Generate selected-node forms or return one immutable native proposal."""
+        from framerudiments.graph_authoring_controls import (
+            AuthoringControlError, control_catalog_draft, edit_graph_draft,
+        )
+
+        if not self._origin_ok():
+            return self._json(403, {'error': 'Same-origin graph editing only', 'code': 'request_invalid'})
+        editing = urlsplit(self.path).path == '/api/graph/edit'
+        try:
+            body = self._read_graph_request({'node', 'operation'} if editing else {'node'})
+            if (not isinstance(body.get('node'), str) or not 1 <= len(body['node']) <= 128
+                    or editing and not isinstance(body.get('operation'), dict)):
+                raise ValueError('invalid graph selection or operation')
+        except (ValueError, TypeError, OSError, RecursionError):
+            return self._json(400, {'error': 'Invalid native graph editing request', 'code': 'request_invalid'})
+        try:
+            check_draft(self.session_data['project'], body['project'])
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return self._json(400, {'error': 'Draft changes a read-only source, pin or shader admission',
+                                    'code': 'draft_rejected'})
+        if not GRAPH_VALIDATION_SLOTS.acquire(blocking=False):
+            return self._json(429, {'error': 'Native graph editing busy; retry after completion', 'code': 'busy'})
+        try:
+            kwargs = dict(sidecars=body.get('sidecars', {}), node=body['node'], validate_draft=check_draft,
+                          temp_parent=getattr(self.server, 'graph_temp_parent', ROOT / '.tmp' / 'authoring-graph'))
+            if editing:
+                result = edit_graph_draft(self.project_file, body['project'], operation=body['operation'], **kwargs)
+            else:
+                result = control_catalog_draft(self.project_file, body['project'], **kwargs)
+            return self._json(200, result)
+        except AuthoringControlError as exc:
+            return self._json(400, {'error': str(exc), 'code': exc.code})
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError, RecursionError):
+            return self._json(400, {'error': 'Native graph editing could not complete', 'code': 'request_invalid'})
+        finally:
+            GRAPH_VALIDATION_SLOTS.release()
+
+    def _transition_preview(self):
+        """Bounded, same-origin native From / Result / To comparison."""
+        from framerudiments.graph_authoring_preview import AuthoringPreviewError, preview_transition_draft
+
+        if not self._origin_ok():
+            return self._json(403, {'error': 'Same-origin transition previews only', 'code': 'request_invalid'})
+        try:
+            body = self._read_graph_request({'node', 'frame', 'quality'})
+            if (not isinstance(body.get('node'), str) or not 1 <= len(body['node']) <= 128
+                    or type(body.get('frame')) is not int or body['frame'] < 0
+                    or body.get('quality') not in ('fast', 'full')):
+                raise ValueError('invalid transition preview selection')
+        except (ValueError, TypeError, OSError, RecursionError):
+            return self._json(400, {'error': 'Invalid transition preview request', 'code': 'request_invalid'})
+        try:
+            check_draft(self.session_data['project'], body['project'])
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return self._json(400, {'error': 'Draft changes a read-only source, pin or shader admission',
+                                    'code': 'draft_rejected'})
+        if not PREVIEW_SLOTS.acquire(blocking=False):
+            PREVIEW_TELEMETRY.record_rejection()
+            return self._json(429, {'error': 'Native preview busy; retry after completion', 'code': 'busy'})
+        try:
+            started_ns = perf_counter_ns()
+            result = preview_transition_draft(self.project_file, body['project'],
+                sidecars=body.get('sidecars', {}), node=body['node'], frame=body['frame'], quality=body['quality'],
+                validate_draft=check_draft,
+                temp_parent=getattr(self.server, 'graph_temp_parent', ROOT / '.tmp' / 'authoring-graph'))
+            PREVIEW_TELEMETRY.record_render(render_ms=(perf_counter_ns() - started_ns) / 1e6)
+            return self._json(200, result)
+        except AuthoringPreviewError as exc:
+            PREVIEW_TELEMETRY.record_rejection(failure=True)
+            return self._json(400, {'error': str(exc), 'code': exc.code})
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError, RecursionError):
+            PREVIEW_TELEMETRY.record_rejection(failure=True)
+            return self._json(400, {'error': 'Native transition preview could not complete', 'code': 'render_failed'})
+        finally:
+            PREVIEW_SLOTS.release()
 
 
 def main(argv=None):
@@ -308,12 +564,15 @@ def main(argv=None):
     Handler.session_data = data
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     server.allowed_dev_origins = frozenset(origins)
+    server.stream_api = PreviewStreamAPI(project_file, check_draft, render_preview, telemetry=PREVIEW_TELEMETRY,
+                                        graph_validator=validate_preview_graph)
     print(f"FrameRudiments authoring preview at http://127.0.0.1:{args.port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        server.stream_api.shutdown()
         server.server_close()
     return 0
 

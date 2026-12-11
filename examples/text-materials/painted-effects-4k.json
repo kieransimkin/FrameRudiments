@@ -1,0 +1,35 @@
+{
+  "stroke": {
+    "width": 1,
+    "colour": "#d8d3c5"
+  },
+  "gradient": {
+    "stops": [
+      "#d8c7b1",
+      "#fff7df",
+      "#c8ded9"
+    ],
+    "angle": 18
+  },
+  "bevel": {
+    "depth": 5,
+    "strength": 0.82,
+    "angle": 135,
+    "highlight": "#fff8df",
+    "shadow": "#383b3d"
+  },
+  "emboss": {
+    "depth": 2,
+    "strength": 0.3,
+    "angle": 135,
+    "highlight": "#fff6df",
+    "shadow": "#414342"
+  },
+  "drop_shadow": {
+    "dx": 7,
+    "dy": 9,
+    "blur": 6,
+    "opacity": 0.88,
+    "colour": "#000000"
+  }
+}

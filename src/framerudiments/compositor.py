@@ -3,9 +3,10 @@
 from dataclasses import dataclass
 from functools import lru_cache
 import gc
+from copy import deepcopy
 import math
 
-from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 from .effects import alpha_scaled, transformed_bounds, within, directional_trail, atlas_cell
 from .io import fields, number, integer, rectangle
@@ -26,6 +27,13 @@ from .visualiser_routing import VisualiserLayerRouting
 from .layer_masks import LayerMasks
 from .layer_animation import LayerAnimations
 from .layer_displacement import LayerDisplacement
+from .note_renderers import NoteLayer
+from .shooting_star import ShootingStarLayer
+from .sprite_groups import SpriteGroupLayer
+from .sonic_visualisers import SonicVisualiserLayer
+from .type_choreography import TypeChoreographyLayer
+from .sprite_animation import SpriteSheet
+from .transforms import sample_rgba_tile, place_rgba
 
 
 _CREATE_EFFECT_GRAPH_BACKEND = object()
@@ -177,6 +185,7 @@ class Sprite:
                 "motion",
                 "mapping",
                 "atlas",
+                "sprite_animation",
                 "opacity",
                 "trail",
                 "start_seconds",
@@ -215,20 +224,29 @@ class Sprite:
         }
         if abs(self.mapping["scale"]) >= 1:
             raise ValueError("Scale amplitude must keep the sprite's size positive")
+        self.sheet = None
         if self.kind == "bars":
+            if "sprite_animation" in cfg:
+                raise ValueError("Bars do not render sprite sheets")
             if not self.motion or not self.motion.recording:
                 raise ValueError("Bars require a native N-dimensional recording")
             self.image = None
             return
         self.asset = project.ref(cfg["asset"])
         with Image.open(self.asset["path"]) as image:
-            self.image = image.convert("RGBA")
+            if "sprite_animation" in cfg:
+                if "atlas" in cfg or cfg.get("crop_alpha"):
+                    raise ValueError("sprite_animation cannot be combined with legacy atlas or crop_alpha")
+                self.sheet = SpriteSheet(image, cfg["sprite_animation"])
+                self.image = None
+            else:
+                self.image = image.convert("RGBA")
         if cfg.get("crop_alpha", False):
             box = self.image.getchannel("A").getbbox()
             if box is None:
                 raise ValueError("Empty sprite")
             self.image = self.image.crop(box)
-        self.width = integer(cfg["width"], "sprite width", minimum=1, maximum=16384)
+        self.width = number(cfg["width"], "sprite width", minimum=1, maximum=16384)
         self.center = tuple(number(x, "sprite center") for x in cfg["center"])
         if len(self.center) != 2:
             raise ValueError("Sprite center needs two coordinates")
@@ -244,11 +262,14 @@ class Sprite:
 
     @lru_cache(maxsize=16)
     def transformed(self, index, width, rotation):
-        im = self.image
+        im = self.sheet.cell(index) if self.sheet is not None else self.image
         if self.atlas:
             im = atlas_cell(im, columns=self.atlas["columns"], rows=self.atlas["rows"], index=index)
-        im = im.resize((width, max(1, round(im.height * width / im.width))), Image.Resampling.LANCZOS)
-        im = im.rotate(rotation, Image.Resampling.BICUBIC, expand=True)
+        sampled = sample_rgba_tile(im, (0, 0), scale=width/im.width, rotation=rotation,
+                                   anchor=(im.width/2, im.height/2))
+        if sampled is None:
+            return Image.new('RGBA', (1, 1))
+        im = sampled[0]
         if trail := self.cfg.get("trail"):
             fields(trail, {"offset", "opacity", "radius"}, "trail")
             im = directional_trail(im, **trail)
@@ -277,15 +298,32 @@ class Sprite:
             return self.bounds
         v = self.motion.sample(ctx.source_seconds, continuous_beat=ctx.beat) if self.motion else (0, 0, 0)
         index = 0
-        if self.atlas:
+        if self.sheet is not None:
+            index = self.sheet.loop.index(self.sheet.loop.beat(ctx, self.project.clock))
+        elif self.atlas:
             phase = (ctx.beat + self.atlas.get("phase_beats", 0)) * 16 / self.atlas["cycle_ticks"]
             index = math.floor((phase % 1) * self.atlas["count"])
-        width = max(1, round(self.width * (1 + v[self.axes["scale_axis"]] * self.mapping["scale"])))
-        im = self.transformed(
-            index, width, round(v[self.axes["rotation_axis"]] * self.mapping["rotation"], 3)
-        )
-        x = round(self.center[0] + v[self.axes["x_axis"]] * self.mapping["dx"] - im.width / 2)
-        y = round(self.center[1] + v[self.axes["y_axis"]] * self.mapping["dy"] - im.height / 2)
+        width = self.width * (1 + v[self.axes["scale_axis"]] * self.mapping["scale"])
+        source = (atlas_cell(self.image, columns=self.atlas['columns'], rows=self.atlas['rows'], index=index)
+                  if self.atlas else self.image)
+        if self.sheet is not None:
+            source = self.sheet.cell(index)
+        sampled = sample_rgba_tile(alpha_scaled(source, self.opacity),
+            (self.center[0]+v[self.axes['x_axis']]*self.mapping['dx'],
+             self.center[1]+v[self.axes['y_axis']]*self.mapping['dy']),
+            scale=width/source.width, rotation=v[self.axes['rotation_axis']]*self.mapping['rotation'],
+            anchor=(source.width/2, source.height/2))
+        if sampled is None:
+            return None
+        im, (x, y) = sampled
+        if trail := self.cfg.get('trail'):
+            expanded = directional_trail(im, **trail)
+            # The trail helper expands the tile around its original pose.
+            dx, dy = trail.get('offset', (0, 0))
+            margin = math.ceil(trail.get('radius', 2)*3+2)
+            x -= margin+math.ceil(max(0, -dx))
+            y -= margin+math.ceil(max(0, -dy))
+            im = expanded
         bounds = transformed_bounds(im, x, y)
         if not within(bounds, self.bounds):
             raise ValueError(f"Frame {ctx.frame}: {self.id} transformed alpha {bounds} exceeds {self.bounds}")
@@ -293,9 +331,20 @@ class Sprite:
         return bounds
 
 
+    def close(self):
+        if self.sheet is not None:
+            self.sheet.close()
+        elif self.image is not None:
+            self.image.close()
+
+
 class Compositor:
     def __init__(self, project, *, scene=None, renderers=None,
-                 _shared_effect_graph_gpu=_CREATE_EFFECT_GRAPH_BACKEND):
+                 _shared_effect_graph_gpu=_CREATE_EFFECT_GRAPH_BACKEND,
+                 layer_cache=None, _cache_native_renderers=None):
+        post = project.data.get('post_effects', {})
+        if isinstance(post, dict) and 'feedback' in post and (scene is not None or renderers is not None):
+            raise ValueError('Native feedback requires declarative sources; custom scene/renderers have no checkpoint identity')
         self.project, self.scene = project, scene
         self.output_quality = project.output_quality
         self.effect_specs = effect_specs(project)
@@ -308,14 +357,13 @@ class Compositor:
                 source = source.convert("RGBA")
             fit = bg.get("fit", "cover")
             if fit == "cover":
-                source = ImageOps.fit(source, self.background.size, method=Image.Resampling.LANCZOS)
+                scale = max(project.width/source.width, project.height/source.height)
             elif fit == "contain":
-                source = ImageOps.contain(source, self.background.size, method=Image.Resampling.LANCZOS)
+                scale = min(project.width/source.width, project.height/source.height)
             else:
                 raise ValueError("Background fit must be cover or contain")
-            self.background.alpha_composite(
-                source, ((project.width - source.width) // 2, (project.height - source.height) // 2)
-            )
+            place_rgba(self.background, source, (project.width/2, project.height/2),
+                       scale=scale, anchor=(source.width/2, source.height/2))
         self.lyrics, self.cues = EventTrack(project.lyrics), EventTrack(project.cues)
         self.words = WordTrack(project.words) if project.words else None
         self.renderers = default_renderers() if renderers is None else renderers
@@ -326,6 +374,16 @@ class Compositor:
             if cfg.get("type") == "emitter"
             else NaturalMaterialLayer(project, cfg, self.context)
             if cfg.get("type") == "material"
+            else NoteLayer(project, cfg, self.context)
+            if cfg.get("type") == "notes"
+            else ShootingStarLayer(project, cfg, self.context)
+            if cfg.get("type") == "shooting-star"
+            else SpriteGroupLayer(project, cfg, self.context)
+            if cfg.get("type") == "sprite-group"
+            else SonicVisualiserLayer(project, cfg)
+            if cfg.get("type") == "sonic-visualiser"
+            else TypeChoreographyLayer(project, cfg, TextBlock)
+            if cfg.get("type") == "type-choreography"
             else Sprite(project, cfg)
             for cfg in project.data.get("layers", [])
         ]
@@ -387,6 +445,8 @@ class Compositor:
             targets.add("word-caption")
         if self.word_indicator:
             targets.add("word-indicator")
+        # Bound captured RGBA route sets before temporal sample work allocates.
+        self._temporal_route_count = len(targets)
         matte_sources = {
             spec["composite"]["matte"]["source"]
             for spec in self.effect_specs
@@ -410,7 +470,7 @@ class Compositor:
             project, project.data.get("post_effects", {}), self.context, valid_elements=targets
         )
         self.effect_graph = (
-            EffectGraph(project.data["effect_graph"])
+            EffectGraph(project.effect_graph_spec)
             if "effect_graph" in project.data else None
         )
         if self.effect_graph is None and project.data.get("effect_graph_controls"):
@@ -419,7 +479,34 @@ class Compositor:
             EffectGraphControls(project, self.effect_graph, project.data.get("effect_graph_controls", []), self.context)
             if self.effect_graph is not None else None
         )
-        validate_graph_sources(self.effect_graph, targets)
+        if "performance_score" in project.data:
+            from .performance_score import ScoredEffectGraphControls
+
+            self.effect_graph_controls = ScoredEffectGraphControls(
+                project, self.effect_graph, self.effect_graph_controls)
+        if getattr(project, "osc_control_take_ref", None) is not None:
+            from .osc_control_take_m15 import RecordedOSCControls
+
+            self.effect_graph_controls = RecordedOSCControls(
+                project, self.effect_graph, self.effect_graph_controls)
+        if getattr(project, "midi_control_take_ref", None) is not None:
+            from .midi_control_take_m15 import RecordedMIDIControls
+
+            self.effect_graph_controls = RecordedMIDIControls(
+                project, self.effect_graph, self.effect_graph_controls)
+        # M14.2 opt-in cached ONNX estimates are external pinned graph sources,
+        # not native geometry buffers. Legacy rendering never imports ONNX.
+        self.vision_graph = None
+        if "vision_sources" in project.data:
+            if self.effect_graph is None:
+                raise ValueError("M14.2 vision_sources requires an effect_graph")
+            # M14.5: prediction requests remain on the authored encoded-frame
+            # clock even when the native shutter owns a higher-FPS compositor.
+            # The M14.2 model and source-size checks still apply to every view.
+            from .vision_graph_m14 import VisionGraphSources
+            self.vision_graph = VisionGraphSources(project, project.data["vision_sources"])
+        validate_graph_sources(self.effect_graph, targets,
+                               extra_sources=self.vision_graph.source_ids if self.vision_graph else ())
         self.effect_graph_backend_mode = project.data.get("effect_graph_backend", "cpu")
         self._owns_effect_graph_gpu = _shared_effect_graph_gpu is _CREATE_EFFECT_GRAPH_BACKEND
         if self._owns_effect_graph_gpu:
@@ -436,6 +523,18 @@ class Compositor:
         self.layer_masks = LayerMasks(project.data.get("layer_masks", {}), mask_order)
         self.layer_animations = LayerAnimations(project.data.get("layer_animations", {}), mask_order)
         self.layer_displacement = LayerDisplacement(project.data.get("layer_displacement", {}), mask_order)
+        backdrop_keys = {f"layer:{layer.id}" for layer in self.layers if getattr(layer, "reads_backdrop", False)}
+        if backdrop_keys:
+            isolated_targets = (
+                self.composite_providers
+                | set(self.layer_animations.config)
+                | set(self.layer_displacement.config) | {v[0] for v in self.layer_displacement.config.values()}
+                | set(self.layer_masks.config) | {v["source"] for v in self.layer_masks.config.values()}
+                | (self.effect_graph.source_ids if self.effect_graph is not None else set())
+            )
+            if (backdrop_keys & isolated_targets or any(self.post_pipeline.affects(k) for k in backdrop_keys)
+                    or "visualiser_routing" in project.data):
+                raise ValueError("Backdrop impact effects cannot be isolated layer targets or routing providers")
         self._isolate_stage_injections = bool(
             project.data.get("visualiser_stage_injections") or self.composite_providers
         )
@@ -463,6 +562,17 @@ class Compositor:
                 project.data["visualiser_routing"], element_order, self.background.size
             )
         self._route_parts = []
+        self._cache_native_renderers = (renderers is None if _cache_native_renderers is None
+                                        else _cache_native_renderers)
+        self.layer_surfaces = None
+        if layer_cache is not False:
+            from .compositor_layer_cache import LayerSurfaces
+            try:
+                self.layer_surfaces = LayerSurfaces(self, layer_cache,
+                    native_renderers=self._cache_native_renderers)
+            except BaseException:
+                self.close()
+                raise
 
     def context(self, frame):
         p = self.project
@@ -521,7 +631,11 @@ class Compositor:
         pipeline.begin()
         self._route_parts = []
         mask_surfaces = {}
-        background = pipeline.apply_element(self.background.copy(), "background", ctx)
+        background = self.background.copy()
+        if self.layer_surfaces is not None:
+            background, _ = self.layer_surfaces.draw("background", ctx,
+                lambda canvas: canvas.paste(self.background))
+        background = pipeline.apply_element(background, "background", ctx)
         mask_surfaces["background"] = background
         self._capture_route("background", background)
         # Background is a graph provider; later compositing must not mutate it.
@@ -549,9 +663,12 @@ class Compositor:
                 if image.size != self.background.size or image.mode != "RGBA":
                     raise ValueError("Custom scene hook must return frame-sized RGBA")
 
-        def paint(key, render):
-            scratch = Image.new("RGBA", self.background.size)
-            bounds = render(scratch)
+        def paint(key, render, blend_mode="normal"):
+            if self.layer_surfaces is not None:
+                scratch, bounds = self.layer_surfaces.draw(key, ctx, render)
+            else:
+                scratch = Image.new("RGBA", self.background.size)
+                bounds = render(scratch)
             if not bounds:
                 return None
             scratch = pipeline.apply_element(scratch, key, ctx)
@@ -571,11 +688,26 @@ class Compositor:
                 # a bounded caption or sprite. Restricting alpha-over to the
                 # exact non-transparent region preserves pixels and avoids a
                 # repeated native-resolution allocation.
-                image.alpha_composite(scratch, dest=actual[:2], source=actual)
+                if blend_mode == "normal":
+                    image.alpha_composite(scratch, dest=actual[:2], source=actual)
+                else:
+                    from .effect_graph_blend import composite_blend
+                    image.paste(composite_blend(image.crop(actual), scratch.crop(actual), blend_mode), actual[:2])
             return actual
 
         for layer in self.layers:
-            bounds = paint(f"layer:{layer.id}", lambda canvas, layer=layer: layer.draw(canvas, ctx))
+            key = f"layer:{layer.id}"
+            if getattr(layer, "reads_backdrop", False):
+                if self.layer_surfaces is not None:
+                    bounds = self.layer_surfaces.direct(
+                        image, key, ctx, lambda canvas, layer=layer: layer.draw(canvas, ctx),
+                        canvas_dependent=True,
+                    )
+                else:
+                    bounds = layer.draw(image, ctx)
+            else:
+                bounds = paint(key, lambda canvas, layer=layer: layer.draw(canvas, ctx),
+                               getattr(layer, "blend_mode", "normal"))
             if bounds:
                 previous = self.extents.get(layer.id, bounds)
                 self.extents[layer.id] = [
@@ -638,6 +770,7 @@ class Compositor:
             self.effect_graph, self.effect_graph_controls, ctx, image, mask_surfaces,
             gpu_backend=self.effect_graph_gpu,
             gpu_strict=self.effect_graph_backend_mode == "gpu",
+            vision_sources=self.vision_graph,
         )
 
     def _final_output(self, image, context, apply_quality):
@@ -646,17 +779,94 @@ class Compositor:
             image = self.output_quality.apply(image)
         return image, context
 
-    def frame(self, frame, *, apply_quality=True):
-        if self.post_pipeline.temporal is not None and not getattr(self, "_temporal_sampling", False):
-            from .quality_effects import render_temporal_frame
+    def temporal_contract(self):
+        """Inspect native temporal work without rendering pixels or external engines."""
+        from .compositor_temporal import temporal_contract
+        result = temporal_contract(self.project)
+        fx = self.temporal_fx_contract()
+        if fx is not None:
+            result['temporal_fx'] = fx
+        return result
 
-            image, context = render_temporal_frame(self, frame)
-            return self._final_output(image, context, apply_quality)
-        if self.output_quality.time_samples > 1:
-            from .super_sampling import temporal_supersample
+    def temporal_plan(self, frame):
+        """Plan native input sampling for one encoded step, before feedback.
 
-            image, context = temporal_supersample(self, frame)
-            return self._final_output(image, context, apply_quality)
+        ``feedback_plan`` separately describes any delayed reconstruction.
+        """
+        from .compositor_temporal import temporal_plan
+        return temporal_plan(self, frame)
+
+    def temporal_fx_contract(self):
+        """Read-only M11.3 supported effects and bounded source reach."""
+        from .compositor_temporal_fx import temporal_fx_contract
+        return temporal_fx_contract(self)
+
+    def temporal_fx_plan(self, frame):
+        """All deduplicated native read taps for the requested M11.3 output."""
+        from .compositor_temporal_fx import temporal_fx_plan
+        plan = temporal_fx_plan(self, frame)
+        return plan.document() if plan is not None else None
+
+    def sample_frames(self, anchor, offsets, *, boundary='error', repeat_local=True,
+                      apply_quality=True):
+        """Sample bounded signed integer past/future native frames, in tap order."""
+        from .compositor_temporal import sample_frames
+        return sample_frames(self, anchor, offsets, boundary=boundary,
+            repeat_local=repeat_local, apply_quality=apply_quality)
+
+    def feedback_contract(self):
+        from .compositor_feedback import feedback_contract
+        return feedback_contract(self)
+
+    def feedback_plan(self, frame):
+        from .compositor_feedback import feedback_plan
+        return feedback_plan(self, frame)
+
+    def feedback_snapshot(self):
+        from .compositor_feedback import feedback_snapshot
+        return feedback_snapshot(self)
+
+    def feedback_checkpoint(self):
+        from .compositor_feedback import feedback_session
+        session = feedback_session(self)
+        return session.checkpoint() if session is not None else None
+
+    def restore_feedback(self, checkpoint, *, expected_sha256):
+        from .compositor_feedback import feedback_session
+        session = feedback_session(self)
+        if session is None:
+            raise ValueError('This compositor has no configured native feedback')
+        session.restore(checkpoint, expected_sha256=expected_sha256)
+
+    def frame(self, frame, *, apply_quality=True, cancelled=None, progress=None):
+        surfaces = self.layer_surfaces
+        if surfaces is None:
+            return self._uncached_frame(frame, apply_quality=apply_quality,
+                                        cancelled=cancelled, progress=progress)
+        outer = surfaces.begin()
+        try:
+            result = self._uncached_frame(frame, apply_quality=apply_quality,
+                                          cancelled=cancelled, progress=progress)
+        except BaseException:
+            surfaces.finish(False, outer)
+            raise
+        surfaces.finish(True, outer)
+        return result
+
+    def _uncached_frame(self, frame, *, apply_quality=True, cancelled=None, progress=None):
+        if self.post_pipeline.feedback is not None:
+            from .compositor_feedback import render_feedback_frame
+            return render_feedback_frame(self, frame, apply_quality=apply_quality,
+                cancelled=cancelled, progress=progress)
+        if self.post_pipeline.temporal_fx is not None:
+            from .compositor_temporal_fx import render_temporal_fx_frame
+            return render_temporal_fx_frame(self, frame, apply_quality=apply_quality,
+                cancelled=cancelled, progress=progress)
+        from .compositor_temporal import render_scheduled_frame
+        return render_scheduled_frame(self, frame, apply_quality=apply_quality, cancelled=cancelled)
+
+    def _native_frame(self, frame, *, apply_quality=False):
+        """One native sample; only the temporal scheduler calls this draw path."""
         ctx = self.context(frame)
         if (
             self.post_pipeline.enabled
@@ -666,6 +876,7 @@ class Compositor:
             or self.layer_displacement.enabled
             or self._isolate_stage_injections
             or self.effect_graph is not None
+            or any(getattr(layer, "blend_mode", "normal") != "normal" for layer in self.layers)
         ):
             # Final-frame opacity/rotation may leave transparent pixels. The
             # encoded RGB output uses a deterministic black matte, never an
@@ -674,12 +885,18 @@ class Compositor:
             matte.alpha_composite(self._frame_with_post_effects(ctx))
             return self._final_output(matte.convert("RGB"), ctx, apply_quality)
         image = self.background.copy()
+        if self.layer_surfaces is not None:
+            image, _ = self.layer_surfaces.draw("background", ctx,
+                lambda canvas: canvas.paste(self.background))
         if self.scene:
             image = self.scene(image, ctx)
             if image.size != self.background.size or image.mode != "RGBA":
                 raise ValueError("Custom scene hook must return frame-sized RGBA")
         for layer in self.layers:
-            bounds = layer.draw(image, ctx)
+            bounds = (self.layer_surfaces.direct(image, f"layer:{layer.id}", ctx,
+                        lambda canvas, layer=layer: layer.draw(canvas, ctx),
+                        canvas_dependent=getattr(layer, "reads_backdrop", False))
+                      if self.layer_surfaces is not None else layer.draw(image, ctx))
             if bounds:
                 previous = self.extents.get(layer.id, bounds)
                 self.extents[layer.id] = [
@@ -689,13 +906,18 @@ class Compositor:
                     max(bounds[3], previous[3]),
                 ]
         text_bounds = []
-        for text, style in self.identity:
-            text_bounds.extend(style.draw(image, text))
+        for index, (text, style) in enumerate(self.identity):
+            boxes = (self.layer_surfaces.direct(image, f"identity:{index}", ctx,
+                        lambda canvas, text=text, style=style: style.draw(canvas, text), canvas_dependent=True)
+                     if self.layer_surfaces is not None else style.draw(image, text))
+            text_bounds.extend(boxes)
         if self.caption:
             text = ctx.lyric["text"] if ctx.lyric else ""
             art_layer = self.lyric_art.get(text)
             if art_layer:
-                bounds = art_layer.draw(image, ctx)
+                bounds = (self.layer_surfaces.direct(image, "lyric-art:"+art_layer.id.rsplit("-", 1)[-1],
+                            ctx, lambda canvas: art_layer.draw(canvas, ctx))
+                          if self.layer_surfaces is not None else art_layer.draw(image, ctx))
                 if bounds:
                     text_bounds.append(bounds)
             elif self.caption.mode == "neighbours":
@@ -708,15 +930,33 @@ class Compositor:
                     )
                 )
             if not art_layer or self.word_indicator:
-                text_bounds.extend(self._caption_draw(image, text, ctx))
+                boxes = (self.layer_surfaces.direct(image, "caption", ctx,
+                            lambda canvas: self._caption_draw(canvas, text, ctx), canvas_dependent=True)
+                         if self.layer_surfaces is not None else self._caption_draw(image, text, ctx))
+                text_bounds.extend(boxes)
             if self.word_indicator:
-                self.word_indicator.draw(image, ctx)
+                if self.layer_surfaces is not None:
+                    self.layer_surfaces.direct(image, "word-indicator", ctx,
+                        lambda canvas: self.word_indicator.draw(canvas, ctx), canvas_dependent=True)
+                else:
+                    self.word_indicator.draw(image, ctx)
             if self.word_caption and self.words:
-                text_bounds.extend(self._word_caption_draw(image, ctx))
+                boxes = (self.layer_surfaces.direct(image, "word-caption", ctx,
+                            lambda canvas: self._word_caption_draw(canvas, ctx), canvas_dependent=True)
+                         if self.layer_surfaces is not None else self._word_caption_draw(image, ctx))
+                text_bounds.extend(boxes)
             self.text_states.setdefault(text, dict(first_frame=frame, bounds=text_bounds))
         elif self.word_caption and self.words:
-            self._word_caption_draw(image, ctx)
+            if self.layer_surfaces is not None:
+                self.layer_surfaces.direct(image, "word-caption", ctx,
+                    lambda canvas: self._word_caption_draw(canvas, ctx), canvas_dependent=True)
+            else:
+                self._word_caption_draw(image, ctx)
         return self._final_output(image.convert("RGB"), ctx, apply_quality)
+
+    def layer_cache_stats(self):
+        return (self.layer_surfaces.cache.stats() if self.layer_surfaces is not None else
+                deepcopy(getattr(self, '_closed_layer_cache_stats', None)))
 
     def frame_reports(self):
         if hasattr(self, "_supersampled_reports"):
@@ -724,7 +964,8 @@ class Compositor:
         reports = {
             layer.id: layer.frame_report
             for layer in self.layers
-            if isinstance(layer, (RudimentLayer, ParticleEmitter, NaturalMaterialLayer))
+            if isinstance(layer, (RudimentLayer, ParticleEmitter, NaturalMaterialLayer, NoteLayer,
+                                  ShootingStarLayer, SpriteGroupLayer, SonicVisualiserLayer, TypeChoreographyLayer))
             and layer.frame_report is not None
         }
         if self.word_indicator and self.word_indicator.frame_report is not None:
@@ -732,17 +973,25 @@ class Compositor:
         return reports
 
     def post_effect_reports(self):
-        return dict(self.post_pipeline.last_report) if self.post_pipeline.enabled else {}
+        return (dict(self.post_pipeline.last_report)
+                if (self.post_pipeline.enabled or self.post_pipeline.feedback is not None
+                    or self.post_pipeline.temporal_fx is not None) else {})
 
     def close(self):
+        feedback = getattr(self, '_feedback_session', None)
+        if feedback is not None:
+            feedback.close()
         if self._owns_effect_graph_gpu and self.effect_graph_gpu is not None:
             self.effect_graph_gpu.close()
         virtual = getattr(self, "_temporal_virtual", None)
         if virtual is not None:
             virtual.close()
         for layer in self.layers:
-            if isinstance(layer, (NaturalMaterialLayer, ParticleEmitter)):
+            if isinstance(layer, (NaturalMaterialLayer, ParticleEmitter, NoteLayer, ShootingStarLayer,
+                                  SpriteGroupLayer, Sprite, SonicVisualiserLayer, TypeChoreographyLayer)):
                 layer.close()
+        for layer in self.lyric_art.values():
+            layer.close()
         # Method-level lru_cache instances retain ``self`` and Pillow font
         # objects. Clear them explicitly so a staged Windows font can be
         # removed when a working-cache job completes.
@@ -750,17 +999,42 @@ class Compositor:
         Sprite.transformed.cache_clear()
         if self.word_indicator:
             type(self.word_indicator)._centre.cache_clear()
+            self.word_indicator.close()
         from .super_sampling import _ScaledText
 
         _ScaledText.layout.cache_clear()
+        if self.layer_surfaces is not None:
+            try:
+                self._closed_layer_cache_stats = self.layer_surfaces.cache.stats()
+                self._closed_layer_cache_stats['scope'] = 'before compositor resource close'
+            finally:
+                self.layer_surfaces.close()
+                self.layer_surfaces = None
         gc.collect()
 
     def evidence(self):
         virtual = getattr(self, "_temporal_virtual", None)
+        controls = (virtual or self).effect_graph_controls
         return dict(
+            **({"performance_score": controls.performance_evidence}
+               if controls is not None and hasattr(controls, "performance_evidence") else {}),
+            **({"midi_controls": controls.midi_evidence}
+               if controls is not None and hasattr(controls, "midi_evidence") else {}),
+            **({"osc_controls": controls.osc_evidence}
+               if controls is not None and hasattr(controls, "osc_evidence") else {}),
+            **({'feedback': {'contract': self.feedback_contract(), 'state': self.feedback_snapshot()}}
+               if self.post_pipeline.feedback is not None else {}),
+            **({'temporal_fx': {'contract': self.temporal_fx_contract(),
+                    'last_execution': deepcopy(getattr(self, '_last_temporal_fx', None))}}
+               if self.post_pipeline.temporal_fx is not None else {}),
+            temporal_schedule={"contract": self.temporal_contract(),
+                "last_execution": deepcopy(getattr(self, "_last_temporal_schedule", None))},
             transformed_alpha_extents=self.extents,
             text_states=self.text_states,
             render_quality=self.output_quality.evidence,
+            **({"vision_sources": {**self.vision_graph.evidence,
+                "last_used": deepcopy(self.vision_graph.last_used)}}
+               if self.vision_graph is not None else {}),
             **({"effect_graph_backend": {
                 "requested": self.effect_graph_backend_mode,
                 "actual": "gpu" if self.effect_graph_gpu is not None else "cpu",
@@ -784,6 +1058,16 @@ class Compositor:
             }} if self.effect_graph is not None else {}),
             motions={x.id: x.motion.evidence for x in [*self.layers, *self.lyric_art.values()] if x.motion},
             rudiment_renderers={x.id: x.evidence for x in self.layers if isinstance(x, RudimentLayer)},
+            **({'shooting_stars': {x.id: x.evidence for x in self.layers if isinstance(x, ShootingStarLayer)}}
+               if any(isinstance(x, ShootingStarLayer) for x in self.layers) else {}),
+            **({'sprite_groups': {x.id: x.evidence for x in self.layers if isinstance(x, SpriteGroupLayer)}}
+               if any(isinstance(x, SpriteGroupLayer) for x in self.layers) else {}),
+            **({'sonic_visualisers': {x.id: x.evidence for x in self.layers if isinstance(x, SonicVisualiserLayer)}}
+               if any(isinstance(x, SonicVisualiserLayer) for x in self.layers) else {}),
+            **({"type_choreography": {x.id: x.evidence for x in self.layers if isinstance(x, TypeChoreographyLayer)}}
+               if any(isinstance(x, TypeChoreographyLayer) for x in self.layers) else {}),
+            **({'note_layers': {x.id: x.evidence for x in self.layers if isinstance(x, NoteLayer)}}
+               if any(isinstance(x, NoteLayer) for x in self.layers) else {}),
             **(
                 {
                     "natural_materials": {
@@ -820,5 +1104,7 @@ class Compositor:
                 if self.words
                 else {}
             ),
-            **({"post_effects": self.post_pipeline.evidence} if self.post_pipeline.enabled else {}),
+            **({"post_effects": self.post_pipeline.evidence}
+               if (self.post_pipeline.enabled or self.post_pipeline.feedback is not None
+                   or self.post_pipeline.temporal_fx is not None) else {}),
         )

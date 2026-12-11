@@ -13,7 +13,7 @@ from framerudiments.effect_graph_filter import render_filter  # noqa: E402
 from framerudiments.effect_graph_gpu import GLMatteBackend, GPUUnsupported  # noqa: E402
 from framerudiments.effect_graph_transitions import render_transition  # noqa: E402
 from framerudiments.effect_graph import _chromatic_displacement  # noqa: E402
-from framerudiments.gl_transitions import shader_catalogue  # noqa: E402
+from framerudiments.bundled_gl_transitions import shader_catalogue  # noqa: E402
 
 
 @pytest.fixture(scope='module')

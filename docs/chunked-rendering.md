@@ -14,11 +14,11 @@ a rendered campaign frame or proof of a particular production run.*
 ## Continuity contract
 
 - Every frame keeps its absolute project number, source time and beat time.
-- Composition, temporal supersampling, long-shutter accumulation and visualiser
-  feedback advance sequentially from frame zero.
+- History-dependent composition and visualiser feedback advance sequentially
+  from frame zero. Qualified source-seekable projects can omit prefix painting.
 - Resume accepts only an exact project and chunk-plan match. It verifies the
-  contiguous completed receipt prefix, replays those frames without encoding,
-  then writes the first missing chunk.
+  contiguous completed receipt prefix, chooses the conservative replay or
+  qualified seek path below, then writes the first missing chunk.
 - Chunks contain H.264 video only, start at timestamp zero and use compatible
   stream parameters. The original programme audio is sliced, repeated and
   faded once during final assembly.
@@ -31,6 +31,103 @@ This preserves gap-free playback, source-time alignment and composed frame
 continuity. Independently encoded H.264 chunks are not promised to be
 byte-identical to one monolithic H.264 encode; decoded seam verification proves
 that assembly did not drop, duplicate or alter the boundary frames.
+
+## Low-space pause and resume
+
+Version 0.4.57 makes capacity waiting standard for native render jobs, including
+OS-owned background renders. `--min-free-gib` retains its configured free-space
+floor; it now pauses below that floor instead of abandoning the active job.
+Every paused job checks again after **300 seconds** and resumes automatically
+when the required space is available. A check that still finds too little space
+starts another five-minute wait. No new scheduling service is required.
+
+![Generated explanation of the storage pause state](media/storage-pause.svg)
+
+*Generated state diagram, not a production screenshot. Focused tests also run
+an actual encoded video through a simulated capacity interruption, verifying
+unchanged frame order and passing full-decode QA. The five-minute delay is
+replaced with a test clock in that fixture; the production delay is 300 seconds.*
+
+The renderer checks before composing each frame and again after composition,
+before its checkpoint/encode writes. It stops advancing the source frame and
+stops feeding FFmpeg while waiting. The existing encoder can drain its bounded
+pending frames, so the free-space floor must include encoder, checkpoint and
+status-write headroom. Render quality, audio bounds, lyrics, seeds and feedback
+state remain unchanged. The paused interval is excluded from the speed estimate;
+the completion ETA is unavailable until rendering resumes.
+
+`render-progress.json` records `state: "paused"`, `phase: "waiting for disk space"`,
+the unchanged completed/finalized frame counts, and `storage_wait` fields for
+required/free bytes, the 300-second interval and the next check time. Normal
+progress heartbeats continue. Cache reservation admission also waits for its
+complete allocation, and final assembly waits for the candidate plus the free
+floor. Verified cache delivery also checks between copy blocks and retries only
+an incomplete destination file after an actual capacity error. Its paused state
+is recorded in `work-cache.json`, outside the immutable render tree whose hashes
+are being checked. These states are neither successful completion nor artistic approval.
+
+If another writer wins the last-byte race and the encoder actually exits with
+an explicit disk-full error, a chunked job uses native resume automatically.
+It preserves and verifies its finalized prefix, quarantines the incomplete
+chunk, and reconstructs/replays state as required before retrying that chunk.
+That recovery may repeat unfinished work; it does not append to a damaged MP4.
+Unrelated source, permission and encoder errors still fail with their evidence.
+
+Keep full peak reservations and the original OS ownership policy. A storage
+wait does not create disk capacity or authorize deleting other jobs, moving
+masters, reducing quality or publishing media. Leave enough scheduler execution
+time for both the expected render and capacity waits. Existing frozen runtimes
+remain unchanged; adopting this policy for an already-running older runtime
+requires a separately verified guard or an explicit recovery boundary.
+
+## Seek-safe resume
+
+Versions 0.4.54 and the compatible 0.4.43.post1 maintenance backport avoid
+re-rasterising finalized frames for projects made from
+native sprites, text and fog/snow materials, including ordinary native motion,
+element transforms and genuine source-time supersampling. The weather engine
+reconstructs the same seeded 60 Hz simulation steps on seek; it omits the old
+GPU draws, image blends, shutter integration and finishing passes.
+
+The admission rule fails closed. Custom scenes/renderers, external visualisers,
+feedback, temporal post effects, effect/vision graphs, word indicators and
+unqualified layer types retain complete pixel replay. It does not skip history
+merely because an effect has a time parameter. Other material kinds are not yet
+admitted. Render quality, dimensions, frame rate and encoder settings stay fixed.
+
+`resume-strategy.json` and the final manifest identify retained frames, skipped
+prefix frames and actual replayed frames separately. Aggregate composition
+bounds/text states cover only `composition_metadata_scope`; saved prefix
+analysis sidecars remain separately hashed and retained. Encoded checkpoints,
+all chunk receipts, source checks, full decode, frame-grid QA and decoded seams
+still cover the complete assembled video. An ETA measures newly performed work
+and remains unknown until the first new frame finishes.
+
+An isolated compatible runtime may relocate the four weather implementation
+modules. Admission requires matching metadata, names and hashes, checks both old
+and new files, permits no other plan difference, records the relocation and
+leaves `plan.json` untouched. A changed module, source, quality option or missing
+original file still fails. This does not authorize switching an active job or
+upgrading rendering implementations with different hashes.
+
+After an encoding process exits without cleanup, resume can retain that same
+job's existing physical final-payload and two margin allocations. The native
+runner first acquires the exclusive OS lease, checks every owner/path/budget
+field and allocation receipt/size, requires an existing plan and an already
+released cache payload, then archives the original status and records adoption.
+It performs no replacement allocation. Partial, foreign or mismatched files
+are rejected and preserved for inspection. Source/chunk validation still runs
+before rendering; this reservation check does not approve the video. Ordinary
+failures that already released their reservations use the fresh-allocation path.
+
+The focused real-FFmpeg regression interrupts a native 60 fps render after a
+complete chunk, then resumes with 2x spatial and four real temporal samples. It
+proves that only suffix frame callbacks run, the saved chunk hash is unchanged,
+all decoded frames match an independent reference, and full decode/seams pass.
+The [actual native weather demonstration](media/weather.mp4) illustrates the
+unchanged effect. A separate before/after visual movie would show identical
+pictures; the architecture illustration and execution/pixel checks provide the
+useful performance evidence. Host timing is not a universal speed guarantee.
 
 ## Fractional frame periods and assembly timing
 
@@ -135,6 +232,16 @@ reservation files are released. Use `framerudiments cache-status --work-cache
 PATH --expect-empty` before a new unrelated job and after handoff; a nonempty
 cache without a known live owner is a hold for inspection, not permission to
 delete it.
+
+Native dependencies may arrive as checksum-pinned `{path, sha256}` records,
+including provider implementation modules registered by weather layers.
+From 0.4.52 the cache derives a missing byte count before staging, retains it
+beside the canonical source identity and completes the live cache reference.
+An explicit byte count is still validated rather than replaced; every staged
+file must match the pinned hash. The synthetic cache tests cover hash-only
+admission, changed source bytes and an incorrect declared size. The architecture
+diagram above illustrates this staging boundary; it is not a screenshot of a
+particular campaign run.
 
 Newly prepared jobs keep canonical input paths and hashes in `plan.json`,
 including dependencies registered during compositor setup. Staged paths are

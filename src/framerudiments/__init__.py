@@ -1,11 +1,20 @@
 """Offline frame composition on a traceable musical clock."""
 
-__version__ = "0.4.34"
+__version__ = "1.2.0"
 
 from .project import Project
 from .render import render, preflight
+from .compositor import Compositor
+from .layer_frame_cache import LayerFrameCache
+from .note_timeline import NoteTimeline
+from .midi_notes import MIDINoteCapture, import_midi_notes
 from .natural_materials import NaturalMaterial
 from .fire_renderer import FireRenderer
+from .weather_renderer import WeatherRenderer
+from .hydro_weather import HydroWeatherRenderer
+from .water_surface import WaterSurface
+from .layer_transitions import render_layer_transition
+from .transforms import affine_rgba, place_rgba, sample_rgba_tile, transform_rgba
 from .fractals import (
     ESCAPE_FRACTAL_FAMILIES,
     FRACTAL_FAMILIES,
@@ -26,6 +35,11 @@ from .rudiment_renderers import (
 
 __all__ = [
     "Project",
+    "Compositor",
+    "LayerFrameCache",
+    "NoteTimeline",
+    "MIDINoteCapture",
+    "import_midi_notes",
     "render",
     "preflight",
     "__version__",
@@ -36,6 +50,11 @@ __all__ = [
     "default_renderers",
     "NaturalMaterial",
     "FireRenderer",
+    "WeatherRenderer",
+    "HydroWeatherRenderer",
+    "WaterSurface",
+    "render_layer_transition",
+    "affine_rgba", "place_rgba", "sample_rgba_tile", "transform_rgba",
     "julia_escape_field",
     "julia_constant",
     "escape_time_field",

@@ -1,6 +1,6 @@
 # FrameRudiments unified effect graph, transitions and rendering adapters — implementation roadmap
 
-**Version:** 1.29 — 13 November 2026
+**Version:** 1.42 — 24 November 2026
 
 M8.8 shipped in 0.4.21. The M8.9 spatial warp increment adds seven GPU warp modes
 in 0.4.26 with CPU reference comparisons and a required Mesa/EGL parity gate.
@@ -10,9 +10,28 @@ Version 0.4.29 extends the GPU warp ranges and preserves the polar seam on all b
 Version 0.4.30 adds bounded reuse of resident targets and optional driver memory snapshots.
 Version 0.4.32 adds a portable renderer qualification run for the remaining hardware checks.
 Version 0.4.33 adds bounded ISF 2 metadata inspection and typed control discovery.
+A proposed M9.2 patch adds a trusted-only, pinned GL Transitions shader
+bridge and native progress/time bindings. M9.3 adds bounded multipass
+execution; M9.4 adds restricted, reviewed-source admission. Exact-head CI
+and cross-vendor acceptance remain pending.
 **Owner:** FrameRudiments / DanceFlow ecosystem.
 **Baseline:** `framerudiments.project.v1`, `effect_graph`, `effect_graph_controls`, existing compositor and native DanceRudiment modulation.
 **Related:** [effect-graph-implementation-plan.md](effect-graph-implementation-plan.md), [effect-graph-design.md](effect-graph-design.md), [effect-graph-matte-amendment.md](effect-graph-matte-amendment.md), [effect-graph-phase-v11.md](effect-graph-phase-v11.md), [project-format.md](project-format.md), [scoped-post-effects.md](scoped-post-effects.md).
+
+## Upgrade qualification continuation
+
+Version 0.4.34 reconciles the newer M9–M15 source with release checks:
+native cancellable-preview instrumentation, deterministic obsolete-result
+qualification, sample-aligned OTIO audio, supported temporal vision sampling
+and the actual three-part OpenUSD runtime version. It also repairs the OTIO
+verification CLI invocation and enables Ubuntu's official FFmpeg component in
+the hosted dependency installer. See [preview qualification](preview-qualification-s7.md)
+and [PR #52](https://github.com/kieransimkin/FrameRudiments/pull/52).
+
+Full platform and native-adapter CI, package admission, installed-wheel smoke,
+immutable release and registry readback remain separate gates. M15.5 remains
+the next implementation phase; physical-device, third-party-plugin and
+cross-vendor acceptance is not inferred from these repairs.
 
 ## Scope, principles and non-goals
 
@@ -153,33 +172,181 @@ All external shader/model/media sources must be pinned or versioned, constrained
 ### M9 — External shader adapters
 - **M9.1** Bounded ISF metadata inspection, typed parameter discovery and a
   documented single-pass subset in 0.4.33. [ISF metadata guide](isf-metadata.md).
-- **M9.2** GL Transitions two-source/progress adapter, coordinate and time
-  uniform bindings in 0.4.34. [Pinned shaders and rendered demo](gl-transitions.md).
+- **M9.2** GL Transitions two-source/progress adapter, coordinate and time uniform bindings.
+  Implementation candidate: [GL Transitions M9.2](gl-transitions.md);
+  accept only after exact-head CI and physical-device verification.
 - **M9.3** Controlled multipass execution and explicitly bounded shader resources.
+  Implementation candidate: [M9.3 controlled GL multipass](gl-transitions.md#m93--controlled-multiple-gl-passes-implementation-candidate); exact-head CI pending.
 - **M9.4** Reject untrusted shader includes, unsupported operations and unsafe resource use.
+  Implementation candidate: [M9.4 restricted shader admission](gl-transitions.md#m94--restricted-glsl-source-admission-candidate).
+  A straight-line GLSL 3.30 subset, full-file pins, opt-in trust, typed host
+  uniforms and bounded source complexity are enforced before GPU compilation.
+  This is **not** an untrusted GPU sandbox. Exact-head and physical-device gates remain open.
 - **M9.5** Golden images + provenance for pinned shader fixtures.
+  Implementation candidate: [M9.5 pinned host reference goldens and actual GL receipts](gl-goldens.md).
+  Require exact-head EGL comparisons and distinguish software-driver evidence from physical-adapter tests.
 - **Exit:** supported imported shaders render reproducibly with mapped DanceRudiment controls.
 
 ### M10 — Authoring interface
 - **M10.1** Graph node/port editor integrated with current React timeline workspace.
+  Implementation candidate: [M10.1 visual authoring](authoring-workspace.md#editing-operations).
+  Selectable, deterministic node/port layout, safe unary templates and inspector,
+  explicit graph creation, output control and nonmutating JSON export are present.
+  M10.2 extends this surface with connection editing and native semantic checks.
 - **M10.2** Fork/merge/matte/transition connection authoring and semantic validation.
+  Implementation candidate: [M10.2 graph connections](authoring-graph-m10-2.md).
+  Atomic ordered input edits, explicit fork/merge/matte/transition templates,
+  available project sources and configuration-specific RGBA8 port roles are
+  present. The Python validator admits the entire graph and existing native
+  control bindings before the current graph draft can preview or export;
+  stale responses cannot approve a newer draft. Native pixel qualification and
+  exact-head CI remain distinct from device and perceptual acceptance.
 - **M10.3** Automatically generated parameter and DanceNotion control editors.
+  Implementation candidate: [native generated forms](authoring-controls-m10-3.md).
+  All fourteen node kinds expose shared native metadata, including dynamic
+  colour/vector, palette/band, timing and chain addresses. Parameter and binding
+  edits validate in Python before one undo entry; complete snapshot/selection
+  fences preserve source pins, clocks and shader authority. Actual HTTP/TypeScript
+  ZIP exports match independent native renders in 22 cases / 88 RGB8 comparisons.
+  Browser interaction and exact-candidate platform/GPU CI remain separate gates.
 - **M10.4** Transition previews and scrub-safe frame evaluation with quality/performance switch.
+  Implementation candidate: [native transition previews](authoring-preview-m10-4.md).
+  From/Result/To comparisons use the selected native transition or expanded chain
+  stage at one integer frame; Fast/Authored changes output quality while retaining
+  native clocks and temporal history. Coalesced requests and decoded-image identity
+  checks fence stale output in both normal and transition views. Actual HTTP and
+  TypeScript previews match 312 independent transition images plus two normal
+  frames; browser paint and exact-candidate CI remain separate gates.
 - **M10.5** Round-trip JSON fixture and undo/redo tests.
+  Implementation candidate: [complete history and native round trips](authoring-roundtrip-m10-5.md).
+  Shared immutable history/export modules preserve complete snapshots, source
+  pins and clocks; history revisions fence async work even after undo/redo returns
+  to an older snapshot. Equal edits preserve redo, exports avoid admitted input
+  collisions, and checked-in independent fixture states qualify mixed edits,
+  ZIP extraction, native reload/re-export and CLI-rendered output. Exact-candidate
+  CI and browser/device acceptance remain separate gates.
+- **M10.S — seekable adaptive real-time streaming preview (S0–S7 candidates).**
+  [Dedicated S0–S7 implementation plan](seekable-adaptive-streaming-plan.md):
+  [S0 clock/quality/telemetry contracts](preview-stream-s0-contract.md) and
+  [S1 persistent monotonic frame storage](preview-frame-cache-s1.md) define
+  authoritative timing, cache identities, generation-fenced quality upgrades,
+  quotas and recovery. [S2 seek transport](preview-stream-s2.md) supplies the
+  coalesced queue and loopback SSE. [S3 adaptive fidelity](preview-stream-s3.md),
+  [S4 isolated Q5 refinement](preview-stream-s4.md) and
+  [S5 dependency invalidation](preview-stream-s5.md) provide target-FPS
+  hysteresis, latest-cursor seeking, monotonic upgrades and transitive temporal
+  dependencies. [S6 verified seeking](preview-stateful-seek-s6.md) adds native
+  bounded-history reconstruction and authored-Q5 feedback prefix replay with
+  independent reset/parity checks. It retains bounded verification receipts,
+  not serialized engine checkpoints. Exact-head native-engine/platform CI
+  qualification remains open. [S7 measurement and profiling](preview-qualification-s7.md)
+  supplies bounded session receipts, native load/seek galleries and CPU/software-EGL
+  CI profiling through the existing release-validation dependency.
+  M11.1–M11.2 retain the wider temporal-engine scope.
 - **Exit:** editor exports a valid project that matches CLI-rendered output.
 
 ### M11 — Temporal engine, media and CI showcases
 - **M11.1** Temporal dependency declarations (past/future frame indexing) and deterministic scheduling.
+  Implementation candidate: [exact native scheduling](temporal-scheduling-m11-1.md).
+  Immutable rational references and explicit boundary policies build bounded,
+  canonical dependency plans. The production compositor executes these plans
+  for native subframes, historical shutter samples and final output; shared
+  sources execute once and repeated input weights are preserved. Exact source
+  cycle identity corrects short-repeat history leakage. Native inspection and
+  bounded signed complete-frame sampling expose the same scheduler. Independent
+  rational/native fixtures compare sequential, shuffled and actual CLI-encoded
+  output. Exact-candidate platform/GPU CI and device/perceptual acceptance remain
+  separate gates.
 - **M11.2** Feedback history with explicit delay, checkpoints and bounds; random-access reconstruction.
+  Implementation candidate: [native feedback history](feedback-history-m11-2.md).
+  An explicit positive encoded-frame delay and exact repeat/programme resets
+  drive a bounded linear-light recurrence after native source sampling. Full
+  immutable history checkpoints bind source, configuration, runtime and backend
+  identity; cancellation/failure leaves prior committed state intact. Read-only
+  reconstruction plans, trusted digest-pinned restore, authored-Q5 preview
+  progress and reset-aware invalidation share this native owner. Independent
+  sequential, shuffled, restored and CLI-encoded fixtures measure exact pixels
+  and actual work saved. Opaque external-engine checkpoints, candidate GPU/
+  platform CI, browser interaction and perceptual acceptance remain separate.
 - **M11.3** Motion echoes, directional blur, slit-scan and time-remapping effects.
+  Implementation candidate: [bounded native temporal FX](temporal-fx-m11-3.md).
+  Exact frame-addressed RGB8 taps, rational source interpolation and
+  repeat/programme boundaries produce native motion echoes, observed-frame
+  directional exposure and slit-scan without inventing optical flow. Read-only
+  plans, bounded fan-out/memory, M11.2 feedback integration and source-change
+  reach are included; exact-head CI, full encoded qualification and physical-
+  device/perceptual acceptance remain separate gates.
 - **M11.4** Video input/output adapters with rational timebase handling.
-- **M11.5** CI-published side-by-side gallery: music-driven Kandi Boom ⇄ visualiser, mattes and spectral transitions.
+  Implementation candidate: [exact decoded presentation-PTS import and rational
+  CFR MP4 export](video-io-m11-4.md). A read-only SHA-pinned local-video index
+  preserves VFR/B-frame presentation times as exact rationals and selects
+  frames with explicit floor/ceil/nearest and boundary policy. A pinned RGB
+  frame manifest encodes video-only H.264 with an explicit rational clock;
+  every output PTS and full decoded stream are independently checked before
+  atomic no-overwrite publication. Existing project clocks remain unchanged.
+  Exact-head Windows/Linux FFmpeg CI, native-project source integration and
+  physical-device/perceptual acceptance remain separate gates.
+- **M11.5** CI-published Kandi Boom ⇄ visualiser, matte and spectral transition gallery.
+  Implementation candidate: [M11.5 character and native visualiser comparisons](m11-5-character-gallery.md).
+  Immutable Git-pinned real Kandi Boom screenshot captures are combined with
+  actual native synthetic-spectrum renderer output in three working effect-graph
+  transition paths. Each authored frame is checked against shuffled
+  random-access pixels, then exported through M11.4's verified rational
+  H.264 video adapter with checksummed frames, posters and source receipts.
+  These upstream stills are **not live rigged animation**; synthetic
+  spectrum values are **not music measurements**. True source-audio
+  synchronisation, animated FBX playback, deployed Pages and perceptual
+  approval remain explicit outstanding gates.
 - **Exit:** sequential vs nonsequential renders agree; CI publishes inspected media and metadata.
 
 ### M12–M15 — Optional production and ecosystem integrations
 - **M12 Colour + AOV:** OpenColorIO/ACES, HDR buffers, EXR depth/normals/velocity roundtrip.
+  M12.1 implementation candidate: [pinned scene-linear colour and lossless float32 AOV
+  interchange](colour-aov-m12.md). Opt-in OpenColorIO colour conversion,
+  checksum-pinned authored R/G/B, alpha, depth, normals and velocity channels,
+  strict resource checks and independently decoded ZIP OpenEXR receipts.
+  Existing RGB8 compositor/production encoder remain untouched. Native CPU
+  geometry integration is described below; M12.3 ACES/GPU-HDR parity remains
+  separately gated. No depth or motion is invented from RGB images.
+  M12.2 implementation candidate: opt-in [native CPU solid-mesh AOV capture](colour-aov-m12.md#m122--native-cpu-solid-mesh-hdr-and-geometry-aovs).
+  The real torus/sphere/terrain projector supplies unclipped scene-linear GGX,
+  native reciprocal-Z depth, camera-facing facet normals and explicitly sourced
+  adjacent-frame motion vectors. EXR receipts preserve channel identities.
+  Normal RGB8 renders remain unchanged. This is geometry AOV capture, not
+  inferred optical flow. M12.3 implementation candidate adds [float32 OpenGL
+  AOV capture and pinned ACEScg reference](colour-aov-m12.md#m123--gpu-float32-aovs-and-pinned-acescg-reference),
+  source-matched CPU/GPU geometry comparisons, GL driver identity and actual
+  EXR/image parity artifacts. Software-EGL CI and colour-space roundtrips are
+  acceptance gates; independent GPU shading, physical HDR output and devices
+  remain separately gated. The CI Pages site also publishes a live, entirely
+  offline [shared timeline viewer](https://kieransimkin.github.io/FrameRudiments/timeline/)
+  with generated synthetic audio; it is not native preview service hosting.
 - **M13 Timeline:** OpenTimelineIO clip/transition import-export, precise duration and source provenance.
+  Implementation candidate: [M13 exact-frame OTIO interchange](timeline-interchange-m13.md).
+  Strict flat audio/video tracks, clips, gaps, standard dissolves, tagged wipes
+  and source-clocked markers roundtrip with explicit 24000/1001–60000/1001
+  rational output FPS, verified relative media identity and no silent sample
+  quantisation. A native pinned-project audio/cue export and downloadable OTIO
+  companion for the public React timeline are provided. Full nested editorial
+  structures, render-graph conformance and completed native CI are separate gates.
 - **M14 Computer vision:** optional ONNX segmentation/depth/flow outputs with model checksums and memory limits.
+  M14.1 implementation candidate: [pinned offline CPU inference](vision-inference-m14.md).
+  A strict static float32 NCHW contract accepts locally pinned, trusted ONNX
+  models and exact RGB8 PNG inputs; produces typed segmentation probabilities,
+  model-relative depth or previous-to-current optical flow with bounded pixels,
+  a time-limited worker, SHA-256 output receipts and no network/model downloads.
+  These are inferred estimates, never M12 native geometry or metric depth.
+  Windows/Linux ONNX Runtime CPU qualification is required for acceptance.
+  M14.2 implementation candidate: [versioned profiles and content-addressed graph sources](vision-inference-m14.md#m142--versioned-model-profiles-and-native-effect-graph-sources).
+  Explicit frame-addressed `vision:<id>` sources provide segmentation alpha,
+  relative-depth previews and model-flow displays to the existing effect graph.
+  Cache keys include pinned models, images, profiles, runtime and implementation;
+  reads independently verify the estimate bytes and provenance receipts.
+  Changed shared inputs conservatively invalidate dependent preview frames.
+  Prewarming can run inference before rendering, with quotas and rollback.
+  No implicit model downloads, flow-as-geometry, GPU model providers or
+  unsupported temporal/spatial supersampling are claimed. M14.3 will qualify
+  accelerated model providers, resource budgets and device parity separately.
 - **M15 Experimental adapters:** isolated OpenFX host, OpenUSD/Hydra, GStreamer/NDI/Spout/Syphon, Vulkan/WebGPU, OSC/MIDI. Each integration requires licensing review and CI capability declaration before shipping.
 - **Exit:** no new hard runtime dependencies, pinned reproducible fixtures, explicit availability documentation.
 

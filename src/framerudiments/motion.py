@@ -1,11 +1,33 @@
 """Native integer-pip motion. Never substitute a Python movement engine."""
 
 import math
+from copy import deepcopy
 from importlib.metadata import version
 from functools import lru_cache
 
 from .io import file_ref, read_json, fields, number, integer, sha256
 from .stemlab import selected_match
+
+
+NAMED_MOTION_FIELDS = {
+    'rate': {'type': 'number', 'default': 1, 'minimum': .00001},
+    'phase_beats': {'type': 'number', 'default': 0, 'units': 'beats'},
+    'origin_beat': {'type': 'number', 'default': 0, 'units': 'beats'},
+    'repeat_clock': {'type': 'enum', 'default': 'continuous', 'choices': ['source', 'continuous']},
+    'interpolate': {'type': 'boolean', 'default': False, 'choices': [False, True]},
+}
+
+
+def native_motion_names():
+    """Discover released movements from the installed native catalogue."""
+    import dancerudiments as dr
+
+    return tuple(sorted(row['name'] for row in dr.catalogue()))
+
+
+def named_motion_descriptors():
+    """Detached clock/configuration metadata; this never samples a motion."""
+    return deepcopy(NAMED_MOTION_FIELDS)
 
 
 @lru_cache(maxsize=1)
@@ -26,6 +48,17 @@ class Motion:
         import dancerudiments as dr
 
         self.dr, self.clock = dr, clock
+        self.signal = None
+        if isinstance(config, dict) and config.get("kind") in ("beat-envelope", "analysis"):
+            from .music_motion import AnalysisMotion, BeatEnvelope
+
+            self.kind, self.config = config["kind"], config
+            self.signal = (BeatEnvelope(config, clock) if self.kind == "beat-envelope" else
+                           AnalysisMotion(config, base))
+            self.files = self.signal.files
+            self.recording = None
+            self.evidence = dict(config=config, signal=self.signal.evidence, native=native_identity())
+            return
         fields(
             config,
             {
@@ -50,16 +83,19 @@ class Motion:
         if dr.PIPS_PER_BEAT != 64:
             raise ValueError("Native DanceRudiments must use 64 pips per beat")
         self.config = config
+        if 'interpolate' in config and type(config['interpolate']) is not bool:
+            raise ValueError('motion interpolate must be boolean')
         self.kind = config.get("kind", "named")
-        self.rate = number(config.get("rate", 1), "motion rate", minimum=0.00001)
-        self.phase = number(config.get("phase_beats", 0), "phase")
-        self.origin = number(config.get("origin_beat", 0), "motion origin")
+        self.rate = number(config.get("rate", NAMED_MOTION_FIELDS['rate']['default']), "motion rate",
+                           minimum=NAMED_MOTION_FIELDS['rate']['minimum'])
+        self.phase = number(config.get("phase_beats", NAMED_MOTION_FIELDS['phase_beats']['default']), "phase")
+        self.origin = number(config.get("origin_beat", NAMED_MOTION_FIELDS['origin_beat']['default']), "motion origin")
         self.file = file_ref(config["file"], base) if "file" in config else None
         self.evidence = {"native": native_identity(), "config": config, "file": self.file}
         self.files = [self.file] if self.file else []
         self.pattern = config.get("pattern")
         self.recording = None
-        if config.get("repeat_clock", "continuous") not in {"source", "continuous"}:
+        if config.get("repeat_clock", NAMED_MOTION_FIELDS['repeat_clock']['default']) not in NAMED_MOTION_FIELDS['repeat_clock']['choices']:
             raise ValueError("repeat_clock must be source or continuous")
         if self.kind == "composite":
             if not 1 <= len(config["channels"]) <= 3:
@@ -84,14 +120,14 @@ class Motion:
             self.origin = clock.beat_at(match["start_seconds"] + offset)
             self.window = (match["start_seconds"] + offset, match["end_seconds"] + offset)
         if self.kind in {"named", "match"}:
-            if self.pattern not in {x["name"] for x in dr.catalogue()}:
+            if self.pattern not in native_motion_names():
                 raise ValueError(f"Unknown native movement: {self.pattern}")
         elif self.kind == "recording":
             from dancerudiments_authoring.recording import load_recording
 
-            if self.rate != 1 or self.phase != 0 or self.origin != 0 or config.get("interpolate", False):
+            if self.rate != 1 or self.phase != 0 or self.origin != 0:
                 raise ValueError(
-                    "Recordings use their own source clock; no rate, phase or interpolation override"
+                    "Recordings use their own source clock; no rate or phase override"
                 )
             recording = load_recording(self.file["path"])
             self.recording = recording.to_native()
@@ -130,15 +166,23 @@ class Motion:
 
     def recording_values(self, source_seconds):
         r = self.recording
-        pip = math.floor((source_seconds - r.beat_zero_seconds) * r.bpm / 60 * 64)
+        position = (source_seconds - r.beat_zero_seconds) * r.bpm / 60 * 64
+        pip = math.floor(position)
         if not r.start_pip <= pip < r.start_pip + r.sample_count:
             if self.config.get("outside", "error") == "neutral":
                 return [0.0] * len(self.dimensions)
             raise ValueError(f"Source time {source_seconds} is outside non-looping recording")
-        return r.sample(pip)
+        values = r.sample(pip)
+        if self.config.get('interpolate', False) and pip+1 < r.start_pip+r.sample_count:
+            following = r.sample(pip+1)
+            fraction = position-pip
+            return [a+(b-a)*fraction for a, b in zip(values, following)]
+        return values
 
     @property
     def value_dimensions(self):
+        if self.signal is not None:
+            return self.signal.dimensions
         return tuple(self.dimensions) if self.recording else ("x", "y", "z")
 
     def values(self, source_seconds, *, continuous_beat=None):
@@ -148,6 +192,8 @@ class Motion:
         return self.sample(source_seconds, continuous_beat=continuous_beat)
 
     def sample(self, source_seconds, *, continuous_beat=None):
+        if self.signal is not None:
+            return self.signal.values(source_seconds, continuous_beat)
         if self.kind == "composite":
             values = tuple(
                 child.sample(source_seconds, continuous_beat=continuous_beat)[axis]

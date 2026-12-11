@@ -1,5 +1,24 @@
 # Project format v1
 
+## Motion-interpolated footage
+
+[Play the 60 fps comparison](media/video-interpolation.mp4). The upper ball holds each 15 fps source picture for four frames. The lower ball uses motion interpolation between those same pictures.
+
+Prepare the clip once at the project rate. These commands turn a lower-rate clip
+into a 60 fps prepared sequence and encode a standalone video-only MP4:
+
+```sh
+framerudiments interpolate-video input.mp4 --sha256 SOURCE_SHA256 --fps 60 --output smooth
+framerudiments encode-video smooth/footage/frames.json --output smooth.mp4
+```
+
+For a music render, use the printed manifest path and hash in a Club Lens
+footage reference. The project supplies the soundtrack. FFmpeg's minterpolate
+filter estimates motion in both directions and detects scene changes. Fast
+occlusion, fine detail and missed cuts can produce visible errors. The last
+picture holds through its display interval. Rational rates such as 60000/1001
+are supported. The prepared sequence limit is 12,000 frames and 2 GiB of PNGs.
+
 ## Particle raster scaling
 
 Emitter layers accept optional `raster_scale`, a finite number from 0.125 to 8
@@ -36,9 +55,14 @@ the inputs are checked again before and after a render.
 | `title`, `artist`, `notes` | Private project description; text appears only through `identity`. |
 | `purpose` | `short` (120 ms endpoint fades by default), `visualiser`, or `canvas` (no fades by default). |
 | `width`, `height`, `fps`, `fps_reason` | Even dimensions, fps defaults to 60; other rates need a reason. No platform compliance is inferred. |
+
+For native MP4 `canvas` output, the video presentation edit ends at the audio
+loop duration, with movie-timescale quantisation recorded. Coded frame samples
+retain their selected cadence. See [Canvas presentation](canvas-presentation.md).
 | `audio` | `source` file reference, verified `sample_rate`, start-inclusive `start_sample`, end-exclusive `end_sample`, optional positive integer `repeats` and `fade_seconds`. |
 | `clock` | `bpm`, `beat_grid` or source-bound `beat_alignment` file reference; `authority`, `status` (`confirmed`, `estimated`, `synthetic`), optional `origin` in source seconds and `phase_status`. A reading owns its BPM/origin and cannot be combined with `beat_grid` or `origin`. |
 | `font` | Pinned default TTF/OTF for authored text; text blocks may override via their own pinned `font`. |
+| Text materials | Reuse alpha-masked pigment texture, fixed uneven edges and rich-text relief through the [painted-lettering graph and appearance recipe](textured-lettering.md). |
 | `lyrics`, `cues` | Separate LRC references; `.cue` files are also supported for structural cues. |
 | `word_lyrics`, `word_captions`, `word_indicator` | Word LRC source, optional word lane, and word-following sprite/effects. |
 | `render_quality` | High-quality default: 4× source-vector/font raster, 8 distinct source-time samples per encoded frame and 3-pass edge-aware finishing; explicit `enabled`, `spatial_scale` (1–4), `temporal_samples` (1–8), and AA controls lower the quality for chosen projects. |
@@ -47,12 +71,18 @@ the inputs are checked again before and after a render.
 | `captions` | `box` [left,top,right,bottom], `font_size`, optional `min_font_size`, `colour`, `panel`, `stroke`, `line_spacing`, `mode` (`current` or `neighbours`). |
 | `identity` | List of `{text, style}`; each style uses the same text-block fields as captions. |
 | `layers` | Ordered sprite, legacy bar and modular rudiment layers described below. |
+| Peak and spectrum visualisers | Use `type: "sonic-visualiser"` for [saved StemLab-driven views](sonic-visualisers.md), including [fluid modes](sonic-fluid-visualisers.md). |
+| MIDI practice | Use `type: "notes"` with [vocal-guide, rhythm-receptors or keyboard-practice](note-practice.md). |
+| Beat-synced sprite sheets | [`sprite_animation` and individual frame offsets](sprite-animation.md) across image-backed sprite and particle renderers. |
+| Chained particle effects | Optional [emitter program](particle-programs.md) for child events, true path trails, shapes, and collisions. |
+| Group sprite motion | Use `type: "sprite-group"` for [swarming, flocking, shoaling and schooling](sprite-groups.md), with native Rudiment steering and beat-driven predators. |
 | Native radial petals | Use `type: "rudiment", renderer: "rangoli"` with independent scale/spin/lift axes; see [rangoli configuration and actual demo](rangoli.md). |
 | `visualiser_routing` | Optional per-element GPU input/overlay policies. Feed continuously, only for first N native pips after visibility onset, or never; see [routing](visualiser-routing.md). |
 | `effects` | Ordered Butterchurn/projectM stages. Butterchurn may set a denser `mesh_width`/`mesh_height`; any stage may set `input_effects`, retained-loop `feedback_effects`, `output_effects`, a multi-stop `output_palette_grade`, and a stage-level `composite` containing chroma key, named alpha/luminance matte and opacity controls. projectM stages may use `preset_timeline` for ordered changes at canonical source seconds through the native soft transition on one retained feedback instance. See [visualisers](visualisers.md). |
 | `effect_graph`, `effect_graph_controls`, `effect_graph_backend` | Optional bounded compositor DAG, native DanceRudiment control bindings and `cpu`/`gpu`/`auto` execution request. A `procedural_field` can generate Julia, Mandelbrot/Multibrot, Tricorn, Burning Ship, Celtic, Buffalo or Newton-basin multi-stop-palette surfaces; see the [fractal library](fractal-library.md). |
-| `gl_transition` graph node | Two isolated sources, a bundled shader ID and SHA-256, and fixed, beat-timed or DanceRudiment-controlled progress. Requires an OpenGL 3.3+ context. See [GL Transitions and the 60 fps comparison](gl-transitions.md). |
+| `gl_transition` graph node | Two isolated sources, a bundled shader ID and SHA-256, and fixed, beat-timed or DanceRudiment-controlled progress. Requires an OpenGL 3.3+ context. See [GL Transitions and the 60 fps comparison](bundled-gl-transitions.md). |
 | Refractive rain | `spatial_warp` with `warp_type: "raindrop_ripples"` provides `rings`, `droplets` and `storm`; `transition_style: "wash"` uses the same seeded field between two sources. See [raindrop ripples](raindrop-ripples.md). |
+| Layer shatter | Unary `layer_transition` cuts an RGBA layer into seeded triangular shards with rotation and analytic gravity. Use native progress controls or beat timing; see [layer transitions](layer-transitions.md). |
 | `lyric_art` | `{items: [{text, asset}], placement: <sprite fields>, fallback: "text" or "error"}`. Exact text lookup preserves canonical lyric association. `error` requires every visible lyric to have an asset. |
 | `stemlab_loop` | `{file: <pinned loops report>, id: <accepted loop id>}`; imports native bounds/rate, verifies source SHA, rejects conflicting explicit audio values. Does not approve a seam. |
 
@@ -97,13 +127,19 @@ Motion kinds:
 * `recording`: pinned native recording `file`, optional one-to-three named
   `axes`. Its BPM, beat zero and negative start pip stay authoritative. Outside
   capture `outside` is `error` by default, or explicitly `neutral`. Rate,
-  phase and interpolation overrides are rejected.
+  and phase overrides are rejected. `interpolate: true` optionally blends
+  adjacent native recording samples on this same source clock, holding the
+  final sample without extrapolation.
 
 `interpolate: true` on named/table/match routes explicitly blends adjacent
-integer native samples for old compositor parity. Default sampling is native
+integer native samples for continuous movement. Default sampling is native
 integer-pip. Named/table `repeat_clock` is `continuous` by default; `source`
 replays the source phase each cycle. Recorded and matched motion always use
 absolute source time.
+
+All native image positioning and scaling retain fractional values through the
+[subpixel sampler](subpixel-motion.md), including control-driven transforms.
+`layer_animations` also supports fractional `scale`, `scale_x` and `scale_y`.
 
 A layer with `type: "bars"`, `bounds` and a recording motion displays every
 dimension on a signed -1..+1 scale, including Fourier buckets. It does not
@@ -143,6 +179,37 @@ Stages run before the optional full-frame Butterchurn/projectM `effects` chain.
 The original compositor pixel path remains unchanged when no post effects are
 configured.
 
+`post_effects.feedback` adds an explicit delayed native recurrence after source
+sampling and the optional historical shutter, before final output quality and
+external effects. It requires `delay_frames` (1–64), with optional `mix` (0–1,
+default `0.5`), `reset` (`"repeat"` or `"programme"`, default `"repeat"`),
+checkpoint cadence/count and reconstruction/state budgets. A native modulator
+may target `feedback.mix`. Missing pre-reset history uses the current native
+image unattenuated; otherwise its linear-light blend reads an earlier feedback
+output. See [M11.2 feedback history](feedback-history-m11-2.md) for the complete
+field table, exact reset semantics, actual checkpoint API and qualification.
+
+`post_effects.temporal_fx` adds M11.3 motion echoes, observed-frame directional
+blur, slit scan and exact rational time remap. It selects bounded native RGB8
+taps before optional `feedback` recurrence; each tap retains the legacy
+subframe and historical-shutter pipeline. Declare explicit remap window bounds,
+source-repeat/programme sampling policy and optional native strength drivers.
+For a UHD plan that exceeds the default 256 MiB retained native RGB bound,
+explicitly declare `retained_rgb_budget_mib` (integer 64–2048), inspect the plan
+and provision the machine for its separate scratch/callback memory as well.
+See [M11.3 native temporal effects](temporal-fx-m11-3.md) for parameters,
+ordered stages, limits, read-only plans and qualification.
+The existing same-frame effect graph continues to reject cycles.
+
+## Optional local video adapters (M11.4)
+
+The independent [M11.4 video adapters](video-io-m11-4.md) inspect checksum-pinned
+local input video by its exact decoded presentation timestamps and encode an
+ordered SHA-pinned RGB PNG manifest to video-only H.264 at a rational frame rate
+(such as `30000/1001`). These are CLI/Python adapter operations, **not** new
+`framerudiments.project.v1` fields. The project `fps` field stays an integer,
+and existing rendering, beat/source clock and H.264/AAC output are unaffected.
+
 ## Bitmap and sprite-backed Rudiment renderers
 
 All existing renderer names still select vectors. The 52 new `sprite-*` names
@@ -151,6 +218,14 @@ LCD segment options, custom `style.sprite_asset` SHA-pinned files, on/off segmen
 states, radial layouts, deterministic animation-cell selection and native
 DanceRudiment modulation of numeric style properties. See
 [sprite visualisations](sprite-visualisations.md).
+
+## Source-clocked shooting stars
+
+`type: "shooting-star"` is a native source-beat layer with a checksum-pinned
+transparent sprite, seeded per-cycle origin, travelling head and fading
+path-matched echoes. It rotates the sprite about a local anchor and preserves
+aspect; seek, chunk and repeat sampling is stateless. See
+[configuration, actual 60 fps demo and limits](shooting-star.md).
 
 ## Particle and smoke emitters
 
@@ -162,6 +237,36 @@ files must use ordinary `{path, sha256}` file references. Independent native
 DanceRudiment modulators can target validated numeric `style.*` or `visual.*`
 settings. See [particle and smoke](particle-smoke.md) for the full schema,
 selection patterns, repeat/excerpt behaviour and safety limits.
+
+## CPU fire materials
+
+For CPU blue flames, use `type: "material", kind: "fire", method: "alcohol"`.
+Put a normalized `surface_curve` of 2–33 increasing `[x,y]` pairs in `style`;
+it must span x=0 through x=1. Flame alpha stays above this curve. Existing
+source-time gates, layer masks and finite material modulations apply. See the
+[actual 60 fps example and full contract](alcohol-fire.md). The six earlier
+fire methods and their default appearance remain available.
+
+## GPU water and rain materials
+
+`type: "material", kind: "water"` supports explicit `method: "gerstner"`
+or `"fft"`; `kind: "rain"` uses individually seeded exposure-aware streaks
+at three depth strata. Both use native-size OpenGL framebuffers and normal
+alpha-over. `drive` accepts a 0–1 number or keyframe envelope in original
+source seconds, separate from `progress` opacity. A water `asset` can pin
+an optional LDR reflection backplate. Both compose through existing masks,
+layer caches, animation and effect routing. See the
+[research, bounds, actual 60 fps demo and native 4K evidence](water-and-rain.md).
+
+## GPU fog and snow materials
+
+`type: "material", kind: "fog"` or `"snow"` uses the original EPK shaders,
+depth/inertial particle movement and shared seeded wind, sampled on the existing
+source clock. These layers require `[gpu]` and default to `blend_mode: "screen"`.
+Configure `opacity`, integer-pixel `bounds` and the explicit `style` reference
+viewport/DPR/seed, optional drive windows, replayed pointer input and original
+source offset. Existing fire/ice defaults stay unchanged. See the
+[complete contract, actual screenshot, browser comparison and 60 fps video](weather.md).
 
 ## Variable tempo and dual LRC subtitle sources
 
@@ -185,13 +290,21 @@ a full-line captions block and a selected native one-axis Rudiment bounce driver
 particle options support constant emission, timed word/cue bursts and trigger-driven
 appearance changes. `travel_mode: "between_words"` can use the pinned next-word
 timestamp to follow a smooth pre-hit arc and land exactly on the word frame;
+its default `gap_policy: "bridge"` keeps the decorative cursor/trail visible
+through sung-word release gaps without extending the highlights. Explicit
+`gap_policy: "hide"` preserves the former gap visibility;
 see [full schema and examples](rich-lyric-effects.md).
 
 ## Optional full-frame effects
 
 Use [ISF metadata inspection](isf-metadata.md) to examine a local Interactive
 Shader Format fragment and retain its typed controls and SHA-256. The project
-format currently accepts the built-in effect routes described below.
+format also supports explicit, pinned [ISF audio generators](isf-audio.md),
+[image filters](isf-filters.md), and [timed transitions](isf-transitions.md)
+as sonic visualiser layers. For shaders declaring momentary event inputs,
+`isf_audio.events` accepts a [source-frame schedule](isf-audio.md#schedule-momentary-events)
+that repeats with the excerpt. Shaders that read `DATE` require
+[a pinned UTC start](isf-audio.md#pin-a-calendar-clock).
 
 The top-level `effects` list is additive to v1. See [visualisers.md](visualisers.md)
 for the `id`, `engine`, `preset`, `input_mix`, `seed`, `trusted_preset` and
@@ -217,3 +330,95 @@ and linked video are captured renderer output; the diagram is explanatory.
 ## High-quality anti-aliasing and motion blur
 
 The new `visual.antialias` and `visual.motion_blur` controls can be applied to individual elements or the finished frame and modulated with native DanceRudiments. `post_effects.temporal` separately integrates observed past encoded frames with a bounded historical shutter; see [quality effects](quality-effects.md) for safe settings, constraints, and the CI gallery.
+
+[M11.1 temporal scheduling](temporal-scheduling-m11-1.md) derives exact native
+sample dependencies from these existing fields and `render_quality`. It adds
+no project JSON field or alternative clock. `inspect-temporal` reports the
+resolved native plan, and `plan` includes its structural temporal contract.
+Shutter taps remain inside the same exact source repeat, including nonintegral
+frame boundaries and repeats shorter than the shutter window. True quality
+subframes continue to sample the existing programme grid.
+
+With M11.2 feedback enabled, the native temporal plan describes one recurrence
+input. The separate `feedback_plan` and CLI `feedback` fields describe the
+encoded frames reconstructed from a reset or retained checkpoint. Final output
+quality follows the recurrence, while stored feedback history stays before that
+finishing pass.
+
+
+## Optional captured OSC controls (0.4.35)
+
+The optional osc_control_take field is a normal path/SHA-256 file reference to a
+complete closed numeric OSC take. It requires effect_graph, joins the canonical
+input ledger and validates the source audio/slice/repeats, clock, FPS, graph and
+native bindings before replay. It opens no connection. See the
+[OSC contract, actual frame comparison and 60 fps demo](osc-controls-m15.md).
+
+
+## Optional captured MIDI controls (0.4.36)
+
+The optional `midi_control_take: {path, sha256}` pins a closed finite numeric
+MIDI take and requires `effect_graph`. It joins the ordinary input ledger and
+replays without importing MIDI or opening a port, including on Python 3.13.
+Use one recorded take per project: MIDI or OSC. Native motion bindings can
+still target other numeric properties. Capture uses an explicit API/port on a
+qualified Python 3.11/3.12 host, with bounded CC/pitchbend mappings, source-frame
+leases and exact cleanup. See the [MIDI contract, actual frame comparison and
+60 fps native demonstration](midi-controls-m15.md).
+
+
+## Show effects pack
+
+The [Show Effects Pack](show-effects.md) adds original procedural optics, material and
+kinetic artwork to the normal `sonic-visualiser` layer. Use existing pinned bands and
+peaks, alongside source cues and optional DanceRudiment control bindings. For
+time displacement behind a moving native mesh, see [Depth Echo](depth-echo.md).
+
+[Artwork impacts](impact-effects.md) add a `show_effect.impact_timing` track
+for backdrop effects such as Radial Punch and Tape Splice. They treat the preceding composite
+within `bounds`, can count back from a recorded peak, beat subdivision or named
+cue, combine cues and recorded peaks with `source: "cue+peak"`, omit visual
+peaks near selected cues using `cue_peak_guards`, use later cues
+for the start and end of recovery, crossfade anchor-selected looks,
+and animate settings with style cues inside a held look. Turbine Glass, Elastic
+Tiles, Orbit Imprints, Louver Flip, Pendulum Lens, Holographic Foil, Aurora Cutout, Gobo Orbit, Paper Shadow Stack, Collage Peel, Ink Drift, Tidal Mirror, Prism Current, Wire Relief, Facet Mosaic, Spiral Tunnel, Halo Eclipse, Gravity Melt, Comet Bloom, Crosshatch Press, Salt Print, Zipper Split, Cylinder Roll, Chroma Dial, Lens Ghosts, Hex Portal, Ribbon Slalom, Thermal Wake, Contact Sheet Pulse, Moiré Screen, Diamond Split, Interference Pool, Banner Wave,
+Split Exposure, Radar Sweep, Slit Stretch, Lens Array, Ember Wash, Silhouette Cast, Twist Loop, Perspective Carpet, Folded
+Corners, Prism Petals, Tilted Planes, Pixel Embers, Cellular Reveal and Chromatic Bleed use `pulse_period_beats` for motion on the source tempo map;
+`pulse_swing` and `pulse_curve` add swing or shape movement within each pulse.
+`pulse_rate_cues` can pause or change the ongoing rate without resetting phase,
+either instantly or over beats or up to another named cue. `pulse_pose_cues`
+can land a chosen visual phase at a named cue without rescheduling the pulse,
+with optional steering direction and extra complete turns. Optional
+`lead_curve` and `recovery_curve` reshape motion inside those windows without
+changing any scheduled landmarks.
+All of this uses the source clock without changing audio timing.
+
+## Visual performance suite
+
+See [Beat Prism](beat-prism.md) for masked source-frame timing,
+[Relight the Set](relight-the-set.md) for geometry-aware light,
+[Type Choreography](type-choreography.md) for readable animated type,
+and [Performance Score](performance-score.md) for cue-driven effect-graph controls.
+The four share the existing project source clock; none retimes the audio track.
+
+## MIDI note layers
+
+A `type: "notes"` layer consumes a hash-pinned finite note timeline through `file`.
+Its `view` includes `piano-roll`, `note-highway`, `arrangement`, `drum-lanes`,
+`pad-grid`, `pitch-wheel`, `fretboard`, `tablature`, `score` and `note-impacts`;
+normalized timing and MIDI values
+survive viewport quality changes. The keyboard can use falling lookahead or
+causal rising history. See the [note contract, actual native image and video](note-visualisers.md)
+for layer fields, explicit highway maps, note/CC64 semantics, SMF import and owned capture.
+
+The [arrangement and note suite](note-suite.md) defines track filters, named
+parts, authored pad/fret/glyph mappings and bounded note-on particles, with
+actual native screenshots and 60 fps demonstrations.
+
+The [effect and transition control audit](effect-controls-catalogue.md) exports
+the full native registry with `effect-controls`. It documents numeric/choice
+routes for retained StemLab FFT/peaks and native DanceRudiments, ice/shatter and
+temporal controls, and actual full-frame engine input/palette consumers. Shared
+constructor fields, configuration-specific applicability and fixed source,
+allocation and history identities remain explicit. The guide includes actual
+60 fps demonstrations and the reproduction path.

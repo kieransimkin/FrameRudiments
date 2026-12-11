@@ -9,6 +9,64 @@ from framerudiments.project import Project
 from framerudiments.work_cache import WorkingCache, cache_status, stage_project_inputs
 
 
+def interrupted_allocation(tmp_path):
+    cache = WorkingCache(tmp_path / "cache", tmp_path / "delivery" / "render",
+                         reserve_bytes=8192, min_free_bytes=0)
+    cache.prepare()
+    cache.output.mkdir()
+    write_json(cache.output / "plan.json", {"synthetic": "reservation ownership fixture"})
+    cache.begin_render()
+    cache.lease.close()
+    return cache
+
+
+def test_resume_retains_verified_physical_reservations_without_allocating(tmp_path, monkeypatch):
+    old = interrupted_allocation(tmp_path)
+    before = {key: (path.stat().st_size, path.stat().st_mtime_ns)
+              for key, path in old.reservations.items() if path.exists()}
+    module = importlib.import_module("framerudiments.work_cache")
+    monkeypatch.setattr(module, "_allocated_file", lambda *a, **k: pytest.fail("reallocated saved space"))
+    new = WorkingCache(old.cache_root, old.final_output, reserve_bytes=8192, min_free_bytes=0)
+    try:
+        assert new.prepare(resume=True) == old.output
+        after = {key: (path.stat().st_size, path.stat().st_mtime_ns)
+                 for key, path in new.reservations.items() if path.exists()}
+        assert before == after
+        assert new._status["reservation_adoption"]["exclusive_lease"]
+        archive = Path(new._status["reservation_adoption"]["previous_status"])
+        assert sha256(archive) == new._status["reservation_adoption"]["sha256"]
+        new.begin_render()
+    finally:
+        new.fail("test cleanup")
+
+
+@pytest.mark.parametrize("damage", ["size", "receipt", "owner", "missing", "cache_payload"])
+def test_damaged_retained_reservations_are_preserved_and_rejected(tmp_path, damage):
+    old = interrupted_allocation(tmp_path)
+    previous = json.loads(old.status_path.read_text())
+    if damage == "size":
+        old.reservations["final_payload"].write_bytes(b"wrong allocation")
+    elif damage == "receipt":
+        previous["reservations"]["final_payload"]["physically_written"] = False
+    elif damage == "owner":
+        previous["job_id"] = "different-owner"
+    elif damage == "missing":
+        old.reservations["final_margin"].unlink()
+    else:
+        old.reservations["cache_payload"].write_bytes(b"unreleased payload")
+    write_json(old.status_path, previous)
+    before = old.status_path.read_bytes()
+    files = {key: path.read_bytes() for key, path in old.reservations.items() if path.exists()}
+    new = WorkingCache(old.cache_root, old.final_output, reserve_bytes=8192, min_free_bytes=0)
+    try:
+        with pytest.raises(ValueError, match="Retained reservation"):
+            new.prepare(resume=True)
+        assert old.status_path.read_bytes() == before
+        assert files == {key: path.read_bytes() for key, path in old.reservations.items() if path.exists()}
+    finally:
+        old.release_reservations()
+
+
 def test_checksum_pinned_inputs_are_copied_and_live_paths_switch_to_cache(tmp_path):
     source = tmp_path / "source.lrc"
     source.write_text("[00:00.00]hello\n", encoding="utf-8")
@@ -22,6 +80,43 @@ def test_checksum_pinned_inputs_are_copied_and_live_paths_switch_to_cache(tmp_pa
     assert sha256(project.inputs[0]["path"]) == ref["sha256"]
     assert evidence["files"] == 1
     project.verify_inputs()
+
+
+def test_hash_only_native_dependency_gets_verified_byte_count(tmp_path):
+    source = tmp_path / "native-provider.py"
+    source.write_bytes(b"# synthetic native provider identity\n")
+    project = Project.__new__(Project)
+    project.inputs = [dict(path=str(source), sha256=sha256(source))]
+    project.canonical_inputs = None
+    evidence = stage_project_inputs(project, tmp_path / "cache-inputs")
+    assert project.canonical_inputs == [dict(
+        path=str(source), sha256=sha256(source), bytes=source.stat().st_size,
+    )]
+    assert project.inputs[0]["bytes"] == source.stat().st_size
+    assert Path(project.inputs[0]["path"]).read_bytes() == source.read_bytes()
+    assert evidence["bytes"] == source.stat().st_size
+    project.verify_inputs()
+
+
+def test_hash_only_dependency_still_rejects_changed_source(tmp_path):
+    source = tmp_path / "native-provider.py"
+    source.write_bytes(b"expected implementation")
+    project = Project.__new__(Project)
+    project.inputs = [dict(path=str(source), sha256=sha256(source))]
+    project.canonical_inputs = None
+    source.write_bytes(b"changed implementation")
+    with pytest.raises(ValueError, match="Cached input hash mismatch"):
+        stage_project_inputs(project, tmp_path / "cache-inputs")
+
+
+def test_declared_dependency_size_is_not_silently_replaced(tmp_path):
+    source = tmp_path / "native-provider.py"
+    source.write_bytes(b"expected implementation")
+    project = Project.__new__(Project)
+    project.inputs = [dict(path=str(source), sha256=sha256(source), bytes=1)]
+    project.canonical_inputs = None
+    with pytest.raises(ValueError, match="Existing cached input differs"):
+        stage_project_inputs(project, tmp_path / "cache-inputs")
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["moved-cache", "legacy-plan"])

@@ -59,6 +59,9 @@ class NaturalMaterial:
             value = number(settings.get(key, default), "material " + key, minimum=lo, maximum=hi)
             setattr(self, key, value)
             self.settings[key] = value
+        from .material_controls import material_control_ranges
+        self.control_defaults = {key: getattr(self, key)
+                                 for key in material_control_ranges(self.kind, 'stylized')}
         self.internal = tuple(max(2, round(v * self.resolution)) for v in self.size)
         if math.prod(self.internal) > 1_048_576:
             raise ValueError("Material internal field exceeds one megapixel; lower resolution")
@@ -175,7 +178,16 @@ class NaturalMaterial:
         alpha = coverage * (0.22 + 0.35 * frost + 0.4 * cracks + grain * 0.08)
         return self._image(rgb, alpha)
 
-    def render(self, seconds, *, front=0.96, amount=1):
+    def render(self, seconds, *, front=0.96, amount=1, controls=None):
+        if controls is not None:
+            from copy import copy
+            from .material_controls import material_control_ranges, validate_material_controls
+            values = validate_material_controls(
+                controls, material_control_ranges(self.kind, "stylized"), self.kind)
+            view = copy(self)
+            for name, value in values.items():
+                setattr(view, name, value)
+            return view.render(seconds, front=front, amount=amount)
         front = number(front, "material front", minimum=-0.5, maximum=1.5)
         amount = number(amount, "material amount", minimum=0, maximum=1)
         self._time(seconds)  # Validate even at zero amount.
@@ -191,7 +203,7 @@ class NaturalMaterial:
             img = glow
         return img
 
-    def burn(self, image, seconds, progress):
+    def burn(self, image, seconds, progress, **render_options):
         if self.kind != "fire":
             raise ValueError("Burn requires the fire material")
         if image.mode != "RGBA" or image.size != self.size:
@@ -215,7 +227,7 @@ class NaturalMaterial:
         )
         result = Image.composite(Image.new("RGBA", self.size, (29, 8, 3, 255)), image, scorch)
         result.putalpha(ImageChops.multiply(image.getchannel("A"), mask))
-        flame = self.render(seconds, front=front, amount=min(1, p * 12, (1 - p) * 8))
+        flame = self.render(seconds, front=front, amount=min(1, p * 12, (1 - p) * 8), **render_options)
         result.alpha_composite(flame)
         return result
 
@@ -253,6 +265,9 @@ class NaturalMaterialLayer:
                 "asset",
                 "repeat",
                 "backend_settings",
+                "blend_mode",
+                "drive",
+                "modulations",
             },
             "material layer",
         )
@@ -264,10 +279,16 @@ class NaturalMaterialLayer:
             raise ValueError("Material bounds must be integer pixels")
         self.bounds = tuple(map(int, raw))
         self.motion = None
+        self.clock = project.clock
         self.frame_report = None
         self.start = number(cfg.get("start_seconds", 0), "material start", minimum=0)
         self.end = number(cfg.get("end_seconds", 86400), "material end", minimum=self.start)
         self.opacity = number(cfg.get("opacity", 1), "material opacity", minimum=0, maximum=1)
+        from .effect_graph_blend import BLEND_MODES
+        kind = cfg.get("kind", "fire")
+        self.blend_mode = cfg.get("blend_mode", "screen" if kind in {"fog", "snow"} else "normal")
+        if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
+            raise ValueError("Unknown material blend mode")
         p = cfg.get("progress", 1)
         self.progress = (
             validate_envelope(p)
@@ -275,9 +296,42 @@ class NaturalMaterialLayer:
             else number(p, "material progress", minimum=0, maximum=1)
         )
         size = (self.bounds[2] - self.bounds[0], self.bounds[3] - self.bounds[1])
-        if cfg.get("kind", "fire") not in {"fire", "ice"}:
-            raise ValueError("Material kind must be fire or ice")
-        if cfg.get("kind", "fire") == "fire":
+        if kind not in {"fire", "ice", "fog", "snow", "water", "rain"}:
+            raise ValueError("Material kind must be fire, ice, fog, snow, water or rain")
+        self.modulations = None
+        if "modulations" in cfg:
+            from .material_modulation import MaterialModulations
+            self.modulations = MaterialModulations(
+                project, cfg["modulations"], context_at, kind=kind,
+                method=cfg.get("method"), palette=cfg.get("style", {}).get("palette") is not None)
+            for ref in self.modulations.files:
+                project.ref({key: ref[key] for key in ("path", "sha256")})
+        drive = cfg.get("drive", 1)
+        self.drive = validate_envelope(drive) if isinstance(drive, dict) else number(
+            drive, "material drive", minimum=0, maximum=1)
+        if kind in {"water", "rain"}:
+            if any(k in cfg for k in ("repeat", "backend_settings")):
+                raise ValueError("Hydro materials do not accept fire backend settings")
+            from .hydro_weather import HydroWeatherRenderer
+            environment = None
+            if "asset" in cfg:
+                ref = project.ref(cfg["asset"])
+                environment = {k: ref[k] for k in ("path", "sha256")}
+            self.material = HydroWeatherRenderer(size, kind, method=cfg.get("method"),
+                                                 environment=environment, **cfg.get("style", {}))
+            for ref in self.material.inputs:
+                project.ref({k: ref[k] for k in ("path", "sha256")})
+        elif kind in {"fog", "snow"}:
+            if any(k in cfg for k in ("method", "asset", "repeat", "backend_settings")):
+                raise ValueError("Fire backend settings do not apply to weather")
+            from .weather_renderer import WeatherRenderer
+            style = dict(cfg.get("style", {}))
+            if "particle_sprite" in style:
+                style["particle_sprite"] = {k: v for k, v in project.ref(style["particle_sprite"]).items()
+                                            if k in ("path", "sha256")}
+            self.material = WeatherRenderer(size, kind, **style)
+            project.inputs.extend(self.material.inputs)
+        elif kind == "fire":
             from .fire_renderer import FireRenderer
 
             self.material = FireRenderer(
@@ -297,6 +351,8 @@ class NaturalMaterialLayer:
                 raise ValueError("Fire backend settings require kind fire")
             self.material = NaturalMaterial(size, "ice", **cfg.get("style", {}))
         self.evidence = self.material.evidence
+        if self.modulations is not None:
+            self.evidence["modulations"] = self.modulations.evidence
         project.ref({"path": str(Path(__file__).resolve()), "sha256": sha256(__file__)})
 
     def draw(self, image, ctx):
@@ -308,16 +364,37 @@ class NaturalMaterialLayer:
             if isinstance(self.progress, tuple)
             else self.progress
         )
-        tile = self.material.render(ctx.source_seconds, amount=amount)
-        if self.opacity != 1:
-            tile.putalpha(tile.getchannel("A").point(lambda v: round(v * self.opacity)))
+        drive = sample_envelope(self.drive, ctx.source_seconds) if isinstance(self.drive, tuple) else self.drive
+        options = {"drive": drive} if self.material.kind in {"water", "rain"} else {}
+        opacity = self.opacity
+        modulation_report = None
+        if self.modulations is not None:
+            values, modulation_report = self.modulations.apply(ctx, {
+                **self.material.control_defaults, "drive": drive, "progress": amount, "opacity": opacity})
+            amount, opacity = values.pop("progress"), values.pop("opacity")
+            options = {"drive": values.pop("drive"), "controls": values}
+        # Material drive is visible intensity. The existing wind,
+        # particle, fluid and atlas clocks keep their authored source history.
+        if self.material.kind in {"fire", "ice", "fog", "snow"}:
+            drive = options.pop("drive", drive)
+            if loop := getattr(self.material, "sprite_loop", None):
+                options["beat"] = loop.beat(ctx, self.clock)
+            tile = self.material.render(ctx.source_seconds, amount=amount * drive, **options)
+        else:
+            tile = self.material.render(ctx.source_seconds, amount=amount, **options)
+        if opacity != 1:
+            tile.putalpha(tile.getchannel("A").point(lambda v: round(v * opacity)))
         bb = tile.getchannel("A").getbbox()
         self.frame_report = {
             "kind": self.material.kind,
             "source_seconds": ctx.source_seconds,
             "amount": amount,
+            "intensity_drive": drive if self.material.kind not in {"water", "rain"} else options["drive"],
             "bounds": self.bounds,
+            **(getattr(self.material, "frame_report", None) or {}),
         }
+        if modulation_report is not None:
+            self.frame_report["modulations"] = modulation_report
         if not bb:
             return None
         image.alpha_composite(tile, self.bounds[:2])

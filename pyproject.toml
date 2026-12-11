@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "framerudiments"
-version = "0.4.34"
+version = "1.2.0"
 description = "Deterministic Shorts and lyric visualisers using DanceRudiments and StemLab evidence."
 requires-python = ">=3.11"
 readme = "README.md"
@@ -13,11 +13,20 @@ authors = [{name = "Kieran Simkin"}]
 dependencies = ["Pillow>=10", "dancerudiments>=0.3.0,<0.4"]
 
 [project.optional-dependencies]
+midi = ["python-rtmidi==1.5.8; python_version < '3.13'"]
+notes = ["mido>=1.3.3,<1.4"]
 projectm = ["glfw==2.10.2", "PyOpenGL==3.1.10", "numpy>=1.26"]
 gpu = ["moderngl>=5.11,<6", "numpy>=1.26"]
 materials = ["numpy>=1.26"]
+motion_flow = ["opencv-python-headless==4.13.0.92"]
+scope = ["numpy>=1.26", "soundfile>=0.12,<1"]
+echo_analysis = ["librosa==0.11.0", "soundfile>=0.12,<1"]
 effect_graph = ["numpy>=1.26"]
-dev = ["pytest>=8", "build>=1.2", "ruff>=0.9", "twine>=6", "numpy>=1.26"]
+colour_aov = ["numpy>=1.26", "OpenEXR>=3.4.16,<4", "opencolorio>=2.5,<3"]
+timeline_otio = ["opentimelineio>=0.18.0,<0.19"]
+vision = ["numpy>=1.26", "onnxruntime>=1.20,<2"]
+openusd = ["usd-core>=26.11,<27", "numpy>=1.26"]
+dev = ["pytest>=8", "build>=1.2", "ruff>=0.9", "twine>=6", "numpy>=1.26", "mido==1.3.3"]
 
 [project.urls]
 Homepage = "https://kieransimkin.co.uk/danceflow/"
@@ -27,6 +36,14 @@ Documentation = "https://github.com/kieransimkin/FrameRudiments#readme"
 
 [project.scripts]
 framerudiments = "framerudiments.cli:main"
+framerudiments-colour = "framerudiments.colour_aov_cli:main"
+framerudiments-timeline = "framerudiments.timeline_otio_cli:main"
+framerudiments-gstreamer = "framerudiments.gstreamer_m15_cli:main"
+framerudiments-openfx = "framerudiments.openfx_m15_cli:main"
+framerudiments-usd = "framerudiments.usd_m15_cli:main"
+framerudiments-osc = "framerudiments.osc_m15_cli:main"
+framerudiments-midi = "framerudiments.midi_m15_cli:main"
+framerudiments-vision = "framerudiments.vision_m14_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -34,6 +51,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = ["isf_gl: requires a working native ISF OpenGL context"]
 
 [tool.ruff]
 line-length = 110

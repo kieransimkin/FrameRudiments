@@ -7,6 +7,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   patch-contract:
     name: Verified git-apply patch
@@ -58,10 +61,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg-8.1.zip'
-          $install = Join-Path $env:RUNNER_TEMP 'ffmpeg-8.1'
-          $url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-01-12-49/ffmpeg-n8.1.3-29-gad3b795b72-win64-gpl-shared-8.1.zip'
-          $expected = 'f3a33bf457fbccb300c40de6ed1028eff02db97ec297bba6d12ffb9ddfda3133'
+          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg-9.0.1-shared.zip'
+          $install = Join-Path $env:RUNNER_TEMP 'ffmpeg-9.0.1-shared'
+          $url = 'https://github.com/GyanD/codexffmpeg/releases/download/9.0.1/ffmpeg-9.0.1-full_build-shared.zip'
+          $expected = '6fd54b3b4f49117a307877b570f5e1659090f178973298658b41f5c559b5b5ab'
           curl.exe --fail --location --retry 5 --retry-all-errors --output $archive $url
           if ($LASTEXITCODE -ne 0) {
             throw "FFmpeg download failed with exit code $LASTEXITCODE"
@@ -81,13 +84,19 @@ jobs:
           "FRAMERUDIMENTS_TEST_FONT=C:\Windows\Fonts\arialbd.ttf" >> $env:GITHUB_ENV
           "FRAMERUDIMENTS_FFMPEG=$ffmpeg" >> $env:GITHUB_ENV
           "FRAMERUDIMENTS_FFPROBE=$ffprobe" >> $env:GITHUB_ENV
-      - run: python -m pip install -e '.[dev]'
+          (Split-Path $ffmpeg -Parent) >> $env:GITHUB_PATH
+      - run: python -m pip install -e '.[dev,colour_aov,timeline_otio,vision,scope,echo_analysis,motion_flow]' 'onnx>=1.17,<2'
+      - name: Verify CPU analysis dependencies before render tests
+        run: python -c "import cv2, librosa, soundfile; print(cv2.__version__, librosa.__version__, soundfile.__version__)"
       - run: ruff check .
+      - name: Test Ubuntu mirror fallback without touching apt
+        if: runner.os == 'Linux' && matrix.python == '3.13'
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q integration/test_ci_render_dependencies.py
       - name: Verify patch validation workflow contract
         run: python -m pytest -q tests/test_patch_validation.py
       # Hardware-dependent GPU tests run in required effect-graph-parity; keep the CPU no-skip gate strict.
       - run: >-
-          python -m pytest -q
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q
           --ignore=tests/test_effect_graph_gpu_parity.py
           --ignore=tests/test_effect_graph_gpu_spectral.py
           --ignore=tests/test_effect_graph_gpu_transport.py
@@ -96,18 +105,67 @@ jobs:
           --ignore=tests/test_effect_graph_gpu_resident_m87_egl.py
           --ignore=tests/test_effect_graph_gpu_kernels.py
           --ignore=tests/test_effect_graph_gpu_spatial_egl.py
+          --ignore=tests/test_gl_transitions_egl.py
+          --ignore=tests/test_gl_multipass_egl.py
+          --ignore=tests/test_gl_goldens_egl.py
+          --ignore=tests/test_gpu_spatial_aov_m12.py
+          -m 'not isf_gl' -rs
           --junitxml=test-results.xml
       - name: No skipped rendering checks
         run: python -c "import xml.etree.ElementTree as E; r=E.parse('test-results.xml'); assert not r.findall('.//skipped')"
+      - name: Qualify real OSC capture and native 60 fps replay
+        if: matrix.python == '3.13'
+        run: python integration/qualify_osc_controls_m15.py --output osc-controls-qualification
+      - name: Upload native OSC replay evidence
+        if: matrix.python == '3.13'
+        uses: actions/upload-artifact@v6
+        with:
+          name: osc-controls-${{ matrix.os }}
+          path: osc-controls-qualification/
+          if-no-files-found: error
+      - name: Qualify native temporal scheduling and independent encoded output
+        if: matrix.python == '3.13'
+        run: python integration/qualify_temporal_schedule_m11_1.py --output temporal-schedule-qualification
+      - name: Upload native temporal scheduling evidence
+        if: matrix.python == '3.13'
+        uses: actions/upload-artifact@v6
+        with:
+          name: temporal-schedule-${{ matrix.os }}
+          path: temporal-schedule-qualification/
+          if-no-files-found: error
+      - name: Qualify native delayed feedback and checkpoint reconstruction
+        if: matrix.python == '3.13'
+        run: python integration/qualify_feedback_history_m11_2.py --output feedback-history-qualification
+      - name: Upload native feedback checkpoint evidence
+        if: matrix.python == '3.13'
+        uses: actions/upload-artifact@v6
+        with:
+          name: feedback-history-${{ matrix.os }}
+          path: feedback-history-qualification/
+          if-no-files-found: error
+      - name: Qualify M11.3 exact native temporal effects
+        if: matrix.python == '3.13'
+        run: python -m pytest -q tests/test_temporal_fx_m11.py tests/test_compositor_temporal_fx.py
       - run: python -m build
       - run: python -m twine check --strict dist/*
+
+  midi-controls-qualification:
+    uses: ./.github/workflows/midi-controls-qualification.yml
 
   effect-graph-parity:
     uses: ./.github/workflows/effect-graph-gpu.yml
 
+  preview-stream-qualification:
+    uses: ./.github/workflows/preview-stream-qualification.yml
+
   visualiser-acceptance:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Setup may use three bounded archive-download attempts; reserve 25 minutes
+    # after its own ceiling for native builds and the unchanged no-skip suites.
+    timeout-minutes: 75
+    env:
+      POWERSHELL_TELEMETRY_OPTOUT: '1'
+      PYTHONFAULTHANDLER: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -116,7 +174,23 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: Connected-browser cleanup lifecycle regressions
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          fs.mkdirSync('.test-tmp',{recursive:true});
+          const owned=fs.mkdtempSync('.test-tmp/cleanup-probe-');
+          try {
+            fs.writeFileSync(`${owned}/source`,'cleanup-preflight');
+            if(fs.readFileSync(`${owned}/source`,'utf8')!=='cleanup-preflight')throw Error('readback failed');
+            fs.renameSync(`${owned}/source`,`${owned}/renamed`);
+            fs.unlinkSync(`${owned}/renamed`);
+          } finally {fs.rmdirSync(owned);}
+          console.log(process.version);
+          JS
+          node --test integration/butterchurn_cleanup.test.mjs
       - name: Native and headless rendering dependencies
+        timeout-minutes: 50
         run: |
           bash scripts/install_ci_render_dependencies.sh --gpu
           echo 'FRAMERUDIMENTS_TEST_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf' >> "$GITHUB_ENV"
@@ -140,16 +214,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          xvfb-run -a python -X faulthandler -m pytest -vv -s \
+          xvfb-run -a pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -vv -s \
             integration/test_music_spatial_gpu.py \
             integration/test_fire_volume_gpu.py \
+            integration/test_weather_gpu.py \
+            integration/test_hydro_weather_gpu.py \
+            integration/test_material_modulation_gpu.py \
             --junitxml=gpu-mesh-results.xml 2>&1 | tee gpu-mesh-console.log
       - name: Butterchurn, projectM, profiling and encoded QA (fresh GLX session)
+        # ONNX CPU and physical-provider tests have independent native lanes.
+        # Collect the complete visualiser suites here and keep no-skip strict.
         shell: bash
         run: |
           set -euo pipefail
-          xvfb-run -a python -X faulthandler -m pytest -vv -s \
-            integration --ignore=integration/test_music_spatial_gpu.py --ignore=integration/test_fire_volume_gpu.py \
+          xvfb-run -a pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -vv -s \
+            integration/test_visualisers_gpu.py \
+            integration/test_preview_stateful_gpu.py \
+            integration/test_preset_analysis.py \
+            integration/test_released_preset_analysis.py \
             --junitxml=gpu-results.xml 2>&1 | tee gpu-console.log
       - name: Verify both GPU suites ran without skipped tests
         run: |

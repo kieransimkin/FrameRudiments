@@ -45,7 +45,11 @@ class Project:
                 "post_effects",
                 "effect_graph",
                 "effect_graph_controls",
+                "performance_score",
+                "osc_control_take",
+                "midi_control_take",
                 "effect_graph_backend",
+                "vision_sources",
                 "stemlab_loop",
                 "notes",
                 "lyric_art",
@@ -65,6 +69,8 @@ class Project:
         )
         if data.get("schema") != "framerudiments.project.v1":
             raise ValueError("Expected framerudiments.project.v1")
+        if "performance_score" in data and "effect_graph" not in data:
+            raise ValueError("performance_score requires effect_graph")
         if "effect_graph_backend" in data:
             if data["effect_graph_backend"] not in ("cpu", "gpu", "auto"):
                 raise ValueError("effect_graph_backend must be cpu, gpu or auto")
@@ -81,6 +87,10 @@ class Project:
         if self.purpose not in {"short", "visualiser", "canvas"}:
             raise ValueError("purpose must be short, visualiser or canvas")
         self.inputs = []
+        self.effect_graph_spec = None
+        if 'effect_graph' in data:
+            from .gl_transitions import prepare_project_gl_transitions
+            self.effect_graph_spec = prepare_project_gl_transitions(self)
         # Set by the optional working-cache staging pass. Summaries retain the
         # canonical source identities while render consumers use cached paths.
         self.canonical_inputs = None
@@ -187,7 +197,8 @@ class Project:
                 raise ValueError("Project phase authority conflicts with the saved reading")
             self.clock = BeatClock(bpm=self.alignment["bpm"], origin=self.alignment["first_beat_seconds"])
         else:
-            grid = beat_grid(self.ref(cfg["beat_grid"])["path"]) if "beat_grid" in cfg else None
+            grid = (beat_grid(self.ref(cfg["beat_grid"])["path"], source_sha256=self.audio_ref["sha256"])
+                    if "beat_grid" in cfg else None)
             self.clock = BeatClock(bpm=cfg.get("bpm"), origin=cfg.get("origin", 0), beats=grid)
         self.font_ref = self.ref(data["font"]) if "font" in data else None
         if (
@@ -240,10 +251,27 @@ class Project:
             parser = parse_cue if Path(ref["path"]).suffix.lower() == ".cue" else parse_lrc
             events = parser(ref["path"]) if parser is parse_cue else parser(ref["path"], lyrics=False)
             self.cues = self.ledger(events)
+        if 'osc_control_take' in data and 'midi_control_take' in data:
+            raise ValueError('Attach one finite control take per project: OSC or MIDI')
+        self.midi_control_take_ref = None
+        if 'midi_control_take' in data:
+            from .midi_control_take_m15 import prepare_take_reference as prepare_midi_take
+
+            self.midi_control_take_ref = prepare_midi_take(self, data['midi_control_take'])
+        self.osc_control_take_ref = None
+        if "osc_control_take" in data:
+            from .osc_control_take_m15 import prepare_take_reference
+
+            self.osc_control_take_ref = prepare_take_reference(self, data["osc_control_take"])
 
     def ref(self, data):
         result = file_ref(data, self.base)
-        self.inputs.append(result)
+        # Reopening a compositor must not change a prepared/resumable plan.
+        # file_ref still verifies the bytes on every admission, even for a pin
+        # already present in this immutable programme's input ledger.
+        if not any(ref['path'] == result['path'] and ref['sha256'] == result['sha256']
+                   for ref in self.inputs):
+            self.inputs.append(result)
         return result
 
     def ledger(self, events):
@@ -324,12 +352,17 @@ class Project:
             ),
             **({"post_effects": self.data["post_effects"]} if "post_effects" in self.data else {}),
             **({"effect_graph": self.data["effect_graph"]} if "effect_graph" in self.data else {}),
+            **({"vision_sources": self.data["vision_sources"]}
+               if "vision_sources" in self.data else {}),
             **(
                 {"effect_graph_controls": self.data["effect_graph_controls"]}
                 if "effect_graph_controls" in self.data else {}
             ),
+            **({"performance_score": self.data["performance_score"]} if "performance_score" in self.data else {}),
             **({"effect_graph_backend": self.data["effect_graph_backend"]}
                if "effect_graph_backend" in self.data else {}),
+            **({"osc_control_take": self.osc_control_take_ref} if self.osc_control_take_ref else {}),
+            **({"midi_control_take": self.midi_control_take_ref} if self.midi_control_take_ref else {}),
             render_quality=self.output_quality.evidence,
             **(
                 {"visualiser_routing": self.data["visualiser_routing"]}

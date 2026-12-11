@@ -38,6 +38,12 @@ and no unrecorded acoustic events are invented.
 
 See [spatiotemporal configuration and limits](spatiotemporal-supersampling.md).
 
+The [M11.1 temporal scheduler](temporal-scheduling-m11-1.md) declares and executes
+the native sampling work. `inspect-temporal` reports exact sample addresses and
+dependency order without drawing. Historical shutter taps use exact repeat
+identity, including excerpts shorter than the shutter window; an earlier whole
+repeat cannot contribute merely because its wrapped source timestamp matches.
+
 ## Three different effects, not interchangeable methods
 
 | Method | Where | What it does | What it does **not** do |
@@ -111,6 +117,14 @@ The `layer:orbit` element is affected independently: the background, other sprit
 Within a repeated excerpt, sampled history is limited to the present repeat. At startup the shutter is shorter rather than generating nonexistent negative frames. Text, artwork and backgrounds will smear with true full-frame temporal blur; apply directional element blur instead if you need sharp lyrics or captions.
 
 ## Configuration reference
+
+For a recursive delayed result, the separate M11.2
+[`post_effects.feedback` stage](feedback-history-m11-2.md) follows the historical
+shutter. It reads an explicitly delayed prior **feedback result**, with exact
+reset boundaries, complete checkpoints and bounded reconstruction. The shutter
+above reads native source frames; enabling both keeps those two operations in
+that order. Only feedback `mix` accepts modulation; delay and resource limits
+remain fixed configuration.
 
 Numeric fields below all accept native DanceRudiment modulation in the usual range-based `modulations` list of a scoped stage. Stage `visual` numeric values are validated against these bounds. For `post_effects.temporal`, prefix targets with `temporal.` instead.
 

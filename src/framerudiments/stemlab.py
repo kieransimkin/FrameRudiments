@@ -37,8 +37,11 @@ def selected_match(path, source_index, match_index):
     }
 
 
-def beat_grid(path):
+def beat_grid(path, *, source_sha256=None):
     data = read_json(path)
+    if (source_sha256 is not None and "source_sha256" in data
+            and data["source_sha256"] != source_sha256):
+        raise ValueError("Saved beat grid belongs to a different audio source")
     beats = data.get("beats")
     if not isinstance(beats, list):
         raise ValueError("Expected a saved beat report with beats[]")

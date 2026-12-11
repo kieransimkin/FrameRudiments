@@ -58,11 +58,48 @@ def main(argv=None):
     profiling.add_argument("--model", action="append", choices=("clip", "dinov2", "blip", "ocr"), default=[])
     profiling.add_argument("--max-edge", type=int, default=256)
     commands.add_parser("renderers", help="List available built-in rudiment renderers")
+    controls = commands.add_parser('effect-controls', help='Audit the full native effect/control catalogue without rendering')
+    controls.add_argument('--section', choices=('renderers', 'graph', 'materials', 'visual', 'temporal',
+                                                'particles', 'full_frame', 'composition'))
+    controls.add_argument('--output', help='Write the JSON catalogue to this path')
+    behaviours = commands.add_parser("sprite-behaviours", help="Export presets and generate hybrid sprite recipes")
+    behaviours.add_argument("--generate", type=int, default=0, help="Add up to 256 seeded hybrid recipes")
+    behaviours.add_argument("--seed", type=int, default=0)
+    behaviours.add_argument("--output", help="Write JSON to this path instead of standard output")
     commands.add_parser("sprites", help="List installed sprite atlases and their checksums")
     isf = commands.add_parser("inspect-isf", help="Read declared ISF shader inputs without running GLSL")
     isf.add_argument("shader", help="Local ISF fragment file")
     isf.add_argument("--expect-sha256", help="Require a matching SHA-256 for the entire file")
     commands.add_parser("gl-transitions", help="List bundled GL Transitions shaders and project pins")
+    video = commands.add_parser("inspect-video", help="Inspect exact decoded video presentation times")
+    video.add_argument("source")
+    video.add_argument("--sha256", required=True, help="Required source video SHA-256")
+    video.add_argument("--ffprobe")
+    video.add_argument("--frames", action="store_true", help="Print all decoded frame times")
+    interp = commands.add_parser("interpolate-video", help="Prepare motion-interpolated footage at higher FPS")
+    interp.add_argument("source")
+    interp.add_argument("--sha256", required=True)
+    interp.add_argument("--fps", required=True, help="Exact output rate, e.g. 60 or 60000/1001")
+    interp.add_argument("--output", required=True, help="A new directory for the PNG sequence and manifest")
+    interp.add_argument("--ffmpeg")
+    interp.add_argument("--ffprobe")
+    frame = commands.add_parser("extract-video-frame", help="Decode one pinned video frame to PNG")
+    frame.add_argument("source")
+    frame.add_argument("--sha256", required=True)
+    frame.add_argument("--output", required=True, help="A new PNG file")
+    moment = frame.add_mutually_exclusive_group(required=True)
+    moment.add_argument("--index", type=int, help="Zero-based decoded presentation ordinal")
+    moment.add_argument("--at", help="Exact rational seconds from first presentation")
+    frame.add_argument("--policy", choices=("floor", "ceil", "nearest"), default="floor")
+    frame.add_argument("--ffmpeg")
+    frame.add_argument("--ffprobe")
+    export = commands.add_parser("encode-video", help="Encode pinned RGB PNGs at exact rational FPS")
+    export.add_argument("manifest", help="Ordered, SHA-pinned frames JSON")
+    export.add_argument("--output", required=True, help="A new video-only MP4 file")
+    export.add_argument("--ffmpeg")
+    export.add_argument("--ffprobe")
+    export.add_argument("--preset", default="fast")
+    export.add_argument("--crf", type=int, default=20)
     demo = commands.add_parser("demo", help="Create a synthetic audio/image/recording project")
     demo.add_argument("directory")
     demo_views = demo.add_mutually_exclusive_group()
@@ -83,6 +120,26 @@ def main(argv=None):
     plan = commands.add_parser("plan", help="Validate pinned inputs and export the frame ledger")
     plan.add_argument("project")
     plan.add_argument("--output", required=True)
+    artwork = commands.add_parser("inspect-artwork-cues", help="Find the native output frames for artwork cues")
+    artwork.add_argument("project")
+    artwork.add_argument("--cycle", type=int, default=1, help="One-based excerpt repeat; defaults to 1")
+    artwork.add_argument("--layer", help="Exact artwork layer id; defaults to all timed artwork layers")
+    artwork.add_argument("--output", help="New JSON report; defaults to standard output")
+    artwork.add_argument("--video", help="Compare the planned cue frames against a local exported video")
+    artwork.add_argument("--video-sha256", help="Require this SHA-256 for the video")
+    artwork.add_argument("--ffprobe", help="Use this ffprobe binary to index the video")
+    artwork.add_argument("--require-video-match", action="store_true",
+                         help="Exit nonzero after reporting if any video timestamp or the frame count differs")
+    artwork.add_argument("--cue-stills", metavar="DIRECTORY", help="Decode selected landed cues to PNGs in a new folder")
+    artwork.add_argument("--cue", action="append", default=[], help="Exact cue name for --cue-stills; repeat as needed")
+    artwork.add_argument("--ffmpeg", help="Use this ffmpeg binary to decode cue stills")
+    temporal = commands.add_parser(
+        "inspect-temporal", help="Inspect exact native frame dependencies without rendering pixels"
+    )
+    temporal.add_argument("project")
+    temporal.add_argument("--frame", type=int, action="append", required=True,
+                          help="Encoded frame to inspect; repeat up to 64 times")
+    temporal.add_argument("--output", help="New JSON report; defaults to standard output")
     for name in ("preflight", "render"):
         item = commands.add_parser(name)
         item.add_argument("project")
@@ -95,6 +152,11 @@ def main(argv=None):
             default=10.0,
             help="Seconds between atomic progress heartbeats (default: 10)",
         )
+        layer_mode = item.add_mutually_exclusive_group()
+        layer_mode.add_argument('--layer-cache', metavar='DIRECTORY',
+                                help='Persistent per-layer pixels, reusable across project edits')
+        layer_mode.add_argument('--no-layer-cache', dest='layer_cache', action='store_const', const=False,
+                                help='Disable per-layer pixel reuse for comparison')
         if name == "preflight":
             item.add_argument(
                 "--max-frames",
@@ -117,7 +179,8 @@ def main(argv=None):
             )
             item.add_argument("--resume", action="store_true", help="Resume a finalized chunk prefix")
             item.add_argument(
-                "--min-free-gib", type=float, default=0.5, help="Reserved free disk space"
+                "--min-free-gib", type=float, default=0.5,
+                help="Free-space floor; pause below it and recheck every five minutes"
             )
             item.add_argument(
                 "--work-cache",
@@ -200,6 +263,20 @@ def main(argv=None):
                 return 2
         elif args.command == "renderers":
             print(json.dumps(default_renderers().names))
+        elif args.command == 'effect-controls':
+            from .effect_controls_catalogue import effect_controls_catalogue
+            result = effect_controls_catalogue(args.section)
+            if args.output:
+                write_json(args.output, result)
+            else:
+                print(json.dumps(result, sort_keys=True, allow_nan=False))
+        elif args.command == "sprite-behaviours":
+            from .sprite_group_controls import behaviour_catalogue
+            result = behaviour_catalogue(args.generate, args.seed)
+            if args.output:
+                write_json(args.output, result)
+            else:
+                print(json.dumps(result, indent=2, allow_nan=False))
         elif args.command == "sprites":
             from .sprite_renderers import _manifest
 
@@ -210,9 +287,74 @@ def main(argv=None):
             print(json.dumps(inspect_isf(args.shader, expected_sha256=args.expect_sha256),
                              indent=2, allow_nan=False))
         elif args.command == "gl-transitions":
-            from .gl_transitions import shader_catalogue
+            from .bundled_gl_transitions import shader_catalogue
 
             print(json.dumps(shader_catalogue(), indent=2))
+        elif args.command == "inspect-video":
+            from .video_adapters import VideoInput
+
+            video = VideoInput.open(args.source, sha256=args.sha256, ffprobe=args.ffprobe)
+            print(json.dumps(video.document(include_frames=args.frames), indent=2, allow_nan=False))
+        elif args.command == "interpolate-video":
+            from .video_interpolation import interpolate_video
+
+            result = interpolate_video(args.source, args.output, sha256=args.sha256, fps=args.fps,
+                                       ffmpeg=args.ffmpeg, ffprobe=args.ffprobe)
+            print(json.dumps(result, sort_keys=True))
+        elif args.command == "extract-video-frame":
+            from .video_adapters import extract_png
+
+            result = extract_png(args.source, args.output, sha256=args.sha256,
+                                 index=args.index, time=args.at, policy=args.policy,
+                                 ffmpeg=args.ffmpeg, ffprobe=args.ffprobe)
+            print(json.dumps(result, sort_keys=True, allow_nan=False))
+        elif args.command == "encode-video":
+            from .video_adapters import encode_manifest
+
+            result = encode_manifest(args.manifest, args.output, ffmpeg=args.ffmpeg,
+                                     ffprobe=args.ffprobe, preset=args.preset, crf=args.crf)
+            print(json.dumps({"output": result["output"], "sha256": result["output_sha256"],
+                              "verified": result["verified"]}, sort_keys=True, allow_nan=False))
+        elif args.command == "inspect-temporal":
+            from .temporal_inspection import inspect_temporal, write_inspection
+
+            if args.output:
+                output = __import__("pathlib").Path(args.output)
+                if output.exists() or output.is_symlink():
+                    raise ValueError("Temporal inspection output already exists")
+                from .preview_stream_profile import temporary_preflight
+
+                temporary_preflight(output.parent)
+            result = inspect_temporal(args.project, args.frame)
+            if args.output:
+                write_inspection(args.output, result)
+                print(args.output)
+            else:
+                print(json.dumps(result, indent=2, allow_nan=False))
+        elif args.command == "inspect-artwork-cues":
+            from pathlib import Path
+            from .preview_stream_profile import temporary_preflight
+            from .sonic_cue_inspection import inspect_artwork_cues, write_artwork_cues
+
+            if args.require_video_match and not args.video:
+                raise ValueError("--require-video-match requires --video")
+            if args.output:
+                output = Path(args.output)
+                if output.exists() or output.is_symlink():
+                    raise ValueError("Artwork cue report output already exists")
+                if args.cue_stills and output.resolve().is_relative_to(Path(args.cue_stills).resolve()):
+                    raise ValueError("--output must be outside the new --cue-stills folder")
+                temporary_preflight(output.parent)
+            result = inspect_artwork_cues(args.project, cycle=args.cycle, layer_id=args.layer, video=args.video,
+                                          video_sha256=args.video_sha256, ffprobe=args.ffprobe,
+                                          cue_stills=args.cue_stills, cue_names=args.cue, ffmpeg=args.ffmpeg)
+            if args.output:
+                write_artwork_cues(args.output, result)
+                print(args.output)
+            else:
+                print(json.dumps(result, indent=2, allow_nan=False))
+            if args.require_video_match and not result["exported_video"]["exact_frame_grid"]:
+                raise ValueError("Exported video does not match the native frame grid; see the cue report")
         elif args.command == "plan":
             output = __import__("pathlib").Path(args.output)
             if output.exists():
@@ -221,8 +363,16 @@ def main(argv=None):
             from .compositor import Compositor
 
             compositor = Compositor(project)
-            compositor.close()
-            write_json(output, project.summary())
+            try:
+                summary = project.summary()
+                summary['temporal_schedule'] = compositor.temporal_contract()
+                feedback = compositor.feedback_contract()
+                if feedback is not None:
+                    summary['feedback'] = feedback
+                project.verify_inputs()
+                write_json(output, summary)
+            finally:
+                compositor.close()
             print(output)
         else:
             runner = preflight if args.command == "preflight" else render
@@ -242,6 +392,8 @@ def main(argv=None):
                 if args.command == "render"
                 else {"max_frames": args.max_frames}
             )
+            if args.layer_cache is not None:
+                extra['layer_cache'] = args.layer_cache
             result = runner(
                 args.project,
                 args.output,

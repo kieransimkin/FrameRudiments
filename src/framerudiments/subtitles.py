@@ -1,6 +1,5 @@
 """Export the same frame ledger used by the raster captions."""
 
-from html import escape
 from pathlib import Path
 import re
 from .timeline import half_up
@@ -35,8 +34,9 @@ def export_subtitles(events, fps, frame_count, directory, width, height, *, base
         raise ValueError("Invalid subtitle export name")
     directory = Path(directory)
     rows = list(intervals(events, frame_count))
+    # Basic SRT consumers expect plain UTF-8, not HTML entity references.
     srt = "\n\n".join(
-        f"{i}\n{stamp(a, fps)} --> {stamp(b, fps)}\n{escape(text)}" for i, (a, b, text) in enumerate(rows, 1)
+        f"{i}\n{stamp(a, fps)} --> {stamp(b, fps)}\n{text}" for i, (a, b, text) in enumerate(rows, 1)
     )
     (directory / f"{basename}.srt").write_text(srt + "\n", encoding="utf-8")
     header = (

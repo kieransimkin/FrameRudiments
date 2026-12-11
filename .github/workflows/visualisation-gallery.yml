@@ -21,12 +21,16 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - name: Install font for compositor effects tests
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install FFmpeg and font for renderer and gallery tests
+        timeout-minutes: 40
         run: |
           bash scripts/install_ci_render_dependencies.sh
           echo 'FRAMERUDIMENTS_TEST_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf' >> "$GITHUB_ENV"
       - name: Install distribution and test tooling
-        run: python -m pip install -e '.[dev]'
+        run: python -m pip install -e '.[dev,timeline_otio,scope]'
       - name: Validate all visualisation modes and deterministic output
         run: python -m pytest -q tests/test_advanced_renderers.py tests/test_visualisation_modulation.py tests/test_effect_batch.py tests/test_scoped_effects.py tests/test_sprite_renderers.py tests/test_quality_effects.py tests/test_particle_engine.py tests/test_variable_bpm_words.py tests/test_rich_subtitles.py tests/test_default_antialias.py tests/test_supersampling.py tests/test_visualiser_routing.py
       - name: Validate renderer cross-quality and stateful scene contracts
@@ -59,6 +63,347 @@ jobs:
         run: python scripts/generate_quality_gallery.py --output _site
       - name: Generate sprite and vector comparison gallery
         run: python scripts/generate_sprite_gallery.py --output _site
+      - name: Render and verify the sprite-group demonstration
+        run: |
+          ruff check src/framerudiments/sprite_groups.py src/framerudiments/sprite_group_controls.py scripts/demo_sprite_groups.py
+          python scripts/demo_sprite_groups.py "$RUNNER_TEMP/sprite-groups" --ffmpeg "$(command -v ffmpeg)" --pages _site/sprite-groups
+          test -s _site/sprite-groups/index.html && test -s _site/sprite-groups/poster.png && test -s _site/sprite-groups/video.mp4
+      - name: Render the sprite behaviour atlas and generate hybrid recipes
+        run: |
+          ruff check src/framerudiments/sprite_behaviours.py scripts/demo_sprite_behaviours.py tests/test_sprite_behaviours.py
+          python scripts/demo_sprite_behaviours.py "$RUNNER_TEMP/sprite-behaviour-atlas" --ffmpeg "$(command -v ffmpeg)" --pages _site/sprite-behaviours
+          python -m framerudiments sprite-behaviours --generate 128 --seed 42 --output _site/sprite-behaviours/recipes.json
+          test -s _site/sprite-behaviours/index.html && test -s _site/sprite-behaviours/video.mp4 && test -s _site/sprite-behaviours/recipes.json
+      - name: Render sprite music controls against the pinned StemLab demo songs
+        run: |
+          python -m pip install --no-deps 'danceflow-stemlab==1.15.0'
+          python -m pip install 'soundfile>=0.12' scipy 'librosa==0.11.0'
+          ruff check src/framerudiments/music_motion.py scripts/demo_sprite_music_sync.py tests/test_music_motion.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python scripts/demo_sprite_music_sync.py --output "$RUNNER_TEMP/sprite-music" --ffmpeg "$(command -v ffmpeg)" --pages _site/sprite-music
+          test -s _site/sprite-music/index.html
+          for track in arcadians star-lights truth; do
+            test -s "_site/sprite-music/$track/video.mp4" && test -s "_site/sprite-music/$track/evidence.json" || exit 1
+          done
+      - name: Qualify and publish six StemLab peak and spectrum visualisers
+        run: |
+          ruff check src/framerudiments/sonic_*.py integration/qualify_sonic_visualisers.py tests/test_sonic_visualisers.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_visualisers.py
+          python integration/qualify_sonic_visualisers.py --output "$RUNNER_TEMP/sonic-visualisers"
+          mkdir -p _site/sonic-visualisers/example
+          cp "$RUNNER_TEMP/sonic-visualisers/"{index.html,poster.png,evidence.json} _site/sonic-visualisers/
+          cp "$RUNNER_TEMP/sonic-visualisers/example/video.mp4" _site/sonic-visualisers/example/
+      - name: Qualify and publish the music-reactive fluid visualisers
+        run: |
+          ruff check src/framerudiments/sonic_fluid_*.py integration/qualify_fluid_visualisers.py tests/test_sonic_fluids.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_fluids.py
+          python integration/qualify_fluid_visualisers.py --output "$RUNNER_TEMP/fluid-visualisers"
+          mkdir -p _site/fluid-visualisers/example
+          cp "$RUNNER_TEMP/fluid-visualisers/"{index.html,poster.png,evidence.json} _site/fluid-visualisers/
+          cp "$RUNNER_TEMP/fluid-visualisers/example/video.mp4" _site/fluid-visualisers/example/
+      - name: Verify and publish beat-synced droplet contacts
+        run: |
+          ruff check src/framerudiments/sonic_drop_timing.py src/framerudiments/sonic_droplet_art.py integration/qualify_beat_droplets.py tests/test_sonic_drop_timing.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_drop_timing.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_beat_droplets.py --output "$RUNNER_TEMP/beat-droplets"
+          mkdir -p _site/beat-droplets/example
+          cp "$RUNNER_TEMP/beat-droplets/"{index.html,poster.png,evidence.json} _site/beat-droplets/
+          cp "$RUNNER_TEMP/beat-droplets/example/video.mp4" _site/beat-droplets/example/
+      - name: Verify and publish four mix visualisers
+        run: |
+          ruff check src/framerudiments/sonic_mix_*.py integration/qualify_mix_visualisers.py tests/test_sonic_mix.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_mix.py
+          python integration/qualify_mix_visualisers.py --output "$RUNNER_TEMP/mix-visualisers"
+          mkdir -p _site/mix-visualisers/example
+          cp "$RUNNER_TEMP/mix-visualisers/"{index.html,poster.png,evidence.json} _site/mix-visualisers/
+          cp "$RUNNER_TEMP/mix-visualisers/example/video.mp4" _site/mix-visualisers/example/
+      - name: Verify and publish Stem Conversation
+        run: |
+          ruff check src/framerudiments/sonic_conversation.py integration/qualify_stem_conversation.py tests/test_sonic_conversation.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_conversation.py
+          python integration/qualify_stem_conversation.py --output "$RUNNER_TEMP/stem-conversation"
+          mkdir -p _site/stem-conversation/example
+          cp "$RUNNER_TEMP/stem-conversation/"{index.html,poster.png,evidence.json} _site/stem-conversation/
+          cp "$RUNNER_TEMP/stem-conversation/example/video.mp4" _site/stem-conversation/example/
+      - name: Verify and publish the Section Energy Map
+        run: |
+          ruff check src/framerudiments/sonic_energy_map.py integration/qualify_energy_map.py tests/test_sonic_energy_map.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_energy_map.py
+          python integration/qualify_energy_map.py --output "$RUNNER_TEMP/section-energy-map"
+          mkdir -p _site/section-energy-map/example
+          cp "$RUNNER_TEMP/section-energy-map/"{index.html,poster.png,evidence.json} _site/section-energy-map/
+          cp "$RUNNER_TEMP/section-energy-map/example/video.mp4" _site/section-energy-map/example/
+      - name: Verify and publish the Peak Phase Compass
+        run: |
+          ruff check src/framerudiments/sonic_peak_phase.py integration/qualify_peak_phase_compass.py tests/test_sonic_peak_phase.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_peak_phase.py tests/test_note_groove.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_peak_phase_compass.py --output "$RUNNER_TEMP/peak-phase-compass"
+          mkdir -p _site/peak-phase-compass/example
+          cp "$RUNNER_TEMP/peak-phase-compass/"{index.html,poster.png,evidence.json} _site/peak-phase-compass/
+          cp "$RUNNER_TEMP/peak-phase-compass/example/video.mp4" _site/peak-phase-compass/example/
+      - name: Verify and publish Spectral Fingerprints
+        run: |
+          ruff check src/framerudiments/sonic_fingerprint.py integration/qualify_spectral_fingerprints.py tests/test_sonic_fingerprint.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_fingerprint.py
+          python integration/qualify_spectral_fingerprints.py --output "$RUNNER_TEMP/spectral-fingerprints"
+          mkdir -p _site/spectral-fingerprints/example
+          cp "$RUNNER_TEMP/spectral-fingerprints/"{index.html,poster.png,evidence.json} _site/spectral-fingerprints/
+          cp "$RUNNER_TEMP/spectral-fingerprints/example/video.mp4" _site/spectral-fingerprints/example/
+      - name: Verify and publish Pressure Emblem
+        run: |
+          ruff check src/framerudiments/sonic_pressure*.py src/framerudiments/sonic_stage_track.py integration/qualify_pressure_emblem.py tests/test_sonic_pressure.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_pressure.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_pressure_emblem.py --output "$RUNNER_TEMP/pressure-emblem"
+          mkdir -p _site/pressure-emblem/{widescreen,portrait,unreactive}
+          cp "$RUNNER_TEMP/pressure-emblem/"{index.html,poster.png,evidence.json,comparison.mp4} _site/pressure-emblem/
+          for name in widescreen portrait unreactive; do
+            cp "$RUNNER_TEMP/pressure-emblem/$name/video.mp4" "_site/pressure-emblem/$name/video.mp4"
+          done
+      - name: Verify and publish Infinity Shutters
+        run: |
+          ruff check src/framerudiments/sonic_shutter*.py src/framerudiments/sonic_stage_track.py integration/qualify_infinity_shutters.py tests/test_sonic_shutters.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_shutters.py tests/test_sonic_pressure.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_infinity_shutters.py --output "$RUNNER_TEMP/infinity-shutters"
+          mkdir -p _site/infinity-shutters/{widescreen,portrait}
+          cp "$RUNNER_TEMP/infinity-shutters/"{index.html,poster.png,evidence.json} _site/infinity-shutters/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/infinity-shutters/$name/video.mp4" "_site/infinity-shutters/$name/video.mp4"
+          done
+      - name: Verify and publish Circuit Atlas
+        run: |
+          ruff check src/framerudiments/sonic_circuit*.py integration/qualify_circuit_atlas.py tests/test_sonic_circuit.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_circuit.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_circuit_atlas.py --output "$RUNNER_TEMP/circuit-atlas"
+          mkdir -p _site/circuit-atlas/{widescreen,portrait}
+          cp "$RUNNER_TEMP/circuit-atlas/"{index.html,poster.png,evidence.json} _site/circuit-atlas/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/circuit-atlas/$name/video.mp4" "_site/circuit-atlas/$name/video.mp4"
+          done
+      - name: Verify and publish Club Lens
+        run: |
+          ruff check src/framerudiments/sonic_club*.py integration/qualify_club_lens.py tests/test_sonic_club_lens.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_club_lens.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_club_lens.py --output "$RUNNER_TEMP/club-lens"
+          mkdir -p _site/club-lens/{widescreen,portrait}
+          cp "$RUNNER_TEMP/club-lens/"{index.html,poster.png,evidence.json} _site/club-lens/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/club-lens/$name/video.mp4" "_site/club-lens/$name/video.mp4"
+          done
+      - name: Verify and publish Release Visuals Show Pack
+        run: |
+          ruff check integration/qualify_release_visuals.py tests/test_release_visuals_gallery.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_release_visuals_gallery.py
+          python integration/qualify_release_visuals.py --site _site --output _site/release-visuals
+      - name: Verify and publish Visual Performance Suite
+        run: |
+          ruff check integration/qualify_ukf_visual_suite.py integration/relight_suite_demo.py integration/performance_score_suite_demo.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_beat_prism.py tests/test_relight_the_set.py tests/test_type_choreography.py tests/test_performance_score.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_ukf_visual_suite.py --output "$RUNNER_TEMP/visual-performance-suite"
+          mkdir -p _site/visual-performance-suite
+          cp "$RUNNER_TEMP/visual-performance-suite/"{index.html,evidence.json} _site/visual-performance-suite/
+          for name in beat-prism relight type-choreography performance-score beat-ramp cue-sync midi-release; do
+            mkdir -p "_site/visual-performance-suite/$name"
+            for aspect in widescreen portrait; do
+              cp "$RUNNER_TEMP/visual-performance-suite/$name/$aspect."{mp4,png} "_site/visual-performance-suite/$name/"
+            done
+          done
+      - name: Verify and publish the Show Effects Pack
+        run: |
+          ruff check integration/qualify_show_effects.py src/framerudiments/sonic_show_pack.py src/framerudiments/sonic_pack_*.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_show_pack.py tests/test_sonic_pack_optics.py tests/test_sonic_pack_matter.py tests/test_sonic_pack_motion.py tests/test_depth_echo.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_show_effects.py --output "$RUNNER_TEMP/show-effects"
+          mkdir -p _site/show-effects
+          cp "$RUNNER_TEMP/show-effects/"{index.html,evidence.json} _site/show-effects/
+          for name in optics matter kinetic depth-echo; do
+            mkdir -p "_site/show-effects/$name"
+            for aspect in widescreen portrait; do
+              cp "$RUNNER_TEMP/show-effects/$name/$aspect."{mp4,png} "_site/show-effects/$name/"
+            done
+          done
+      - name: Verify and publish On the Hit timing comparisons
+        run: |
+          ruff check integration/qualify_impact_effects.py src/framerudiments/sonic_impact_timing.py src/framerudiments/sonic_pack_impact.py src/framerudiments/sonic_artwork_encores.py src/framerudiments/sonic_artwork_studio.py src/framerudiments/sonic_artwork_optical.py tests/test_sonic_impact_effects.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_impact_effects.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_impact_effects.py --output "$RUNNER_TEMP/impact-effects"
+          mkdir -p _site/impact-effects
+          cp "$RUNNER_TEMP/impact-effects/"{index.html,evidence.json} _site/impact-effects/
+          for name in spectral-caustics-artwork chromatic-shatter drop-iris light-relay accordion-fold orbital-squeeze relief-stamp darkroom-sweep prismatic-outline chromatic-refocus mirror-cascade photon-weave turbine-glass cue-curves rain-glass risograph-bloom elastic-tiles orbit-imprints pulse-swing pulse-rate-cues pulse-rate-ramp pulse-pose-lock louver-flip pendulum-lens pose-route frost-bloom holographic-foil signal-stitches aurora-cutout gobo-orbit paper-shadow-stack collage-peel ink-drift tidal-mirror prism-current radial-punch tape-splice wire-relief facet-mosaic spiral-tunnel halo-eclipse gravity-melt comet-bloom crosshatch-press salt-print zipper-split cylinder-roll chroma-dial lens-ghosts hex-portal ribbon-slalom thermal-wake contact-sheet-pulse moire-screen diamond-split interference-pool banner-wave split-exposure radar-sweep slit-stretch lens-array ember-wash silhouette-cast twist-loop perspective-carpet folded-corners prism-petals tilted-planes pixel-embers cellular-reveal chromatic-bleed; do
+            mkdir -p "_site/impact-effects/$name"
+            for aspect in widescreen portrait; do
+              cp "$RUNNER_TEMP/impact-effects/$name/$aspect."{mp4,png} "_site/impact-effects/$name/"
+            done
+          done
+          for aspect in widescreen portrait; do
+            mkdir -p "_site/impact-effects/pose-route/$aspect-stills"
+            cp "$RUNNER_TEMP/impact-effects/pose-route/$aspect-cues.json" "_site/impact-effects/pose-route/"
+            cp "$RUNNER_TEMP/impact-effects/pose-route/$aspect-stills/"{stills.json,frame-*.png} "_site/impact-effects/pose-route/$aspect-stills/"
+          done
+      - name: Verify and publish artwork handoffs
+        run: |
+          ruff check integration/qualify_impact_handoffs.py src/framerudiments/sonic_show_pack.py src/framerudiments/sonic_style_cues.py src/framerudiments/sonic_cue_inspection.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_impact_handoffs.py --output "$RUNNER_TEMP/impact-handoffs"
+          mkdir -p _site/impact-effects/handoffs/{styles,choreography,cue-to-snare,protected-drop}
+          cp "$RUNNER_TEMP/impact-handoffs/"{index.html,evidence.json,widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/
+          cp "$RUNNER_TEMP/impact-handoffs/styles/"{widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/styles/
+          cp "$RUNNER_TEMP/impact-handoffs/choreography/"{widescreen.mp4,widescreen.png,widescreen-cues.json,portrait.mp4,portrait.png,portrait-cues.json} _site/impact-effects/handoffs/choreography/
+          cp "$RUNNER_TEMP/impact-handoffs/cue-to-snare/"{widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/cue-to-snare/
+          cp "$RUNNER_TEMP/impact-handoffs/protected-drop/"{widescreen.mp4,widescreen.png,portrait.mp4,portrait.png} _site/impact-effects/handoffs/protected-drop/
+          for aspect in widescreen portrait; do
+            mkdir -p "_site/impact-effects/handoffs/choreography/$aspect-stills"
+            cp "$RUNNER_TEMP/impact-handoffs/choreography/$aspect-stills/"{stills.json,frame-*.png} "_site/impact-effects/handoffs/choreography/$aspect-stills/"
+          done
+      - name: Verify and publish Phosphor Scope
+        run: |
+          ruff check src/framerudiments/sonic_scope.py integration/qualify_phosphor_scope.py tests/test_sonic_scope.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_scope.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_phosphor_scope.py --output "$RUNNER_TEMP/phosphor-scope"
+          mkdir -p _site/phosphor-scope/{widescreen,portrait,phase}
+          cp "$RUNNER_TEMP/phosphor-scope/"{index.html,evidence.json,widescreen.png,portrait.png,phase.png} _site/phosphor-scope/
+          for name in widescreen portrait phase; do
+            cp "$RUNNER_TEMP/phosphor-scope/$name/video.mp4" "_site/phosphor-scope/$name/video.mp4"
+          done
+      - name: Verify and publish Living Ink
+        run: |
+          ruff check src/framerudiments/sonic_living_ink.py src/framerudiments/sonic_visualisers.py integration/qualify_living_ink.py tests/test_sonic_living_ink.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_living_ink.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_living_ink.py --output "$RUNNER_TEMP/living-ink"
+          mkdir -p _site/living-ink/{widescreen,portrait}
+          cp "$RUNNER_TEMP/living-ink/"{index.html,evidence.json,widescreen.png,portrait.png} _site/living-ink/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/living-ink/$name/video.mp4" "_site/living-ink/$name/video.mp4"
+          done
+      - name: Verify and publish Motion Paint
+        run: |
+          python -m pip install 'opencv-python-headless==4.13.0.92'
+          ruff check src/framerudiments/sonic_motion_paint.py src/framerudiments/sonic_motion_flow.py integration/qualify_motion_paint.py tests/test_sonic_motion_paint.py
+          python -c "import cv2; assert cv2.__version__ == '4.13.0'"
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_motion_paint.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_motion_paint.py --output "$RUNNER_TEMP/motion-paint"
+          mkdir -p _site/motion-paint/{widescreen,portrait}
+          cp "$RUNNER_TEMP/motion-paint/"{index.html,evidence.json,widescreen.png,portrait.png} _site/motion-paint/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/motion-paint/$name/video.mp4" "_site/motion-paint/$name/video.mp4"
+          done
+      - name: Verify and publish Song Echo Map
+        run: |
+          ruff check src/framerudiments/sonic_echo_map.py src/framerudiments/sonic_echo_analysis.py integration/qualify_song_echo.py tests/test_sonic_echo_map.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_echo_map.py
+          NUMBA_CACHE_DIR="$RUNNER_TEMP/stemlab-numba" python integration/qualify_song_echo.py --output "$RUNNER_TEMP/song-echo-map"
+          mkdir -p _site/song-echo-map/{widescreen,portrait}
+          cp "$RUNNER_TEMP/song-echo-map/"{index.html,evidence.json,song-echo.json,widescreen.png,portrait.png} _site/song-echo-map/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/song-echo-map/$name/video.mp4" "_site/song-echo-map/$name/video.mp4"
+          done
+      - name: Verify and publish the trusted ISF audio demo
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          FRAMERUDIMENTS_REQUIRE_ISF_GL: '1'
+          NUMBA_CACHE_DIR: ${{ runner.temp }}/stemlab-numba
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1-mesa-dri libglx-mesa0
+          python -m pip install -e '.[gpu,scope]'
+          ruff check src/framerudiments/sonic_isf.py src/framerudiments/gl_shader_guard.py src/framerudiments/isf_metadata.py integration/qualify_isf_audio.py tests/test_sonic_isf.py tests/test_isf_metadata.py tests/test_gl_shader_guard.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sonic_isf.py tests/test_isf_metadata.py tests/test_gl_shader_guard.py
+          python integration/qualify_isf_audio.py --output "$RUNNER_TEMP/isf-audio"
+          mkdir -p _site/isf-audio/{widescreen,portrait}
+          cp "$RUNNER_TEMP/isf-audio/"{index.html,evidence.json,widescreen.png,portrait.png,isf-audio-prism.fs} _site/isf-audio/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/isf-audio/$name/video.mp4" "_site/isf-audio/$name/video.mp4"
+          done
+      - name: Verify and publish ISF shader bank and feedback
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '2'
+          FRAMERUDIMENTS_REQUIRE_ISF_GL: '1'
+          NUMBA_CACHE_DIR: ${{ runner.temp }}/stemlab-numba
+        run: |
+          ruff check src/framerudiments/sonic_isf.py src/framerudiments/isf_body_guard.py src/framerudiments/isf_catalogue.py integration/qualify_isf_bank.py tests/test_isf_feedback_bank.py tests/test_isf_bounded_controls.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_isf_feedback_bank.py tests/test_isf_bounded_controls.py
+          python integration/qualify_isf_bank.py --output "$RUNNER_TEMP/isf-bank"
+          mkdir -p _site/isf-bank/show
+          cp "$RUNNER_TEMP/isf-bank/"{index.html,poster.png,catalogue.json,evidence.json} _site/isf-bank/
+          cp "$RUNNER_TEMP/isf-bank/show/video.mp4" _site/isf-bank/show/
+          cp -r "$RUNNER_TEMP/isf-bank/shaders" _site/isf-bank/
+      - name: Verify and publish ISF image and footage filters
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '2'
+          FRAMERUDIMENTS_REQUIRE_ISF_GL: '1'
+          NUMBA_CACHE_DIR: ${{ runner.temp }}/stemlab-numba
+        run: |
+          ruff check src/framerudiments/isf_image_input.py src/framerudiments/sonic_isf.py integration/qualify_isf_filters.py tests/test_isf_image_filters.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_isf_image_filters.py tests/test_isf_definite_assignment.py tests/test_isf_pass_sizes.py tests/test_isf_vector_flow.py tests/test_isf_named_images.py tests/test_isf_imports.py tests/test_isf_work_budgets.py
+          python integration/qualify_isf_filters.py --output "$RUNNER_TEMP/isf-filters"
+          mkdir -p _site/isf-filters/{widescreen,portrait}
+          cp "$RUNNER_TEMP/isf-filters/"{index.html,evidence.json,catalogue.json,widescreen.png,portrait.png} _site/isf-filters/
+          cp -r "$RUNNER_TEMP/isf-filters/shaders" _site/isf-filters/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/isf-filters/$name/video.mp4" "_site/isf-filters/$name/video.mp4"
+          done
+      - name: Verify and publish timed ISF transitions
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '2'
+          FRAMERUDIMENTS_REQUIRE_ISF_GL: '1'
+          NUMBA_CACHE_DIR: ${{ runner.temp }}/stemlab-numba
+        run: |
+          ruff check src/framerudiments/isf_image_input.py src/framerudiments/sonic_isf.py integration/qualify_isf_transitions.py tests/test_isf_transitions.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_isf_transitions.py tests/test_isf_compatibility.py tests/test_isf_branch_flow.py
+          python integration/qualify_isf_transitions.py --output "$RUNNER_TEMP/isf-transitions"
+          mkdir -p _site/isf-transitions/{widescreen,portrait}
+          cp "$RUNNER_TEMP/isf-transitions/"{index.html,evidence.json,catalogue.json,widescreen.png,portrait.png} _site/isf-transitions/
+          cp -r "$RUNNER_TEMP/isf-transitions/shaders" _site/isf-transitions/
+          for name in widescreen portrait; do
+            cp "$RUNNER_TEMP/isf-transitions/$name/video.mp4" "_site/isf-transitions/$name/video.mp4"
+          done
+      - name: Verify and publish the reviewed upstream ISF profiles
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '2'
+          FRAMERUDIMENTS_REQUIRE_ISF_GL: '1'
+          NUMBA_CACHE_DIR: ${{ runner.temp }}/stemlab-numba
+        run: |
+          ruff check src/framerudiments/isf_legacy_*.py integration/qualify_isf_legacy.py tests/test_isf_legacy_profiles.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_isf_legacy_profiles.py
+          upstream="$RUNNER_TEMP/reviewed-isf-source"
+          review=395072d48b3ce7351ccb20a5fda54470591324df
+          git init -q "$upstream"
+          git -C "$upstream" fetch --depth=1 https://github.com/VIDVOX/ISF-Files.git "$review"
+          git -C "$upstream" checkout --detach "$review"
+          python integration/qualify_isf_legacy.py --upstream "$upstream/ISF" --output "$RUNNER_TEMP/isf-legacy"
+          mkdir -p _site/isf-legacy/show
+          cp "$RUNNER_TEMP/isf-legacy/"{index.html,poster.png,evidence.json,catalogue.json} _site/isf-legacy/
+          cp "$RUNNER_TEMP/isf-legacy/show/video.mp4" _site/isf-legacy/show/
+      - name: Verify and publish offline Stage Map
+        run: |
+          ruff check src/framerudiments/stage_surfaces.py integration/qualify_stage_surfaces.py tests/test_stage_surfaces.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_stage_surfaces.py
+          python integration/qualify_stage_surfaces.py --source _site/pressure-emblem/widescreen/video.mp4 --output "$RUNNER_TEMP/stage-map"
+          mkdir -p _site/stage-map
+          cp "$RUNNER_TEMP/stage-map/"{index.html,layout.json} _site/stage-map/
+          cp -r "$RUNNER_TEMP/stage-map/screens" _site/stage-map/
+      - name: Test, render and verify beat-synced sprite sheets
+        run: |
+          ruff check src/framerudiments/sprite_animation.py scripts/demo_sprite_animation.py tests/test_sprite_animation.py
+          python -m pytest -q tests/test_sprite_animation.py
+          python scripts/demo_sprite_animation.py "$RUNNER_TEMP/sprite-animations" --ffmpeg "$(command -v ffmpeg)" --pages _site/sprite-animations
+          for asset in index.html video.mp4 poster.png sheet.png evidence.json; do
+            test -s "_site/sprite-animations/$asset" || exit 1
+          done
+      - name: Render and verify eight native particle choreography examples
+        run: |
+          ruff check scripts/demo_particle_programs.py scripts/particle_fx_kinetic.py scripts/particle_fx_magic.py
+          ruff check src/framerudiments/particle_program.py src/framerudiments/particle_timing.py src/framerudiments/particle_live_controls.py tests/test_particle_program.py tests/test_particle_timing.py tests/test_particle_live_controls.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_particle_program.py tests/test_particle_timing.py tests/test_particle_live_controls.py
+          python scripts/demo_particle_programs.py "$RUNNER_TEMP/particle-programs" --pages _site/particle-programs --jobs 2
+          for asset in index.html montage.mp4 evidence.json; do
+            test -s "_site/particle-programs/$asset" || exit 1
+          done
+          for effect in fireworks fountains spells breaking-waves bubble-pops lyric-glitter portals vortex-smoke; do
+            for asset in video.mp4 poster.png project.zip evidence.json; do
+              test -s "_site/particle-programs/$effect/$asset" || exit 1
+            done
+          done
       - name: Generate particles and smoke gallery
         run: python scripts/generate_particle_gallery.py --output _site
       - name: Generate variable-tempo and word-timing gallery
@@ -69,6 +414,160 @@ jobs:
         run: python scripts/generate_supersampling_gallery.py --output _site
       - name: Generate Butterchurn/projectM layer-routing demonstrations
         run: python scripts/generate_visualiser_routing_gallery.py --output _site
+      - name: Validate M11.5 native character gallery contracts
+        run: python -m pytest -q tests/test_m11_5_gallery.py
+      - name: Lint M11.5 gallery generator and regression tests
+        run: ruff check scripts/generate_m11_5_gallery.py tests/test_m11_5_gallery.py
+      - name: Build M11.5 authentic character / native transition gallery
+        run: python scripts/generate_m11_5_gallery.py --output _site
+      - name: Verify M11.5 published posters, frame receipts and videos
+        run: python scripts/generate_m11_5_gallery.py --verify _site/m11-5
+      - name: Validate standalone public timeline fixture
+        run: |
+          python -m pytest -q tests/test_timeline_gallery_pages.py
+          ruff check scripts/generate_timeline_gallery_audio.py tests/test_timeline_gallery_pages.py
+      - name: Build the real shared React timeline for GitHub Pages
+        run: |
+          npm --prefix authoring install --no-audit --no-fund
+          node -e "const p=require('./authoring/node_modules/react-timeline-sequence/package.json');if(p.version!=='0.4.0')process.exit(1)"
+          npm --prefix authoring run build:gallery
+          mkdir -p _site/timeline
+          cp authoring/dist-timeline/timeline-gallery.html _site/timeline/index.html
+          cp -R authoring/dist-timeline/assets _site/timeline/assets
+          python scripts/generate_timeline_gallery_audio.py --output _site/timeline
+          python scripts/generate_timeline_gallery_audio.py --output _site/timeline --verify
+      - name: Publish source-pinned OpenTimelineIO companion for public timeline
+        run: |
+          python -m pytest -q tests/test_m13_timeline_pages.py
+          ruff check scripts/generate_m13_timeline_example.py tests/test_m13_timeline_pages.py
+          python scripts/generate_m13_timeline_example.py --site _site/timeline
+          python scripts/generate_m13_timeline_example.py --site _site/timeline --verify
+          test -s _site/timeline/example.otio
+      - name: Publish real M15.2 GStreamer variable-PTS and synthetic live-capture demo
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg jackd2
+          ruff check src/framerudiments/gstreamer_ingest_m15.py tests/test_gstreamer_ingest_m15.py integration/qualify_gstreamer_ingest_m15.py
+          python -m pytest -q tests/test_gstreamer_ingest_m15.py
+          python integration/qualify_gstreamer_ingest_m15.py --output _site/m15-2
+          test -s _site/m15-2/index.html && test -s _site/m15-2/ingest/index.json
+          test -s _site/m15-2/live/index.json && test -s _site/m15-2/source-vfr.mp4
+      - name: Render and publish real M15.3 OpenFX C filter demonstration
+        run: |
+          ruff check src/framerudiments/openfx_m15.py src/framerudiments/openfx_host_m15.py src/framerudiments/openfx_m15_cli.py integration/qualify_openfx_m15.py
+          python integration/qualify_openfx_m15.py --output _site/m15-3
+          test -s _site/m15-3/index.html && test -s _site/m15-3/qualification.json
+          test "$(find _site/m15-3 -name 'reference-*.png' | wc -l)" -eq 4
+      - name: Publish native M15.4 OpenUSD geometry and float AOV gallery
+        run: |
+          python -m pip install -e '.[openusd,colour_aov]'
+          python -m pytest -q tests/test_usd_m15.py
+          python integration/qualify_usd_m15.py --output _site/m15-4
+          test -s _site/m15-4/index.html && test -s _site/m15-4/qualification.json
+          test "$(find _site/m15-4 -name 'frame-*.exr' | wc -l)" -eq 3
+      - name: Publish native M15.5 OSC capture and replay demonstration
+        run: |
+          python integration/qualify_osc_controls_m15.py --output _site/m15-5
+          test -s _site/m15-5/index.html && test -s _site/m15-5/render/video.mp4
+          test -s _site/m15-5/qualification.json
+      - name: Qualify native per-layer reuse and encoded output parity
+        run: |
+          python integration/qualify_layer_cache.py --output _layer_cache_proof
+          mkdir -p _site/layer-cache/base _site/layer-cache/edited
+          cp _layer_cache_proof/index.html _layer_cache_proof/comparison.png _layer_cache_proof/base-poster.png _layer_cache_proof/edited-poster.png _layer_cache_proof/qualification.json _layer_cache_proof/edited-framehash.txt _site/layer-cache/
+          cp _layer_cache_proof/base/video.mp4 _site/layer-cache/base/video.mp4
+          cp _layer_cache_proof/edited/video.mp4 _site/layer-cache/edited/video.mp4
+      - name: Select the qualified optional MIDI capture interpreter
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Publish real native MIDI capture and device-free replay demonstration
+        run: |
+          python -m pip install --only-binary python-rtmidi -e '.[dev,midi]'
+          python integration/qualify_midi_controls_m15.py --output _site/m15-5-midi
+          test -s _site/m15-5-midi/index.html && test -s _site/m15-5-midi/render/video.mp4
+          test -s _site/m15-5-midi/native-ownership.json
+      - name: Publish native note keyboard and highway demonstration
+        run: |
+          python integration/qualify_note_visualisers.py --native-midi --output _note_visualisers_proof
+          mkdir -p _site/note-visualisers
+          cp _note_visualisers_proof/index.html _note_visualisers_proof/comparison.png _note_visualisers_proof/qualification.json _site/note-visualisers/
+          cp _note_visualisers_proof/*-poster.png _site/note-visualisers/
+          for view in piano-roll rising-notes note-highway; do
+            mkdir -p "_site/note-visualisers/$view"
+            cp "_note_visualisers_proof/$view/video.mp4" "_site/note-visualisers/$view/video.mp4"
+          done
+          test -s _note_visualisers_proof/native-ownership.json
+      - name: Publish arrangement-first native note suite
+        run: |
+          python integration/qualify_note_suite.py --output _note_suite_proof
+          mkdir -p _site/note-suite
+          cp _note_suite_proof/index.html _note_suite_proof/comparison.png _note_suite_proof/qualification.json _site/note-suite/
+          cp _note_suite_proof/*-poster.png _site/note-suite/
+          for view in arrangement-scroll arrangement-overview drum-lanes pad-grid pitch-wheel fretboard tablature score note-impacts piano-roll rising-notes note-highway vocal-guide rhythm-receptors keyboard-practice midi-stave-and-tab; do
+            mkdir -p "_site/note-suite/$view"
+            cp "_note_suite_proof/$view/video.mp4" "_site/note-suite/$view/video.mp4"
+          done
+      - name: Publish native spatial MIDI score camera demos
+        run: |
+          python integration/qualify_spatial_score.py --output _spatial_note_proof
+          mkdir -p _site/spatial-score
+          cp _spatial_note_proof/{index.html,evidence.json,reading.png,orbit.png} _site/spatial-score/
+          for view in reading orbit; do
+            mkdir -p "_site/spatial-score/$view"
+            cp "_spatial_note_proof/$view/video.mp4" "_site/spatial-score/$view/video.mp4"
+          done
+      - name: Publish native 3D MIDI instrument demos
+        run: |
+          python integration/qualify_instrument_views.py --output _instrument_proof
+          mkdir -p _site/midi-instruments
+          cp _instrument_proof/{index.html,evidence.json,piano.png,guitar.png} _site/midi-instruments/
+          for view in piano guitar; do
+            mkdir -p "_site/midi-instruments/$view"
+            cp "_instrument_proof/$view/video.mp4" "_site/midi-instruments/$view/video.mp4"
+          done
+      - name: Publish the kinetic MIDI sculpture
+        run: |
+          python integration/qualify_kinetic_instrument.py --output _kinetic_midi_proof
+          mkdir -p _site/midi-kinetic/sculpture
+          cp _kinetic_midi_proof/{index.html,evidence.json,poster.png} _site/midi-kinetic/
+          cp _kinetic_midi_proof/sculpture/video.mp4 _site/midi-kinetic/sculpture/
+      - name: Publish the harmonic MIDI lattice
+        run: |
+          python integration/qualify_harmonic_lattice.py --output _harmonic_lattice_proof
+          mkdir -p _site/midi-harmony/lattice
+          cp _harmonic_lattice_proof/{index.html,evidence.json,poster.png} _site/midi-harmony/
+          cp _harmonic_lattice_proof/lattice/video.mp4 _site/midi-harmony/lattice/
+      - name: Publish the synthetic and Squier photo-fretboard demos
+        run: |
+          python integration/qualify_photo_fretboard.py --public-gallery --output _photo_fretboard_proof
+          mkdir -p _site/photo-fretboard/{example,squier/example}
+          cp _photo_fretboard_proof/{index.html,evidence.json,poster.png} _site/photo-fretboard/
+          cp _photo_fretboard_proof/example/video.mp4 _site/photo-fretboard/example/
+          cp _photo_fretboard_proof/squier/{evidence.json,poster.png} _site/photo-fretboard/squier/
+          cp _photo_fretboard_proof/squier/example/video.mp4 _site/photo-fretboard/squier/example/
+      - name: Publish the voice-leading ribbons demo
+        run: |
+          python integration/qualify_voice_ribbons.py --output _voice_ribbon_proof
+          mkdir -p _site/voice-ribbons/example
+          cp _voice_ribbon_proof/{index.html,evidence.json,poster.png} _site/voice-ribbons/
+          cp _voice_ribbon_proof/example/video.mp4 _site/voice-ribbons/example/
+      - name: Publish the groove microscope comparison
+        run: |
+          python integration/qualify_groove_microscope.py --output _groove_proof
+          mkdir -p _site/groove-microscope/{straight,swing}
+          cp _groove_proof/{index.html,evidence.json,straight.png,swing.png} _site/groove-microscope/
+          for view in straight swing; do
+            cp "_groove_proof/$view/video.mp4" "_site/groove-microscope/$view/video.mp4"
+          done
+      - name: Publish the MIDI motif map
+        run: |
+          python integration/qualify_motif_map.py --output _motif_proof
+          mkdir -p _site/motif-map/example
+          cp _motif_proof/{index.html,evidence.json,poster.png} _site/motif-map/
+          cp _motif_proof/example/video.mp4 _site/motif-map/example/
       - name: Validate generated site and image count
         run: |
           python - <<'PY'
@@ -84,6 +583,91 @@ jobs:
               assert item['native_drivers'] == ['circle', 'bounce']
               assert all((p / 'lab' / item['name'] / f'{i}.png').is_file() for i in range(len(data['frames'])))
           assert (p / 'index.html').is_file() and (p / '.nojekyll').exists()
+          assert 'impact-effects/' in (p / 'index.html').read_text(encoding='utf-8')
+          timing = p / 'impact-effects'
+          assert (timing / 'index.html').stat().st_size > 0
+          comparison = json.loads((timing / 'evidence.json').read_text())
+          assert comparison['status'] == 'passed'
+          assert set(comparison['clips']) == {
+              'spectral-caustics-artwork', 'chromatic-shatter', 'drop-iris', 'light-relay', 'accordion-fold',
+              'orbital-squeeze', 'relief-stamp', 'darkroom-sweep', 'prismatic-outline', 'chromatic-refocus',
+              'mirror-cascade', 'photon-weave', 'turbine-glass', 'cue-curves',
+              'rain-glass', 'risograph-bloom', 'elastic-tiles', 'orbit-imprints', 'pulse-swing', 'pulse-rate-cues', 'pulse-rate-ramp', 'pulse-pose-lock',
+              'louver-flip', 'pendulum-lens', 'pose-route', 'frost-bloom', 'holographic-foil', 'signal-stitches', 'aurora-cutout', 'gobo-orbit', 'paper-shadow-stack', 'collage-peel', 'ink-drift', 'tidal-mirror', 'prism-current', 'radial-punch', 'tape-splice', 'wire-relief', 'facet-mosaic', 'spiral-tunnel', 'halo-eclipse', 'gravity-melt', 'comet-bloom', 'crosshatch-press', 'salt-print', 'zipper-split', 'cylinder-roll', 'chroma-dial', 'lens-ghosts',
+              'hex-portal', 'ribbon-slalom', 'thermal-wake', 'contact-sheet-pulse', 'moire-screen', 'diamond-split',
+              'interference-pool', 'banner-wave', 'split-exposure', 'radar-sweep',
+              'slit-stretch', 'lens-array', 'ember-wash', 'silhouette-cast',
+              'twist-loop', 'perspective-carpet', 'folded-corners', 'prism-petals',
+              'tilted-planes', 'pixel-embers', 'cellular-reveal', 'chromatic-bleed',
+          }
+          for name, versions in comparison['clips'].items():
+              assert set(versions) == {'widescreen', 'portrait'}
+              for aspect, proof in versions.items():
+                  assert proof['verified_matches'] and proof['cold_and_backward_seek_verified']
+                  assert all((timing / name / (aspect + suffix)).stat().st_size > 0 for suffix in ('.mp4', '.png'))
+          for aspect, proof in comparison['clips']['pose-route'].items():
+              directory = timing / 'pose-route'
+              audit = json.loads((directory / proof['pose_audit']).read_text())
+              assert audit['exported_video']['exact_frame_grid'] and audit['exported_video']['sha256'] == proof['sha256']
+              marks = {m['kind']: m for m in audit['layers'][0]['marks'] if 'pulse_pose' in m}
+              pose = marks['pose_lock']
+              assert pose['pose_locked'] and pose['render_pulse_phase'] == .25
+              assert all(m['status'] == 'landed' and m['exported_video']['status'] == 'exact' for m in marks.values())
+              stills = directory / proof['pose_stills']
+              index = json.loads((stills / 'stills.json').read_text())
+              assert index['video_sha256'] == proof['sha256']
+              assert {f['frame'] for f in index['frames']} == {m['frame'] for m in marks.values()}
+              assert all((stills / f['file']).stat().st_size > 0 for f in index['frames'])
+          handoffs = timing / 'handoffs'
+          assert 'handoffs/' in (timing / 'index.html').read_text(encoding='utf-8')
+          assert (handoffs / 'index.html').stat().st_size > 0
+          handoff_result = json.loads((handoffs / 'evidence.json').read_text())
+          assert handoff_result['status'] == 'passed'
+          assert set(handoff_result['clips']) == {'widescreen', 'portrait'}
+          for aspect, clip in handoff_result['clips'].items():
+              assert set(clip['at_cues']) == {'Wash', 'Glass', 'Release', 'Clean'}
+              assert len(clip['handoff']) >= 5
+              assert all((handoffs / (aspect + suffix)).stat().st_size > 0 for suffix in ('.mp4', '.png'))
+          assert set(handoff_result['cue_style_clips']) == {'widescreen', 'portrait'}
+          for aspect, clip in handoff_result['cue_style_clips'].items():
+              assert set(clip['cue_styles']) == {'Wash', 'Glass'} and len(clip['handoff']) >= 5
+              assert clip['cue_styles']['Wash']['palette'] != clip['cue_styles']['Glass']['palette']
+              assert all((handoffs / 'styles' / (aspect + suffix)).stat().st_size > 0
+                         for suffix in ('.mp4', '.png'))
+          assert set(handoff_result['mixed_source_clips']) == {'widescreen', 'portrait'}
+          for aspect, clip in handoff_result['mixed_source_clips'].items():
+              assert clip['fps'] == 60 and clip['frames'] == 210 and clip['backward_seek_verified']
+              assert [hit['anchor_source'] for hit in clip['impacts']] == ['peak', 'cue', 'peak', 'peak']
+              assert len(clip['handoff']) >= 5 and clip['at_cues']['Quiet'] > clip['at_cues']['Snare 3']
+              assert clip['decoded_pcm_sha256'] == handoff_result['clips'][aspect]['decoded_pcm_sha256']
+              assert all((handoffs / 'cue-to-snare' / (aspect + suffix)).stat().st_size > 0
+                         for suffix in ('.mp4', '.png'))
+          assert set(handoff_result['guarded_source_clips']) == {'widescreen', 'portrait'}
+          for aspect, clip in handoff_result['guarded_source_clips'].items():
+              assert clip['fps'] == 60 and clip['frames'] == 210 and clip['backward_seek_verified']
+              assert clip['held_across_guarded_peak'] and len(clip['guarded_peaks']) == 1
+              assert clip['guarded_peaks'][0]['would_sample_frame'] == clip['at_cues']['Skipped snare']
+              assert clip['decoded_pcm_sha256'] == handoff_result['mixed_source_clips'][aspect]['decoded_pcm_sha256']
+              assert all((handoffs / 'protected-drop' / (aspect + suffix)).stat().st_size > 0
+                         for suffix in ('.mp4', '.png'))
+          assert set(handoff_result['choreography_clips']) == {'widescreen', 'portrait'}
+          for aspect, clip in handoff_result['choreography_clips'].items():
+              assert clip['style_samples'][0][1] == 0 and clip['style_samples'][-1][1] == 1
+              assert next(row[0] for row in clip['style_samples'] if row[1] == 1) == clip['style_lock_frame']
+              assert all((handoffs / 'choreography' / (aspect + suffix)).stat().st_size > 0
+                         for suffix in ('.mp4', '.png'))
+              audit = json.loads((handoffs / 'choreography' / (aspect + '-cues.json')).read_text())
+              assert audit['exported_video']['exact_frame_grid']
+              assert any(m['kind'] == 'style_end' and m['status'] == 'landed'
+                         and m['frame'] == clip['style_lock_frame'] and m['exported_video']['status'] == 'exact'
+                         for m in audit['layers'][0]['marks'])
+              stills = handoffs / 'choreography' / (aspect + '-stills')
+              index = json.loads((stills / 'stills.json').read_text())
+              assert index['video_sha256'] == audit['exported_video']['sha256']
+              assert {img['frame'] for img in index['frames']} == {
+                  clip['style_samples'][0][0], clip['style_lock_frame'], clip['at_cues']['Release'], clip['at_cues']['Clean'],
+              }
+              assert all((stills / img['file']).stat().st_size > 0 for img in index['frames'])
           assert (p / 'scopes/index.html').is_file()
           assert (p / 'scopes/examples.json').is_file()
           assert len(list((p / 'scopes').glob('*/*.png'))) == 24

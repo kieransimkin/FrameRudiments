@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="300" viewBox="0 0 1000 300" role="img" aria-labelledby="title desc">
+  <title id="title">One caption source, two text outputs</title>
+  <desc id="desc">The source phrase It's ready is preserved in both raster captions and a plain UTF-8 SRT. This is a generated explanatory diagram.</desc>
+  <rect width="1000" height="300" fill="#101b2d"/>
+  <g fill="#eef5ff" font-family="sans-serif" text-anchor="middle">
+    <rect x="30" y="90" width="270" height="120" rx="15" fill="#263d5c"/>
+    <text x="165" y="130" font-size="21">Frame ledger</text>
+    <text x="165" y="171" font-size="25">It's “ready” — café</text>
+    <path d="M310 150H460M425 125L460 150L425 175M460 150L530 80M460 150L530 225" fill="none" stroke="#89d9c4" stroke-width="4"/>
+    <rect x="550" y="25" width="420" height="100" rx="15" fill="#263d5c"/>
+    <text x="760" y="62" font-size="21">Raster caption</text>
+    <text x="760" y="99" font-size="25">It's “ready” — café</text>
+    <rect x="550" y="170" width="420" height="100" rx="15" fill="#263d5c"/>
+    <text x="760" y="207" font-size="21">Plain UTF-8 SRT</text>
+    <text x="760" y="244" font-size="25">It's “ready” — café</text>
+  </g>
+</svg>

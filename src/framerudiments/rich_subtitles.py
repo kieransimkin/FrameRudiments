@@ -141,7 +141,7 @@ class RichTextAppearance:
     def _relief(row, name):
         fields(row, {"depth", "strength", "angle", "highlight", "shadow"}, name)
         return dict(
-            depth=integer(row.get("depth", 0), f"{name} depth", maximum=12),
+            depth=number(row.get("depth", 0), f"{name} depth", minimum=0, maximum=12),
             strength=number(row.get("strength", 0.65), f"{name} strength", minimum=0, maximum=1),
             angle=number(row.get("angle", 135), f"{name} angle", minimum=-360, maximum=360),
             highlight=rgba(row.get("highlight", "#ffffff"), f"{name} highlight"),
@@ -161,8 +161,8 @@ class RichTextAppearance:
     def _shadow(row):
         fields(row, {"dx", "dy", "blur", "opacity", "colour"}, "subtitle drop shadow")
         return dict(
-            dx=integer(row.get("dx", 0), "shadow dx", minimum=-64, maximum=64),
-            dy=integer(row.get("dy", 0), "shadow dy", minimum=-64, maximum=64),
+            dx=number(row.get("dx", 0), "shadow dx", minimum=-64, maximum=64),
+            dy=number(row.get("dy", 0), "shadow dy", minimum=-64, maximum=64),
             blur=number(row.get("blur", 0), "shadow blur", minimum=0, maximum=32),
             opacity=number(row.get("opacity", 0), "shadow opacity", minimum=0, maximum=1),
             colour=rgba(row.get("colour", "#000000"), "shadow colour"),
@@ -219,15 +219,8 @@ class RichTextAppearance:
         layer = Image.new("RGBA", size)
         shadow = self.shadow
         if shadow["opacity"]:
-            shifted = ImageChops.offset(mask, shadow["dx"], shadow["dy"])
-            if shadow["dx"] > 0:
-                ImageDraw.Draw(shifted).rectangle((0, 0, shadow["dx"] - 1, size[1]), fill=0)
-            elif shadow["dx"] < 0:
-                ImageDraw.Draw(shifted).rectangle((size[0] + shadow["dx"], 0, size[0], size[1]), fill=0)
-            if shadow["dy"] > 0:
-                ImageDraw.Draw(shifted).rectangle((0, 0, size[0], shadow["dy"] - 1), fill=0)
-            elif shadow["dy"] < 0:
-                ImageDraw.Draw(shifted).rectangle((0, size[1] + shadow["dy"], size[0], size[1]), fill=0)
+            from .transforms import translate_mask
+            shifted = translate_mask(mask, (shadow['dx'], shadow['dy']))
             if shadow["blur"]:
                 shifted = shifted.filter(ImageFilter.GaussianBlur(shadow["blur"]))
             layer.alpha_composite(_tinted(_strength(shifted, shadow["opacity"]), shadow["colour"]))
@@ -268,9 +261,10 @@ class RichTextAppearance:
             if depth == 0 or not setting["strength"]:
                 continue
             angle = math.radians(setting["angle"])
-            dx, dy = round(math.cos(angle) * depth), round(math.sin(angle) * depth)
-            light = ImageChops.subtract(mask, ImageChops.offset(mask, dx, dy))
-            dark = ImageChops.subtract(mask, ImageChops.offset(mask, -dx, -dy))
+            from .transforms import translate_mask
+            dx, dy = math.cos(angle)*depth, math.sin(angle)*depth
+            light = ImageChops.subtract(mask, translate_mask(mask, (dx, dy)))
+            dark = ImageChops.subtract(mask, translate_mask(mask, (-dx, -dy)))
             layer.alpha_composite(_tinted(_strength(light, setting["strength"]), setting["highlight"]))
             layer.alpha_composite(_tinted(_strength(dark, setting["strength"]), setting["shadow"]))
         image.alpha_composite(layer, (x0, y0))

@@ -1,10 +1,10 @@
 """Shared render runner, cleanup, evidence and representative encoded stills."""
 
 from pathlib import Path
+from os import PathLike
 import subprocess
 import json
 import hashlib
-import shutil
 import traceback
 import gc
 from copy import deepcopy
@@ -22,6 +22,8 @@ from .progress import ProgressReporter
 from .subtitles import export_subtitles
 from .visualisers import EffectChain
 from .work_cache import WorkingCache, stage_project_inputs
+from .resume import equivalent_runtime_inputs, prefix_strategy
+from .storage_wait import retry_storage, wait_for_space
 
 
 def _exception_details(exc):
@@ -208,7 +210,20 @@ def extract_encoded_checkpoints(ffmpeg, video, directory, frames, *, batch_size=
             (directory / f"checkpoint-{i:08}.png").rename(directory / f"encoded-{frame:08}.png")
 
 
-def _prepare(project, output, ffmpeg, ffprobe, scene, renderers, *, resume=False, input_cache=None):
+def _validate_layer_cache_location(layer_cache, output):
+    if layer_cache is None or layer_cache is False:
+        return
+    from .layer_frame_cache import LayerFrameCache
+    location = layer_cache.root if isinstance(layer_cache, LayerFrameCache) else layer_cache
+    if isinstance(location, (str, PathLike)):
+        cache_path, output_path = Path(location).resolve(), Path(output).resolve()
+        if (cache_path == output_path or output_path in cache_path.parents
+                or cache_path in output_path.parents):
+            raise ValueError('Layer cache must be separate from render output')
+
+
+def _prepare(project, output, ffmpeg, ffprobe, scene, renderers, *, resume=False, input_cache=None,
+             layer_cache=None):
     project = Project.load(project) if not isinstance(project, Project) else project
     ffmpeg, ffprobe = encoding.binaries(ffmpeg, ffprobe)
     project.verify_inputs()
@@ -220,7 +235,9 @@ def _prepare(project, output, ffmpeg, ffprobe, scene, renderers, *, resume=False
     source_probe = encoding.validate_audio(project, ffprobe)
     # Cached references must be installed before any compositor dependency is
     # opened, otherwise fonts and imagery can still read from final storage.
-    compositor = Compositor(project, scene=scene, renderers=renderers)
+    _validate_layer_cache_location(layer_cache, output)
+    cache_options = {'layer_cache': layer_cache} if layer_cache is not None else {}
+    compositor = Compositor(project, scene=scene, renderers=renderers, **cache_options)
     # Include dependencies registered during compositor setup in the plan.
     canonical_plan["inputs"].extend(deepcopy(project.inputs[initial_input_count:]))
     output = Path(output).resolve()
@@ -230,7 +247,14 @@ def _prepare(project, output, ffmpeg, ffprobe, scene, renderers, *, resume=False
         existing = json.loads((output / "plan.json").read_text(encoding="utf-8"))
         # Older jobs can still resume at their original cache location.
         if existing != canonical_plan and existing != previous_plan_format:
-            raise ValueError("Chunked resume project differs from the prepared plan")
+            relocated = equivalent_runtime_inputs(existing, canonical_plan)
+            if relocated is None:
+                raise ValueError("Chunked resume project differs from the prepared plan")
+            write_json(output / "resume-runtime-relocation.json", {
+                "schema": "framerudiments.runtime-input-relocation.v1",
+                "relocations": relocated,
+                "original_plan_preserved": True,
+            })
     if not resume:
         output.mkdir(parents=True, exist_ok=False)
         (output / "qa").mkdir()
@@ -264,6 +288,7 @@ def preflight(
     renderers=None,
     max_frames=None,
     progress_interval_seconds=10.0,
+    layer_cache=None,
 ):
     p = Project.load(project) if not isinstance(project, Project) else project
     if max_frames is None:
@@ -272,7 +297,8 @@ def preflight(
         raise ValueError(f"Preflight max_frames must be an integer in [1,{p.frame_count}]")
     else:
         frame_count = max_frames
-    p, out, ffmpeg, ffprobe, compositor = _prepare(p, output, ffmpeg, ffprobe, scene, renderers)
+    p, out, ffmpeg, ffprobe, compositor = _prepare(p, output, ffmpeg, ffprobe, scene, renderers,
+                                                layer_cache=layer_cache)
     selected = {frame for frame in checkpoints(p) if frame < frame_count}
     selected.add(frame_count - 1)
     scope = dict(
@@ -340,6 +366,7 @@ def preflight(
             p.summary(),
             preflight_scope=scope,
             composition=compositor.evidence(),
+            layer_cache=getattr(compositor, "layer_cache_stats", lambda: None)(),
             full_frame_effects=effects.evidence() if effects else None,
             analysis_sidecar=_sidecar(out),
             state=(
@@ -372,6 +399,7 @@ def preflight(
         compositor.close()
 
 
+@retry_storage
 def render(
     project,
     output,
@@ -389,12 +417,14 @@ def render(
     progress_interval_seconds=10.0,
     work_cache=None,
     reserve_bytes=None,
+    layer_cache=None,
 ):
     """Render a project, chunking videos longer than 30 seconds by default."""
     cache = None
     cache_active = False
     active_output = Path(output).resolve()
     try:
+        _validate_layer_cache_location(layer_cache, output)
         prepared = Project.load(project) if not isinstance(project, Project) else project
         use_chunks = should_chunk(prepared) if chunked is None else chunked
         if type(use_chunks) is not bool:
@@ -431,6 +461,7 @@ def render(
                 min_free_bytes=min_free_bytes,
                 progress_interval_seconds=progress_interval_seconds,
                 input_cache=cache.inputs if cache else None,
+                layer_cache=layer_cache,
             )
         else:
             result = _render_single(
@@ -444,6 +475,8 @@ def render(
                 crf=crf,
                 progress_interval_seconds=progress_interval_seconds,
                 input_cache=cache.inputs if cache else None,
+                layer_cache=layer_cache,
+                min_free_bytes=min_free_bytes,
             )
         if cache:
             result = cache.promote(result)
@@ -489,9 +522,12 @@ def _render_single(
     crf=20,
     progress_interval_seconds=10.0,
     input_cache=None,
+    layer_cache=None,
+    min_free_bytes=536870912,
 ):
     p, out, ffmpeg, ffprobe, compositor = _prepare(
-        project, output, ffmpeg, ffprobe, scene, renderers, input_cache=input_cache
+        project, output, ffmpeg, ffprobe, scene, renderers, input_cache=input_cache,
+        layer_cache=layer_cache
     )
     candidate, final = out / "candidate.mp4", out / "video.mp4"
     cmd = encoding.command(p, candidate, ffmpeg, preset=preset, crf=crf)
@@ -536,7 +572,9 @@ def _render_single(
             for n in range(p.frame_count):
                 active_frame = n
                 progress.active(n)
+                wait_for_space(out, min_free_bytes, progress=progress)
                 image, context = compositor.frame(n, apply_quality=False)
+                wait_for_space(out, min_free_bytes, progress=progress)
                 if effects:
                     if n in selected:
                         image.save(out / "qa" / f"composed-{n:08}.png")
@@ -563,7 +601,13 @@ def _render_single(
         p.verify_inputs()
         phase = "verifying encoded candidate"
         progress.phase(phase, completed_frames=p.frame_count)
+        presentation = None
+        if p.purpose == "canvas":
+            from .canvas_duration import align_canvas_duration
+            presentation = align_canvas_duration(candidate, p.duration)
         verified = encoding.verify(candidate, p, ffmpeg, ffprobe)
+        if presentation is not None:
+            verified["canvas_presentation"] = presentation
         source_audio = encoding.probe(p.audio_ref["path"], ffprobe)
         source_channels = next(s["channels"] for s in source_audio["streams"] if s["codec_type"] == "audio")
         output_channels = next(
@@ -587,6 +631,7 @@ def _render_single(
             render_mode="single-pass",
             input_cache=getattr(p, "input_cache_evidence", None),
             composition=compositor.evidence(),
+            layer_cache=getattr(compositor, "layer_cache_stats", lambda: None)(),
             full_frame_effects=effects.evidence() if effects else None,
             analysis_sidecar=_sidecar(out),
             verification=verified,
@@ -810,6 +855,7 @@ def _render_chunked(
     min_free_bytes=536870912,
     progress_interval_seconds=10.0,
     input_cache=None,
+    layer_cache=None,
 ):
     if type(min_free_bytes) is not int or min_free_bytes < 0:
         raise ValueError("min_free_bytes must be a nonnegative integer")
@@ -822,6 +868,7 @@ def _render_chunked(
         renderers,
         resume=resume,
         input_cache=input_cache,
+        layer_cache=layer_cache,
     )
     plan = plan_chunks(p, target_seconds=chunk_seconds)
     plan_path = out / "chunk-plan.json"
@@ -880,6 +927,16 @@ def _render_chunked(
     active_frame = None
     phase = "replaying finalized prefix and rendering chunks"
     replayed = completed[-1]["end_frame_exclusive"] if completed else 0
+    resume_policy = prefix_strategy(p, scene=scene, renderers=renderers)
+    first_frame = replayed if resume_policy["strategy"] == "seek" else 0
+    resume_policy.update(
+        retained_frames=replayed,
+        skipped_prefix_frames=first_frame,
+        replayed_prefix_frames=replayed - first_frame,
+        composition_metadata_scope={"start_frame": first_frame, "end_frame_exclusive": p.frame_count},
+        prefix_analysis="Retained immutable per-chunk sidecars; not recomposed for aggregate bounds",
+    )
+    _write_json_atomic(out / "resume-strategy.json", resume_policy)
     prefix = dict(
         completed_chunks=len(completed),
         total_chunks=len(plan["chunks"]),
@@ -901,7 +958,8 @@ def _render_chunked(
             mode="chunked-sequential",
             interval_seconds=progress_interval_seconds,
         ).start(
-            "replaying finalized prefix" if replayed else "rendering chunks",
+            "replaying finalized prefix" if replayed and not first_frame else "rendering chunks",
+            completed_frames=first_frame,
             finalized_frames=replayed,
         )
         effects = (
@@ -916,9 +974,10 @@ def _render_chunked(
             if compositor.effect_specs
             else None
         )
-        for n in range(p.frame_count):
+        for n in range(first_frame, p.frame_count):
             active_frame = n
             progress.active(n)
+            wait_for_space(out, min_free_bytes, progress=progress)
             if replayed and n == replayed:
                 progress.phase("rendering chunks", completed_frames=n, finalized_frames=replayed)
             chunk = next(
@@ -927,11 +986,6 @@ def _render_chunked(
                 if item["start_frame"] <= n < item["end_frame_exclusive"]
             )
             if n == chunk["start_frame"] and chunk["index"] >= first_missing:
-                if shutil.disk_usage(out).free < min_free_bytes:
-                    raise RuntimeError(
-                        f"Free space guard stopped before chunk {chunk['index']}; "
-                        f"need at least {min_free_bytes} bytes free"
-                    )
                 active_chunk = chunk
                 final_chunk, partial, _, log_path = _chunk_paths(out / "chunks", chunk["index"])
                 if final_chunk.exists() or partial.exists():
@@ -944,6 +998,7 @@ def _render_chunked(
                 )
                 process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
             image, context = compositor.frame(n, apply_quality=False)
+            wait_for_space(out, min_free_bytes, progress=progress)
             if effects:
                 if n in selected and not (out / "qa" / f"composed-{n:08}.png").exists():
                     image.save(out / "qa" / f"composed-{n:08}.png")
@@ -993,7 +1048,8 @@ def _render_chunked(
                         total_chunks=len(plan["chunks"]),
                         completed_frames=chunk["end_frame_exclusive"],
                         total_frames=p.frame_count,
-                        replayed_frames=replayed,
+                        replayed_frames=replayed - first_frame,
+                        reused_frames=replayed,
                     ),
                 )
                 progress.phase(
@@ -1013,10 +1069,7 @@ def _render_chunked(
         concat = out / "chunks.txt"
         _concat_file(concat, chunks)
         required = sum(_chunk_paths(out / "chunks", item["index"])[0].stat().st_size for item in chunks)
-        if shutil.disk_usage(out).free < required + min_free_bytes:
-            raise RuntimeError(
-                "Final assembly free-space guard stopped before mux; completed chunks are resumable"
-            )
+        wait_for_space(out, required + min_free_bytes, progress=progress)
         phase = "assembling encoded candidate"
         progress.phase(phase, completed_frames=p.frame_count, finalized_frames=p.frame_count)
         candidate, final = out / "candidate.mp4", out / "video.mp4"
@@ -1028,7 +1081,13 @@ def _render_chunked(
             subprocess.run(mux, check=True, stdout=subprocess.DEVNULL, stderr=log)
         phase = "verifying encoded candidate"
         progress.phase(phase)
+        presentation = None
+        if p.purpose == "canvas":
+            from .canvas_duration import align_canvas_duration
+            presentation = align_canvas_duration(candidate, p.duration)
         verified = encoding.verify(candidate, p, ffmpeg, ffprobe)
+        if presentation is not None:
+            verified["canvas_presentation"] = presentation
         source_audio = encoding.probe(p.audio_ref["path"], ffprobe)
         source_channels = next(s["channels"] for s in source_audio["streams"] if s["codec_type"] == "audio")
         output_channels = next(s["channels"] for s in verified["probe"]["streams"] if s["codec_type"] == "audio")
@@ -1062,8 +1121,11 @@ def _render_chunked(
                 json.loads(_chunk_paths(out / "chunks", item["index"])[2].read_text(encoding="utf-8"))
                 for item in chunks
             ],
-            replayed_frames=replayed,
+            replayed_frames=replayed - first_frame,
+            reused_frames=replayed,
+            prefix_resume=resume_policy,
             composition=compositor.evidence(),
+            layer_cache=getattr(compositor, "layer_cache_stats", lambda: None)(),
             full_frame_effects=effects.evidence() if effects else None,
             analysis_sidecars=analysis_sidecars,
             seam_verification=seams,

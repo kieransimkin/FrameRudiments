@@ -1,12 +1,632 @@
-# FrameRudiments 0.4.34
+# FrameRudiments 1.2.0
 
-- Add the two-source `gl_transition` graph node and `gl-transitions`
-  catalogue. Pin Circular Reveal or Ripple Wipe by shader ID and SHA-256.
-- Bind beat- or DanceRudiment-driven progress, bottom-left UVs, canvas
-  aspect ratio and deterministic output time. Exact endpoints require
-  zero texture transfers.
-- Verify real OpenGL rendering, alpha, time replay and texture budgets.
-  [See the actual 60 fps comparison](docs/gl-transitions.md).
+Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
+
+# FrameRudiments 1.1.1 — explicit UHD temporal-effect memory admission
+
+Native temporal effects can now declare `retained_rgb_budget_mib` (integer
+64–2048) under `post_effects.temporal_fx`. The default remains 256 MiB and
+oversized plans still fail before any native rendering callback. This permits
+UHD Beat Prism and other observed-frame effects to use an explicitly provisioned
+larger budget while preserving their pixels, source clock and sampling quality.
+Read-only plans and compositor contracts report the chosen byte limit. The
+estimate remains a conservative retained native RGB bound; private callback,
+NumPy and GPU scratch memory are outside it. No automatic RAM claim, quality
+reduction, unbounded allocation or change to existing default output is implied.
+
+# FrameRudiments 1.1.0 — blue alcohol flames and procedural palettes
+
+Add the CPU `alcohol` fire method: sparse translucent blue filaments rise from
+an authored normalized `surface_curve`, with no flame alpha below the curve.
+Broad roots taper quickly into fine wisps; independent fast brightness and
+shape changes give the flame brisk, uneven flicker. Source-time sampling,
+seeds, existing bounded fields, layer masks, modulation,
+implementation hashes and normal compositor cleanup remain in use. This is an
+optical treatment, not a chemical combustion simulation. No new asset download,
+GPU or model is required.
+
+Explicit palettes now recolour `stylized`, `fluid_2d` and `volume` fire instead
+of being accepted but ignored. The colour mapping preserves alpha. Existing
+default fire output and atlas colour-grade semantics stay unchanged.
+See [the actual 60 fps comparison and usage](docs/alcohol-fire.md).
+
+# FrameRudiments 1.0.3 — motion-interpolated footage
+
+Use interpolate-video to prepare lower-frame-rate footage for normal-speed
+playback at a higher rational frame rate. It generates intermediate pictures
+with FFmpeg motion compensation and writes a SHA-256-pinned RGB frame
+manifest for Club Lens or the existing standalone MP4 encoder. The music
+project supplies its soundtrack. Tests measure interpolated positions, the
+final picture hold and decoded timing at both integer and fractional rates.
+See the project format guide for commands and the rendered comparison.
+
+# FrameRudiments 1.0.1 — 4K word-marker sizing
+
+Allow 2–256px native word-following markers in both fixed configuration and
+DanceRudiments size modulation. The former 128px validation limit rejected a
+180px cursor scaled for UHD, although the existing symbol renderer already
+supports 256px rasters. Preserve that bounded allocation and all earlier sizes,
+word source frames, travel/gap behavior and audio clocks. Add actual 4K rendering,
+seek-reconstruction and oversized-input regressions, plus a synthetic 60 fps demo.
+
+# FrameRudiments 1.0.0 — source-timed visual performance
+
+This release brings the work since 0.4.57 into one tested distribution. Existing
+source-audio clocks, checksum-pinned inputs, editable text and technical render
+QA remain the foundation. Project files retain `framerudiments.project.v1`.
+
+- Expand music-reactive rendering with optical, material and kinetic show
+  effects, artwork impacts and cue-to-cue handoffs, Beat Prism, Depth Echo,
+  Relight the Set, Type Choreography and authored Performance Score controls.
+- Add source-timed fluid, mix, scope and structural views, including beat-synced
+  droplets, Living Ink, Motion Paint, Song Echo Map, Circuit Atlas, Club Lens,
+  Infinity Shutters, Pressure Emblem and calibrated spectrum/phase views.
+- Extend trusted ISF audio generators, artwork/footage filters, transitions and
+  persistent feedback. The pinned legacy catalogue recognises 327 source files;
+  exact-source compatibility profiles and structural acceptance retain their
+  documented limits rather than promising arbitrary shader support.
+- Add MIDI instrument and practice views, generated stave/tab, spatial scores,
+  harmonic lattices, motif/groove analysis, voice-leading ribbons and calibrated
+  photo fretboards. Preserve actual MIDI pitches and source timing.
+- Add beat-synchronised sprite sheets, native sprite groups and behaviour
+  mixing, music-driven group controls and chained particle programmes.
+- Retain fractional transforms, deterministic seeks, bounded resume, five-minute
+  storage waits, rich lyric rendering and the existing caption/source ledgers.
+- Strengthen release archive checks and CI dependency setup. Optional native/GPU
+  engines and analysis extras remain separately installed; no model download is
+  required by the portable core wheel.
+
+See the [current feature guide](https://github.com/kieransimkin/FrameRudiments/tree/v1.0.0/docs),
+[actual artwork-impact demonstrations](https://kieransimkin.github.io/FrameRudiments/impact-effects/)
+and the [visual performance comparison](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/).
+The galleries show real rendered examples; registry acceptance, native-host
+availability and artistic approval remain separate checks.
+
+# FrameRudiments 0.4.57 — wait for storage, then resume
+
+- Make low-space waiting standard: stop advancing source frames, check capacity
+  every five minutes, and continue automatically with the same clocks, quality
+  and completed chunks. Check within chunks, before allocation/mux and during
+  verified delivery; preserve already copied files when a partial copy must retry.
+- Report paused storage waits and the next capacity check in native progress;
+  keep heartbeats and exclude waiting time from render-speed estimates.
+- If a chunked encoder actually exits with an explicit disk-full error, retain
+  and verify its completed prefix and use native resume for the unfinished chunk.
+  Unrelated failures still preserve their original error evidence.
+- Cover simulated capacity waits with a real encoded video and full-decode QA,
+  source reconstruction, cancellation, cache admission and resumed progress tests.
+
+# FrameRudiments 0.4.56 — fractional motion and shooting-star reveals
+
+- Share an associated-alpha affine sampler across camera, sprite, visualiser,
+  particle, follower, meteor, shard, trail and layer-animation transforms. Keep
+  floating effective positions/sizes and prefilter minification; allocation and
+  clipping rectangles remain integral. Keep explicit legacy camera sampling.
+- Support fractional layer-animation scale and source-clocked interpolation of
+  continuous native recordings without rate/phase changes or extrapolation.
+- Add a deterministic `shooting_star` graph transition for a grouped carrier
+  and editable font layer, with exact endpoints and an optional bounded glint.
+  Pair it with an ordinary dissolve for simple shared fade-out.
+- Integrate narrow GPU rain streaks across their pixel footprint. Require actual
+  single-drop motion/coverage qualification at preview sizes and native4K.
+- Include focused regressions and an actual synthetic60fps demonstration. See
+  [the motion and reveal contract](docs/subpixel-motion.md) for limits and migration.
+
+# FrameRudiments 0.4.55 — catalogue-wide native parameter controls
+
+- Export the rendering registries with `effect-controls`: every registered
+  visualiser, graph effect/transition variant, material, particle, temporal
+  and full-frame effect owner. Distinguish numeric controls, validated choices,
+  configuration-specific fields, structural identities and existing adapters.
+- Add ice scale/turbulence/glow/intensity, shatter/tear movement and authored timing
+  controls; preserve seeded partitions and source clocks. Extend valid numeric
+  binding intervals without changing native motion sampling, lag or FIR.
+- Add prevalidated renderer appearance choices and native integer rounding.
+  Existing sprite asset/theme pinning and bounded renderer caches remain owned
+  by their current adapters.
+- Extend native temporal FX from strengths to bounded count/delay/history,
+  translations, angle/distance/falloff, strip count and axis/reverse choices.
+  Resolve a parameter snapshot before tap admission and preserve it through
+  composition; include controlled history in cache invalidation bounds.
+- Modulate actual Butterchurn/projectM input injection and palette-grade amount
+  and RGB stop components. Keep engine/preset identity, sequential replay and
+  exact frame/PCM clocks. Exercise both actual bridges in required GPU CI.
+- Retain focused native tests and [actual 60 fps demonstrations](docs/effect-controls-catalogue.md).
+
+# FrameRudiments 0.4.54 — seek-safe chunk resume
+
+- Retain an interrupted encoder's verified delivery/margin reservations after
+  exclusive lease acquisition. Reject and preserve mismatched allocations.
+- Skip painting the verified saved prefix for native sprite/text/fog/snow
+  projects. Weather rebuilds its identical seeded 60 Hz state on source seek.
+- Retain full replay for custom drawing, visualisers, feedback, effect graphs
+  and unqualified layers. Preserve quality, source clocks, chunk bytes and QA.
+- Record reused, skipped and replayed frames separately; scope aggregate
+  composition metadata to the newly composed suffix and retain prefix sidecars.
+- Calculate resumed ETAs from new work only. Allow relocated weather modules
+  only when both old and new bytes match the same hash and all other plan
+  fields match. The original plan remains immutable.
+- Add real-FFmpeg resumed/reference pixel comparisons and conservative guards.
+
+# FrameRudiments 0.4.53 — two-half tearing layer exits
+
+- Add `layer_transition` style `tear`: a seeded jagged seam opens, then two
+  complementary cutout halves separate, rotate and fall under analytic gravity.
+  Keep the opening crack visible through the first falling frame.
+- Retain exact source/transparent endpoints, native progress and beat timing,
+  source alpha outside the rip, premultiplied rotation and deterministic seeks.
+  Bound foreground, canvas and rotated-half allocations, including 4K layers.
+- Keep gap decisions and intact slide-up returns in the programme adapter.
+  Add focused CPU/backend/compositor tests and a generic native 60 fps demo.
+  No private song media or runtime is distributed.
+
+# FrameRudiments 0.4.52 — complete native input-cache admission
+
+- Derive the byte count for native path/SHA-256 dependencies before staging,
+  including weather provider implementation modules. Retain canonical source
+  identities and complete the live cache inventory.
+- Preserve hash validation and rejection of an explicitly incorrect size; no
+  image, motion, source clock, caption or encoding settings change.
+- Add focused regressions for a hash-only dependency, a changed source and an
+  incorrect declared size. The [working-cache guide](docs/chunked-rendering.md#working-cache-placement)
+  retains the existing architecture illustration and synthetic execution checks.
+
+# FrameRudiments 0.4.51 — music-driven weather and fire
+
+- Extend the existing FFT, peak and native DanceRudiments bindings to rain,
+  fog, snow and all six fire methods. Water keeps its compatible API.
+- Validate continuous targets per method before recording I/O or GPU allocation.
+  Retain native ranges, curves, lag, smoothing, combinations and finite bounds
+  through source-time seeking, repeats and layer-cache hits.
+- Add rain streak controls, fog density, snow density/size and detached fire
+  appearance controls. Simulation and atlas clocks/history stay fixed. Volume
+  fire restores its own GL context alongside other GPU materials.
+- Add required native GPU/cache/encode coverage and an actual 60 fps demo,
+  reusing verified StemLab analysis. See [the control guide](docs/material-modulation.md).
+
+# FrameRudiments 0.4.50 — layer shards with gravity
+
+- Add a unary `layer_transition` node and public RGBA API for seeded triangular
+  shatter exits. Shards retain source pixels/alpha and rotate under analytic
+  canvas-scaled gravity, with exact source/clear endpoints and no warm-up state.
+- Reuse native progress controls and beat timing; keep caption scheduling and
+  existing full-frame scene transitions in adapters. Bound grids, pixels,
+  durations and geometry caches; preserve glyph holes and premultiplied edges.
+- Report the CPU reference honestly in auto planning and reject strict GPU.
+  Add deterministic, alpha, physics and compositor regression checks plus an
+  actual generic 60 fps demonstration. No private song media is distributed.
+
+# FrameRudiments 0.4.49 — continuous word followers
+
+- Keep between-word cursors and their live particle trails visible during
+  explicit sung-word release gaps within the same visible lyric line.
+- Preserve acoustic word states, highlight releases, exact next-word landings,
+  source clocks, first/last-word boundaries, lyric clears and repeat identity.
+- Add `gap_policy: bridge|hide`. Between-word travel defaults to bridging;
+  after-hit travel retains hiding, and explicit hide preserves legacy output.
+- Add gap/trail/seek/line/cycle regressions and an actual synthetic 60 fps
+  comparison. Private recordings, artwork and release adapters remain separate.
+
+# FrameRudiments 0.4.47 — source-driven waves
+
+- Water layers bind up to 32 native DanceRudiments modulators to continuous wave,
+  wind, surface and layer controls. Saved StemLab FFT dimensions and peak
+  recordings retain their source clocks, finite bounds, normalization and hashes.
+- Both ocean methods accept deterministic per-sample controls without changing
+  baseline settings or adding a clock. Per-frame evidence survives layer caching.
+- Add CPU/native GPU/encode regressions and include the existing water/rain GPU
+  suite in required CI. The actual four-panel 60 fps comparison is documented in
+  [water modulation](docs/water-and-rain.md#wave-modulation).
+
+# FrameRudiments 0.4.46 — plain UTF-8 subtitles
+
+- Preserve the frame ledger's plain UTF-8 text in SRT delivery files. Basic
+  consumers no longer receive HTML entity codes in place of apostrophes,
+  quotation marks, ampersands or angle brackets.
+- Keep the original frame intervals, clears, simultaneous-event precedence,
+  Unicode, line breaks and separate ASS escaping. Do not decode arbitrary
+  entity-shaped source text or alter existing delivered files automatically.
+- Add exact file-content regressions and illustrated replacement/readback
+  guidance. The existing source soundtrack and rendered video are unchanged.
+
+# FrameRudiments 0.4.45 — moving shooting stars
+
+- Add a native source-beat shooting-star layer with seeded cycle origins,
+  sine-faded travelling head and eight default path-matched after-images.
+- Preserve pinned sprite aspect, local anchor and travel orientation; clip
+  transparent/offscreen portions to explicit bounds without rotating the frame.
+- Reproduce positions and fading on seek, repeat and chunk boundaries without
+  simulation warm-up. Support bounded cross-cycle echoes and source/cue gates.
+- Add strict allocation/configuration guards, native compositor/cache regression
+  coverage and an actual synthetic 60 fps demonstration. Artwork and lyrics
+  remain adapter-owned; technical evidence does not imply artist acceptance.
+
+# FrameRudiments 0.4.44 — water, waves and rain
+
+- Add bounded seeded Gerstner and Phillips/FFT displacement fields, with
+  source-time deep-water dispersion, upward normals and compression whitecaps.
+- Render native displaced ocean geometry with Fresnel reflection, bounded
+  specular highlights, distance haze and optional pinned LDR backplate input.
+  Preserve source surface detail through refracted sampling, with explicit
+  translucency and correctly decoded sRGB colour authoring.
+- Add individually seeded rain streaks at three depths, with explicit shutter,
+  wind, illumination and density; preserve actual 4K framebuffer allocation.
+- Compose through ordinary material layers, source-time drive envelopes,
+  independent caches, masks, effects and fractional quality samples. No new
+  audio detector, wall clock, model download or silent appearance fallback.
+- Add research comparisons, an actual synthetic 60 fps demonstration and
+  required CPU/GPU, back-seek, allocation, cleanup, cache and encoded checks.
+- These are bounded appearance techniques, not a breaking-wave, shore,
+  collision or measured-droplet simulator. Perceptual acceptance is separate.
+
+# FrameRudiments 0.4.43 — native 4K weather
+
+- Render fog and snow into native 3840×2160 framebuffers with a preserved
+  1920×1080 logical scene at DPR 2, without enlarging an encoded preview.
+- Retain explicit sixteen-megapixel output/native limits and check the actual
+  device texture limit before allocation, with cleanup on rejected hardware.
+- Preserve shader equations, seeded wind/particles, source clocks and existing
+  DPR 1 pixels. Record native canvas and allocation limits in layer evidence.
+- Extend the synthetic 60 fps demonstration helper and require real 4K GPU
+  motion, backward-seek and cleanup regression coverage.
+
+# FrameRudiments 0.4.41 — original EPK fog and snow
+
+- Port the original flowing FBM fog and three-mask depth snow shaders, with
+  their perspective, shared wind, curl/lift, inertial movement, pointer response
+  and drive envelope. Preserve the published static particle attributes.
+- Add source-clocked seeded 60 Hz replay, bounded checkpoints and seek-safe
+  pointer takes, with explicit scene-owned windows and original-source offset.
+- Preserve premultiplied drawing-buffer appearance, fog blur/contrast and
+  screen blending, including independent cached layers and multiple GPU owners.
+- Require actual OpenGL 3.3 with explicit dependency/runtime failures. Pin the
+  implementation and shader hashes; bound canvases, particles, takes and replay.
+- Add original-JavaScript reference checks, required native GPU/encoded 60 fps
+  regressions, a reproducible synthetic demonstration and browser/native pixel
+  evidence. Unseeded live sessions and cross-driver pixels remain distinct.
+- Keep song audio, text, artwork and choreography outside public packages.
+
+# FrameRudiments 0.4.40 — arrangement-first note suite
+
+- Add horizontal scrolling and whole-programme arrangement views with named
+  parts, track/channel selectors, pitch/duration bars and the source playhead.
+- Add authored drum lanes/pads, a voicing-preserving pitch wheel, explicit
+  string/fret/capo views and scrolling tablature, reviewed score-image highlights
+  and source-onset particles through the existing native emitter.
+- Keep all new views on the immutable note timeline, shared source clock,
+  independent layer caches, Q0/Q5 and spawned native refinements. Admit score
+  pages as ordinary pinned inputs; reject stale/ambiguous authored mappings.
+- Bound overview/page raster retention, wheel ripples and event/particle pools;
+  retain zero-duration attacks and FPS-independent source-time particle seeds.
+- Add actual VexFlow-engraved original score fixtures, focused native tests,
+  encoded cache/reference and staging qualification, twelve 60 fps gallery
+  presentations and an illustrated contract guide. Existing keyboard/highway,
+  capture/tempo/sustain and particle behaviour retain their regression checks.
+- These additions do not infer instruments, chords, fingering or notation and
+  do not establish physical-device, physical-phone or attended musical approval.
+
+# FrameRudiments 0.4.39 â€” keyboard and note-highway visualisers
+
+- Add source-bound note intervals and native piano-roll, causal rising history
+  and explicitly mapped perspective note-highway layers. Keep physical key-up
+  separate from sustain-aware sounding duration, including chords, repeated
+  pitches, channel/track identity and velocity.
+- Capture notes through the existing explicitly owned qualified RtMidi input;
+  import synchronous PPQN SMF 0/1 through the optional Mido notes extra with an
+  explicit authored offset and native tempo changes. Replay opens no devices.
+- Share ordinary composition, effects, per-layer caches, native Q0/Q5 previews
+  and actual spawned refinement. Verify repeated input pins without duplicating
+  a prepared plan when a compositor reopens.
+- Qualify seek-storm sample admission under both normal and catastrophic service
+  time, retaining valid profile-window reset semantics.
+- Add reproducible silent 60 fps native demonstrations, exact uncached pixel
+  comparison, legal two-chunk/resume proof, required native JACK qualification,
+  packaged source checks and a first-party research shortlist for later views.
+
+# FrameRudiments 0.4.38 â€” reliable layer-cache releases
+
+- Retain the independent composited-layer cache and exact native pixel/output
+  contracts introduced in 0.4.37.
+- Pin Windows CI to Gyan's versioned FFmpeg 9.0.1 shared archive and its published
+  SHA-256. The previous rotating autobuild release has disappeared upstream.
+  Preserve download retries, checksum verification and existing job budgets.
+- Qualify real native Q0 and Q5 cache coverage deterministically. Count Q5 entries
+  from the served quality; an adaptive downgrade must not look like a lost frame.
+- Preserve the immutable 0.4.37 source/tag; this is the subsequent patch version.
+
+# FrameRudiments 0.4.37 â€” separate composited-layer caches
+
+- Keep early localhost HTTP rejection replies readable on Windows with bounded
+  staged transport closure; preserve origin and native-admission checks.
+- Retain independent bounded raw RGBA rasters for sprites, native rudiments,
+  deterministic emitters/materials, text and lyric art. Keys cover each layer's
+  own configuration, pinned dependencies, native sample/clock, raster quality
+  and imported implementation. A one-layer edit preserves unrelated rasters.
+- Reapply masks, displacement, animation, routing and the graph in their native
+  order. Preserve legacy canvas-dependent text blending and real metadata.
+- Share persistent keys across adaptive preview revisions, quality views and
+  real spawned Q5 workers. Add explicit CLI/API cache selection for preflight,
+  complete/chunked render and resume, plus an uncached reference route.
+- Store cropped tiles under shared RAM/disk quotas. Fence pending publication
+  after source validation, verify pixel/PNG/report hashes, and recover corrupt
+  or missing raw entries as misses. Keep the durable final-frame cache intact.
+- Use a persistent WAL/NORMAL index for disposable working pixels, avoiding
+  per-layer durability stalls. A power failure may discard recent raw entries;
+  no cached bytes bypass native input or encoded output checks.
+- Add real native call-count, pixel, cache reopen, process handoff and encoded
+  parity regressions, plus an actual 60 fps gallery and host-scoped measurements.
+
+# FrameRudiments 0.4.36 â€” finite source-clocked MIDI controls
+
+- Add opt-in MIDI 1.0 CC 0..119 and 14-bit pitchbend capture with explicit API,
+  exact input name, native numeric endpoints and bounded queues/polls. Use only
+  the existing media owner's source frames, source seconds and continuous beat.
+- Close/delete the owned native input before freezing finite hash-pinned takes.
+  Replay through ordinary projects, plan, preflight, render and input checks;
+  preserve lease expiry, random seek and native fractional shutter clocks.
+- Share finite numeric take validation, source pins, replay and atomic storage
+  with the released OSC route, retaining its v1 schema and exact pinned bytes.
+- Keep inspection metadata-only. Use optional official Python 3.11/3.12 RtMidi
+  binaries for capture; reject unqualified 3.13+ native entry before import.
+  Ordinary 3.13 replay has no MIDI dependency. A local 3.13 source build failed
+  native import, so automatic source builds are not a supported capture route.
+- Add required native JACK virtual-port qualification with an owned dummy
+  server, Windows native binary/closed inspection and a full-decoded 60 fps
+  demonstration. Physical controllers and cross-platform pixel parity remain
+  separate acceptance, as do remaining M15.5 LAN and GPU-device phases.
+
+# FrameRudiments 0.4.35 â€” bounded CI setup and source-clocked OSC takes
+
+- Give native visualiser and software-EGL preview CI a bounded 50-minute
+  package step within 75 minutes. Bound TERM-to-KILL cleanup and derive budget
+  regressions from the actual installer. Keep native GPU/no-skip gates required.
+- Add opt-in IPv4 loopback OSC int32/float32 capture through existing typed
+  numeric graph targets. One owned bounded socket follows native encoded frame,
+  source time and continuous beat positions and closes on context exit.
+- Freeze finite takes after the final frame and receiver closure. Hash-pin
+  network-free replay through ordinary projects, preflight, render and input
+  checks. Validate source/clock/graph identity, release expired controls to their
+  native base and preserve deterministic random access and temporal sampling.
+- Add inspect/validate CLI, real UDP rejection/ownership tests, Windows/Linux
+  qualification and an independently decoded native 60 fps demonstration.
+
+M15.5 remains in progress. MIDI, bundles/timetags, authenticated LAN transport,
+NDI/Spout/Syphon, Vulkan/WebGPU hardware and perceptual quality retain separate
+acceptance gates, as do the existing M9â€“M15 additions.
+
+# FrameRudiments 0.4.34 â€” qualify the current upgrade source
+
+- Restore preview qualification on the shipping cancellable native renderer.
+  Injected service/allocation pressure and GPU observations now exercise that
+  entry point. A bounded, explicitly injected post-render barrier makes the
+  obsolete-result case reproducible without racing native execution.
+- Correct the OpenUSD native version gate to compare its actual three-part
+  `(0, year, month)` API version. Preserve the required native dependency and
+  EXR checks.
+- Use an exactly sample-aligned 16 kHz audio fixture for the 60 fps OTIO
+  roundtrip, and verify its 53,600-sample duration. Fractional source-frame
+  durations still fail admission.
+- Replace a superseded single-sample vision test with an actual deterministic
+  compositor check for the temporal sampling supported by the current source.
+- Remove an unused test import which blocked the full platform CI matrices.
+- Route the complete visualiser suites to their GLX host while retaining the
+  separate ONNX CPU and physical-provider qualification lanes and no-skip gates.
+- Cancel superseded pull-request qualification runs without cancelling main
+  or release validation, so obsolete revisions do not occupy runner capacity.
+- Preserve context-free legacy graph calls while requiring an explicit frame
+  context for opt-in vision inputs. Exercise the required native CPU libraries
+  in both PR and release lanes, align their qualified GPU boundaries, and use
+  the maintained temporary-directory runner. Retain safe feedback-state
+  traceback checks across Python's mapping implementations.
+
+The following M9â€“M15 source additions remain subject to their documented native,
+device, licence and perceptual acceptance boundaries. This release does not
+assert physical AMD/Intel, capture-device, RTSP or third-party plugin acceptance.
+
+# FrameRudiments M11.3 native temporal effects candidate
+
+- Add opt-in `post_effects.temporal_fx` with deterministic rational time remap,
+  bounded motion echoes, observed native-frame directional blur and x/y slit scan.
+  Effects read deduplicated M11.1 schedules; source-bound cycles and requested
+  frame clocks stay exact, with no synthetic optical-flow or hidden GPU fallbacks.
+- Add native DanceRudiment strength modulation, exact plans/contracts, per-frame
+  evidence and preview temporal reach for cache invalidation. A bounded native
+  stage feeds into the existing M11.2 checkpointed feedback recurrence.
+- Retain a pre-AA RGB8 result, finish once, preserve target metadata and roll
+  back on failure/cancellation. Validate fan-out and feedback replay budgets
+  before expensive rasterisation. Existing projects stay on the original path.
+- Add isolated and real-compositor tests and document exact-clock/resource
+  limits in [M11.3 temporal FX](docs/temporal-fx-m11-3.md). New code requires
+  exact-head CI, distribution smoke and device/perceptual acceptance separately.
+
+# FrameRudiments M11.2 feedback history candidate (unreleased)
+
+- Add opt-in `post_effects.feedback` with an explicit positive encoded-frame
+  delay, linear-light mix and exact repeat/programme reset policy. Native
+  DanceRudiments may modulate the mix. Feedback advances after source subframe
+  integration and historical shutter processing, before external engines and
+  final output antialiasing; clocks, source pins and same-frame DAG rules stay
+  authoritative.
+- Retain a bounded immutable history ring and complete checkpoints. A request
+  reconstructs from an eligible live state, checkpoint or exact reset; cancelled
+  or failed requests preserve the prior committed state. Enforce checkpoint
+  count, replay work and owned pixel-payload limits before accepting work.
+- Bind checkpoint reuse to source content at its document role, clocks, quality,
+  implementation, runtime and actual backend. Trusted cross-instance restore
+  requires the expected checkpoint digest. Checkpoints contain native RGB8
+  history, with no disk import format or opaque external-engine/GPU state.
+- Expose native feedback contract, reconstruction plan, state snapshot,
+  checkpoint and restore APIs. Extend `plan` and read-only `inspect-temporal`
+  reports while preserving the separate native source-sampling plan.
+- Add authored-Q5 adaptive preview reconstruction, content-free progress,
+  cooperative cancellation, pause/resume checkpoint retention and exact
+  repeat-aware dependency closures. Butterchurn/projectM retain S6 independent
+  prefix verification; native checkpoints do not qualify external engine state.
+- Add independent native recurrence and equivalent-encode fixtures, real
+  checkpoint work measurements, retained media, Windows/Linux CI qualification
+  and source-package admission. See [the M11.2 guide](docs/feedback-history-m11-2.md).
+- Repair the inherited quality-gallery synthetic clock fixture to provide the
+  explicit sample bounds required by M11.1's exact shutter planning. Regression
+  checks cover gallery presets and repeat resets without weakening native clocks.
+  Candidate CI, physical-GPU, browser and perceptual acceptance remain separate;
+  M11.3 motion echoes, directional blur, slit-scan and time-remapping follow next.
+
+# FrameRudiments M11.1 temporal scheduling candidate (unreleased)
+
+- Declare exact signed temporal offsets and sample grids with immutable frame
+  references. Validate explicit programme/repeat boundary policies, complete
+  dependency graphs, cycles and bounded task/edge/live-result counts before
+  callbacks. Canonical dependency order preserves ordered repeated input ports
+  and evaluates shared sources once per invocation.
+- Execute the production native compositor through the declared subframe,
+  supersample, history-shutter and final-output stages. Retain native source
+  clocks, motion, recording, text, routing and final-quality semantics. Release
+  scheduler-owned transient results on completion and failure.
+- Correct the historical shutter at short repeated excerpts: exact half-open
+  repeat identity excludes a prior whole cycle even when its wrapped source
+  timestamp equals the current timestamp.
+- Add `Compositor.temporal_plan`, `temporal_contract` and bounded detached
+  `sample_frames` results. Add read-only `inspect-temporal` CLI output, native
+  contract metadata in `plan`, and last-executed schedule evidence. A schedule
+  digest identifies dependencies and order; it is not a source/pixel cache key.
+- Derive conservative preview invalidation reach from native history and
+  forward subframe sampling. Add independent rational/native pixel fixtures,
+  shuffled requests, actual CLI preflight/render and reference-encoded pixel
+  comparisons to the existing Windows/Linux CI and source-package checks.
+- Repair the inherited archive-admission fixture's Windows separator handling:
+  expected names now use the stored ZIP entry metadata, preserving the strict
+  unsafe-entry rejection and no-write assertions on every platform.
+- See [the M11.1 guide](docs/temporal-scheduling-m11-1.md). M11.2 adds delayed
+  feedback, checkpoints and random-access reconstruction above. Candidate CI,
+  external-engine, physical-GPU and perceptual acceptance remain distinct.
+
+# FrameRudiments M10.5 round-trip candidate (unreleased)
+
+- Share complete immutable history and export modules between the authoring UI
+  and fixture qualification. Retain 100 undo operations, preserve redo for equal
+  edits, detach accepted proposals from caller aliases and restore every project,
+  sidecar, dirty-flag and cue-format value on navigation.
+- Use a fresh history identity for real edits, undo and redo. Fence graph checks,
+  native proposals, graph gestures, one-shot previews, asynchronous preset loads
+  and exports against that revision, including undo followed by redo to the same
+  stored snapshot. Retire the revision during layout cleanup on unmount.
+- Settle accepted no-op native proposals without leaving the inspector busy or
+  manufacturing an undo entry. Unchanged timing gestures do not mark sidecars dirty.
+- Capture all export inputs before asynchronous hashing. Preserve complete valid
+  JSON, reject values that serialization would omit or alter, retain sidecar ref
+  metadata, and choose deterministic filenames that avoid known pinned inputs.
+  Reject source conflicts with required bundle entries. Keep CD CUE conversion
+  explicit and write valid fixed 1980-01-01 ZIP dates.
+- Add a checked-in fixture with independent expected states, real native HTTP
+  proposals, complete undo/redo and branch exports, fresh native session reopens,
+  pixel comparisons and CLI plan/preflight/render qualification. Check ZIP paths,
+  records, CRCs, bounds and source immutability before extracting fixture bundles.
+- Extend authoring CI and source-package checks. Browser paint/layout, physical
+  GPU acceptance and exact-candidate CI remain distinct from local qualification.
+  See [the M10.5 guide](docs/authoring-roundtrip-m10-5.md). Its successor is the
+  M11.1 temporal dependency and deterministic scheduling candidate above.
+
+# FrameRudiments M10.4 preview candidate (unreleased)
+
+- Compare a selected native transition or expanded chain stage as From, Result
+  and To at the same output frame, using the ordinary native compositor.
+- Add Fast / Authored preview quality and exact preview-frame controls. Preserve
+  native clocks, motion bindings and temporal post-effect history; authored
+  quality retains spatial and temporal sampling. Preview controls do not edit
+  the project or seek the shared timeline's audio transport.
+- Share one active request plus one replaceable pending cursor across normal
+  and transition previews. Invalidate superseded output immediately, verify
+  response identity and PNGs, and publish comparison images only after every
+  image decodes. Cancellation, explicit retry and owned image cleanup are bounded.
+- Validate the entire native draft and retain pinned inputs. Bound one-shot
+  frames to 8,388,608 pixels, each PNG to 24 MiB and transition JSON to 64 MiB;
+  oversized requests report a fixed error without silently resizing pixels.
+- Qualify actual HTTP/TypeScript previews against independent native rendering:
+  thirteen cases, 312 transition images and two normal previews, including
+  authored quality, repeated seeks, source clocks, motion, cues and chain stages.
+  A 202-intent scrub sequence renders only its first and final requests and
+  presents only the final result. Extend authoring CI and package qualification.
+- Fix an inherited HTTP test-fixture race by waiting for that request's handler
+  cleanup before asserting capacity. Production semaphore behavior is unchanged.
+  Browser paint/layout, exact-candidate CI and production visual acceptance need
+  their own observed evidence. See [the M10.4 guide](docs/authoring-preview-m10-4.md).
+
+# FrameRudiments M10.3 authoring candidate (unreleased)
+
+- Generate parameter forms from native metadata for all fourteen graph kinds,
+  with existing palette/band, vector/colour, timing and chain component paths.
+- Add native motion binding forms for released named motions and existing
+  pinned sources, including categorical choices and ordered relative controls.
+- Validate one immutable native proposal before adding one undo entry; fence
+  asynchronous responses to the entire draft/sidecar snapshot and selected target.
+- Preserve source clocks, pins, graph topology and shader authority. Validate
+  actual HTTP/TypeScript ZIP exports against independent native renders in
+  22 synthetic cases / 88 byte-exact RGB8 frame comparisons.
+- Extend authoring CI and source-package qualification. Exact-candidate CI and
+  browser interaction require their own observed results. See
+  [the M10.3 guide](docs/authoring-controls-m10-3.md).
+- Correct the inherited GPU-isolation test's obsolete direct-pytest assertion,
+  and rehash pinned inputs on Windows preview reuse where creation-time/last-
+  write metadata can miss a same-length rewrite. The Windows fallback adds disk
+  I/O; POSIX retains its existing metadata fast path.
+
+# FrameRudiments M10.1 authoring candidate (unreleased)
+
+- Introduce a topologically arranged executable `effect_graph` canvas in the
+  shared React timeline workspace, with named input/output RGBA8 ports and
+  selectable node inspector. The existing renderer preview remains available.
+- Allow explicit opt-in graph initialisation, immutable insertion of copy,
+  opacity and blur templates, bounded numeric editing and safe output/removal.
+- Preserve source audio, DanceRudiment clocks, pinned assets, original graph
+  configuration and undo/redo/export semantics. Wire editing remains M10.2.
+- Test forked port layout, cycle/dangling-edge rejection, property limits and
+  preservation of unrelated project fields in browser-independent Node tests.
+- Keep the EGL-only M9.5 golden test out of CPU-only CI matrix jobs; it remains
+  mandatory in the dedicated GPU acceptance job.
+
+# FrameRudiments M9.5 development candidate (unreleased)
+
+- Add five pinned, deterministic shader-reference PNGs with explicit progress,
+  source pixels, time, frame index, pass-chain and SHA-256 provenance.
+- Require actual EGL shader output to match every approved RGBA8 golden byte;
+  keep host references explicitly distinct from GPU capture evidence.
+- Add a GPU qualification command that records the real renderer, GL version,
+  source pins, transfer totals and exact pixel hashes without rewriting goldens.
+- Include the reviewed shader fixtures in source distributions and run M9.5
+  tests in the existing CPU and mandatory GPU CI matrices. Hardware-vendor
+  checks and exact-head CI acceptance remain separate gates.
+
+# FrameRudiments M9.4 development candidate (unreleased)
+
+- Admit only a bounded straight-line `transition(vec2)` GLSL 3.30 subset after
+  SHA-256 verification and explicit `trusted_shader: true` review opt-in.
+- Reject preprocessor includes, loops, extra functions, extra samplers or image
+  resources, direct texture fetches, atomics, resource writes and unknown calls
+  before shader compilation. Cap per-pass lexical and expression complexity.
+- Scrub comments and remove validated host-uniform declarations safely; retain
+  original byte hashes. No claims of GPU execution isolation or time limits.
+- Add dedicated CPU security regressions and mandatory EGL compilation and
+  rejection cases. Correct M9.3 two-pass RGBA8 alpha golden (222 after rounding).
+- Require exact-head CI and cross-vendor review before release acceptance.
+
+# FrameRudiments M9.3 development candidate (unreleased)
+
+- Add explicitly bounded 1â€“4-pass GL Transitions chains. All shaders require
+  verified local SHA-256 pins and share the native progress/time uniforms.
+- Two input uploads and one final readback regardless of pass count. Preflight
+  pixel payload bytes and the GPU budget before texture allocation.
+- Include pass counts in backend planning and transport receipts, register every
+  pass source in the project input ledger and bound cached external programs.
+- Add focused CPU and real-EGL tests; acceptance requires exact-head CI.
+- Repair Windows CI FFmpeg fetch by pinning an existing 8.1 release asset
+  and the published SHA-256 digest from its GitHub release metadata.
+
+# Unreleased â€” M9.2 candidate (not a published release)
+
+- Add a SHA-256-pinned, trusted-only GL Transitions graph style,
+  native progress/time bindings and single-pass ModernGL RGBA8 execution.
+- Document the GL transition host uniforms, limits, no-fallback behaviour
+  and synthetic test fixture; full CI and hardware acceptance remain pending.
 
 # FrameRudiments 0.4.33
 
@@ -133,7 +753,7 @@
   report a machine-readable rejection reason.
 - Add a bounded confidence-weighted GPU chroma edge-decontamination pipeline,
   using retained foreground neighbours rather than relabelling feather or
-  despill. Radius 0.5–12 is GPU eligible; larger valid CPU radii remain explicit
+  despill. Radius 0.5â€“12 is GPU eligible; larger valid CPU radii remain explicit
   auto fallbacks and strict-GPU rejections.
 - Exercise real-driver parity on Windows' native NVIDIA standalone context and
   the mandatory Linux Mesa/EGL CI route, including mixed-island transfer counts.
@@ -425,7 +1045,7 @@ Generated explanatory diagram; not a benchmark or rendered campaign frame.
 ## High-detail, palette-controlled visualiser output
 
 - Butterchurn stages accept bounded `mesh_width` and `mesh_height` values. The
-  existing 64×48 mesh remains the default; projects can request additional
+  existing 64Ã—48 mesh remains the default; projects can request additional
   spatial detail without changing their encoded dimensions or frame rate.
 - Any Butterchurn or projectM stage can apply `output_palette_grade` after the
   engine output and before the next stage or clean routing overlay. Two to

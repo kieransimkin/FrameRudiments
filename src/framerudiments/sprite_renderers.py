@@ -21,6 +21,7 @@ from .io import integer, number
 from .rudiment_renderers import _Viewport
 from .spectrum import analyse_spectrum
 from .sprite_catalogue import SPRITE_SPECS
+from .sprite_animation import BeatSpriteLoop
 
 SPRITE_DIRECTORY = Path(__file__).with_name("sprite_assets")
 ROWS = {"segment": 0, "dot": 1, "tube": 2, "crystal": 3, "icon": 4, "spark": 5, "block": 6, "flame": 7}
@@ -128,10 +129,9 @@ class SpriteBank:
 
     def tile(self, index, width, height, *, angle=0, alpha=1, tint=None, tint_strength=1, effects=None):
         index = integer(index, "sprite tile index", minimum=0, maximum=self.columns * self.rows - 1)
-        width = integer(width, "sprite tile width", minimum=1, maximum=1024)
-        height = integer(height, "sprite tile height", minimum=1, maximum=1024)
-        angle = round(angle, 2)  # native modulation can animate sub-five-degree rotation
-        alpha = round(_clip(alpha) * 32) / 32
+        width = number(width, "sprite tile width", minimum=1, maximum=1024)
+        height = number(height, "sprite tile height", minimum=1, maximum=1024)
+        alpha = _clip(alpha)
         tint = tuple(tint) if tint else None
         tint_strength = round(_clip(tint_strength) * 32) / 32
         # Frame-local renderers cache by complete effective sprite appearance.
@@ -139,7 +139,7 @@ class SpriteBank:
         effects = effects or {}
         effect_key = tuple(
             sorted(
-                (name, round(value, 3) if isinstance(value, float) else value)
+                (name, value)
                 for name, value in effects.items()
             )
         )
@@ -164,9 +164,14 @@ class SpriteBank:
         # Grade the actual atlas cell, not the surrounding composited frame.
         if effects:
             tile = _sprite_grade(tile, effects)
-        if tile.size != (width, height):
+        fractional_size = width != int(width) or height != int(height)
+        if fractional_size:
+            from .transforms import transform_rgba
+            tile = transform_rgba(tile, scale=(width/tile.width, height/tile.height),
+                                  size=(math.ceil(width), math.ceil(height)))
+        elif tile.size != (width, height):
             tile = tile.resize(
-                (width, height), Image.Resampling.NEAREST if self.pixelated else Image.Resampling.LANCZOS
+                (int(width), int(height)), Image.Resampling.NEAREST if self.pixelated else Image.Resampling.LANCZOS
             )
         if effects:
             tile = _sprite_transform(tile, effects, self.pixelated)
@@ -275,8 +280,8 @@ def _sprite_halo(tile, cfg):
     shadow = cfg.get("sprite_shadow", 0)
     if not glow and not outline and not shadow:
         return tile
-    dx = round(cfg.get("sprite_shadow_x", 2))
-    dy = round(cfg.get("sprite_shadow_y", 3))
+    dx = cfg.get("sprite_shadow_x", 2)
+    dy = cfg.get("sprite_shadow_y", 3)
     pad = min(80, int(math.ceil(max(glow * 2, outline + 2, shadow * 2 + abs(dx), shadow * 2 + abs(dy)))))
     canvas = Image.new("RGBA", (tile.width + 2 * pad, tile.height + 2 * pad))
     x, y = pad, pad
@@ -285,7 +290,8 @@ def _sprite_halo(tile, cfg):
         alpha = tile.getchannel("A")
         shadow_colour = Image.new("RGBA", tile.size, (0, 0, 0, 0))
         shadow_colour.putalpha(alpha.point(lambda v: round(v * cfg.get("sprite_shadow_opacity", 0.6))))
-        shadow_layer.alpha_composite(shadow_colour, (x + dx, y + dy))
+        from .transforms import place_rgba
+        place_rgba(shadow_layer, shadow_colour, (x + dx, y + dy))
         canvas.alpha_composite(shadow_layer.filter(ImageFilter.GaussianBlur(shadow)))
     if glow:
         glow_layer = Image.new("RGBA", canvas.size)
@@ -305,8 +311,13 @@ def _sprite_halo(tile, cfg):
 
 def blit(canvas, tile, cx, cy, *, blend="normal", anchor_x=0, anchor_y=0):
     """Clip sprite halo to viewport; never allow negative-destination exceptions."""
-    x = round(cx - tile.width * (0.5 + anchor_x / 2))
-    y = round(cy - tile.height * (0.5 + anchor_y / 2))
+    from .transforms import sample_rgba_tile
+    sampled = sample_rgba_tile(tile, (cx, cy),
+        anchor=(tile.width*(.5+anchor_x/2), tile.height*(.5+anchor_y/2)),
+        clip=(0, 0, canvas.width, canvas.height))
+    if sampled is None:
+        return
+    tile, (x, y) = sampled
     left, top = max(0, x), max(0, y)
     right, bottom = min(canvas.width, x + tile.width), min(canvas.height, y + tile.height)
     if right <= left or bottom <= top:
@@ -403,6 +414,7 @@ class SpriteRenderer(_Viewport):
             "sprite_blend",
             "sprite_tint_colour",
             "sprite_outline_colour",
+            "sprite_animation",
             *SPRITE_NUMERIC,
         }
         super().__init__(size, style, allowed)
@@ -506,6 +518,9 @@ class SpriteRenderer(_Viewport):
         if self.asset is not None and not isinstance(self.asset, dict):
             raise ValueError("sprite_asset must be a pinned {path, sha256} file reference")
         self.bank = None
+        self.loop = (BeatSpriteLoop(style["sprite_animation"], self.asset_columns*self.asset_rows if self.asset else 64)
+                     if "sprite_animation" in style else None)
+        self._clock = None
         self.frame_report = None
         self._stamps = 0
         if self.asset is None:
@@ -516,6 +531,7 @@ class SpriteRenderer(_Viewport):
         self.area(1)
 
     def prepare(self, project):
+        self._clock = getattr(project, "clock", None)
         if self.asset is not None:
             # Fully hashed, source-bound user artwork. No arbitrary path loading.
             ref = project.ref(self.asset)
@@ -574,7 +590,10 @@ class SpriteRenderer(_Viewport):
             index = (self.sprite_index + self.sprite_palette_shift + position % self.animation_frames) % (
                 self.bank.columns * self.bank.rows
             )
-        side = self.sprite_size if size is None else max(1, round(size))
+        if self.loop:
+            index = self.loop.index(self._animation_beat, slot=self._stamps-1, seed=self.seed,
+                                    offset=round(self.sprite_animation_phase))
+        side = self.sprite_size if size is None else max(1, size)
         tint = None
         if self.colour_mode != "original":
             colour = self.colours[column % len(self.colours)]
@@ -583,8 +602,8 @@ class SpriteRenderer(_Viewport):
             tint = colour
         if self.sprite_tint_colour is not None:
             tint = ImageColor.getcolor(self.sprite_tint_colour, "RGBA")
-        tw = max(1, round((width if width is not None else side) * self.sprite_scale * self.sprite_scale_x))
-        th = max(1, round((height if height is not None else side) * self.sprite_scale * self.sprite_scale_y))
+        tw = max(1, (width if width is not None else side) * self.sprite_scale * self.sprite_scale_x)
+        th = max(1, (height if height is not None else side) * self.sprite_scale * self.sprite_scale_y)
         if tw > 1024 or th > 1024:
             raise ValueError("Effective sprite tile exceeds the 1024-pixel safety limit")
         effects = {
@@ -1046,6 +1065,8 @@ class SpriteRenderer(_Viewport):
     def render(self, frame):
         self._stamps = 0
         self.frame_report = None
+        if self.loop:
+            self._animation_beat = self.loop.beat(frame.context, self._clock)
         canvas = self.image()
         if self.family == "spectrum":
             self._spectrum(canvas, frame)
@@ -1077,7 +1098,7 @@ class SpriteModulations:
     regardless of the order in which other frames were rendered.
     """
 
-    def __init__(self, project, configs, context_at, *, base_style, base_visual):
+    def __init__(self, project, configs, context_at, *, base_style, base_visual, validate_style=None):
         from .modulation import RudimentModulations
         from .scoped_effects import ChoiceDriver
 
@@ -1126,8 +1147,12 @@ class SpriteModulations:
             }:
                 driver = ChoiceDriver(project, row, context_at, base_visual)
                 self.categorical.append((target, choices, driver, "visual", row.get("id") or target))
-            elif isinstance(target, str) and target.startswith("style.") and target[6:] in SPRITE_CHOICES:
+            elif isinstance(target, str) and target.startswith("style.") and (
+                    target[6:] in SPRITE_CHOICES or validate_style is not None):
                 name = target[6:]
+                from .renderer_modulation import STATIC_STYLE_FIELDS
+                if name in STATIC_STYLE_FIELDS or not name.isidentifier() or name.startswith('_'):
+                    raise ValueError('Sprite resource identity cannot be a choice control')
                 for value in choices:
                     if name == "sprite_theme":
                         if (
@@ -1156,6 +1181,8 @@ class SpriteModulations:
                         if not isinstance(value, str):
                             raise ValueError("Sprite colour choice must be a CSS colour string")
                         ImageColor.getcolor(value, "RGBA")
+                    if validate_style is not None:
+                        validate_style({**base_style, name: value})
                 proxy = {key: val for key, val in row.items() if key not in {"target", "choices"}}
                 proxy.update(target="style.sprite_size", range=[0, len(choices) - 1], combine="set")
                 driver = RudimentModulations(project, [proxy], context_at)

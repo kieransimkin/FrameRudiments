@@ -5,7 +5,7 @@ import wave
 
 from PIL import Image, ImageDraw
 
-from framerudiments.gl_transitions import shader_catalogue
+from framerudiments.bundled_gl_transitions import shader_catalogue
 from framerudiments.io import sha256, write_json
 
 SIZE = (640, 360)

@@ -3,6 +3,7 @@
 import math
 from PIL import Image, ImageChops, ImageDraw
 from .keyframes import validate_envelope, sample_envelope
+from .transforms import transform_rgba
 
 
 def _parameter(value, name, low, high):
@@ -32,7 +33,7 @@ class LayerAnimations:
         for name, row in config.items():
             if name not in available or not name.startswith("layer:") or not isinstance(row, dict):
                 raise ValueError("Animation target must be an existing layer:<id>")
-            if set(row) - {"opacity", "x", "y", "rotation", "clip"}:
+            if set(row) - {"opacity", "x", "y", "rotation", "scale", "scale_x", "scale_y", "clip"}:
                 raise ValueError("Unknown layer animation property")
             parsed = {}
             for prop, limits in {
@@ -40,6 +41,7 @@ class LayerAnimations:
                 "x": (-1024, 1024),
                 "y": (-1024, 1024),
                 "rotation": (-360, 360),
+                "scale": (.1, 4), "scale_x": (.1, 4), "scale_y": (.1, 4),
             }.items():
                 if prop in row:
                     parsed[prop] = _parameter(row[prop], prop, *limits)
@@ -121,20 +123,19 @@ class LayerAnimations:
         if image.mode != "RGBA":
             raise ValueError("Layer animation needs RGBA")
         opacity = _value(settings.get("opacity", 1), context)
-        dx = round(_value(settings.get("x", 0), context))
-        dy = round(_value(settings.get("y", 0), context))
+        dx = _value(settings.get("x", 0), context)
+        dy = _value(settings.get("y", 0), context)
         angle = _value(settings.get("rotation", 0), context)
+        scale = _value(settings.get('scale', 1), context)
+        scales = (scale*_value(settings.get('scale_x', 1), context),
+                  scale*_value(settings.get('scale_y', 1), context))
         result = image.copy()
         if "clip" in settings:
             mask = Image.new("L", image.size)
             ImageDraw.Draw(mask).polygon(self._clip_at(settings["clip"], context.output_seconds), fill=255)
             result.putalpha(ImageChops.multiply(result.getchannel("A"), mask))
-        if angle:
-            result = result.rotate(angle, resample=Image.Resampling.BICUBIC, expand=False)
-        if dx or dy:
-            moved = Image.new("RGBA", image.size)
-            moved.paste(result, (dx, dy))
-            result = moved
+        if angle or dx or dy or scales != (1, 1):
+            result = transform_rgba(result, scale=scales, rotation=angle, offset=(dx, dy))
         if opacity < 1:
             result.putalpha(result.getchannel("A").point(lambda a: round(a * opacity)))
         return result

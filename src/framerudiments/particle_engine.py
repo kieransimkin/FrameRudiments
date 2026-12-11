@@ -18,6 +18,7 @@ import re
 
 from PIL import Image, ImageColor, ImageDraw
 
+from .sprite_animation import BeatSpriteLoop, SpriteSheet
 from .effects import alpha_scaled, transformed_bounds
 from .io import fields, integer, number, rectangle
 from .modulation import RudimentModulations
@@ -319,6 +320,8 @@ class ParticleEmitter:
                 "opacity",
                 "particle_sprite",
                 "particle_atlas",
+                "sprite_animation",
+                "program",
                 "start_seconds",
                 "end_seconds",
                 "raster_scale",
@@ -496,13 +499,29 @@ class ParticleEmitter:
             self.sprite_atlas = FireAtlas(cfg["particle_atlas"], project.base)
             project.inputs.extend([self.sprite_atlas.reference, self.sprite_atlas.image_ref])
         self.sprite_image = None
+        self.sprite_sheet = self.sprite_loop = None
+        if "sprite_animation" in cfg:
+            if self.sprite_atlas is not None:
+                self.sprite_loop = BeatSpriteLoop(cfg["sprite_animation"], self.sprite_atlas.frames)
+            elif self.sprite_ref is None:
+                raise ValueError("Particle sprite_animation requires particle_sprite or particle_atlas")
         if self.sprite_ref:
             with Image.open(self.sprite_ref["path"]) as asset:
-                if asset.width > 1024 or asset.height > 1024 or asset.width < 2 or asset.height < 2:
+                if "sprite_animation" in cfg:
+                    self.sprite_sheet = SpriteSheet(asset, cfg["sprite_animation"], min_cell=2, max_cell=1024)
+                    self.sprite_loop = self.sprite_sheet.loop
+                elif asset.width > 1024 or asset.height > 1024 or asset.width < 2 or asset.height < 2:
                     raise ValueError("Particle sprite image must be between 2 and 1024 px per side")
-                self.sprite_image = asset.convert("RGBA")
-            if self.sprite_image.getchannel("A").getbbox() is None:
+                else:
+                    self.sprite_image = asset.convert("RGBA")
+            if self.sprite_image is not None and self.sprite_image.getchannel("A").getbbox() is None:
                 raise ValueError("Particle sprite has no visible pixels")
+        self.program = None
+        if "program" in cfg:
+            if "emission" in cfg:
+                raise ValueError("Particle program schedule replaces the legacy emission block")
+            from .particle_program import ParticleProgram
+            self.program = ParticleProgram(self, cfg["program"])
         self.frame_report = None
         self.evidence = dict(
             kind=self.kind,
@@ -512,6 +531,7 @@ class ParticleEmitter:
             scheduled_bursts=len(self.bursts),
             source_policy="exact source cue times mapped to each excerpt/repeat cycle",
             sprite=self.sprite_ref,
+            sprite_animation=cfg.get("sprite_animation"),
             sprite_atlas=self.sprite_atlas.evidence if self.sprite_atlas else None,
             seed=self.base["seed"],
             modulation=self.mods.evidence,
@@ -519,6 +539,8 @@ class ParticleEmitter:
             raster_scale=self.raster_scale,
             deterministic="counter-seeded frame births; no integrated state",
         )
+        if self.program is not None:
+            self.evidence["program"] = self.program.evidence
 
     def _scheduled_bursts(self):
         if self.mode == "continuous":
@@ -548,8 +570,14 @@ class ParticleEmitter:
         return result
 
     def close(self):
+        if self.program is not None:
+            self.program.close()
         if self.sprite_atlas is not None:
             self.sprite_atlas.close()
+        if self.sprite_sheet is not None:
+            self.sprite_sheet.close()
+        if self.sprite_image is not None:
+            self.sprite_image.close()
 
     @lru_cache(maxsize=2048)
     def _parameters_at(self, frame):
@@ -588,9 +616,10 @@ class ParticleEmitter:
                     values.append((j + event_index * 1024 + 512, event))
         return values
 
-    def _particle(self, birth_frame, ordinal, cue, style, now):
-        rng = random.Random(_hash_seed(style["seed"], birth_frame, ordinal))
-        when = birth_frame / self.project.fps
+    def _particle(self, birth_frame, ordinal, cue, style, now, *, birth_seconds=None, event_identity=None):
+        seed_identity = birth_frame if event_identity is None else event_identity
+        rng = random.Random(_hash_seed(style["seed"], seed_identity, ordinal))
+        when = birth_frame / self.project.fps if birth_seconds is None else birth_seconds
         age = now - when
         if age < -1e-8:
             return None
@@ -625,7 +654,8 @@ class ParticleEmitter:
         fade_out = style["fade_out"]
         if fade_in:
             # An event that lands exactly on a frame must already be visible.
-            alpha *= min(1, (fraction + 0.5 / (self.project.fps * lifetime)) / fade_in)
+            half_step = 0.5 / (self.project.fps * lifetime) if birth_seconds is None else 0
+            alpha *= min(1, (fraction + half_step) / fade_in)
         if fade_out:
             alpha *= min(1, (1 - fraction) / fade_out)
         if style["pulse_frequency"]:
@@ -633,7 +663,7 @@ class ParticleEmitter:
                 0.5 - 0.5 * math.cos(math.tau * style["pulse_frequency"] * age)
             )
         grow = max(0.15, 1 + age * style["size_growth"])
-        size = max(1, min(256, round(style["size"] * grow * (0.7 + rng.random() * 0.6))))
+        size = max(1, min(256, style["size"] * grow * (0.7 + rng.random() * 0.6)))
         angle = style["rotation"] + style["spin"] * age + rng.random() * style["rotation_randomness"]
         rgb = style["colour"] if rng.random() >= 0.25 else style["secondary_colour"]
         from colorsys import rgb_to_hsv, hsv_to_rgb
@@ -649,6 +679,12 @@ class ParticleEmitter:
     @staticmethod
     def _composite(canvas, tile, pos, *, additive=False):
         from PIL import ImageChops
+        from .transforms import sample_rgba_tile
+
+        sampled = sample_rgba_tile(tile, pos, clip=(0, 0, canvas.width, canvas.height))
+        if sampled is None:
+            return
+        tile, pos = sampled
 
         x0, y0 = max(0, pos[0]), max(0, pos[1])
         x1, y1 = min(canvas.width, pos[0] + tile.width), min(canvas.height, pos[1] + tile.height)
@@ -667,27 +703,33 @@ class ParticleEmitter:
         output.putalpha(ImageChops.lighter(old.getchannel("A"), weight))
         canvas.paste(output, (x0, y0))
 
-    def _stamp(self, image, info, style):
+    def _stamp(self, image, info, style, *, viewport_size=None, raster_scale=None, cell=None, sprite_override=None):
+        viewport_size = self.size if viewport_size is None else viewport_size
+        raster = self.raster_scale if raster_scale is None else raster_scale
         x, y, size, angle, alpha, rgb, *extra = info
         if alpha <= 0:
             return
-        cx = round(x * (self.size[0] - 1))
-        cy = round(y * (self.size[1] - 1))
+        cx = x * (viewport_size[0] - 1)
+        cy = y * (viewport_size[1] - 1)
         shape = style["shape"]
         softness = round(style["softness"] * 100)
         reference_diameter = max(3, min(256, size * 2))
-        reference_height = max(2, min(256, round(reference_diameter * style["stretch"])))
-        diameter = max(1, round(reference_diameter * self.raster_scale))
-        width = diameter
-        height = max(1, round(reference_height * self.raster_scale))
+        reference_height = max(2, min(256, reference_diameter * style["stretch"]))
+        desired_width = max(1, min(2048, reference_diameter * raster))
+        desired_height = max(1, min(2048, reference_height * raster))
+        diameter = math.ceil(desired_width)
+        width, height = diameter, math.ceil(desired_height)
         mask = _shape_mask(shape, diameter, softness)
         if height != diameter:
             mask = mask.resize((width, height), Image.Resampling.LANCZOS)
-        sprite = (
-            self.sprite_atlas.frame_at(extra[0], repeat=False)
-            if self.sprite_atlas is not None
-            else self.sprite_image
-        )
+        sprite = sprite_override
+        if sprite is None:
+            if cell is not None:
+                sprite = self.sprite_sheet.cell(cell) if self.sprite_sheet else self.sprite_atlas.cell(cell)
+            elif self.sprite_atlas is not None:
+                sprite = self.sprite_atlas.frame_at(extra[0], repeat=False)
+            else:
+                sprite = self.sprite_image
         if sprite is not None:
             tile = sprite.resize((width, height), Image.Resampling.LANCZOS)
             if angle and self.kind not in {"smoke", "dust"}:
@@ -705,27 +747,78 @@ class ParticleEmitter:
             tile.putalpha(mask.point(lambda a: round(a * alpha)))
             if angle and shape in {"streak", "star", "square"}:
                 tile = tile.rotate(angle, resample=Image.Resampling.BICUBIC, expand=False)
-        pos = (cx - tile.width // 2, cy - tile.height // 2)
+        from .transforms import sample_rgba_tile
+        sampled = sample_rgba_tile(tile, (cx, cy),
+            scale=(desired_width/tile.width, desired_height/tile.height),
+            anchor=(tile.width/2, tile.height/2), clip=(0, 0, image.width, image.height))
+        if sampled is None:
+            return
+        tile, pos = sampled
         additive = style["blend"] == "add"
         if style["trail"]:
             theta = math.radians(style["direction"])
-            distance = style["trail"] * size * 2 * self.raster_scale
+            distance = style["trail"] * size * 2 * raster
             # Multiple fading copies extend behind the main motion vector.
             for j in (3, 2, 1):
                 echo = alpha_scaled(tile, (0.25 / j))
                 shifted = (
-                    pos[0] - round(math.cos(theta) * distance * j / 3),
-                    pos[1] - round(math.sin(theta) * distance * j / 3),
+                    pos[0] - math.cos(theta) * distance * j / 3,
+                    pos[1] - math.sin(theta) * distance * j / 3,
                 )
                 self._composite(image, echo, shifted, additive=additive)
         self._composite(image, tile, pos, additive=additive)
 
-    def draw(self, canvas, ctx):
+    def draw_event_burst(self, canvas, *, seconds, event_id, now, count, point, colour=None,
+                         max_active=MAX_ACTIVE, raster_scale=1, animation_context=None):
+        """Paint a source-time event with the existing analytic particle/stamp pipeline.
+
+        The caller owns the clock and stable event identity. This method opens no
+        inputs and creates no mutable simulation. Existing frame emission is unchanged.
+        """
+        seconds = number(seconds, "Particle event second", minimum=0, maximum=float(self.project.duration))
+        now = number(now, "Particle event sample second")
+        identity = integer(event_id, "Particle event identity", maximum=2**31-1)
+        count = integer(count, "Particle event count", maximum=512)
+        maximum = integer(max_active, "Particle event active budget", maximum=MAX_ACTIVE)
+        if not isinstance(point, (tuple,list)) or len(point) != 2:
+            raise ValueError("Particle event needs a normalized point")
+        style = dict(self.base)
+        style["emitter_x"], style["emitter_y"] = (number(v,"Particle event point",minimum=0,maximum=1) for v in point)
+        if colour is not None:
+            if not isinstance(colour,tuple) or len(colour) != 4 or any(type(c) is not int or not 0<=c<=255 for c in colour):
+                raise ValueError("Particle event colour needs four RGBA bytes")
+            style["colour"] = style["secondary_colour"] = colour
+        scale = number(raster_scale,"Particle event raster scale",minimum=.001,maximum=1024)
+        beat = None
+        if self.sprite_loop:
+            beat = (self.sprite_loop.beat(animation_context, self.project.clock) if animation_context is not None
+                    else self.project.clock.beat_at(now))
+        drawn = 0
+        for ordinal in range(count):
+            info = self._particle(0,ordinal,None,style,now,birth_seconds=seconds,event_identity=identity)
+            if info is None:
+                continue
+            if drawn >= maximum:
+                break
+            cell = (self.sprite_loop.index(beat, slot=ordinal, birth=identity, seed=style["seed"])
+                    if self.sprite_loop else None)
+            self._stamp(canvas, info, style, viewport_size=canvas.size, raster_scale=scale, cell=cell)
+            drawn += 1
+        return dict(active=drawn,identity=identity,source_seconds=seconds)
+
+    def draw(self, canvas, ctx, *, animation_beat=None):
         self.frame_report = None
         if not 0 <= ctx.frame < self.project.frame_count:
             raise ValueError("Particle frame outside encoded programme")
+        if self.program is not None:
+            return self.program.draw(canvas, ctx)
+        beat = None
+        if self.sprite_loop:
+            beat = (animation_beat if animation_beat is not None
+                    else self.sprite_loop.beat(ctx, self.project.clock))
         viewport = Image.new("RGBA", self.size)
         born_here = {}
+        animation_cells = {}
         born_today = 0
         active = 0
         dropped = 0
@@ -747,7 +840,11 @@ class ParticleEmitter:
                 if active >= MAX_ACTIVE:
                     dropped += 1
                     continue
-                self._stamp(viewport, info, style)
+                cell = (self.sprite_loop.index(beat, slot=ordinal, birth=n, seed=style["seed"])
+                        if self.sprite_loop else None)
+                if cell is not None:
+                    animation_cells[str(cell)] = animation_cells.get(str(cell), 0) + 1
+                self._stamp(viewport, info, style, cell=cell)
                 active += 1
                 if n == ctx.frame and cue is not None:
                     key = (cue["order"], cue["cycle"])
@@ -776,5 +873,7 @@ class ParticleEmitter:
             viewport=list(self.bounds),
             raster_scale=self.raster_scale,
         )
+        if self.sprite_loop:
+            self.frame_report["animation_cells"] = animation_cells
         bounds = viewport.getchannel("A").getbbox()
         return transformed_bounds(viewport, *self.bounds[:2]) if bounds else None

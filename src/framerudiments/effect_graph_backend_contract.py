@@ -16,7 +16,7 @@ from .effect_graph_surface_transport import bridge_contract, transport_capabilit
 
 GPU_KINDS = frozenset({'matte', 'chroma_key', 'spectral_displacement',
                        'transition', 'gl_transition', 'chromatic_displacement', 'filter', 'spatial_warp'})
-CPU_EFFECTS = frozenset({'layer_style', 'raster_effect', 'procedural_field'})
+CPU_EFFECTS = frozenset({'layer_style', 'raster_effect', 'procedural_field', 'layer_transition'})
 HOST_KINDS = frozenset({'source', 'copy', 'opacity', 'composite'})
 KNOWN_KINDS = GPU_KINDS | CPU_EFFECTS | HOST_KINDS
 MAX_GPU_MORPH_RADIUS = 16
@@ -155,17 +155,22 @@ def gpu_requirements(kind, config, input_count, *, original_alpha=True, precise_
     if kind == 'transition':
         if input_count not in (2, 3):
             raise ValueError('transition must receive two or three inputs')
-        if config.get('transition_style', 'dissolve') not in {'dissolve', 'wipe', 'radial'}:
+        if config.get('transition_style', 'dissolve') not in {'dissolve', 'wipe', 'radial', 'gl_transition'}:
             return GPURequirements(False, 'transition_style_not_implemented')
         if input_count != 2:
             raise ValueError('GPU transition styles require two inputs')
     if kind == 'gl_transition':
-        from .gl_transitions import validate_gl_transition
+        from .bundled_gl_transitions import validate_gl_transition
 
         validate_gl_transition(dict(config), input_count)
     if kind in {'transition', 'gl_transition'}:
         if config.get('progress', 0) in (0, 1):
             return GPURequirements(True, 'exact_host_identity')
+        if config.get('transition_style') == 'gl_transition':
+            from .gl_transitions import _shader_chain
+            count = len(_shader_chain(config))
+            return GPURequirements(True, texture_count=count + 2, upload_count=2,
+                                   readback_count=1, draw_passes=count)
         return GPURequirements(True, texture_count=3, upload_count=2,
                                readback_count=1, draw_passes=1)
     if kind == 'chromatic_displacement':
@@ -300,6 +305,9 @@ def backend_registry(gpu_backend=None):
 
 
 def _numpy_needed(node):
+    if (node.kind == 'transition' and
+            node.config.get('transition_style') == 'gl_transition'):
+        return False  # No CPU shader implementation; exact endpoints are Pillow copies.
     if node.kind in {'source', 'copy', 'opacity', 'matte'}:
         return False
     if node.kind == 'composite' and node.config.get('mode', 'over') == 'over':
@@ -315,7 +323,7 @@ def _gpu_legacy_rejects(node):
     if node.kind in CPU_EFFECTS:
         return True
     if node.kind == 'transition':
-        return node.config.get('transition_style', 'dissolve') not in {'dissolve', 'wipe', 'radial'}
+        return node.config.get('transition_style', 'dissolve') not in {'dissolve', 'wipe', 'radial', 'gl_transition'}
     return False
 
 
@@ -413,6 +421,10 @@ def plan_effect_graph(graph, source_surfaces, *, mode='cpu', gpu_backend=None,
                         selected, reason = 'cpu', 'exact_host_identity'
                     elif max(surface.size) > device['max_texture_size']:
                         reason = 'texture_dimension_limit'
+                    elif (node.kind == 'transition'
+                          and node.config.get('transition_style') == 'gl_transition'
+                          and texture_bytes > node.config.get('max_pass_bytes', 128 * 1024**2)):
+                        reason = 'shader_pass_payload_budget'
                     elif texture_bytes > device['max_texture_payload_bytes']:
                         reason = 'texture_payload_budget'
                     else:
@@ -433,6 +445,10 @@ def plan_effect_graph(graph, source_surfaces, *, mode='cpu', gpu_backend=None,
             cpu_impl = 'numpy' if _numpy_needed(node) else 'pillow'
         if selected == 'cpu' and not registry['packages'][cpu_impl]['module_discoverable']:
             errors.append(_diagnostic('cpu_dependency_missing', f'{cpu_impl} is required by this CPU contract', key))
+        if (node.kind == 'transition' and node.config.get('transition_style') == 'gl_transition'
+                and 0 < node.config.get('progress', 0) < 1 and selected != 'gpu_bridge'):
+            errors.append(_diagnostic('shader_requires_gpu',
+                                      'GL shader has no CPU fallback for intermediate progress', key))
         if node.kind == 'filter' and surface.width * surface.height > 16_777_216:
             errors.append(_diagnostic('filter_pixel_limit', 'Filter canvas exceeds 16M pixel budget', key))
         if node.kind in {'spatial_warp', 'raster_effect', 'procedural_field'}:
