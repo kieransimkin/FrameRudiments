@@ -5,6 +5,7 @@ between consecutive words in the same lyric line. `captions.word_gap_policy`
 defaults to `bridge` for highlight/progressive modes; `hide` retains acoustic
 release visibility. Sung-word timings, exports and marker triggers are unchanged.
 See the [native before/after demonstration](docs/word-highlight-gaps.md).
+Maximum-quality annular visualisers also preserve their normalized angular gaps.
 
 Version **1.0.1** supports word-following markers up to 256 native pixels,
 including a 180px cursor in a 3840×2160 composition. Configuration and native

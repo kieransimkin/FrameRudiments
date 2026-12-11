@@ -10,6 +10,9 @@
 - Never bridge before the first onset, after the final release, across a line
   clear or repeat, or over an unaligned intervening word. Both plain and rich
   captions use the same display policy.
+- Preserve normalized angular `bar_gap` during vector supersampling. Explicit
+  annular gaps now render at maximum quality without becoming invalid pixel sizes.
+
 # FrameRudiments 1.0.1 — 4K word-marker sizing
 
 Allow 2–256px native word-following markers in both fixed configuration and

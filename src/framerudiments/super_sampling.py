@@ -24,7 +24,6 @@ _PIXEL_STYLE = frozenset(
         "font_size",
         "sprite_size",
         "dot_size",
-        "bar_gap",
         "stroke_width",
         "peak_marker_size",
         "point_size",

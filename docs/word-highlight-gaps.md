@@ -56,3 +56,8 @@ Focused regressions cover first and later words, exact next-word switching,
 progressive colours, acoustic/export preservation, arbitrary seeking, explicit
 hiding, line/repeat/clear boundaries, partial alignment and actual native glyph
 pixels in plain and rich captions.
+
+Maximum-quality rendering also keeps normalized annular `bar_gap` values
+unchanged while increasing physical vector dimensions. An angular ratio is
+not a pixel width; earlier supersampling could turn an explicit valid gap into
+an invalid value and stop an otherwise valid circular visualiser.

@@ -49,6 +49,28 @@ def test_vector_rerenders_at_four_times_true_physical_resolution():
     assert low.tobytes() != out.tobytes()
 
 
+@pytest.mark.parametrize("mode", ["spectrum-annular-sunburst", "spectrum-annular-rose"])
+@pytest.mark.parametrize("gap", [0, 0.1, 0.9])
+def test_maximum_quality_keeps_annular_gap_valid_and_preserves_sector_spacing(mode, gap):
+    from framerudiments.rudiment_renderers import RudimentFrame, default_renderers
+    from framerudiments.spectrum import SpectrumBand
+
+    bands = tuple(
+        SpectrumBand(f"band-{j}", 40 + j * 100, 140 + j * 100, 1, 1, False, "0" * 64, 48000, 1024)
+        for j in range(8)
+    )
+    frame = RudimentFrame(SimpleNamespace(frame=0, source_seconds=0), tuple(b.name for b in bands),
+                          (0.2,) * 8, (), 1, 1, bands)
+    # This is the real registry and renderer, including angular-gap validation.
+    image, _ = vector_viewport(default_renderers(), mode, (160, 160),
+                              {"bar_gap": gap, "grid": False}, frame, 4)
+    other, _ = vector_viewport(default_renderers(), mode, (160, 160),
+                              {"bar_gap": 0.9 if gap < 0.9 else 0}, frame, 4)
+    assert image.size == (160, 160) and image.getbbox() is not None
+    if mode == "spectrum-annular-sunburst":
+        assert image.tobytes() != other.tobytes()
+
+
 def _font():
     import os
 
