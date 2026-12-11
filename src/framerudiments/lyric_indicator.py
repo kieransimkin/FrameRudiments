@@ -178,7 +178,7 @@ class WordIndicator:
                 key = (current["frame"], current.get("source_order"), current.get("cycle"))
                 self._next_words[key] = following
         self.style = dict(
-            indicator_size=number(config.get("size", 18), "indicator size", minimum=2, maximum=128),
+            indicator_size=number(config.get("size", 18), "indicator size", minimum=2, maximum=256),
             indicator_glow=number(config.get("glow", 4), "indicator glow", minimum=0, maximum=24),
             indicator_opacity=number(config.get("opacity", 1), "indicator opacity", minimum=0, maximum=1),
             offset_x=number(config.get("offset_x", 0), "indicator offset x", minimum=-300, maximum=300),
@@ -354,7 +354,7 @@ class WordIndicator:
         ctx = self.context_at(frame)
         numeric, _, report = self.modulations.apply(ctx, self.style, {})
         bounds = {
-            "indicator_size": (2, 128),
+            "indicator_size": (2, 256),
             "indicator_glow": (0, 24),
             "indicator_opacity": (0, 1),
             "offset_x": (-300, 300),

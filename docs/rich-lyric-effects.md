@@ -143,6 +143,25 @@ Selecting `bounce.axis` projects one native
 DanceRudiment dimension only; captured recordings retain their own source
 clock, and rhythmic named/table motions use the corrected BPM map if enabled.
 
+### 4K word-marker sizing
+
+`size` and native `style.indicator_size` modulation accept **2–256 pixels**.
+A 60px marker designed for a 1280px-wide composition can therefore use 180px
+at 3840×2160. The renderer retains its existing 256px symbol-raster ceiling;
+sizes above that bound fail validation rather than silently shrinking. Word
+timestamps, pre-hit travel, gap bridging and native bounce stay on the same
+source clock. Choose pixel sizes alongside the actual font and viewing surface.
+
+![Actual native 3840 by 2160 synthetic frame with a 180px word-following star](media/4k-word-indicator.png)
+
+[Play the actual two-second 4K60 demonstration](media/4k-word-indicator.mp4).
+The words and tone are synthetic software fixtures, not a song or a lyric-timing
+accuracy test. Reproduce with `python scripts/demo_4k_word_indicator.py OUTPUT
+--font LICENSED_FONT --ffmpeg FFMPEG --ffprobe FFPROBE`. The accompanying
+[evidence](media/4k-word-indicator.json) records actual encoded dimensions,
+frame rate, decoded-frame count and media hashes. Existing smaller markers keep
+their previous rendering and allocation.
+
 ## Optional continuous particle effects and event-triggered overrides
 
 `word_indicator.particles.mode` is one of:

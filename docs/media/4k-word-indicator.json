@@ -1,0 +1,23 @@
+{
+  "fixture": "Synthetic words and 220Hz tone; no song or private artwork",
+  "version": "1.0.1",
+  "encoded": {
+    "width": 3840,
+    "height": 2160,
+    "r_frame_rate": "60/1",
+    "avg_frame_rate": "60/1",
+    "nb_read_frames": "120"
+  },
+  "indicator_size": 180,
+  "technical_state": "technical-QA passed; creative and attended listening review pending",
+  "files": {
+    "4k-word-indicator.mp4": {
+      "sha256": "c223bb2a8e021ba377a2829623fef15ab374d4e33af582006535625b9f763a60",
+      "bytes": 179669
+    },
+    "4k-word-indicator.png": {
+      "sha256": "ba184b90054943e3c420623212745ef6a4e578199f90746c46e681c7da094b40",
+      "bytes": 214200
+    }
+  }
+}
