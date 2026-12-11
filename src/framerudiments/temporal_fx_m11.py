@@ -21,11 +21,13 @@ from .quality_effects import linear_shutter_composite
 SCHEMA = 'framerudiments.native-temporal-fx.v1'
 MAX_SOURCE_FRAMES = 48
 MAX_SOURCE_BYTES = 256 * 1024 * 1024
+MAX_RETAINED_RGB_BUDGET_MIB = 2048
 MAX_HISTORY = 32
 MAX_STRIPS = 24
 MAX_ECHOES = 12
 MAX_BLUR_SAMPLES = 12
-_ALLOWED = {'boundary', 'time_remap', 'motion_echoes', 'directional_blur', 'slit_scan', 'beat_prism', 'modulations'}
+_ALLOWED = {'boundary', 'time_remap', 'motion_echoes', 'directional_blur', 'slit_scan', 'beat_prism', 'modulations',
+            'retained_rgb_budget_mib'}
 _ORDER = ('time_remap', 'motion_echoes', 'directional_blur', 'slit_scan', 'beat_prism')
 TEMPORAL_CONTROL_RANGES = {
     'motion_echoes': {'count': (1, MAX_ECHOES), 'delay_frames': (1, MAX_HISTORY),
@@ -89,6 +91,9 @@ def _settings(project, config):
     if boundary not in ('repeat', 'programme'):
         raise ValueError('temporal_fx boundary must be repeat or programme')
     result = {'boundary': boundary}
+    if 'retained_rgb_budget_mib' in config:
+        result['retained_rgb_budget_mib'] = integer(config['retained_rgb_budget_mib'],
+            'temporal_fx retained_rgb_budget_mib', minimum=64, maximum=MAX_RETAINED_RGB_BUDGET_MIB)
     if 'time_remap' in config:
         cfg = config['time_remap']
         _expected_fields(cfg, ('output_start', 'output_end', 'source_start', 'rate', 'interpolation'),
@@ -196,8 +201,10 @@ class NativeTemporalFX:
         if self.span <= 0:
             raise ValueError('temporal_fx requires a positive source repeat span')
         self.config = _settings(project, config)
+        self.rgb_budget_mib = self.config.get('retained_rgb_budget_mib', MAX_SOURCE_BYTES // (1024 * 1024))
+        self.rgb_budget_bytes = self.rgb_budget_mib * 1024 * 1024
         self.prism = (beat_prism.BeatPrism(project, self.config['beat_prism'],
-                                         max_mask_bytes=MAX_SOURCE_BYTES)
+                                         max_mask_bytes=self.rgb_budget_bytes)
                       if 'beat_prism' in self.config else None)
         self.prism_past = (min(project.frame_count - 1, ceil(self.span) - 1)
                            if self.config['boundary'] == 'repeat' else project.frame_count - 1)
@@ -302,12 +309,12 @@ class NativeTemporalFX:
             if self.prism.depth_layer and rejoined is None:
                 # Retained float32 camera-depth surfaces and working mattes.
                 size_bytes += self.size[0] * self.size[1] * (4 * len(unique) + 8)
-        if size_bytes > MAX_SOURCE_BYTES:
-            raise ValueError('temporal_fx exceeds the 256 MiB retained native RGB budget')
+        if size_bytes > self.rgb_budget_bytes:
+            raise ValueError(f'temporal_fx exceeds the {self.rgb_budget_mib} MiB retained native RGB budget')
         return TemporalFXPlan(frame, tuple(roles), unique,
             {'unique_frame_taps': len(unique), 'retained_rgb_bytes_upper_bound': size_bytes,
              'estimated_rgb_buffers': retained_buffers,
-             'limit_frame_taps': MAX_SOURCE_FRAMES, 'limit_rgb_bytes': MAX_SOURCE_BYTES,
+             'limit_frame_taps': MAX_SOURCE_FRAMES, 'limit_rgb_bytes': self.rgb_budget_bytes,
              'boundary': self.config['boundary']},
             tuple((stage, tuple(config[stage].items())) for stage in TEMPORAL_CONTROL_RANGES
                   if stage in config),

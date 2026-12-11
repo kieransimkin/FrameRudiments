@@ -176,3 +176,14 @@ def test_source_pin_and_unknown_reunion_are_rejected(project_docs):
     _spec(doc)["rejoin_cues"] = ["No such cue"]
     with pytest.raises(ValueError, match="did not find cue names"):
         Compositor(_project(directory, "unknown-cue", doc))
+
+
+def test_prism_budget_is_reported_by_the_native_compositor_contract(project_docs):
+    directory, _base, prism = project_docs
+    prism["post_effects"]["temporal_fx"]["retained_rgb_budget_mib"] = 512
+    with closing(Compositor(_project(directory, "budget-contract", prism))) as owner:
+        contract = owner.temporal_fx_contract()
+        assert contract["max_retained_rgb_bytes"] == 512 * 1024**2
+        assert contract["hard_max_retained_rgb_bytes"] == 2048 * 1024**2
+        plan = owner.temporal_fx_plan(9)
+        assert plan["limits"]["limit_rgb_bytes"] == contract["max_retained_rgb_bytes"]
