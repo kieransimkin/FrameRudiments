@@ -71,7 +71,7 @@ def test_wrong_shader_kind_rejects_gl_only_properties():
     (b"uniform sampler2D external;\nvec4 transition(vec2 uv){return vec4(1.);}", "unsupported shader uniform"),
     (b"vec4 transition(vec2 uv){return vec4(1.);}" + b" " * MAX_SHADER_BYTES, "source bytes"),
     (b"\xff\nvec4 transition(vec2 uv){return vec4(1.);}", "UTF-8"),
-])
+], ids=['include', 'main', 'signature', 'reserved-uniform', 'sampler', 'oversize', 'encoding'])
 def test_shader_subset_rejects_unavailable_features(tmp_path, body, message):
     path = tmp_path / "other.glsl"
     path.write_bytes(body)
