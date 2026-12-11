@@ -3,12 +3,27 @@ import json
 import os
 import subprocess
 
+import numpy as np
 import pytest
 
 from framerudiments import Compositor, FireRenderer, HydroWeatherRenderer, Project, WeatherRenderer, render
 from framerudiments.demo import create_demo
 from framerudiments.io import sha256
 from dancerudiments_authoring.recording import Recording, RecordingClock, write_recording
+
+
+def test_volume_explicit_palette_changes_colour_and_preserves_alpha():
+    settings = dict(resolution=.5, glow=0, backend_settings={"steps": 16})
+    original = FireRenderer((120, 120), "volume", **settings)
+    blue = FireRenderer((120, 120), "volume", **settings,
+                        palette=["#051256", "#234bc1", "#a7bfff"])
+    try:
+        a, b = np.asarray(original.render(.75)), np.asarray(blue.render(.75))
+        assert np.array_equal(a[..., 3], b[..., 3])
+        assert not np.array_equal(a[..., :3], b[..., :3])
+    finally:
+        original.close()
+        blue.close()
 
 
 @pytest.mark.parametrize("kind", ["rain", "fog", "snow", "volume"])

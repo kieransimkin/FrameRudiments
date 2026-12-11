@@ -3,6 +3,7 @@ recursive-include docs *.md *.png *.svg *.json *.mp4
 recursive-include tests *.py
 include tests/fixtures/weather-reference.json
 include examples/isf-tint.fs
+include examples/gl_transitions_demo.py
 include examples/isf-audio-prism.fs
 recursive-include examples/isf-bank *.fs
 recursive-include examples/isf-feedback *.fs
@@ -28,3 +29,4 @@ prune visualiser-analysis
 recursive-include scripts *.py *.ps1 *.sh
 recursive-include src/framerudiments/sprite_assets *.png *.json
 recursive-include src/framerudiments/fire_assets *.png *.json *.md
+recursive-include src/framerudiments/gl_transition_shaders *.glsl

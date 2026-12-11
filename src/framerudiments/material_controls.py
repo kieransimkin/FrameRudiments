@@ -27,14 +27,14 @@ def material_control_ranges(kind, method=None, *, palette=False):
         return {**WEATHER_CONTROL_RANGES, **({"particle_size": (.25, 4)} if kind == "snow" else {})}
     if kind == "fire":
         if method is not None and (not isinstance(method, str) or method not in {
-                "footage", "sprites", "mantaflow", "stylized", "volume", "fluid_2d"}):
+                "footage", "sprites", "mantaflow", "stylized", "volume", "fluid_2d", "alcohol"}):
             raise ValueError("Unknown fire modulation method")
         result = dict(FIRE_CONTROL_RANGES)
-        if method == "stylized":
+        if method in {"stylized", "alcohol"}:
             result.update(scale=(.25, 8), turbulence=(0, 2))
         if method in {None, "footage", "sprites", "mantaflow"}:
             result["warmth"] = (0, 1)
-        if palette and method != "stylized":
+        if palette and method != "alcohol":
             result["palette_vertical"] = (0, 1)
         return result
     raise ValueError("Material modulation requires water, rain, fog, snow, fire or ice")

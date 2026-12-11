@@ -15,6 +15,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_SOURCE = (
+    "src/framerudiments/alcohol_fire.py", "tests/test_alcohol_fire.py",
+    "scripts/render_alcohol_fire_demo.py", "docs/alcohol-fire.md",
+    "docs/media/alcohol-fire.png", "docs/media/alcohol-fire.mp4",
+    "docs/media/alcohol-fire-evidence.json",
     "docs/subpixel-motion.md", "docs/media/subpixel-meteor.png", "docs/media/subpixel-meteor.mp4",
     "tests/test_subpixel_transforms.py", "tests/test_meteor_reveal.py",
     "tests/test_recording_fractional_motion.py", "integration/qualify_subpixel_rain.py",
@@ -33,6 +37,10 @@ REQUIRED_SOURCE = (
     "docs/media/weather.png", "docs/media/weather.mp4", "docs/media/weather-evidence.json",
     "docs/media/weather-browser-native.png",
     "pyproject.toml", "MANIFEST.in", "analysis-releases.json", "RELEASE_NOTES.md",
+    "examples/gl_transitions_demo.py", "docs/bundled-gl-transitions.md",
+    "docs/media/gl-transitions-midpoint.png", "docs/media/gl-transitions-60fps.mp4",
+    "src/framerudiments/gl_transition_shaders/circular-reveal.glsl",
+    "src/framerudiments/gl_transition_shaders/ripple-wipe.glsl",
     "examples/isf-tint.fs", "examples/isf-audio-prism.fs",
     "examples/word_indicator_gap_comparison.py", "docs/word-indicator-gaps.md",
     "docs/media/word-indicator-gaps.png", "docs/media/word-indicator-gaps.mp4",

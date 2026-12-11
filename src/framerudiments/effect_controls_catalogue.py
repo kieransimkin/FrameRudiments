@@ -107,8 +107,9 @@ def effect_controls_catalogue(section=None):
                     **material_control_ranges(kind, method, palette=True), **LAYER_CONTROL_RANGES}),
                     'binding': 'layer.modulations',
                     'fixed': ['method/backend', 'seed', 'resolution/grid', 'asset hashes',
-                              'simulation/source clock', 'speed/time offsets'],
-                    'conditional': 'palette_vertical requires an authored fire palette'}
+                              'simulation/source clock', 'speed/time offsets']
+                              + (['style.surface_curve'] if method == 'alcohol' else []),
+                    'conditional': 'palette_vertical requires an authored fire palette; alcohol uses its surface colour ramp'}
     if section in (None, 'visual'):
         from .scoped_effects import CHOICE_TARGETS
         rows['visual'] = {'parameters': _range_rows(VISUAL_RANGES, 'visual.'),

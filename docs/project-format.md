@@ -1,5 +1,24 @@
 # Project format v1
 
+## Motion-interpolated footage
+
+[Play the 60 fps comparison](media/video-interpolation.mp4). The upper ball holds each 15 fps source picture for four frames. The lower ball uses motion interpolation between those same pictures.
+
+Prepare the clip once at the project rate. These commands turn a lower-rate clip
+into a 60 fps prepared sequence and encode a standalone video-only MP4:
+
+```sh
+framerudiments interpolate-video input.mp4 --sha256 SOURCE_SHA256 --fps 60 --output smooth
+framerudiments encode-video smooth/footage/frames.json --output smooth.mp4
+```
+
+For a music render, use the printed manifest path and hash in a Club Lens
+footage reference. The project supplies the soundtrack. FFmpeg's minterpolate
+filter estimates motion in both directions and detects scene changes. Fast
+occlusion, fine detail and missed cuts can produce visible errors. The last
+picture holds through its display interval. Rational rates such as 60000/1001
+are supported. The prepared sequence limit is 12,000 frames and 2 GiB of PNGs.
+
 ## Particle raster scaling
 
 Emitter layers accept optional `raster_scale`, a finite number from 0.125 to 8
@@ -61,6 +80,7 @@ retain their selected cadence. See [Canvas presentation](canvas-presentation.md)
 | `visualiser_routing` | Optional per-element GPU input/overlay policies. Feed continuously, only for first N native pips after visibility onset, or never; see [routing](visualiser-routing.md). |
 | `effects` | Ordered Butterchurn/projectM stages. Butterchurn may set a denser `mesh_width`/`mesh_height`; any stage may set `input_effects`, retained-loop `feedback_effects`, `output_effects`, a multi-stop `output_palette_grade`, and a stage-level `composite` containing chroma key, named alpha/luminance matte and opacity controls. projectM stages may use `preset_timeline` for ordered changes at canonical source seconds through the native soft transition on one retained feedback instance. See [visualisers](visualisers.md). |
 | `effect_graph`, `effect_graph_controls`, `effect_graph_backend` | Optional bounded compositor DAG, native DanceRudiment control bindings and `cpu`/`gpu`/`auto` execution request. A `procedural_field` can generate Julia, Mandelbrot/Multibrot, Tricorn, Burning Ship, Celtic, Buffalo or Newton-basin multi-stop-palette surfaces; see the [fractal library](fractal-library.md). |
+| `gl_transition` graph node | Two isolated sources, a bundled shader ID and SHA-256, and fixed, beat-timed or DanceRudiment-controlled progress. Requires an OpenGL 3.3+ context. See [GL Transitions and the 60 fps comparison](bundled-gl-transitions.md). |
 | Refractive rain | `spatial_warp` with `warp_type: "raindrop_ripples"` provides `rings`, `droplets` and `storm`; `transition_style: "wash"` uses the same seeded field between two sources. See [raindrop ripples](raindrop-ripples.md). |
 | Layer shatter | Unary `layer_transition` cuts an RGBA layer into seeded triangular shards with rotation and analytic gravity. Use native progress controls or beat timing; see [layer transitions](layer-transitions.md). |
 | `lyric_art` | `{items: [{text, asset}], placement: <sprite fields>, fallback: "text" or "error"}`. Exact text lookup preserves canonical lyric association. `error` requires every visible lyric to have an asset. |
@@ -174,6 +194,9 @@ blur, slit scan and exact rational time remap. It selects bounded native RGB8
 taps before optional `feedback` recurrence; each tap retains the legacy
 subframe and historical-shutter pipeline. Declare explicit remap window bounds,
 source-repeat/programme sampling policy and optional native strength drivers.
+For a UHD plan that exceeds the default 256 MiB retained native RGB bound,
+explicitly declare `retained_rgb_budget_mib` (integer 64–2048), inspect the plan
+and provision the machine for its separate scratch/callback memory as well.
 See [M11.3 native temporal effects](temporal-fx-m11-3.md) for parameters,
 ordered stages, limits, read-only plans and qualification.
 The existing same-frame effect graph continues to reject cycles.
@@ -214,6 +237,15 @@ files must use ordinary `{path, sha256}` file references. Independent native
 DanceRudiment modulators can target validated numeric `style.*` or `visual.*`
 settings. See [particle and smoke](particle-smoke.md) for the full schema,
 selection patterns, repeat/excerpt behaviour and safety limits.
+
+## CPU fire materials
+
+For CPU blue flames, use `type: "material", kind: "fire", method: "alcohol"`.
+Put a normalized `surface_curve` of 2–33 increasing `[x,y]` pairs in `style`;
+it must span x=0 through x=1. Flame alpha stays above this curve. Existing
+source-time gates, layer masks and finite material modulations apply. See the
+[actual 60 fps example and full contract](alcohol-fire.md). The six earlier
+fire methods and their default appearance remain available.
 
 ## GPU water and rain materials
 

@@ -1,11 +1,25 @@
 # FrameRudiments
 
-Version **1.0.2** keeps karaoke highlights visible through short release gaps
+Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
+
+Version **1.2.0** keeps karaoke highlights visible through short release gaps
 between consecutive words in the same lyric line. `captions.word_gap_policy`
 defaults to `bridge` for highlight/progressive modes; `hide` retains acoustic
 release visibility. Sung-word timings, exports and marker triggers are unchanged.
 See the [native before/after demonstration](docs/word-highlight-gaps.md).
 Maximum-quality annular visualisers also preserve their normalized angular gaps.
+
+Version **1.1.1** adds an explicit, bounded retained-RGB allowance for native
+temporal effects at UHD resolutions. Existing projects keep the 256 MiB default;
+authors can declare 64–2048 MiB and inspect admission before drawing pixels.
+See [UHD temporal-effect admission](docs/temporal-fx-m11-3.md#uhd-resource-admission).
+
+Version **1.1.0** adds sparse blue alcohol flames above an authored curved
+surface. It also fixes explicit palettes being ignored by procedural fire.
+Existing defaults retain their appearance. See the [native 60 fps comparison,
+surface contract and examples](docs/alcohol-fire.md).
+
+![Actual native blue alcohol flame and palette comparison](docs/media/alcohol-fire.png)
 
 Version **1.0.1** supports word-following markers up to 256 native pixels,
 including a 180px cursor in a 3840×2160 composition. Configuration and native
@@ -16,7 +30,7 @@ Version **1.0.0** brought source-timed visual performance, trusted ISF shaders,
 MIDI instrument views, sprite groups and chained particle programmes into one
 release. See the [release notes](RELEASE_NOTES.md) for the changes since 0.4.57,
 and the actual rendered demonstrations below. Install the published core with
-`python -m pip install framerudiments==1.0.2`; native engines and optional
+`python -m pip install framerudiments==1.2.0`; native engines and optional
 analysis features keep their documented extras and host requirements.
 
 [Artwork impacts](docs/impact-effects.md) land a visual change on a recorded
@@ -182,7 +196,7 @@ Hashes and explicitly declared sizes remain checked. See the
 [working-cache contract](docs/chunked-rendering.md#working-cache-placement).
 
 New 0.4.51: [FFT, peak and DanceRudiments modulation for rain, fog, snow and
-all six fire methods](docs/material-modulation.md). Combine independent drivers
+fire methods](docs/material-modulation.md). Combine independent drivers
 with validated controls on the existing source clock.
 [Actual four-panel 60 fps demonstration](docs/media/material-modulation.mp4).
 
@@ -333,6 +347,8 @@ The M11.5 Kandi Boom comparisons use **authentic source-rendered character still
 Screenshots above are real repository render/capture assets. Some show synthetic scenes; no analysis or artistic approval is implied by their appearance.
 
 ## Get started
+
+Use `interpolate-video` to play lower-rate footage at normal speed in a higher-rate render. See [motion-interpolated footage](docs/project-format.md#motion-interpolated-footage).
 
 Requires **Python 3.11+**, [FFmpeg/ffprobe](https://ffmpeg.org/) for encoded output, and a font file you have permission to use. GPU visualisers and shader runtimes are opt-in.
 

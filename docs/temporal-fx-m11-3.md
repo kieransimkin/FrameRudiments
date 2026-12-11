@@ -9,9 +9,9 @@ M11.3 `directional_blur` samples *real completed native frames* and applies an
 optional authored translation to those observed pixels. No optical flow,
 artificial frames, motion estimation or temporal model is implied.
 
-This is an **unreleased implementation candidate**. Full repository Linux and
-Windows CI, physical-device/driver tests, browser painting and perceptual
-approval must be recorded separately from isolated kernel qualification.
+Full repository Linux and Windows CI, physical-device/driver tests, browser
+painting and perceptual approval remain separate from isolated kernel
+qualification. The explicit UHD resource allowance below is introduced in 1.1.1.
 
 ## Project configuration
 
@@ -171,3 +171,38 @@ pixel shift can smear edges; it cannot reconstruct missing object motion.
 Large samples at 4K/8K may fail the declared memory gate rather than silently
 reduce fidelity. Time remapping is not currently an editor-side drag gesture;
 author it in JSON or use the native parameter surface and inspect its plan.
+
+
+## UHD resource admission
+
+`post_effects.temporal_fx.retained_rgb_budget_mib` is an optional integer from
+**64 to 2048**, default **256**. A 3840×2160 RGB image alone is about 23.73 MiB;
+several retained sources, rational interpolation buffers, composites and Prism
+masks can exceed the default before the first pixel callback. A scene can keep
+its intended full resolution and quality by explicitly declaring, for example:
+
+```json
+{"post_effects": {"temporal_fx": {
+  "retained_rgb_budget_mib": 1024,
+  "beat_prism": {"regions": [
+    {"id": "echo", "rect": [0.1, 0.1, 0.35, 0.4], "delay_beats": 0.5}
+  ]}
+}}}
+```
+
+Call `Compositor.temporal_fx_plan(frame)` at relevant source frames before a
+long render. Its resource report contains `retained_rgb_bytes_upper_bound` and
+the authored `limit_rgb_bytes`; `temporal_fx_contract()` reports the same limit
+and the supported 2 GiB hard ceiling. The original 48-tap and native scheduler
+limits still apply. Invalid types, booleans, fractions and out-of-range budgets
+are rejected. The allowance is structural and cannot be animated.
+
+This estimate is not a promise of total process RAM: NumPy/GPU scratch and
+private renderer caches/callback allocations remain separate. Provision those
+as well. A higher limit changes admission only. It neither reduces sampling
+quality nor changes effect pixels or source time. Existing projects retain
+their original 256 MiB gate.
+
+[Watch the actual native untreated/slit-scan/Beat Prism comparison](https://kieransimkin.github.io/FrameRudiments/visual-performance-suite/#beat-prism).
+The demonstration shows the effect's pixels. The budget change is verified by
+UHD admission and unchanged-pixel tests, rather than an illustrative mockup.

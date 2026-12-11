@@ -14,7 +14,7 @@ from .sprite_animation import BeatSpriteLoop
 from .material_controls import material_control_ranges, validate_material_controls
 from .transforms import affine_rgba, place_rgba
 
-METHODS = ("footage", "sprites", "fluid_2d", "volume", "mantaflow", "stylized")
+METHODS = ("footage", "sprites", "fluid_2d", "volume", "mantaflow", "stylized", "alcohol")
 
 
 def builtin_asset(name="marburg"):
@@ -37,12 +37,20 @@ class FireRenderer(NaturalMaterial):
         warmth=0,
         palette=None,
         palette_vertical=0,
+        surface_curve=None,
         backend_settings=None,
         sprite_animation=None,
         **settings,
     ):
         if method not in METHODS:
             raise ValueError(f"Unknown fire method; choose {METHODS}")
+        if method == "alcohol":
+            from .alcohol_fire import surface_curve as validate_surface_curve
+
+            self.surface_curve = validate_surface_curve(surface_curve)
+            settings.setdefault("glow", 0)
+        elif surface_curve is not None:
+            raise ValueError("Fire surface_curve requires method alcohol")
         super().__init__(size, "fire", **settings)
         if type(repeat) is not bool:
             raise ValueError("Fire repeat must be a boolean")
@@ -63,6 +71,8 @@ class FireRenderer(NaturalMaterial):
         self.palette_vertical = number(
             palette_vertical, "fire vertical palette bias", minimum=0, maximum=1
         )
+        if method == "alcohol" and self.palette_vertical:
+            raise ValueError("Alcohol fire uses the authored surface and does not accept palette_vertical")
         self.control_ranges = material_control_ranges("fire", method, palette=self.palette is not None)
         self.control_defaults = {key: getattr(self, key) for key in self.control_ranges}
         self.frame_report = None
@@ -101,8 +111,8 @@ class FireRenderer(NaturalMaterial):
             from .fire_volume import VolumeFire
 
             self.backend = VolumeFire(self.internal, seed=self.seed, **options)
-        elif method == "stylized" and options:
-            raise ValueError("Stylized fire uses ordinary material settings")
+        elif method in {"stylized", "alcohol"} and options:
+            raise ValueError("Procedural fire uses ordinary material settings")
         if method == "sprites":
             self._make_emitter(sprite_animation)
         self.evidence.update(
@@ -116,12 +126,15 @@ class FireRenderer(NaturalMaterial):
             backend="opengl"
             if method == "volume"
             else "numpy"
-            if method in {"fluid_2d", "stylized"}
+            if method in {"fluid_2d", "stylized", "alcohol"}
             else "pinned-atlas",
             backend_details=self.backend.evidence if self.backend else None,
             limits="Method-specific visual renderer; a successful render is not perceptual approval, measured combustion or rights validation",
         )
         modules = ["natural_materials.py", "fire_renderer.py", "fire_assets.py", "material_controls.py"]
+        if method == "alcohol":
+            self.evidence["surface_curve"] = [list(point) for point in self.surface_curve]
+            modules.append("alcohol_fire.py")
         if method in {"fluid_2d", "volume"}:
             modules.append("fire_fluid.py" if method == "fluid_2d" else "fire_volume.py")
         if self.sprite_loop:
@@ -266,7 +279,14 @@ class FireRenderer(NaturalMaterial):
         front = number(front, "fire front", minimum=-0.5, maximum=1.5)
         amount = number(amount, "fire amount", minimum=0, maximum=1)
         if self.method == "stylized":
-            return super().render(seconds, front=front, amount=amount)
+            tile = super().render(seconds, front=front, amount=amount)
+            # Keep the compatibility/default path byte-for-byte unchanged.
+            # Explicit palettes used to be accepted but ignored here.
+            return self._palette_grade(tile, front) if self.palette else tile
+        if self.method == "alcohol":
+            from .alcohol_fire import render_alcohol
+
+            return render_alcohol(self, seconds, front=front, amount=amount)
         seconds *= self.speed
         if not amount:
             return Image.new("RGBA", self.size)
@@ -282,6 +302,8 @@ class FireRenderer(NaturalMaterial):
             tile = self.backend.frame(seconds)
         if tile.size != self.size:
             tile = tile.convert("RGBa").resize(self.size, Image.Resampling.LANCZOS).convert("RGBA")
+        if self.palette and self.method in {"fluid_2d", "volume"}:
+            tile = self._palette_grade(tile, None)
         if self.warmth and self.method in {"footage", "sprites", "mantaflow"}:
             np = self.np
             a = np.asarray(tile, dtype=np.float32) / 255
@@ -336,6 +358,24 @@ class FireRenderer(NaturalMaterial):
             glow.alpha_composite(tile)
             tile = glow
         return tile
+
+    def _palette_grade(self, tile, front):
+        """Apply an explicit three-stop palette without changing the silhouette."""
+        np = self.np
+        a = np.asarray(tile, dtype=np.float32) / 255
+        energy = np.max(a[:, :, :3], axis=2)
+        low, middle, high = (np.asarray(colour, dtype=np.float32) / 255 for colour in self.palette)
+        lower = low + (middle - low) * np.clip(energy / .58, 0, 1)[:, :, None]
+        upper = middle + (high - middle) * np.clip((energy - .58) / .42, 0, 1)[:, :, None]
+        rgb = np.where((energy < .58)[:, :, None], lower, upper)
+        rgb *= (.28 + .72 * energy)[:, :, None]
+        if self.palette_vertical and front is not None:
+            y = np.linspace(0, 1, a.shape[0], dtype=np.float32)[:, None]
+            tip = np.clip((front - y) / max(.05, self.flame_height), 0, 1) * self.palette_vertical
+            cool = low[None, None, :] * (.38 + .62 * energy)[:, :, None]
+            rgb = rgb * (1 - tip[:, :, None]) + cool * tip[:, :, None]
+        a[:, :, :3] = rgb
+        return Image.fromarray(np.rint(a * 255).astype(np.uint8))
 
     def close(self):
         if self.closed:

@@ -1,4 +1,6 @@
-# FrameRudiments 1.0.2 — continuous word highlighting
+# FrameRudiments 1.2.0
+
+Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
 
 - Keep the current karaoke highlight visible during a release gap before the
   next consecutive timed word in the same displayed line. This fixes first-word
@@ -12,6 +14,44 @@
   captions use the same display policy.
 - Preserve normalized angular `bar_gap` during vector supersampling. Explicit
   annular gaps now render at maximum quality without becoming invalid pixel sizes.
+
+# FrameRudiments 1.1.1 — explicit UHD temporal-effect memory admission
+
+Native temporal effects can now declare `retained_rgb_budget_mib` (integer
+64–2048) under `post_effects.temporal_fx`. The default remains 256 MiB and
+oversized plans still fail before any native rendering callback. This permits
+UHD Beat Prism and other observed-frame effects to use an explicitly provisioned
+larger budget while preserving their pixels, source clock and sampling quality.
+Read-only plans and compositor contracts report the chosen byte limit. The
+estimate remains a conservative retained native RGB bound; private callback,
+NumPy and GPU scratch memory are outside it. No automatic RAM claim, quality
+reduction, unbounded allocation or change to existing default output is implied.
+
+# FrameRudiments 1.1.0 — blue alcohol flames and procedural palettes
+
+Add the CPU `alcohol` fire method: sparse translucent blue filaments rise from
+an authored normalized `surface_curve`, with no flame alpha below the curve.
+Broad roots taper quickly into fine wisps; independent fast brightness and
+shape changes give the flame brisk, uneven flicker. Source-time sampling,
+seeds, existing bounded fields, layer masks, modulation,
+implementation hashes and normal compositor cleanup remain in use. This is an
+optical treatment, not a chemical combustion simulation. No new asset download,
+GPU or model is required.
+
+Explicit palettes now recolour `stylized`, `fluid_2d` and `volume` fire instead
+of being accepted but ignored. The colour mapping preserves alpha. Existing
+default fire output and atlas colour-grade semantics stay unchanged.
+See [the actual 60 fps comparison and usage](docs/alcohol-fire.md).
+
+# FrameRudiments 1.0.3 — motion-interpolated footage
+
+Use interpolate-video to prepare lower-frame-rate footage for normal-speed
+playback at a higher rational frame rate. It generates intermediate pictures
+with FFmpeg motion compensation and writes a SHA-256-pinned RGB frame
+manifest for Club Lens or the existing standalone MP4 encoder. The music
+project supplies its soundtrack. Tests measure interpolated positions, the
+final picture hold and decoded timing at both integer and fractional rates.
+See the project format guide for commands and the rendered comparison.
 
 # FrameRudiments 1.0.1 — 4K word-marker sizing
 
