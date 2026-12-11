@@ -30,14 +30,15 @@ def temporal_fx_contract(compositor):
     spec = compositor.post_pipeline.temporal_fx
     if spec is None:
         return None
-    from .temporal_fx_m11 import temporal_fx_bounds
+    from .temporal_fx_m11 import temporal_fx_bounds, MAX_RETAINED_RGB_BUDGET_MIB
 
     past, future = temporal_fx_bounds({**spec.evidence['settings'],
         'modulations': [row['config'] for row in spec.evidence['modulations']]},
         prism_past=spec.prism_past)
     return {'schema': spec.evidence['schema'], 'config': deepcopy(spec.evidence),
             'source_read_bounds': {'past_frames': past, 'future_frames': future},
-            'max_unique_frames': 48, 'max_retained_rgb_bytes': 256 * 1024 * 1024,
+            'max_unique_frames': 48, 'max_retained_rgb_bytes': spec.rgb_budget_bytes,
+            'hard_max_retained_rgb_bytes': MAX_RETAINED_RGB_BUDGET_MIB * 1024 * 1024,
             'scope': 'pre_feedback_native_RGB8', 'checkpointed': False,
             'rational_interpolation': True, 'external_engine_replay': False}
 

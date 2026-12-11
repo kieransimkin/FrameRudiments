@@ -1,3 +1,15 @@
+# FrameRudiments 1.1.1 — explicit UHD temporal-effect memory admission
+
+Native temporal effects can now declare `retained_rgb_budget_mib` (integer
+64–2048) under `post_effects.temporal_fx`. The default remains 256 MiB and
+oversized plans still fail before any native rendering callback. This permits
+UHD Beat Prism and other observed-frame effects to use an explicitly provisioned
+larger budget while preserving their pixels, source clock and sampling quality.
+Read-only plans and compositor contracts report the chosen byte limit. The
+estimate remains a conservative retained native RGB bound; private callback,
+NumPy and GPU scratch memory are outside it. No automatic RAM claim, quality
+reduction, unbounded allocation or change to existing default output is implied.
+
 # FrameRudiments 1.1.0 — blue alcohol flames and procedural palettes
 
 Add the CPU `alcohol` fire method: sparse translucent blue filaments rise from

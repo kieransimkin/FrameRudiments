@@ -1,5 +1,10 @@
 # FrameRudiments
 
+Version **1.1.1** adds an explicit, bounded retained-RGB allowance for native
+temporal effects at UHD resolutions. Existing projects keep the 256 MiB default;
+authors can declare 64–2048 MiB and inspect admission before drawing pixels.
+See [UHD temporal-effect admission](docs/temporal-fx-m11-3.md#uhd-resource-admission).
+
 Version **1.1.0** adds sparse blue alcohol flames above an authored curved
 surface. It also fixes explicit palettes being ignored by procedural fire.
 Existing defaults retain their appearance. See the [native 60 fps comparison,
@@ -16,7 +21,7 @@ Version **1.0.0** brought source-timed visual performance, trusted ISF shaders,
 MIDI instrument views, sprite groups and chained particle programmes into one
 release. See the [release notes](RELEASE_NOTES.md) for the changes since 0.4.57,
 and the actual rendered demonstrations below. Install the published core with
-`python -m pip install framerudiments==1.1.0`; native engines and optional
+`python -m pip install framerudiments==1.1.1`; native engines and optional
 analysis features keep their documented extras and host requirements.
 
 [Artwork impacts](docs/impact-effects.md) land a visual change on a recorded

@@ -193,6 +193,9 @@ blur, slit scan and exact rational time remap. It selects bounded native RGB8
 taps before optional `feedback` recurrence; each tap retains the legacy
 subframe and historical-shutter pipeline. Declare explicit remap window bounds,
 source-repeat/programme sampling policy and optional native strength drivers.
+For a UHD plan that exceeds the default 256 MiB retained native RGB bound,
+explicitly declare `retained_rgb_budget_mib` (integer 64–2048), inspect the plan
+and provision the machine for its separate scratch/callback memory as well.
 See [M11.3 native temporal effects](temporal-fx-m11-3.md) for parameters,
 ordered stages, limits, read-only plans and qualification.
 The existing same-frame effect graph continues to reject cycles.

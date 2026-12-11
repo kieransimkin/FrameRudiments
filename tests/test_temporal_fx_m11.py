@@ -221,3 +221,41 @@ def test_input_order_never_changes_native_source_plan():
     x=owner.apply(a,plan,SimpleNamespace(source_seconds=7))[0].tobytes()
     y=owner.apply(b,plan,SimpleNamespace(source_seconds=7))[0].tobytes()
     assert x==y
+
+
+@pytest.mark.parametrize("budget", [True, False, None, 0, 63, 2049, 256.5, "1024", float("nan"), float("inf")])
+def test_retained_rgb_allowance_is_a_bounded_structural_integer(budget):
+    with pytest.raises(ValueError, match="retained_rgb_budget_mib"):
+        fx({"slit_scan": {}, "retained_rgb_budget_mib": budget})
+
+
+def test_uhd_native_plan_needs_an_explicit_sufficient_rgb_allowance():
+    project = Project(width=3840, height=2160)
+    config = {"boundary": "programme", "time_remap": {"output_end": 20, "rate": [1, 2]}}
+    with pytest.raises(ValueError, match="256 MiB"):
+        fx(config, project).plan(3)
+    owner = fx({**config, "retained_rgb_budget_mib": 512}, project)
+    plan = owner.plan(3)
+    assert plan.source_frames == (1, 2)
+    assert 256 * 1024**2 < plan.limits["retained_rgb_bytes_upper_bound"] <= 512 * 1024**2
+    assert plan.limits["limit_rgb_bytes"] == 512 * 1024**2
+
+
+def test_larger_allowance_still_rejects_an_oversized_native_plan():
+    config = {"boundary": "programme", "slit_scan": {"strips": 24, "history_frames": 24},
+              "retained_rgb_budget_mib": 1024}
+    project = Project(width=3840, height=2160)
+    with pytest.raises(ValueError, match="1024 MiB"):
+        fx(config, project).plan(25)
+    admitted = fx({**config, "retained_rgb_budget_mib": 2048}, project).plan(25)
+    assert admitted.limits["retained_rgb_bytes_upper_bound"] < 2048 * 1024**2
+
+
+def test_rgb_allowance_changes_admission_without_changing_native_pixels():
+    config = {"boundary": "programme", "motion_echoes": {"count": 2, "delay_frames": 1}}
+    default = fx(config)
+    larger = fx({**config, "retained_rgb_budget_mib": 512})
+    assert default.rgb_budget_bytes == 256 * 1024**2
+    assert "retained_rgb_budget_mib" not in default.config
+    for index in (0, 1, 3, 7):
+        assert run(default, index).tobytes() == run(larger, index).tobytes()
