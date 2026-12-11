@@ -117,7 +117,7 @@ def _categorical(value, default, choices, *, active=True):
 
 def _generic_descriptors(graph, node):
     # Lazy import keeps the shared scalar constants usable by the graph resolver.
-    from .effect_graph import CONTROL_TARGETS, ENUM_CONTROLS, ENUM_DEFAULTS, GEOMETRY_DEFAULTS
+    from .effect_graph import CONTROL_TARGETS, ENUM_CONTROLS, ENUM_DEFAULTS, GEOMETRY_DEFAULTS, TRANSITION_KINDS
 
     rows = {}
     names = set(CONTROL_TARGETS[node.kind])
@@ -157,7 +157,7 @@ def _generic_descriptors(graph, node):
                  'degrees' if name in {'rotation', 'star_angle'} else 'radians' if name == 'phase' else
                  'integer' if integer else 'ratio')
         rows[name] = _number(value, default, bounds, integer=integer, units=units, active=active)
-    if node.kind in {'transition', 'layer_transition'} and isinstance(node.config.get('timing'), dict):
+    if node.kind in TRANSITION_KINDS and isinstance(node.config.get('timing'), dict):
         timing = node.config['timing']
         for key in sorted(TIMING_ENUMS.keys() | TIMING_RANGES.keys()):
             if key == 'preset' and 'keys' in timing:
