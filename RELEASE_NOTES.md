@@ -2,6 +2,19 @@
 
 Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
 
+- Keep the current karaoke highlight visible during a release gap before the
+  next consecutive timed word in the same displayed line. This fixes first-word
+  flashes back to the base text colour and lost progressive colours.
+- Add `captions.word_gap_policy: bridge|hide`; highlight/progressive default to
+  `bridge`, while word-only/current modes retain acoustic hiding by default.
+- Keep acoustic `WordTrack.at()`/default `state()`, source word/line ledgers,
+  subtitle export intervals and marker/particle event timing unchanged.
+- Never bridge before the first onset, after the final release, across a line
+  clear or repeat, or over an unaligned intervening word. Both plain and rich
+  captions use the same display policy.
+- Preserve normalized angular `bar_gap` during vector supersampling. Explicit
+  annular gaps now render at maximum quality without becoming invalid pixel sizes.
+
 # FrameRudiments 1.1.1 — explicit UHD temporal-effect memory admission
 
 Native temporal effects can now declare `retained_rgb_budget_mib` (integer

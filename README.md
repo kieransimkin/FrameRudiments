@@ -2,6 +2,13 @@
 
 Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
 
+Version **1.2.0** keeps karaoke highlights visible through short release gaps
+between consecutive words in the same lyric line. `captions.word_gap_policy`
+defaults to `bridge` for highlight/progressive modes; `hide` retains acoustic
+release visibility. Sung-word timings, exports and marker triggers are unchanged.
+See the [native before/after demonstration](docs/word-highlight-gaps.md).
+Maximum-quality annular visualisers also preserve their normalized angular gaps.
+
 Version **1.1.1** adds an explicit, bounded retained-RGB allowance for native
 temporal effects at UHD resolutions. Existing projects keep the 256 MiB default;
 authors can declare 64–2048 MiB and inspect admission before drawing pixels.
@@ -23,7 +30,7 @@ Version **1.0.0** brought source-timed visual performance, trusted ISF shaders,
 MIDI instrument views, sprite groups and chained particle programmes into one
 release. See the [release notes](RELEASE_NOTES.md) for the changes since 0.4.57,
 and the actual rendered demonstrations below. Install the published core with
-`python -m pip install framerudiments==1.1.1`; native engines and optional
+`python -m pip install framerudiments==1.2.0`; native engines and optional
 analysis features keep their documented extras and host requirements.
 
 [Artwork impacts](docs/impact-effects.md) land a visual change on a recorded

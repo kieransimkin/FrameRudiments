@@ -68,6 +68,7 @@ class TextBlock:
                 "line_spacing",
                 "neighbour_colour",
                 "word_mode",
+                "word_gap_policy",
                 "word_colour",
                 "completed_colour",
                 "font",
@@ -94,6 +95,11 @@ class TextBlock:
         self.word_mode = config.get("word_mode", "off")
         if self.word_mode not in {"off", "highlight", "progressive", "current"}:
             raise ValueError("word_mode must be off/highlight/progressive/current")
+        self.word_gap_policy = config.get(
+            "word_gap_policy", "bridge" if self.word_mode in {"highlight", "progressive"} else "hide"
+        )
+        if not isinstance(self.word_gap_policy, str) or self.word_gap_policy not in {"bridge", "hide"}:
+            raise ValueError("word_gap_policy must be bridge or hide")
         if self.word_mode != "off" and self.mode == "neighbours":
             raise ValueError("Word highlighting is only supported with captions.mode=current")
         for key in ("word_colour", "completed_colour"):
@@ -595,7 +601,10 @@ class Compositor:
     def _caption_draw(self, image, text, ctx):
         if not self.words or self.caption.word_mode == "off":
             return self.caption.draw(image, text)
-        state = self.words.state(ctx.frame, ctx.lyric if self.project.lyrics else None)
+        state = self.words.state(
+            ctx.frame, ctx.lyric if self.project.lyrics else None,
+            gap_policy=self.caption.word_gap_policy,
+        )
         if self.caption.word_mode == "current":
             return self.caption.draw(image, state["text"])
         if self.caption.rich is not None:
@@ -613,7 +622,10 @@ class Compositor:
         )
 
     def _word_caption_draw(self, image, ctx):
-        state = self.words.state(ctx.frame, ctx.lyric if self.project.lyrics else None)
+        state = self.words.state(
+            ctx.frame, ctx.lyric if self.project.lyrics else None,
+            gap_policy=self.word_caption.word_gap_policy,
+        )
         return self.word_caption.draw(image, state["text"])
 
     def _capture_route(self, name, image):
