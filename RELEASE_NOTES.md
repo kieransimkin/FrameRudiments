@@ -1,3 +1,12 @@
+# FrameRudiments 1.0.1 — 4K word-marker sizing
+
+Allow 2–256px native word-following markers in both fixed configuration and
+DanceRudiments size modulation. The former 128px validation limit rejected a
+180px cursor scaled for UHD, although the existing symbol renderer already
+supports 256px rasters. Preserve that bounded allocation and all earlier sizes,
+word source frames, travel/gap behavior and audio clocks. Add actual 4K rendering,
+seek-reconstruction and oversized-input regressions, plus a synthetic 60 fps demo.
+
 # FrameRudiments 1.0.0 — source-timed visual performance
 
 This release brings the work since 0.4.57 into one tested distribution. Existing

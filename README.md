@@ -1,13 +1,15 @@
 # FrameRudiments
 
-Use `interpolate-video` to play lower-rate footage at normal speed in a higher-rate
-render. See [motion-interpolated footage](docs/project-format.md#motion-interpolated-footage).
+Version **1.0.1** supports word-following markers up to 256 native pixels,
+including a 180px cursor in a 3840×2160 composition. Configuration and native
+modulation now share the existing bounded sprite-raster size. See the
+[actual 4K frame and 60 fps synthetic demonstration](docs/rich-lyric-effects.md#4k-word-marker-sizing).
 
-Version **1.0.0** brings source-timed visual performance, trusted ISF shaders,
+Version **1.0.0** brought source-timed visual performance, trusted ISF shaders,
 MIDI instrument views, sprite groups and chained particle programmes into one
 release. See the [release notes](RELEASE_NOTES.md) for the changes since 0.4.57,
 and the actual rendered demonstrations below. Install the published core with
-`python -m pip install framerudiments==1.0.0`; native engines and optional
+`python -m pip install framerudiments==1.0.1`; native engines and optional
 analysis features keep their documented extras and host requirements.
 
 [Artwork impacts](docs/impact-effects.md) land a visual change on a recorded
@@ -324,6 +326,8 @@ The M11.5 Kandi Boom comparisons use **authentic source-rendered character still
 Screenshots above are real repository render/capture assets. Some show synthetic scenes; no analysis or artistic approval is implied by their appearance.
 
 ## Get started
+
+Use `interpolate-video` to play lower-rate footage at normal speed in a higher-rate render. See [motion-interpolated footage](docs/project-format.md#motion-interpolated-footage).
 
 Requires **Python 3.11+**, [FFmpeg/ffprobe](https://ffmpeg.org/) for encoded output, and a font file you have permission to use. GPU visualisers and shader runtimes are opt-in.
 

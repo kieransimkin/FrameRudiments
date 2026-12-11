@@ -115,6 +115,49 @@ def test_gradient_interpolates_four_uneven_colour_stops():
     assert fill.getpixel((5, 0)) == (16, 32, 48, 255)
 
 
+@pytest.mark.parametrize("modulated", [False, True])
+def test_4k_word_marker_preserves_large_raster_and_replays(project, tmp_path, modulated):
+    project.width, project.height = 3840, 2160
+    text = TextBlock(project, {
+        "box": [300, 900, 3540, 1300], "font_size": 156,
+        "min_font_size": 126, "word_mode": "highlight", "stroke": 0,
+    }, label="4K synthetic subtitle")
+    sprite = tmp_path / "opaque-cursor.png"
+    Image.new("RGBA", (64, 64), "white").save(sprite)
+    settings = {"sprite": {"path": str(sprite)}, "size": 180, "glow": 0}
+    if modulated:
+        settings.update(size=128, modulations=[{
+            "motion": {"kind": "named", "pattern": "circle"},
+            "axis": "x", "target": "style.indicator_size", "range": [180, 220],
+        }])
+    obj = WordIndicator(project, settings, project.context, text)
+    first = Image.new("RGBA", (3840, 2160))
+    obj.draw(first, project.context(35))
+    bounds = first.getchannel("A").getbbox()
+    assert bounds is not None and 178 <= bounds[2] - bounds[0] <= 222
+    assert obj.frame_report["word_index"] == 1
+    obj.draw(Image.new("RGBA", (3840, 2160)), project.context(95))
+    again = Image.new("RGBA", (3840, 2160))
+    obj.draw(again, project.context(35))
+    assert first.tobytes() == again.tobytes()
+    assert project.words[1]["frame"] == 35
+
+
+@pytest.mark.parametrize("size", [1, 257, 1000000])
+def test_word_marker_retains_bounded_raster_size(project, size):
+    with pytest.raises(ValueError, match="indicator size"):
+        indicator(project, block(project), size=size)
+
+
+def test_modulated_marker_cannot_exceed_raster_ceiling(project):
+    obj = indicator(project, block(project), modulations=[{
+        "motion": {"kind": "named", "pattern": "circle"},
+        "axis": "x", "target": "style.indicator_size", "range": [257, 258],
+    }])
+    with pytest.raises(ValueError, match="modulated indicator_size"):
+        obj.draw(image(), project.context(35))
+
+
 @pytest.mark.parametrize(
     "bad",
     [
