@@ -80,9 +80,7 @@ jobs:
       - name: Install exact declared React and released timeline versions
         run: npm --prefix authoring install --no-audit --no-fund
       - name: Install native export qualification media dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core
+        run: bash scripts/install_ci_render_dependencies.sh
       - name: Install canonical native renderer for exported-project qualification
         run: python -m pip install -e '.[dev]'
       - name: Verify published shared timeline component version
