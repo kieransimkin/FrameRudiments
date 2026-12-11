@@ -300,7 +300,81 @@ Create procedural music visuals, character composites, animated typography, part
 
 *Real FrameRudiments output: procedural natural materials. Explore the live CI-built catalogue for more renderers and playback examples.*
 
-## Explore the demos
+## Effects gallery
+
+Each still comes from the FrameRudiments demonstration library. Open the accompanying clip to see the effect in motion.
+
+### Scene and layer transitions
+
+[![Circular Reveal and Ripple Wipe, actual FrameRudiments output](docs/media/gl-transitions-midpoint.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/gl-transitions-60fps.mp4)
+
+[Play Circular Reveal and Ripple Wipe](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/gl-transitions-60fps.mp4) · [Read the guide](docs/bundled-gl-transitions.md)
+
+[![Gravity-driven shatter, actual FrameRudiments output](docs/media/layer-shatter.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/layer-shatter.mp4)
+
+[Play Gravity-driven shatter](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/layer-shatter.mp4) · [Read the guide](docs/project-format.md)
+
+### Lyric and typography effects
+
+[![Karaoke highlight through word gaps, actual FrameRudiments output](docs/media/word-highlight-gaps.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/word-highlight-gaps-bridge.mp4)
+
+[Play Karaoke highlight through word gaps](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/word-highlight-gaps-bridge.mp4) · [Read the guide](docs/word-highlight-gaps.md)
+
+[![4K word-following marker, actual FrameRudiments output](docs/media/4k-word-indicator.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/4k-word-indicator.mp4)
+
+[Play 4K word-following marker](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/4k-word-indicator.mp4) · [Read the guide](docs/rich-lyric-effects.md)
+
+### Music visualisers and procedural imagery
+
+[![Procedural fractals, actual FrameRudiments output](docs/media/fractal-library.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/fractal-library-motion.mp4)
+
+[Play Procedural fractals](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/fractal-library-motion.mp4) · [Read the guide](docs/fractal-library.md)
+
+[![Full-frame music visualisers, actual FrameRudiments output](docs/media/full-frame-comparison.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/full-frame-demo.mp4)
+
+[Play Full-frame music visualisers](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/full-frame-demo.mp4) · [Read the guide](docs/visualisers.md)
+
+### Weather, water and fire
+
+[![Music-driven weather and fire, actual FrameRudiments output](docs/media/material-modulation.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/material-modulation.mp4)
+
+[Play Music-driven weather and fire](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/material-modulation.mp4) · [Read the guide](docs/weather.md)
+
+[![Curved blue alcohol flames, actual FrameRudiments output](docs/media/alcohol-fire.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/alcohol-fire.mp4)
+
+[Play Curved blue alcohol flames](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/alcohol-fire.mp4) · [Read the guide](docs/alcohol-fire.md)
+
+[![Water and weather, actual FrameRudiments output](docs/media/water-weather.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/water-weather.mp4)
+
+[Play Water and weather](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/water-weather.mp4) · [Read the guide](docs/weather.md)
+
+### Compositing, refraction and spatial effects
+
+[![Raindrop refraction, actual FrameRudiments output](docs/media/raindrop-ripples.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/raindrop-ripples.mp4)
+
+[Play Raindrop refraction](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/raindrop-ripples.mp4) · [Read the guide](docs/raindrop-ripples.md)
+
+[![GPU map displacement and polar wrap, actual FrameRudiments output](docs/media/effect-graph-m8-9-map-polar.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/effect-graph-m8-9-map-polar.mp4)
+
+[Play GPU map displacement and polar wrap](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/effect-graph-m8-9-map-polar.mp4) · [Read the guide](docs/effect-graph-m8-9-gpu-spatial.md)
+
+### Camera, clip motion and temporal effects
+
+[![Subpixel camera and meteor reveal, actual FrameRudiments output](docs/media/subpixel-meteor.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/subpixel-meteor.mp4)
+
+[Play Subpixel camera and meteor reveal](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/subpixel-meteor.mp4) · [Read the guide](docs/subpixel-motion.md)
+
+[![Temporal controls, actual FrameRudiments output](docs/media/temporal-controls.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/temporal-controls.mp4)
+
+[Play Temporal controls](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/temporal-controls.mp4) · [Read the guide](docs/temporal-fx-m11-3.md)
+
+[![Video frame interpolation, actual FrameRudiments output](docs/media/beat-alignment.png)](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/video-interpolation.mp4)
+
+[Play Video frame interpolation](https://raw.githubusercontent.com/kieransimkin/FrameRudiments/v1.2.0/docs/media/video-interpolation.mp4) · [Read the guide](docs/project-format.md)
+
+[Browse the full visualiser atlas](https://kieransimkin.github.io/FrameRudiments/)
+
+## Interactive tools and extended demonstrations
 
 Every linked section is generated by the [gallery workflow](.github/workflows/visualisation-gallery.yml) from actual renderer outputs or explicitly labelled synthetic test fixtures. They are not marketing mock-ups.
 
