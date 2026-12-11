@@ -15,6 +15,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_SOURCE = (
+    "src/framerudiments/alcohol_fire.py", "tests/test_alcohol_fire.py",
+    "scripts/render_alcohol_fire_demo.py", "docs/alcohol-fire.md",
+    "docs/media/alcohol-fire.png", "docs/media/alcohol-fire.mp4",
+    "docs/media/alcohol-fire-evidence.json",
     "docs/subpixel-motion.md", "docs/media/subpixel-meteor.png", "docs/media/subpixel-meteor.mp4",
     "tests/test_subpixel_transforms.py", "tests/test_meteor_reveal.py",
     "tests/test_recording_fractional_motion.py", "integration/qualify_subpixel_rain.py",

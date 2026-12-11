@@ -50,7 +50,7 @@ def test_fft_peak_and_motion_drive_each_material_on_original_clock(tmp_path, kin
     ("fog", None, "particle_size", False), ("snow", None, "time_offset_seconds", False),
     ("fire", "volume", "speed", False), ("fire", "fluid_2d", "turbulence", False),
     ("fire", "volume", "warmth", False), ("fire", "footage", "palette_vertical", False),
-    ("fire", "stylized", "palette_vertical", True), ("fire", "footage", "resolution", False),
+    ("fire", "alcohol", "palette_vertical", True), ("fire", "footage", "resolution", False),
 ])
 def test_unsupported_controls_fail_before_opening_recordings(tmp_path, kind, method, target, palette):
     with pytest.raises(ValueError, match="modulation target"):
@@ -123,7 +123,7 @@ def test_layer_peak_drive_and_progress_multiply_before_renderer(tmp_path, monkey
     assert layer.frame_report["intensity_drive"] == .5
 
 
-@pytest.mark.parametrize("method", ["footage", "sprites", "fluid_2d"])
+@pytest.mark.parametrize("method", ["footage", "sprites", "fluid_2d", "stylized"])
 def test_palette_vertical_modulation_requires_and_changes_real_palette(method):
     material = FireRenderer((96, 96), method, palette=["#0022ff", "#ee6200", "#fff2ab"], resolution=.5)
     try:
