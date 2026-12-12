@@ -42,7 +42,12 @@ def test_release_waits_for_full_ci_and_specialist_jobs_at_the_tagged_source():
     assert 'full: true' in block(jobs, 'validate', indent=2)
     build = block(jobs, 'build', indent=2)
     specialist = {'authoring', 'colour-aov', 'gstreamer', 'openfx', 'timeline-otio', 'usd', 'vision', 'vision-live'}
-    assert set(re.search(r'needs: \[([^\n]+)\]', build)[1].split(', ')) == specialist | {'source', 'validate'}
+    gpu = {'webgpu', 'vulkan'}
+    assert set(re.search(r'needs: \[([^\n]+)\]', build)[1].split(', ')) == specialist | gpu | {'source', 'validate'}
+    for name in gpu:
+        child = block(jobs, name, indent=2)
+        assert 'needs: source' in child and f'uses: ./.github/workflows/{name}-m15.yml' in child
+        assert 'workflow_call:' in block(workflow(f'{name}-m15.yml'), 'on')
     for name in specialist:
         child = block(jobs, name, indent=2)
         assert 'needs: source' in child

@@ -1,5 +1,20 @@
 # FrameRudiments
 
+In development: [finite H.264 RTP/TCP capture](docs/rtp-tcp-m15.md) receives
+an explicitly consented local stream and records its real timestamps without
+changing any project or audio clock. [Restartable capture sessions](docs/rtp-session-m15.md)
+retain verified segments after a pause or failed connection.
+[Single-connection recording](docs/rtp-recording-m15.md) captures a longer span
+without resetting the receiver clock between segments.
+
+The [WebGPU dissolve qualifier](docs/webgpu-m15.md) compares one trusted WGSL
+operation with the existing CPU and OpenGL implementations. It does not change
+production backend selection.
+The [native Vulkan fixture](docs/vulkan-m15.md) runs the same dissolve through
+SPIR-V on an explicitly selected device and checks the returned pixels.
+[Directional wipe qualification](docs/gpu-wipe-m15.md) extends both routes to
+hard and feathered wipes in four directions.
+
 Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
 
 Version **1.2.0** keeps karaoke highlights visible through short release gaps

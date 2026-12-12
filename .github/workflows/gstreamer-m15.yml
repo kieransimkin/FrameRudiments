@@ -1,4 +1,4 @@
-name: M15 GStreamer offline export and VFR ingest qualification
+name: M15 GStreamer export, VFR ingest and RTP/TCP session qualification
 
 on:
   workflow_call:
@@ -11,13 +11,23 @@ on:
       - 'src/framerudiments/encoding.py'
       - 'src/framerudiments/io.py'
       - 'scripts/Invoke-Tests.ps1'
+      - 'src/framerudiments/gstreamer_session_m15.py'
+      - 'src/framerudiments/gstreamer_recording_m15.py'
+      - 'src/framerudiments/work_cache.py'
       - 'tests/test_gstreamer_m15.py'
       - 'tests/test_gstreamer_ingest_m15.py'
+      - 'tests/test_gstreamer_session_m15.py'
+      - 'tests/test_gstreamer_recording_m15.py'
       - 'integration/qualify_gstreamer_m15.py'
       - 'integration/qualify_gstreamer_ingest_m15.py'
+      - 'integration/qualify_rtp_tcp_m15.py'
+      - 'integration/qualify_rtp_session_m15.py'
+      - 'integration/qualify_rtp_recording_m15.py'
       - 'docs/gstreamer-m15.md'
       - 'docs/gstreamer-m15-2.md'
-      - 'docs/m15-integration-plan.md'
+      - 'docs/rtp-tcp-m15.md'
+      - 'docs/rtp-session-m15.md'
+      - 'docs/rtp-recording-m15.md'
       - '.github/workflows/gstreamer-m15.yml'
       - 'pyproject.toml'
   pull_request:
@@ -54,11 +64,19 @@ jobs:
       - name: Verify lint and pinned-source/rollback contracts
         run: |
           ruff check src/framerudiments/gstreamer_m15.py src/framerudiments/gstreamer_m15_cli.py tests/test_gstreamer_m15.py integration/qualify_gstreamer_m15.py
-          python -m pytest -q tests/test_gstreamer_m15.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_gstreamer_m15.py
       - name: Check M15.2 bounded VFR and live capture contracts
         run: |
-          ruff check src/framerudiments/gstreamer_ingest_m15.py tests/test_gstreamer_ingest_m15.py integration/qualify_gstreamer_ingest_m15.py
-          python -m pytest -q tests/test_gstreamer_ingest_m15.py
+          ruff check src/framerudiments/gstreamer_ingest_m15.py tests/test_gstreamer_ingest_m15.py integration/qualify_gstreamer_ingest_m15.py integration/qualify_rtp_tcp_m15.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_gstreamer_ingest_m15.py
+      - name: Verify session admission, recovery and exclusive ownership
+        run: |
+          ruff check src/framerudiments/gstreamer_session_m15.py integration/qualify_rtp_session_m15.py tests/test_gstreamer_session_m15.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_gstreamer_session_m15.py
+      - name: Verify recording limits, timestamps and rollback
+        run: |
+          ruff check src/framerudiments/gstreamer_recording_m15.py integration/qualify_rtp_recording_m15.py tests/test_gstreamer_recording_m15.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_gstreamer_recording_m15.py
       - name: Require every native GStreamer element (no skip/fallback)
         run: |
           framerudiments-gstreamer inspect
@@ -67,6 +85,12 @@ jobs:
         run: python integration/qualify_gstreamer_m15.py --output gstreamer-qa
       - name: Require real VFR decode, audio clock and bounded synthetic live capture
         run: python integration/qualify_gstreamer_ingest_m15.py --output gstreamer-ingest-qa
+      - name: Require native RTP/TCP PTS, real disconnect and whole-attempt retry
+        run: python integration/qualify_rtp_tcp_m15.py --output gstreamer-rtp-qa
+      - name: Require native RTP/TCP disconnect and restart across CLI processes
+        run: python integration/qualify_rtp_session_m15.py --output gstreamer-rtp-session-qa
+      - name: Require native RTP/TCP single-connection recording and rollback
+        run: python integration/qualify_rtp_recording_m15.py --output gstreamer-rtp-recording-qa
       - uses: actions/upload-artifact@v6
         with:
           name: gstreamer-m15-${{ matrix.python }}-encoded-evidence
@@ -76,4 +100,19 @@ jobs:
         with:
           name: gstreamer-m15-2-${{ matrix.python }}-ingest-live-evidence
           path: gstreamer-ingest-qa/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: gstreamer-rtp-tcp-${{ matrix.python }}
+          path: gstreamer-rtp-qa/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: gstreamer-rtp-session-${{ matrix.python }}
+          path: gstreamer-rtp-session-qa/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: gstreamer-rtp-recording-${{ matrix.python }}
+          path: gstreamer-rtp-recording-qa/
           if-no-files-found: error

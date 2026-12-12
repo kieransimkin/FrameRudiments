@@ -79,8 +79,14 @@ jobs:
   vision-live:
     needs: source
     uses: ./.github/workflows/vision-live-m14.yml
+  webgpu:
+    needs: source
+    uses: ./.github/workflows/webgpu-m15.yml
+  vulkan:
+    needs: source
+    uses: ./.github/workflows/vulkan-m15.yml
   build:
-    needs: [source, validate, authoring, colour-aov, gstreamer, openfx, timeline-otio, usd, vision, vision-live]
+    needs: [source, validate, authoring, colour-aov, gstreamer, openfx, timeline-otio, usd, vision, vision-live, webgpu, vulkan]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

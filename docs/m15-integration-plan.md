@@ -110,10 +110,31 @@ This does not complete all M15.5 network/device phases.
 Reference: [MIDI contract, actual frame and native demonstration](midi-controls-m15.md).
 
 
-- Transport profiles for explicit, consented local-network endpoints (GStreamer,
-  NDI, Spout, Syphon), with bounded buffers, monotonic clocks and disconnect tests.
-- Vulkan/WebGPU adapter capability plans with shader parity against CPU/Mesa
-  reference, real device identity, memory telemetry and zero silent fallback.
+- [x] First local-network transport increment: [finite GStreamer H.264 RTP/TCP
+  capture](rtp-tcp-m15.md), with explicit private IPv4 consent, monotonic receiver
+  PTS, frame pins and whole-attempt retry. Exact-head native loopback CI is the
+  software qualification gate; physical LAN testing remains separate.
+- [x] [Restartable RTP/TCP capture sessions](rtp-session-m15.md): independent
+  connections commit verified segments; a failed segment cannot erase the
+  completed prefix. Read-only inspection and restart verify the pins, with
+  separate receiver clocks and no generated timeline.
+- [x] Bounded [single-connection RTP/TCP recording](rtp-recording-m15.md):
+  retain up to 2,048 pictures on one receiver clock, with whole-recording
+  rollback on early EOF. Unbounded recording and cross-connection timestamp
+  reconciliation are not part of this increment.
+- [ ] Additional transport profiles (NDI, Spout, Syphon) with separately
+  qualified device, licensing, clock and resource contracts.
+- [x] First [WebGPU capability and parity fixture](webgpu-m15.md): one fixed
+  built-in RGBA8 dissolve, compared with the existing CPU and software-EGL
+  paths. Explicit adapter policy, checked pixel readback and logical buffer
+  accounting are qualified separately from production use.
+- [x] First [native Vulkan execution fixture](vulkan-m15.md): compile the fixed
+  dissolve to SPIR-V, dispatch on an explicitly selected Vulkan device, and
+  verify RGBA8 readback against the same CPU fixture as WebGPU.
+- [x] [Directional wipe parity](gpu-wipe-m15.md): exercise all four directions,
+  hard and feathered boundaries, and exact endpoints in the native qualifiers.
+- [ ] Broader Vulkan/WebGPU graph operations, production device selection,
+  driver memory telemetry and physical cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed
   effect-graph parameters rather than a competing media clock.
 

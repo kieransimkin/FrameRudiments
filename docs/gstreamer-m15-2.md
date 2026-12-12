@@ -44,12 +44,14 @@ pipeline string, URL or device is accepted by offline ingest.
 
 ## Live capture is always explicitly initiated
 
-`capture-live` is a finite command, **not a service**. It supports three source
+`capture-live` is a finite command, **not a service**. M15.2 supports three source
 kinds: `test` (GStreamer's own test source), `v4l2` (caller-selected,
 OS-permitted `/dev/videoN` on Linux), and `rtsp` (explicit unauthenticated
 **loopback** TCP H.264 URL with `--allow-network`; no remote servers by default).
 The RTSP and physical-device paths are feature candidates requiring their own
 real source acceptance. The automated CI only certifies `videotestsrc`.
+The separate M15.5 [RTP/TCP transport profile](rtp-tcp-m15.md) adds an opt-in
+private IPv4 path with its own loopback qualification; it does not broaden RTSP.
 
 ```bash
 framerudiments-gstreamer capture-live --source test \
@@ -96,8 +98,9 @@ builds and publishes the same verified sample under `/m15-2/`.
   is the qualified clock boundary. Multi-stream demux/audio mixing is future work.
 - No device, RTSP, physical GPU, continuous NDI, NDI|HX, Spout, Syphon, WebRTC,
   multicast or network stream has passed this synthetic-fixture acceptance.
-- Each capture is finite; continuous recording, session restart state and
-  persistent stream clocks need a dedicated transport supervisor in M15.5.
+- Each capture is finite. M15.5 [restartable RTP/TCP sessions](rtp-session-m15.md)
+  retain completed segments across invocations; continuous recording and a
+  clock shared across connections are still out of scope.
 - Nominal/source PTS, encoder delay, measured sync and source-audio offset are
   different concepts. The adapter never silently normalises one into another.
 

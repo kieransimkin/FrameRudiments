@@ -154,8 +154,9 @@ def stage_project_inputs(project, directory):
 
 
 class _Lease:
-    def __init__(self, path):
+    def __init__(self, path, *, label="Working cache job"):
         self.path = Path(path)
+        self.label = label
         self.handle = None
 
     def acquire(self):
@@ -176,7 +177,7 @@ class _Lease:
         except OSError as exc:
             self.handle.close()
             self.handle = None
-            raise RuntimeError(f"Working cache job is already active: {self.path.parent}") from exc
+            raise RuntimeError(f"{self.label} is already active: {self.path.parent}") from exc
 
     def close(self):
         if self.handle is None:

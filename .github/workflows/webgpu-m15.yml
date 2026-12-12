@@ -1,0 +1,77 @@
+name: M15 WebGPU transition parity
+
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - 'src/framerudiments/webgpu_m15.py'
+      - 'src/framerudiments/gpu_dissolve_fixture.py'
+      - 'src/framerudiments/visualiser_assets/**'
+      - 'src/framerudiments/effect_graph*'
+      - 'src/framerudiments/preview_process_scope.py'
+      - 'integration/qualify_webgpu_m15.py'
+      - 'tests/test_webgpu_m15.py'
+      - '.github/workflows/webgpu-m15.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/framerudiments/webgpu_m15.py'
+      - 'src/framerudiments/gpu_dissolve_fixture.py'
+      - 'src/framerudiments/visualiser_assets/**'
+      - 'src/framerudiments/effect_graph*'
+      - 'src/framerudiments/preview_process_scope.py'
+      - 'integration/qualify_webgpu_m15.py'
+      - 'tests/test_webgpu_m15.py'
+      - '.github/workflows/webgpu-m15.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      MESA_GL_VERSION_OVERRIDE: '3.3'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Provide independent software OpenGL reference and observe Chrome
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1-mesa-dri libglx-mesa0
+          google-chrome --version
+          node --version
+          python --version
+      - name: Install pinned browser driver and FrameRudiments test dependencies
+        run: |
+          python -m pip install -e '.[gpu,dev]'
+          framerudiments effects-setup butterchurn "$RUNNER_TEMP/fr-webgpu-runtime"
+      - name: Check admission and rollback without a browser
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_webgpu_m15.py
+      - name: Require actual WebGPU, CPU and Mesa pixel parity
+        run: |
+          python integration/qualify_webgpu_m15.py \
+            --browser "$(command -v google-chrome)" --runtime "$RUNNER_TEMP/fr-webgpu-runtime" \
+            --mode swiftshader --gl-reference --output webgpu-qualification
+          python -c 'import json; r=json.load(open("webgpu-qualification/qualification.json")); assert "llvmpipe" in r["opengl_reference"].lower()'
+          python integration/qualify_webgpu_m15.py \
+            --browser "$(command -v google-chrome)" --runtime "$RUNNER_TEMP/fr-webgpu-runtime" \
+            --mode swiftshader --profile wipe --gl-reference --output webgpu-wipe-qualification
+      - uses: actions/upload-artifact@v6
+        with:
+          name: webgpu-dissolve-parity
+          path: webgpu-qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: webgpu-wipe-parity
+          path: webgpu-wipe-qualification/
+          if-no-files-found: error

@@ -1,0 +1,64 @@
+name: M15 native Vulkan transition parity
+
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - 'src/framerudiments/gpu_dissolve_fixture.py'
+      - 'src/framerudiments/effect_graph_transitions.py'
+      - 'integration/qualify_vulkan_m15.py'
+      - 'integration/fixtures/vulkan-dissolve.*'
+      - 'tests/test_vulkan_m15.py'
+      - '.github/workflows/vulkan-m15.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/framerudiments/gpu_dissolve_fixture.py'
+      - 'src/framerudiments/effect_graph_transitions.py'
+      - 'integration/qualify_vulkan_m15.py'
+      - 'integration/fixtures/vulkan-dissolve.*'
+      - 'tests/test_vulkan_m15.py'
+      - '.github/workflows/vulkan-m15.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lavapipe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Install optional native qualification dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libvulkan-dev mesa-vulkan-drivers glslang-tools
+          cc --version
+          glslangValidator --version
+          python --version
+          python -m pip install -e '.[dev]'
+      - name: Check strict receipt and publication contracts
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_vulkan_m15.py
+      - name: Dispatch the actual SPIR-V on Mesa lavapipe
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_m15.py \
+            --output vulkan-qualification --device-index 0 --device-class software
+          python -c 'import json; r=json.load(open("vulkan-qualification/qualification.json")); assert "llvmpipe" in r["device"]["name"].lower()'
+          VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_m15.py \
+            --output vulkan-wipe-qualification --profile wipe --device-index 0 --device-class software
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vulkan-dissolve-parity
+          path: vulkan-qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vulkan-wipe-parity
+          path: vulkan-wipe-qualification/
+          if-no-files-found: error
