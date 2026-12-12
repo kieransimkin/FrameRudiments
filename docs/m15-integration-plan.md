@@ -150,6 +150,8 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
 - [x] [Optional Vulkan device identity check](vulkan-transition-m15.md#pin-the-selected-device):
   verify the specified ordinal against its Vulkan device UUID before creating
   the logical device, without selecting an alternative adapter.
+- [x] [Geometric zoom on offline Vulkan and WebGPU](gpu-zoom-m15.md): qualify
+  a first source-resampling graph operation against the existing CPU zoom.
 - [ ] Broader Vulkan/WebGPU graph operations, production device selection,
   live or production memory monitoring, and physical cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed

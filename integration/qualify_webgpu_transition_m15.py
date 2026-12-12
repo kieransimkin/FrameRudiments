@@ -20,7 +20,8 @@ def qualify_batch(output, render):
     # Odd, non-square and wider than one workgroup. The two sources include
     # asymmetrical alpha and nonzero RGB under fully transparent pixels.
     pair = [image.resize((129, 73), Image.Resampling.NEAREST) for image in sources()]
-    cases = [configs('dissolve')[0], configs('dissolve')[2], configs('wipe')[7], configs('radial')[4], configs('radial')[-1]]
+    cases = [configs('dissolve')[0], configs('dissolve')[2], configs('wipe')[7], configs('radial')[4],
+             configs('radial')[-1], *configs('zoom')]
     with TemporaryDirectory(prefix='.wq-', dir=target.parent) as name:
         staging = Path(name)
         manifest = staging / 'input.json'

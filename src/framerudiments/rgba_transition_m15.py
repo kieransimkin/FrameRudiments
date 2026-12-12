@@ -7,6 +7,7 @@ import re
 
 from PIL import Image
 
+from .effect_graph_transition_geometry import GEOMETRY_DEFAULTS, GEOMETRY_RANGES
 from .gpu_dissolve_fixture import DIRECTIONS, PROFILES
 from .io import fields, number, parse_json, sha256
 
@@ -61,25 +62,35 @@ def _cases(value):
     result = []
     for case in value:
         if not isinstance(case, dict) or case.get('transition_style') not in PROFILES:
-            raise ValueError('Only dissolve, wipe and radial are supported')
+            raise ValueError('Only dissolve, wipe, radial and zoom are supported')
         style = case['transition_style']
         allowed = {'transition_style', 'progress'}
         if style != 'dissolve':
-            allowed |= {'feather', 'direction' if style == 'wipe' else 'center'}
+            allowed.add('feather')
+        if style in ('wipe', 'zoom'):
+            allowed.add('direction')
+        if style in ('radial', 'zoom'):
+            allowed.add('center')
+        if style == 'zoom':
+            allowed |= {'strength', 'zoom'}
         fields(case, allowed, 'transition case')
         config = dict(transition_style=style, progress=number(case.get('progress'), 'progress', minimum=0, maximum=1))
         if style != 'dissolve':
             config['feather'] = number(case.get('feather', 0), 'feather', minimum=0, maximum=1)
-        if style == 'wipe':
+        if style in ('wipe', 'zoom'):
             direction = case.get('direction', 'right')
             if direction not in DIRECTIONS:
-                raise ValueError('Invalid wipe direction')
+                raise ValueError(f'Invalid {style} direction')
             config['direction'] = direction
-        if style == 'radial':
+        if style in ('radial', 'zoom'):
             center = case.get('center', [.5, .5])
             if not isinstance(center, list) or len(center) != 2:
-                raise ValueError('Radial center requires two normalized coordinates')
+                raise ValueError(f'{style.capitalize()} center requires two normalized coordinates')
             config['center'] = [number(x, 'center', minimum=0, maximum=1) for x in center]
+        if style == 'zoom':
+            for key in ('strength', 'zoom'):
+                low, high = GEOMETRY_RANGES[key]
+                config[key] = number(case.get(key, GEOMETRY_DEFAULTS[key]), key, minimum=low, maximum=high)
         result.append(config)
     return tuple(result)
 

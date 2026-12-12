@@ -9,6 +9,7 @@ on:
       - 'src/framerudiments/vulkan_transition_m15.py'
       - 'src/framerudiments/vulkan_assets/**'
       - 'src/framerudiments/effect_graph_transitions.py'
+      - 'src/framerudiments/effect_graph_transition_geometry.py'
       - 'integration/qualify_vulkan_m15.py'
       - 'integration/qualify_vulkan_transition_m15.py'
       - 'integration/qualify_webgpu_transition_m15.py'
@@ -70,6 +71,8 @@ jobs:
             --output vulkan-wipe-qualification --profile wipe --device-index 0 --device-class software
           VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_m15.py \
             --output vulkan-radial-qualification --profile radial --device-index 0 --device-class software
+          VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_m15.py \
+            --output vulkan-zoom-qualification --profile zoom --device-index 0 --device-class software
           VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_transition_m15.py \
             --output vulkan-transition-qualification --device-index 0 --device-class software
           VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_transition_m15.py \
@@ -154,6 +157,11 @@ jobs:
         with:
           name: vulkan-device-inventory
           path: vulkan-devices.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vulkan-zoom-parity
+          path: vulkan-zoom-qualification/
           if-no-files-found: error
       - uses: actions/upload-artifact@v6
         with:

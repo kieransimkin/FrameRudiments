@@ -5,8 +5,25 @@ layout(set = 0, binding = 0, std430) readonly buffer Outgoing { uint a[]; };
 layout(set = 0, binding = 1, std430) readonly buffer Incoming { uint b[]; };
 layout(set = 0, binding = 2, std430) writeonly buffer Output { uint pixels[]; };
 layout(push_constant) uniform Settings {
-    uint width; uint height; float progress; uint shape; float feather; float cx; float cy;
+    uint width; uint height; float progress; uint shape; float feather; float cx; float cy; float zoomAmount;
 } params;
+
+vec4 premultiplied(ivec2 pos, bool incoming) {
+    if (pos.x < 0 || pos.y < 0 || pos.x >= int(params.width) || pos.y >= int(params.height)) return vec4(0);
+    uint i = uint(pos.y) * params.width + uint(pos.x);
+    vec4 rgba = unpackUnorm4x8(incoming ? b[i] : a[i]);
+    return vec4(rgba.rgb * rgba.a, rgba.a);
+}
+
+vec4 bilinear(vec2 pos, bool incoming) {
+    vec2 base = floor(pos);
+    ivec2 i = ivec2(base);
+    vec2 t = pos - base;
+    return premultiplied(i, incoming) * ((1.0-t.x)*(1.0-t.y)) +
+           premultiplied(i+ivec2(1,0), incoming) * (t.x*(1.0-t.y)) +
+           premultiplied(i+ivec2(0,1), incoming) * ((1.0-t.x)*t.y) +
+           premultiplied(i+ivec2(1,1), incoming) * (t.x*t.y);
+}
 
 void main() {
     uvec2 at = gl_GlobalInvocationID.xy;
@@ -15,6 +32,22 @@ void main() {
     float p = params.progress;
     if (p == 0.0) { pixels[i] = a[i]; return; }
     if (p == 1.0) { pixels[i] = b[i]; return; }
+    if (params.shape >= 6u) {
+        vec2 size = vec2(params.width, params.height);
+        vec2 center = vec2(params.cx, params.cy) * size;
+        vec2 dx = vec2(at) + 0.5 - center;
+        float coordinate = length(dx) / length(max(center, size-center));
+        if (params.shape == 7u) coordinate = 1.0 - coordinate;
+        float feather = max(params.feather, 1.0/max(size.x, size.y));
+        float t = clamp((p-coordinate)/feather + 0.5, 0.0, 1.0);
+        float w = t*t*(3.0-2.0*t);
+        vec4 lhs = bilinear(center + dx/(1.0 + params.zoomAmount*p) - 0.5, false);
+        vec4 rhs = bilinear(center + dx/(1.0 + params.zoomAmount*(1.0-p)) - 0.5, true);
+        vec4 mixed = lhs*(1.0-w) + rhs*w;
+        vec3 rgb = mixed.a > 1e-7 ? mixed.rgb/mixed.a : vec3(0);
+        pixels[i] = packUnorm4x8(vec4(rgb, mixed.a));
+        return;
+    }
     float weight = p;
     if (params.shape != 4u) {
         float x = (float(at.x) + 0.5) / float(params.width);

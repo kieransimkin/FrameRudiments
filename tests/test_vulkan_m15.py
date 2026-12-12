@@ -40,7 +40,7 @@ def test_publication_requires_all_native_frames_and_matching_identity(tmp_path, 
         a, b = vk.sources()
         assert (cwd / 'a.rgba').read_bytes() == a.tobytes()
         assert (cwd / 'b.rgba').read_bytes() == b.tobytes()
-        params = list(struct.iter_unpack('<fIfff', (cwd / 'cases.bin').read_bytes()))
+        params = list(struct.iter_unpack('<fIffff', (cwd / 'cases.bin').read_bytes()))
         assert len(params) == len(cases)
         for values, case in zip(params, cases, strict=True):
             assert values == pytest.approx(wire_parameters(case))

@@ -1,4 +1,4 @@
-"""Qualify the native Vulkan host on the three fixed, shared transition profiles."""
+"""Qualify the native Vulkan host on the fixed, shared transition profiles."""
 import argparse
 import json
 from pathlib import Path
