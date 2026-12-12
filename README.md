@@ -15,6 +15,8 @@ SPIR-V on an explicitly selected device and checks the returned pixels.
 [Directional wipe qualification](docs/gpu-wipe-m15.md) extends both routes to
 hard and feathered wipes in four directions. [Radial reveal qualification](docs/gpu-radial-m15.md)
 tests centered, off-center and corner origins on both backends.
+The [offline WebGPU adapter](docs/webgpu-transition-m15.md) renders those three
+transitions between checksum-pinned local PNGs without changing project clocks.
 
 Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
 

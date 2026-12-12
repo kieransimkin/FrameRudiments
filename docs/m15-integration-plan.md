@@ -135,6 +135,9 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
   hard and feathered boundaries, and exact endpoints in the native qualifiers.
 - [x] [Radial reveal parity](gpu-radial-m15.md): qualify centered, off-center and
   corner origins, with exact endpoints and hard/feathered boundaries.
+- [x] [Offline WebGPU transition adapter](webgpu-transition-m15.md): render
+  pinned local RGBA8 PNGs with the three qualified styles, explicit adapter
+  selection, bounded readback and complete output receipts.
 - [ ] Broader Vulkan/WebGPU graph operations, production device selection,
   driver memory telemetry and physical cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed

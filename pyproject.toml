@@ -44,6 +44,7 @@ framerudiments-usd = "framerudiments.usd_m15_cli:main"
 framerudiments-osc = "framerudiments.osc_m15_cli:main"
 framerudiments-midi = "framerudiments.midi_m15_cli:main"
 framerudiments-vision = "framerudiments.vision_m14_cli:main"
+framerudiments-webgpu = "framerudiments.webgpu_transition_m15:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
