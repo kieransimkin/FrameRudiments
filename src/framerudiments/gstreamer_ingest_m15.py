@@ -75,14 +75,14 @@ def _positive_int(value, label, maximum):
     return value
 
 
-def _run(command, *, cwd, timeout=TIMEOUT_SECONDS):
+def _run(command, *, cwd, timeout=TIMEOUT_SECONDS, max_timeout=TIMEOUT_SECONDS, log_budget=MAX_LOG_BYTES):
     """Supervise a single in-process GStreamer launcher; bounded runtime/diagnostics.
 
     Do not start a shell. Native GStreamer plugins run in the child process.
     A timed-out run kills/reaps it and leaves no published output.
     """
-    if not 1 <= timeout <= TIMEOUT_SECONDS:
-        raise ValueError("GStreamer timeout is outside 1..120 seconds")
+    if not 1 <= timeout <= max_timeout:
+        raise ValueError(f"GStreamer timeout is outside 1..{max_timeout} seconds")
     startup = {"start_new_session": True} if os.name == "posix" else {
         "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
     try:
@@ -106,7 +106,7 @@ def _run(command, *, cwd, timeout=TIMEOUT_SECONDS):
         if isinstance(exc, subprocess.TimeoutExpired):
             raise TimeoutError("GStreamer capture deadline exceeded") from exc
         raise
-    if len(stdout) > MAX_LOG_BYTES or len(stderr) > MAX_LOG_BYTES:
+    if len(stdout) > log_budget or len(stderr) > log_budget:
         raise ValueError("GStreamer capture diagnostic output exceeds its budget")
     if child.returncode:
         raise RuntimeError("GStreamer decode/capture failed: " +
@@ -114,7 +114,7 @@ def _run(command, *, cwd, timeout=TIMEOUT_SECONDS):
     return stdout.decode("utf-8", "replace") + "\n" + stderr.decode("utf-8", "replace")
 
 
-def _messages(output):
+def _messages(output, *, max_frames=MAX_FRAMES):
     """Require native multifilesink PTS/index messages in capture order."""
     rows = []
     for line in output.splitlines():
@@ -125,7 +125,7 @@ def _messages(output):
             raise ValueError("Malformed native GStreamer frame timestamp message")
         name, ordinal, stamp = match.groups()
         index, nanoseconds = int(ordinal), int(stamp)
-        if (index != len(rows) or index >= MAX_FRAMES or
+        if (index != len(rows) or index >= max_frames or
                 nanoseconds == _TIMESTAMP_MISSING or nanoseconds >= (1 << 63) or
                 (rows and nanoseconds <= rows[-1][1]) or
                 Path(name).name != f"frame-{index:06d}.png"):
@@ -201,10 +201,10 @@ def _launcher(gst_launch):
     return launch
 
 
-def _video_pipeline(*, live=False, limit=None):
+def _video_pipeline(*, live=False, limit=None, max_frames=MAX_FRAMES):
     items = ["!", "videoconvert", "!", "video/x-raw,format=RGB", "!", "pngenc"]
     if live:
-        _positive_int(limit, "live frame limit", MAX_FRAMES)
+        _positive_int(limit, "live frame limit", max_frames)
         # Downstream buffer leaky policy is explicitly recorded as possible
         # dropped frames; it does not manufacture missing PTS.
         # identity raises EOS *before* passing its trigger buffer: N+1
@@ -377,8 +377,8 @@ def _rtp_tcp_source(host, port, *, width, height):
 
 
 def _admit_live_source(kind, *, rtsp_url=None, rtp_host=None, rtp_port=None, device=None,
-                       allow_network=False, limit=30, fps="30", width=128, height=72):
-    _positive_int(limit, "live frame limit", MAX_FRAMES)
+                       allow_network=False, limit=30, fps="30", width=128, height=72, max_frames=MAX_FRAMES):
+    _positive_int(limit, "live frame limit", max_frames)
     fps = _rate(fps)
     if not 1 <= fps <= 60 or type(width) is not int or type(height) is not int or (
             not 16 <= width <= 1920 or not 16 <= height <= 1080 or
@@ -430,6 +430,11 @@ def _admit_live_source(kind, *, rtsp_url=None, rtp_host=None, rtp_port=None, dev
     return source, fps
 
 
+def _live_pipeline(source, limit, *, max_frames=MAX_FRAMES):
+    return [*source, "!", "queue", "max-size-buffers=4", "max-size-bytes=0",
+            "max-size-time=0", "leaky=downstream", *_video_pipeline(live=True, limit=limit, max_frames=max_frames)]
+
+
 def capture_live(output, *, source="test", limit=30, fps="30", width=128, height=72,
                  gst_launch=None, device=None, rtsp_url=None, allow_network=False,
                  rtp_host=None, rtp_port=None, timeout=TIMEOUT_SECONDS, retries=0):
@@ -452,8 +457,7 @@ def capture_live(output, *, source="test", limit=30, fps="30", width=128, height
         try:
             with TemporaryDirectory(prefix=".fr-m15-live-", dir=target.parent) as tmp:
                 stage = Path(tmp)
-                pipeline = [*head, "!", "queue", "max-size-buffers=4", "max-size-bytes=0",
-                            "max-size-time=0", "leaky=downstream", *_video_pipeline(live=True, limit=limit)]
+                pipeline = _live_pipeline(head, limit)
                 output_log = _run([launcher, "-m", "-e", *pipeline], cwd=stage, timeout=timeout)
                 pts = _messages(output_log)
                 if len(pts) != limit:

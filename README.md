@@ -4,6 +4,8 @@ In development: [finite H.264 RTP/TCP capture](docs/rtp-tcp-m15.md) receives
 an explicitly consented local stream and records its real timestamps without
 changing any project or audio clock. [Restartable capture sessions](docs/rtp-session-m15.md)
 retain verified segments after a pause or failed connection.
+[Single-connection recording](docs/rtp-recording-m15.md) captures a longer span
+without resetting the receiver clock between segments.
 
 Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
 

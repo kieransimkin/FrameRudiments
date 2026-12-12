@@ -6,18 +6,20 @@ import sys
 
 from .gstreamer_m15 import capabilities, encode_video
 from .gstreamer_ingest_m15 import capture_live, ingest_video, ingest_capabilities
+from .gstreamer_recording_m15 import record_rtp_tcp
 from .gstreamer_session_m15 import capture_session, inspect_capture_session
 
 
-def _capture_options(command):
+def _capture_options(command, *, recording=False):
     command.add_argument("--rtp-host", help="Consented RFC 1918 IPv4 or 127.0.0.1 RTP/TCP source")
     command.add_argument("--rtp-port", type=int, help="Explicit TCP port for RTP/TCP")
     command.add_argument("--allow-network", action="store_true")
-    command.add_argument("--fps", default="30")
     command.add_argument("--width", type=int, default=128)
     command.add_argument("--height", type=int, default=72)
     command.add_argument("--timeout", type=int, default=120)
-    command.add_argument("--retries", type=int, default=0)
+    if not recording:
+        command.add_argument("--fps", default="30")
+        command.add_argument("--retries", type=int, default=0)
 
 
 def main(argv=None):
@@ -57,6 +59,11 @@ def main(argv=None):
     session.add_argument("--max-new-segments", type=int, help="Stop after this many new segments this invocation")
     session.add_argument("--gst-launch")
     _capture_options(session)
+    record = commands.add_parser("record-rtp", help="Record a bounded span on one RTP/TCP receiver clock")
+    record.add_argument("--output", required=True, help="New output directory, never overwritten")
+    record.add_argument("--frames", type=int, required=True, help="Number of decoded frames to retain")
+    record.add_argument("--gst-launch")
+    _capture_options(record, recording=True)
     inspect_session = commands.add_parser("inspect-session", help="Verify saved segments without connecting")
     inspect_session.add_argument("directory")
     for command in (inspect, inspect_ingest, export, ingest, live):
@@ -92,6 +99,10 @@ def main(argv=None):
                                      fps=args.fps, frames_per_segment=args.frames_per_segment, segments=args.segments,
                                      max_new_segments=args.max_new_segments, gst_launch=args.gst_launch,
                                      timeout=args.timeout, retries=args.retries)
+        elif args.command == "record-rtp":
+            result = record_rtp_tcp(args.output, rtp_host=args.rtp_host, rtp_port=args.rtp_port,
+                                    allow_network=args.allow_network, frames=args.frames, width=args.width,
+                                    height=args.height, timeout=args.timeout, gst_launch=args.gst_launch)
         else:
             result = inspect_capture_session(args.directory)
         print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
