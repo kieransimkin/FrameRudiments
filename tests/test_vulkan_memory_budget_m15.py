@@ -17,6 +17,7 @@ AVAILABLE = (
     'FR_VULKAN_HEAP 0 8589934592 4294967296 6442450944 1\n'
     'FR_VULKAN_HEAP 1 17179869184 8589934592 0 0\n'
 )
+UUID = '0123456789abcdeffedcba9876543210'
 
 
 def test_driver_estimate_can_exceed_budget_without_changing_its_value():
@@ -54,7 +55,8 @@ def test_malformed_telemetry_fails_closed(data):
 
 
 @pytest.mark.parametrize('mode', ['off', 'available', 'unavailable', 'incomplete'])
-def test_budget_opt_in_preserves_native_render_and_receipt_contract(tmp_path, monkeypatch, capsys, mode):
+@pytest.mark.parametrize('identity', ['off', 'match', 'mismatch', 'missing', 'duplicate', 'malformed'])
+def test_opt_in_reports_preserve_native_render_and_receipt_contract(tmp_path, monkeypatch, capsys, mode, identity):
     monkeypatch.setattr(adapter, 'sys', SimpleNamespace(platform='linux', byteorder='little', stderr=sys.stderr))
     monkeypatch.setattr(adapter, '_executable', lambda _value, default: default)
     target = tmp_path / 'render'
@@ -68,31 +70,38 @@ def test_budget_opt_in_preserves_native_render_and_receipt_contract(tmp_path, mo
     native_modes = {'off': '', 'available': AVAILABLE,
                     'unavailable': 'FR_VULKAN_MEMORY unavailable extension_not_advertised\n',
                     'incomplete': 'FR_VULKAN_MEMORY available 2\nFR_VULKAN_HEAP 0 100 90 30 1\n'}
+    row = f'FR_VULKAN_UUID 0 {UUID}\n'
+    identity_rows = {'off': '', 'match': row, 'mismatch': f'FR_VULKAN_UUID 0 {"1" * 32}\n',
+                     'missing': '', 'duplicate': row * 2, 'malformed': ''}
+    pin_args = [] if identity == 'off' else ['--device-uuid', UUID if identity != 'malformed' else '0' * 32]
+    budget_args = [] if mode == 'off' else ['--memory-budget']
 
     def run(command, *, cwd, timeout):
+        assert identity != 'malformed', 'malformed pin must fail before running tools'
         if command[1:] == ['--version']:
             return 'tool version\n'
         if '-o' in command:
             Path(command[command.index('-o') + 1]).write_bytes(b'fixture')
             return ''
         assert timeout == 45
-        assert command[1:] == ['0', 'software', '7', '5'] + ([] if mode == 'off' else ['--memory-budget'])
+        assert command[1:] == ['0', 'software', '7', '5'] + budget_args + pin_args
         (cwd / 'result.rgba').write_bytes((cwd / 'a.rgba').read_bytes() + (cwd / 'b.rgba').read_bytes())
-        return 'FR_VULKAN_DEVICE 1 2 4 4206592 7 1024\nMock Vulkan\n' + native_modes[mode]
+        return 'FR_VULKAN_DEVICE 1 2 4 4206592 7 1024\nMock Vulkan\n' + identity_rows[identity] + native_modes[mode]
 
     monkeypatch.setattr(adapter, '_run', run)
     options = [str(path), '--output', str(target), '--device-index', '0', '--device-class', 'software']
-    status = adapter.main(options + ([] if mode == 'off' else ['--memory-budget']))
+    status = adapter.main(options + budget_args + pin_args)
     result = capsys.readouterr()
     assert not list(tmp_path.glob('.vk-*'))
-    if mode == 'incomplete':
+    if identity not in ('off', 'match') or mode == 'incomplete':
         assert status == 2 and not target.exists() and not result.out
-        assert 'Incomplete or oversized Vulkan memory heap receipt' in result.err
+        assert ('Vulkan device UUID' if identity not in ('off', 'match') else 'Vulkan memory heap') in result.err
         return
     assert status == 0 and not result.err
     receipt = json.loads((target / 'receipt.json').read_bytes())
     assert receipt == json.loads(result.out)
     assert receipt['logical_buffer_bytes'] == 420 and receipt['device']['allocated_buffer_bytes'] == 1024
+    assert receipt['device'].get('device_uuid') == (UUID if identity == 'match' else None)
     assert all(sha256(target / row['path']) == row['sha256'] for row in receipt['frames'])
     if mode == 'off':
         assert 'memory_budget' not in receipt

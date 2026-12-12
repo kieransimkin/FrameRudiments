@@ -12,6 +12,7 @@ from framerudiments.io import sha256
 
 SOFTWARE_ROW = 'FR_VULKAN_ADAPTER 0 65541 0 4 4206592 1 1\nFR_VULKAN_NAME llvmpipe\n'
 SOFTWARE_LIST = 'FR_VULKAN_INVENTORY 1\n' + SOFTWARE_ROW
+UUID = '0123456789abcdeffedcba9876543210'
 
 
 def test_inventory_keeps_ordinals_and_distinguishes_queue_from_class():
@@ -46,6 +47,22 @@ def test_inventory_keeps_ordinals_and_distinguishes_queue_from_class():
 def test_inventory_rejects_invalid_or_partial_report(text):
     with pytest.raises(ValueError, match='Vulkan'):
         adapter._inventory_rows(text)
+
+
+@pytest.mark.parametrize('value', [UUID, 'unavailable'])
+def test_inventory_uuid_requires_opt_in_and_preserves_index(value):
+    assert 'device_uuid' not in adapter._inventory_rows(SOFTWARE_LIST)[0]
+    report = SOFTWARE_LIST + f'FR_VULKAN_UUID 0 {value}\n'
+    with pytest.raises(ValueError, match='inventory'):
+        adapter._inventory_rows(report)
+    assert adapter._inventory_rows(report, True)[0]['device_uuid'] == (None if value == 'unavailable' else value)
+
+
+@pytest.mark.parametrize('row', ['', f'FR_VULKAN_UUID 1 {UUID}\n', f'FR_VULKAN_UUID 0 {UUID.upper()}\n',
+                                 'FR_VULKAN_UUID 0 ' + '0' * 32 + '\n'])
+def test_inventory_rejects_invalid_uuid_rows(row):
+    with pytest.raises(ValueError, match='Vulkan'):
+        adapter._inventory_rows(SOFTWARE_LIST + row, True)
 
 
 @pytest.mark.parametrize('failure', [None, 'changed', 'timeout'])

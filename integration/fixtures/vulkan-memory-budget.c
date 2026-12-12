@@ -1,4 +1,4 @@
-/* Exercise native heap reporting when the CI ICD cannot supply the extension. */
+/* Exercise native optional device queries when the CI ICD cannot supply the data. */
 #include <assert.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
@@ -15,6 +15,7 @@ static VkResult VKAPI_CALL extensions(VkPhysicalDevice device, const char *layer
 
 static const char *expected_name;
 static int sampled;
+static int zero_uuid;
 
 static void VKAPI_CALL sample(VkPhysicalDevice device, VkPhysicalDeviceMemoryProperties2 *props) {
     assert(device == VK_NULL_HANDLE);
@@ -31,9 +32,21 @@ static void VKAPI_CALL sample(VkPhysicalDevice device, VkPhysicalDeviceMemoryPro
     sampled++;
 }
 
+static void VKAPI_CALL identify(VkPhysicalDevice device, VkPhysicalDeviceProperties2 *props) {
+    assert(device == VK_NULL_HANDLE);
+    assert(props->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
+    VkPhysicalDeviceIDProperties *ids = props->pNext;
+    assert(ids->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES && !ids->pNext);
+    if (!zero_uuid) {
+        for (unsigned i = 0; i < VK_UUID_SIZE; i++) ids->deviceUUID[i] = (uint8_t)(0xf0 + i);
+    }
+    sampled++;
+}
+
 static PFN_vkVoidFunction VKAPI_CALL lookup(VkInstance instance, const char *name) {
     assert(instance == VK_NULL_HANDLE);
     assert(!strcmp(name, expected_name));
+    if (!strcmp(name, "vkGetPhysicalDeviceProperties2")) return (PFN_vkVoidFunction)identify;
     return (PFN_vkVoidFunction)sample;
 }
 
@@ -46,6 +59,19 @@ static VkResult VKAPI_CALL extensions(VkPhysicalDevice device, const char *layer
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "uuid")) {
+        char hex[2 * VK_UUID_SIZE + 1];
+        expected_name = "vkGetPhysicalDeviceProperties2";
+        assert(!device_uuid(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_API_VERSION_1_1, VK_API_VERSION_1_0, hex));
+        assert(!device_uuid(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_API_VERSION_1_0, VK_API_VERSION_1_1, hex));
+        assert(!sampled);
+        assert(device_uuid(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_API_VERSION_1_1, VK_API_VERSION_1_1, hex));
+        assert(!strcmp(hex, "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff") && valid_uuid(hex));
+        zero_uuid = 1;
+        assert(!device_uuid(VK_NULL_HANDLE, VK_NULL_HANDLE, VK_API_VERSION_1_1, VK_API_VERSION_1_1, hex));
+        assert(!valid_uuid(hex) && sampled == 2);
+        return 0;
+    }
     if (argc != 2 || (strcmp(argv[1], "khr") && strcmp(argv[1], "core"))) return 2;
     int khr = !strcmp(argv[1], "khr");
     uint32_t api = khr ? VK_API_VERSION_1_0 : VK_API_VERSION_1_1;
