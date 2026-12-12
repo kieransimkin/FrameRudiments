@@ -1,23 +1,71 @@
 name: Visualisation gallery / GitHub Pages
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
+  workflow_run:
+    workflows: [Release FrameRudiments]
+    types: [completed]
 
 permissions:
   contents: read
 
 concurrency:
-  group: visualisation-pages-${{ github.ref }}
-  cancel-in-progress: true
+  group: visualisation-pages-release
+  cancel-in-progress: false
 
 jobs:
+  release-source:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-gallery-source
+          path: release-source
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Verify exact published release and check that it is the latest
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          cd release-source
+          tag=$(cat SOURCE_TAG.txt)
+          sha=$(cat SOURCE_COMMIT.txt)
+          [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          test "$sha" = "$RELEASE_SHA"
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease \
+            --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')
+          if [[ "$latest" != "$tag" ]]; then
+            echo "Skip gallery: $tag is not the current stable release ($latest)."
+            exit 0
+          fi
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern SOURCE_COMMIT.txt --dir published
+          cmp SOURCE_COMMIT.txt published/SOURCE_COMMIT.txt
+          printf 'tag=%s\nsha=%s\n' "$tag" "$sha" >> "$GITHUB_OUTPUT"
   build-gallery:
+    needs: release-source
+    if: needs.release-source.outputs.sha != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ needs.release-source.outputs.tag }}
+          persist-credentials: false
+      - name: Check gallery source against released package commit
+        env:
+          RELEASE_SHA: ${{ needs.release-source.outputs.sha }}
+        run: test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
@@ -32,21 +80,21 @@ jobs:
       - name: Install distribution and test tooling
         run: python -m pip install -e '.[dev,timeline_otio,scope]'
       - name: Validate all visualisation modes and deterministic output
-        run: python -m pytest -q tests/test_advanced_renderers.py tests/test_visualisation_modulation.py tests/test_effect_batch.py tests/test_scoped_effects.py tests/test_sprite_renderers.py tests/test_quality_effects.py tests/test_particle_engine.py tests/test_variable_bpm_words.py tests/test_rich_subtitles.py tests/test_default_antialias.py tests/test_supersampling.py tests/test_visualiser_routing.py
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_advanced_renderers.py tests/test_visualisation_modulation.py tests/test_effect_batch.py tests/test_scoped_effects.py tests/test_sprite_renderers.py tests/test_quality_effects.py tests/test_particle_engine.py tests/test_variable_bpm_words.py tests/test_rich_subtitles.py tests/test_default_antialias.py tests/test_supersampling.py tests/test_visualiser_routing.py
       - name: Validate renderer cross-quality and stateful scene contracts
-        run: python -m pytest -q tests/test_coverage_matrix.py
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_coverage_matrix.py
       - name: Validate native stem aliases and track mattes
-        run: python -m pytest -q tests/test_layer_masks.py tests/test_stem_source_integration.py tests/test_stem_blend.py
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_layer_masks.py tests/test_stem_source_integration.py tests/test_stem_blend.py
       - name: Verify deterministic keyframed mattes
-        run: python -m pytest -q tests/test_keyframes.py
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_keyframes.py
       - name: Validate Phase 3 animation and displacement
-        run: python -m pytest -q tests/test_phase3_animation.py tests/test_phase3_gpu_injection.py
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_phase3_animation.py tests/test_phase3_gpu_injection.py
       - name: Check deterministic 3D perspective renderers
-        run: python -m pytest -q tests/test_spatial_renderers.py
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_spatial_renderers.py
       - name: Check solid 3D meshes, depth, and fog
-        run: python -m pytest -q tests/test_solid_spatial_renderers.py tests/test_solid_spatial_integration.py
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_solid_spatial_renderers.py tests/test_solid_spatial_integration.py
       - name: Check music-reactive mesh, FFT terrain, glaciation and material regression tests
-        run: python -m pytest -q tests/test_music_spatial_renderers.py
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_music_spatial_renderers.py
       - name: Lint new 3D features and integration tests
         run: ruff check src/framerudiments/music_spatial_renderers.py src/framerudiments/terrain_field.py src/framerudiments/gpu_spatial_backend.py tests/test_music_spatial_renderers.py integration/test_music_spatial_gpu.py
       - name: Lint solid 3D implementation and tests
@@ -385,7 +433,7 @@ jobs:
       - name: Test, render and verify beat-synced sprite sheets
         run: |
           ruff check src/framerudiments/sprite_animation.py scripts/demo_sprite_animation.py tests/test_sprite_animation.py
-          python -m pytest -q tests/test_sprite_animation.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_sprite_animation.py
           python scripts/demo_sprite_animation.py "$RUNNER_TEMP/sprite-animations" --ffmpeg "$(command -v ffmpeg)" --pages _site/sprite-animations
           for asset in index.html video.mp4 poster.png sheet.png evidence.json; do
             test -s "_site/sprite-animations/$asset" || exit 1
@@ -415,7 +463,7 @@ jobs:
       - name: Generate Butterchurn/projectM layer-routing demonstrations
         run: python scripts/generate_visualiser_routing_gallery.py --output _site
       - name: Validate M11.5 native character gallery contracts
-        run: python -m pytest -q tests/test_m11_5_gallery.py
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_m11_5_gallery.py
       - name: Lint M11.5 gallery generator and regression tests
         run: ruff check scripts/generate_m11_5_gallery.py tests/test_m11_5_gallery.py
       - name: Build M11.5 authentic character / native transition gallery
@@ -424,7 +472,7 @@ jobs:
         run: python scripts/generate_m11_5_gallery.py --verify _site/m11-5
       - name: Validate standalone public timeline fixture
         run: |
-          python -m pytest -q tests/test_timeline_gallery_pages.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_timeline_gallery_pages.py
           ruff check scripts/generate_timeline_gallery_audio.py tests/test_timeline_gallery_pages.py
       - name: Build the real shared React timeline for GitHub Pages
         run: |
@@ -438,7 +486,7 @@ jobs:
           python scripts/generate_timeline_gallery_audio.py --output _site/timeline --verify
       - name: Publish source-pinned OpenTimelineIO companion for public timeline
         run: |
-          python -m pytest -q tests/test_m13_timeline_pages.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_m13_timeline_pages.py
           ruff check scripts/generate_m13_timeline_example.py tests/test_m13_timeline_pages.py
           python scripts/generate_m13_timeline_example.py --site _site/timeline
           python scripts/generate_m13_timeline_example.py --site _site/timeline --verify
@@ -450,7 +498,7 @@ jobs:
             gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav ffmpeg jackd2
           ruff check src/framerudiments/gstreamer_ingest_m15.py tests/test_gstreamer_ingest_m15.py integration/qualify_gstreamer_ingest_m15.py
-          python -m pytest -q tests/test_gstreamer_ingest_m15.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_gstreamer_ingest_m15.py
           python integration/qualify_gstreamer_ingest_m15.py --output _site/m15-2
           test -s _site/m15-2/index.html && test -s _site/m15-2/ingest/index.json
           test -s _site/m15-2/live/index.json && test -s _site/m15-2/source-vfr.mp4
@@ -463,7 +511,7 @@ jobs:
       - name: Publish native M15.4 OpenUSD geometry and float AOV gallery
         run: |
           python -m pip install -e '.[openusd,colour_aov]'
-          python -m pytest -q tests/test_usd_m15.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_usd_m15.py
           python integration/qualify_usd_m15.py --output _site/m15-4
           test -s _site/m15-4/index.html && test -s _site/m15-4/qualification.json
           test "$(find _site/m15-4 -name 'frame-*.exr' | wc -l)" -eq 3
@@ -714,20 +762,18 @@ jobs:
           for row in data['views']:
               assert all((p / 'images' / row['name'] / f'{i}.png').is_file() for i in range(len(data['frames'])))
           PY
-      - name: Upload portable gallery for pull requests and main
+      - name: Upload portable release gallery
         uses: actions/upload-artifact@v6
         with:
           name: framerudiments-visualisation-gallery
           path: _site/
       - name: Package Pages site
-        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v4
         with:
           path: _site/
 
   deploy-pages:
-    if: github.event_name != 'pull_request'
-    needs: [build-gallery]
+    needs: [release-source, build-gallery]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -737,5 +783,15 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Recheck latest release before replacing the public gallery
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-source.outputs.tag }}
+        run: |
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease \
+            --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')
+          if [[ "$TAG" == "$latest" ]]; then echo 'deploy=true' >> "$GITHUB_OUTPUT"; fi
       - uses: actions/deploy-pages@v4
+        if: steps.latest.outputs.deploy == 'true'
         id: deployment

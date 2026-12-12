@@ -1,15 +1,19 @@
 name: M12 native colour + AOV qualification
 
 on:
+  workflow_call:
   push:
     branches: [main]
-    paths:
+    paths: &colour_paths
       - 'src/framerudiments/colour_aov*.py'
       - 'src/framerudiments/solid_spatial_aov.py'
       - 'src/framerudiments/gpu_spatial_aov.py'
       - 'src/framerudiments/aces_reference_m12.py'
       - 'scripts/qualify_gpu_aces_m12.py'
       - 'src/framerudiments/solid_spatial_renderers.py'
+      - 'src/framerudiments/compositor*.py'
+      - 'src/framerudiments/project.py'
+      - 'scripts/Invoke-Tests.ps1'
       - 'tests/test_colour_aov_m12*.py'
       - 'tests/test_solid_spatial_aov_m12.py'
       - 'tests/test_gpu_spatial_aov_m12.py'
@@ -18,12 +22,13 @@ on:
       - 'pyproject.toml'
       - '.github/workflows/colour-aov-m12.yml'
   pull_request:
+    paths: *colour_paths
   workflow_dispatch:
 
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: colour-aov-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

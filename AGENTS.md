@@ -7,9 +7,10 @@ copy movement definitions or DSP. Keep creative scene decisions in adapters.
 
 Update README and relevant docs with feature changes. Add focused regression
 coverage and run it locally through `scripts/Invoke-Tests.ps1` with the needed
-FFmpeg/font integration. Do not run the full suite routinely: exact-head GitHub
-CI owns the full CPU, platform and required GPU matrices for pull requests and
-releases. Run a local full suite only for an explicitly diagnosed whole-suite or
+FFmpeg/font integration. GitHub CI runs smoke and relevant specialist checks on
+routine changes. The full CPU, platform and required native/GPU matrices run on
+the exact release commit; full core CI can also be requested manually. Run a
+local full suite only for an explicitly diagnosed whole-suite or
 environment problem. Run ruff, build wheel and sdist, and smoke-test the installed
 wheel before a release. Keep credentials,
 private media, song text, local paths and campaign evidence out of distributions.

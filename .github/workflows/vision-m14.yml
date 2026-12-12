@@ -1,8 +1,9 @@
 name: M14 pinned CPU computer vision qualification
 on:
+  workflow_call:
   push:
     branches: [main]
-    paths:
+    paths: &vision_paths
       - 'src/framerudiments/vision_m14*.py'
       - 'src/framerudiments/vision_graph_m14.py'
       - 'src/framerudiments/vision_batch_m14.py'
@@ -11,6 +12,8 @@ on:
       - 'src/framerudiments/effect_graph_integration.py'
       - 'src/framerudiments/compositor.py'
       - 'src/framerudiments/project.py'
+      - 'src/framerudiments/preview_process_scope.py'
+      - 'scripts/Invoke-Tests.ps1'
       - 'tests/test_vision_m14*.py'
       - 'tests/test_vision_graph*.py'
       - 'tests/test_vision_batch_m14*.py'
@@ -24,11 +27,12 @@ on:
       - '.github/workflows/vision-m14.yml'
       - 'pyproject.toml'
   pull_request:
+    paths: *vision_paths
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: vision-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   native-inference:

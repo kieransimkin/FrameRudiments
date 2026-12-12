@@ -2,6 +2,13 @@ name: Native preview stream qualification
 
 on:
   workflow_call:
+    inputs:
+      gpu_size:
+        type: string
+        default: hd
+      preset:
+        type: string
+        default: standard
   workflow_dispatch:
     inputs:
       gpu_size:

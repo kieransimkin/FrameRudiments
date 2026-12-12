@@ -9,10 +9,12 @@ Use a feature branch, current README and focused regression tests. Install
 `.[dev]`, set `FRAMERUDIMENTS_TEST_FONT` and `FRAMERUDIMENTS_FFMPEG`, run
 `scripts/Invoke-Tests.ps1` (pass focused paths after the script name),
 `ruff check .`, `python -m build` and `python -m twine check --strict dist/*`.
-Do not run the full suite for ordinary local changes. Exact-head GitHub CI owns
-the full CPU/platform/GPU release matrices; a local full run is reserved for an
-explicit whole-suite diagnosis. CI requires real encode/decode integration;
-skipped render checks do not prove rendering. Submit a PR to
+Do not run the full suite for ordinary local changes. GitHub runs a core smoke
+suite and path-scoped integration checks on PRs and `main`, with full CPU and
+native/GPU matrices on the exact release tag. Run full core CI manually when
+needed. A local full run is reserved for an explicit whole-suite diagnosis.
+CI requires real encode/decode integration; skipped checks do not prove
+rendering. Submit a PR to
 https://github.com/kieransimkin/FrameRudiments/pulls.
 
 On Windows the test wrapper preflights and assigns every invocation a unique

@@ -1,10 +1,15 @@
 name: M15.4 OpenUSD native scene and EXR/AOV qualification
 
 on:
+  workflow_call:
   push:
     branches: [main]
-    paths:
+    paths: &usd_paths
       - 'src/framerudiments/usd_m15*.py'
+      - 'src/framerudiments/colour_aov*.py'
+      - 'src/framerudiments/solid_spatial*.py'
+      - 'src/framerudiments/io.py'
+      - 'scripts/Invoke-Tests.ps1'
       - 'tests/test_usd_m15.py'
       - 'integration/qualify_usd_m15.py'
       - 'docs/usd-m15.md'
@@ -12,11 +17,12 @@ on:
       - '.github/workflows/usd-m15.yml'
       - 'pyproject.toml'
   pull_request:
+    paths: *usd_paths
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: usd-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   native-usd:

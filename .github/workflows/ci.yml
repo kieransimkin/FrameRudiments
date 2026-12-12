@@ -1,6 +1,10 @@
 name: FrameRudiments CI
 on:
   workflow_call:
+    inputs:
+      full:
+        type: boolean
+        required: true
   push:
     branches: [main]
   pull_request:
@@ -8,8 +12,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: core-validation-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'workflow_dispatch' || inputs.full }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.full) }}
 jobs:
   patch-contract:
     name: Verified git-apply patch
@@ -39,7 +43,39 @@ jobs:
         with:
           name: verified-git-apply-patch
           path: ${{ runner.temp }}/verified-change.patch
+  smoke:
+    name: Core smoke (Linux, Python 3.13)
+    if: ${{ !inputs.full && github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Reuse hosted FFmpeg and font, install only if needed
+        run: |
+          font=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+          if ! command -v ffmpeg || ! command -v ffprobe || ! test -s "$font"; then
+            bash scripts/install_ci_render_dependencies.sh
+          fi
+          test -s "$font"
+          echo "FRAMERUDIMENTS_TEST_FONT=$font" >> "$GITHUB_ENV"
+          echo "FRAMERUDIMENTS_FFMPEG=$(command -v ffmpeg)" >> "$GITHUB_ENV"
+          ffmpeg -version | sed -n '1p'
+          ffprobe -version | sed -n '1p'
+      - run: python -m pip install -e '.[dev]'
+      - run: ruff check .
+      - name: Smoke-test the real project, encoded video, and CI contracts
+        run: >-
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q
+          tests/test_ci_tiers.py tests/test_patch_validation.py tests/test_release_metadata.py
+          tests/test_gpu_ci_isolation.py tests/test_encoding.py tests/test_video_adapters_m11.py
+          tests/test_effect_graph_project_integration.py --junitxml=smoke-results.xml
+      - name: Require real smoke coverage without skips
+        run: python -c "import xml.etree.ElementTree as E; r=E.parse('smoke-results.xml'); assert r.findall('.//testcase') and not r.findall('.//skipped')"
   render-tests:
+    if: inputs.full || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -93,7 +129,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.python == '3.13'
         run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q integration/test_ci_render_dependencies.py
       - name: Verify patch validation workflow contract
-        run: python -m pytest -q tests/test_patch_validation.py
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_patch_validation.py
       # Hardware-dependent GPU tests run in required effect-graph-parity; keep the CPU no-skip gate strict.
       - run: >-
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q
@@ -145,20 +181,29 @@ jobs:
           if-no-files-found: error
       - name: Qualify M11.3 exact native temporal effects
         if: matrix.python == '3.13'
-        run: python -m pytest -q tests/test_temporal_fx_m11.py tests/test_compositor_temporal_fx.py
+        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_temporal_fx_m11.py tests/test_compositor_temporal_fx.py
       - run: python -m build
       - run: python -m twine check --strict dist/*
 
   midi-controls-qualification:
+    if: inputs.full || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/midi-controls-qualification.yml
 
   effect-graph-parity:
+    if: inputs.full || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/effect-graph-gpu.yml
+    with:
+      benchmarks: false
 
   preview-stream-qualification:
+    if: inputs.full || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/preview-stream-qualification.yml
+    with:
+      gpu_size: hd
+      preset: standard
 
   visualiser-acceptance:
+    if: inputs.full || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     # Setup may use three bounded archive-download attempts; reserve 25 minutes
     # after its own ceiling for native builds and the unchanged no-skip suites.

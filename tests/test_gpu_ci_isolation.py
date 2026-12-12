@@ -92,22 +92,21 @@ def test_release_cpu_gate_matches_the_validated_native_dependency_boundary():
     workflow = CI.read_text(encoding="utf-8")
     release = CI.with_name("release.yml").read_text(encoding="utf-8")
     cpu = workflow.split("  render-tests:\n", 1)[1].split("  effect-graph-parity:\n", 1)[0]
-    def excluded(text):
-        return set(re.findall(r"--ignore=(tests/test_[\w]+\.py)", text))
-    assert excluded(cpu) == excluded(release)
-    assert "tests/test_gpu_spatial_aov_m12.py" in excluded(cpu)
+    excluded = set(re.findall(r"--ignore=(tests/test_[\w]+\.py)", cpu))
+    assert not re.findall(r"--ignore=(tests/test_[\w]+\.py)", release), "Do not duplicate the CPU suite at packaging"
+    assert "tests/test_gpu_spatial_aov_m12.py" in excluded
     native = CI.with_name("colour-aov-m12.yml").read_text(encoding="utf-8")
     assert "tests/test_gpu_spatial_aov_m12.py" in native
     assert 'FRAMERUDIMENTS_REQUIRE_GPU_AOV' in native
     required = {"dev", "colour_aov", "timeline_otio", "vision", "scope", "echo_analysis", "motion_flow"}
-    assert _cpu_extras(cpu) == _cpu_extras(release)
     assert required <= _cpu_extras(cpu)
-    for text in (cpu, release):
-        assert "'onnx>=1.17,<2'" in text
-        assert "import cv2, librosa, soundfile" in text
-        assert "-m 'not isf_gl' -rs" in text
-        assert "scripts/Invoke-Tests.ps1 -Python python -q" in text
-        assert "assert not r.findall('.//skipped')" in text
+    assert "'onnx>=1.17,<2'" in cpu
+    assert "import cv2, librosa, soundfile" in cpu
+    assert "-m 'not isf_gl' -rs" in cpu
+    assert "scripts/Invoke-Tests.ps1 -Python python -q" in cpu
+    assert "assert not r.findall('.//skipped')" in cpu
+    assert "uses: ./.github/workflows/ci.yml\n    with:\n      full: true" in release
+    assert "uses: ./.github/workflows/colour-aov-m12.yml" in release
 
 
 @pytest.mark.parametrize(("workflow_name", "job", "step"), [

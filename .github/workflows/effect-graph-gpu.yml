@@ -2,6 +2,10 @@ name: Effect graph GPU matte and chroma parity
 
 on:
   workflow_call:
+    inputs:
+      benchmarks:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       benchmarks:
@@ -200,7 +204,7 @@ jobs:
         run: |
           python integration/qualify_effect_graph_m8_9.py --size small --backend egl --expect-vendor software --expect-precision unavailable --output m89-qualification-egl-no-precision.json
       - name: Optional GPU benchmark 4K and 8K
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmarks }}
+        if: ${{ inputs.benchmarks }}
         run: |
           python integration/benchmark_effect_graph_gpu.py --backend egl --all --gpu-budget-mib 1024 --require-gpu --repeats 2 --output gpu-benchmark-extended.json
           python integration/benchmark_effect_graph_spectral_gpu.py --size all --backend egl --allow-large --budget-mib 1024 --repeats 2 --output spectral-gpu-benchmark-extended.json

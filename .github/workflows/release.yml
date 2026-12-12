@@ -19,57 +19,78 @@ concurrency:
   group: framerudiments-release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 jobs:
-  validate:
-    uses: ./.github/workflows/ci.yml
-  build:
-    needs: validate
+  source:
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.identity.outputs.tag }}
+      sha: ${{ steps.identity.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
           fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Validate tag and main ancestry
+        id: identity
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           python - <<'PY'
-          import os, subprocess, tomllib
+          import os, re, subprocess, tomllib
+          tag = os.environ['TAG']
+          assert re.fullmatch(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', tag)
+          assert os.environ['GITHUB_REF'] == f'refs/tags/{tag}', 'Dispatch a manual release on the version tag'
+          sha = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
+          tagged_sha = subprocess.check_output(['git','rev-parse',f'refs/tags/{tag}^{{commit}}'], text=True).strip()
+          assert sha == tagged_sha, 'For a manual release, dispatch this workflow on the version tag itself'
           version=tomllib.load(open('pyproject.toml','rb'))['project']['version']
-          assert os.environ['TAG']=='v'+version
+          assert tag=='v'+version
           subprocess.run(['git','merge-base','--is-ancestor','HEAD','origin/main'],check=True)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print(f'tag={tag}\nsha={sha}', file=out)
           PY
+  validate:
+    needs: source
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
+  authoring:
+    needs: source
+    uses: ./.github/workflows/authoring.yml
+  colour-aov:
+    needs: source
+    uses: ./.github/workflows/colour-aov-m12.yml
+  gstreamer:
+    needs: source
+    uses: ./.github/workflows/gstreamer-m15.yml
+  openfx:
+    needs: source
+    uses: ./.github/workflows/openfx-m15.yml
+  timeline-otio:
+    needs: source
+    uses: ./.github/workflows/timeline-otio-m13.yml
+  usd:
+    needs: source
+    uses: ./.github/workflows/usd-m15.yml
+  vision:
+    needs: source
+    uses: ./.github/workflows/vision-m14.yml
+  vision-live:
+    needs: source
+    uses: ./.github/workflows/vision-live-m14.yml
+  build:
+    needs: [source, validate, authoring, colour-aov, gstreamer, openfx, timeline-otio, usd, vision, vision-live]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
       - run: bash scripts/install_ci_render_dependencies.sh
-      - run: python -m pip install -e '.[dev,colour_aov,timeline_otio,vision,scope,echo_analysis,motion_flow]' 'onnx>=1.17,<2'
-      - name: Verify CPU analysis dependencies before render tests
-        run: python -c "import cv2, librosa, soundfile; print(cv2.__version__, librosa.__version__, soundfile.__version__)"
-      - run: ruff check .
-      - name: Render regression suite
-        env:
-          FRAMERUDIMENTS_TEST_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-          FRAMERUDIMENTS_FFMPEG: /usr/bin/ffmpeg
-        run: |
-          # Required real-GPU coverage runs in validate's EGL-qualified effect-graph job.
-          # Keep this build job's CPU gate aligned with the no-skip CPU matrix in ci.yml.
-          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q \
-            --ignore=tests/test_effect_graph_gpu_parity.py \
-            --ignore=tests/test_effect_graph_gpu_spectral.py \
-            --ignore=tests/test_effect_graph_gpu_transport.py \
-            --ignore=tests/test_effect_graph_gpu_resident_egl.py \
-            --ignore=tests/test_effect_graph_gpu_resident_m86_egl.py \
-            --ignore=tests/test_effect_graph_gpu_resident_m87_egl.py \
-            --ignore=tests/test_effect_graph_gpu_kernels.py \
-            --ignore=tests/test_effect_graph_gpu_spatial_egl.py \
-            --ignore=tests/test_gl_transitions_egl.py \
-            --ignore=tests/test_gl_multipass_egl.py \
-            --ignore=tests/test_gl_goldens_egl.py \
-            --ignore=tests/test_gpu_spatial_aov_m12.py \
-            -m 'not isf_gl' -rs \
-            --junitxml=test-results.xml
-          python -c "import xml.etree.ElementTree as E; r=E.parse('test-results.xml'); assert not r.findall('.//skipped')"
+      - run: python -m pip install '.[dev]'
       - run: python -m build && python -m twine check --strict dist/*
       - name: Verify module version and analysis source archive contents
         run: python scripts/check_release_packages.py --dist dist
@@ -85,23 +106,26 @@ jobs:
           /tmp/framerudiments-wheel/bin/python -I -m framerudiments demo /tmp/framerudiments-demo --rudiments --font /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
           /tmp/framerudiments-wheel/bin/python -I -m framerudiments render /tmp/framerudiments-demo/project.json --output /tmp/framerudiments-smoke --ffmpeg /usr/bin/ffmpeg --preset veryfast
       - name: Checksums and source identity
+        env:
+          TAG: ${{ needs.source.outputs.tag }}
         run: |
           git rev-parse HEAD > dist/SOURCE_COMMIT.txt
+          printf '%s\n' "$TAG" > dist/SOURCE_TAG.txt
           cd dist
-          sha256sum *.whl *.tar.gz SOURCE_COMMIT.txt > SHA256SUMS.txt
+          sha256sum *.whl *.tar.gz SOURCE_COMMIT.txt SOURCE_TAG.txt > SHA256SUMS.txt
       - uses: actions/upload-artifact@v7
         with:
           name: release-packages
           path: dist/*
   github-release:
-    needs: build
+    needs: [source, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ needs.source.outputs.sha }}
       - uses: actions/download-artifact@v8
         with:
           name: release-packages
@@ -109,9 +133,13 @@ jobs:
       - name: Publish immutable release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ needs.source.outputs.tag }}
         run: |
           cd dist && sha256sum -c SHA256SUMS.txt && cd ..
+          test "$(cat dist/SOURCE_COMMIT.txt)" = "$(git rev-parse HEAD)"
+          test "$(cat dist/SOURCE_TAG.txt)" = "$TAG"
+          test "$(git ls-remote origin "refs/tags/$TAG^{}" | cut -f1)" = "$(git rev-parse HEAD)" ||
+            test "$(git ls-remote origin "refs/tags/$TAG" | cut -f1)" = "$(git rev-parse HEAD)"
           if gh release view "$TAG" >/dev/null 2>&1; then
             mkdir existing
             gh release download "$TAG" --dir existing
@@ -121,8 +149,16 @@ jobs:
           else
             gh release create "$TAG" dist/* --verify-tag --title "FrameRudiments $TAG" --notes-file RELEASE_NOTES.md
           fi
+      - name: Hand off the verified release identity, not the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-gallery-source
+          path: |
+            dist/SOURCE_COMMIT.txt
+            dist/SOURCE_TAG.txt
+          if-no-files-found: error
   pypi:
-    needs: github-release
+    needs: [source, github-release]
     if: github.event_name == 'push' || inputs.publish_pypi
     runs-on: ubuntu-24.04
     environment: pypi
@@ -132,11 +168,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ needs.source.outputs.sha }}
       - name: Download the exact published GitHub assets
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ needs.source.outputs.tag }}
         run: |
           mkdir verified
           gh release download "$TAG" --dir verified
