@@ -7,9 +7,9 @@
 
 enum { PIXELS = 19 * 11, BYTES = PIXELS * 4, MAX_CASES = 10, MAX_SHADER = 65536 };
 struct buffer { VkBuffer buffer; VkDeviceMemory memory; void *mapped; };
-struct fixture_case { float progress; uint32_t direction; float feather; };
+struct fixture_case { float progress; uint32_t shape; float feather, cx, cy; };
 struct push { uint32_t count; struct fixture_case config; };
-_Static_assert(sizeof(struct fixture_case) == 12 && sizeof(struct push) == 16, "Unexpected fixture ABI");
+_Static_assert(sizeof(struct fixture_case) == 20 && sizeof(struct push) == 24, "Unexpected fixture ABI");
 
 static size_t read_file(const char *name, void *data, size_t limit) {
     FILE *f = fopen(name, "rb");
@@ -84,13 +84,14 @@ int main(int argc, char **argv) {
     size_t case_bytes = read_file("cases.bin", cases, sizeof cases);
     size_t case_count = case_bytes / sizeof cases[0];
     if (!bytes || bytes % 4 || spirv[0] != 0x07230203 ||
-        case_bytes % sizeof cases[0] || (case_count != 5 && case_count != MAX_CASES) ||
+        case_bytes % sizeof cases[0] || (case_count != 5 && case_count != 7 && case_count != MAX_CASES) ||
         read_file("sources.rgba", inputs, sizeof inputs) != sizeof inputs) {
         fprintf(stderr, "Invalid bounded fixture input\n"); return 2;
     }
     for (size_t n = 0; n < case_count; n++) {
-        if (!(cases[n].progress >= 0.0f && cases[n].progress <= 1.0f && cases[n].direction <= 4 &&
-              cases[n].feather >= 0.0f && cases[n].feather <= 1.0f)) return 2;
+        if (!(cases[n].progress >= 0.0f && cases[n].progress <= 1.0f && cases[n].shape <= 5 &&
+              cases[n].feather >= 0.0f && cases[n].feather <= 1.0f &&
+              cases[n].cx >= 0.0f && cases[n].cx <= 1.0f && cases[n].cy >= 0.0f && cases[n].cy <= 1.0f)) return 2;
     }
     VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_0,
                               .pApplicationName = "FrameRudiments dissolve qualification" };

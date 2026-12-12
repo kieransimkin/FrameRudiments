@@ -4,7 +4,9 @@ layout(local_size_x = 64) in;
 layout(set = 0, binding = 0, std430) readonly buffer Outgoing { uint a[]; };
 layout(set = 0, binding = 1, std430) readonly buffer Incoming { uint b[]; };
 layout(set = 0, binding = 2, std430) writeonly buffer Output { uint pixels[]; };
-layout(push_constant) uniform Settings { uint count; float progress; uint direction; float feather; } params;
+layout(push_constant) uniform Settings {
+    uint count; float progress; uint shape; float feather; float cx; float cy;
+} params;
 
 void main() {
     uint i = gl_GlobalInvocationID.x;
@@ -13,10 +15,17 @@ void main() {
     if (p == 0.0) { pixels[i] = a[i]; return; }
     if (p == 1.0) { pixels[i] = b[i]; return; }
     float weight = p;
-    if (params.direction < 4u) {
+    if (params.shape != 4u) {
         float x = (float(i % 19u) + 0.5) / 19.0;
         float y = (float(i / 19u) + 0.5) / 11.0;
-        float coordinate = vec4(x, 1.0-x, y, 1.0-y)[params.direction];
+        float coordinate;
+        if (params.shape == 5u) {
+            vec2 center = vec2(params.cx, params.cy);
+            float radius = length(max(center, vec2(1.0)-center));
+            coordinate = distance(vec2(x,y), center) / radius;
+        } else {
+            coordinate = vec4(x, 1.0-x, y, 1.0-y)[params.shape];
+        }
         if (params.feather > 0.0) {
             float t = clamp((p-coordinate) / params.feather + 0.5, 0.0, 1.0);
             weight = t*t*(3.0-2.0*t);

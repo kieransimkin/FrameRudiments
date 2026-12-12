@@ -52,6 +52,8 @@ jobs:
           python -c 'import json; r=json.load(open("vulkan-qualification/qualification.json")); assert "llvmpipe" in r["device"]["name"].lower()'
           VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_m15.py \
             --output vulkan-wipe-qualification --profile wipe --device-index 0 --device-class software
+          VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_m15.py \
+            --output vulkan-radial-qualification --profile radial --device-index 0 --device-class software
       - uses: actions/upload-artifact@v6
         with:
           name: vulkan-dissolve-parity
@@ -61,4 +63,9 @@ jobs:
         with:
           name: vulkan-wipe-parity
           path: vulkan-wipe-qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vulkan-radial-parity
+          path: vulkan-radial-qualification/
           if-no-files-found: error

@@ -22,7 +22,7 @@ def test_receipt_rejects_wrong_device_or_resources(line, mode):
 
 
 @pytest.mark.parametrize('bad', [None, 'short', 'pixel', 'changed'])
-@pytest.mark.parametrize('profile', ['dissolve', 'wipe'])
+@pytest.mark.parametrize('profile', vk.PROFILES)
 def test_publication_requires_all_native_frames_and_matching_identity(tmp_path, monkeypatch, bad, profile):
     monkeypatch.setattr(vk, 'sys', SimpleNamespace(platform='linux', byteorder='little'))
     monkeypatch.setattr(vk, '_executable', lambda _value, default: default)
@@ -36,10 +36,10 @@ def test_publication_requires_all_native_frames_and_matching_identity(tmp_path, 
         assert command[1:] == ['0', 'software'] and timeout == 20
         a, b = vk.sources()
         assert (cwd / 'sources.rgba').read_bytes() == a.tobytes() + b.tobytes()
-        params = list(struct.iter_unpack('<fIf', (cwd / 'cases.bin').read_bytes()))
+        params = list(struct.iter_unpack('<fIfff', (cwd / 'cases.bin').read_bytes()))
         assert len(params) == len(cases)
-        for (p, d, f), case in zip(params, cases, strict=True):
-            assert (p, d, f) == pytest.approx(vk.wire_parameters(case))
+        for values, case in zip(params, cases, strict=True):
+            assert values == pytest.approx(vk.wire_parameters(case))
         pixels = bytearray(b''.join(vk.render_transition(a, b, case).tobytes() for case in cases))
         if bad == 'short':
             pixels.pop()

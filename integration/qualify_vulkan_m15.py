@@ -77,7 +77,7 @@ def qualify(output, *, device_index, device_class, compiler=None, shader_compile
         pins = {'host_source_sha256': host_pin, 'shader_source_sha256': shader_pin,
                 'spirv_sha256': sha256(spirv), 'compiled_fixture_sha256': sha256(exe)}
         (directory / 'sources.rgba').write_bytes(source_pixels)
-        (directory / 'cases.bin').write_bytes(b''.join(struct.pack('<fIf', *wire_parameters(case)) for case in cases))
+        (directory / 'cases.bin').write_bytes(b''.join(struct.pack('<fIfff', *wire_parameters(case)) for case in cases))
         start = monotonic()
         metadata = _run([str(exe), str(device_index), device_class], cwd=directory, timeout=20)
         elapsed = monotonic() - start
@@ -107,8 +107,8 @@ def qualify(output, *, device_index, device_class, compiler=None, shader_compile
                   'compiler': subprocess.check_output([cc, '--version'], text=True, timeout=10).splitlines()[0],
                   'shader_compiler': subprocess.check_output([glslang, '--version'], text=True, timeout=10).splitlines()[0],
                   'production_backend_supported': False, **pins}
-        if profile == 'wipe':
-            report['schema'] = 'framerudiments.vulkan-wipe-qualification.v1'
+        if profile != 'dissolve':
+            report['schema'] = f'framerudiments.vulkan-{profile}-qualification.v1'
         write_json(directory / 'qualification.json', report)
         _publish_directory(target, directory)
     return report

@@ -27,6 +27,7 @@ adapter information, WGSL worker and package-lock hashes, output PNG hashes,
 pixel error and cleanup status are retained in `qualification.json`.
 
 Add `--profile wipe` for the [shared directional wipe cases](gpu-wipe-m15.md).
+Use `--profile radial` for the [radial reveal cases](gpu-radial-m15.md).
 The default remains five dissolve cases.
 
 The dissolve output includes five actual GPU-readback PNGs when all comparisons and
