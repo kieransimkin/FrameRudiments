@@ -128,8 +128,11 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
   built-in RGBA8 dissolve, compared with the existing CPU and software-EGL
   paths. Explicit adapter policy, checked pixel readback and logical buffer
   accounting are qualified separately from production use.
-- [ ] Native Vulkan execution, broader WebGPU graph operations, production
-  device selection, driver memory telemetry and cross-vendor qualification.
+- [x] First [native Vulkan execution fixture](vulkan-m15.md): compile the fixed
+  dissolve to SPIR-V, dispatch on an explicitly selected Vulkan device, and
+  verify RGBA8 readback against the same CPU fixture as WebGPU.
+- [ ] Broader Vulkan/WebGPU graph operations, production device selection,
+  driver memory telemetry and physical cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed
   effect-graph parameters rather than a competing media clock.
 

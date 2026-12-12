@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image
 
 from .effect_graph_transitions import render_transition
+from .gpu_dissolve_fixture import PROGRESS as _PROGRESS, SIZE as _SIZE, max_difference as _max_difference, sources as _sources
 from .gstreamer_ingest_m15 import _probe_capture_parent, _publish_directory, _target_directory
 from .gstreamer_m15 import _executable
 from .io import sha256, write_json
@@ -16,8 +17,6 @@ from .preview_process_scope import ParentProcessScope, child_enter_scope
 
 
 SCHEMA = 'framerudiments.webgpu-dissolve-qualification.v1'
-_SIZE = (19, 11)
-_PROGRESS = (0, .25, .5, .75, 1)
 _ASSETS = Path(__file__).with_name('visualiser_assets')
 
 
@@ -26,19 +25,6 @@ def _local_browser(browser):
     if not path.is_file():
         raise ValueError('An explicit local Chromium binary is required')
     return str(path)
-
-
-def _sources():
-    width, height = _SIZE
-    pixels = [[], []]
-    for y in range(height):
-        for x in range(width):
-            pixels[0].append(((x * 41 + y * 3) % 256, (y * 43 + x) % 256, 239, [0, 64, 192, 255][x % 4]))
-            pixels[1].append((18, (x * 29 + y) % 256, (y * 31 + x * 2) % 256, [0, 255, 128, 255][y % 4]))
-    images = tuple(Image.new('RGBA', _SIZE) for _ in pixels)
-    for image, values in zip(images, pixels, strict=True):
-        image.putdata(values)
-    return images
 
 
 def _worker(channel, command, directory):
@@ -116,10 +102,6 @@ def _pixels(result, *, mode, expected_bytes):
             result.get('logical_buffer_bytes') != 4 * expected_bytes + 16):
         raise ValueError('WebGPU receipt has an invalid pixel or resource payload')
     return [bytes(row) for row in outputs]
-
-
-def _max_difference(a, b):
-    return max(abs(x - y) for x, y in zip(a, b, strict=True))
 
 
 def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=False):

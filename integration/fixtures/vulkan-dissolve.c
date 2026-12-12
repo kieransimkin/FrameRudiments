@@ -1,0 +1,217 @@
+/* Native Vulkan fixture only: inputs and SPIR-V come from the Python owner. */
+#include <vulkan/vulkan.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { PIXELS = 19 * 11, BYTES = PIXELS * 4, CASES = 5, MAX_SHADER = 65536 };
+struct buffer { VkBuffer buffer; VkDeviceMemory memory; void *mapped; };
+struct push { uint32_t count; float progress; };
+
+static size_t read_file(const char *name, void *data, size_t limit) {
+    FILE *f = fopen(name, "rb");
+    if (!f) return 0;
+    size_t n = fread(data, 1, limit, f);
+    int valid = fgetc(f) == EOF && !ferror(f);
+    if (fclose(f)) valid = 0;
+    return valid ? n : 0;
+}
+
+static VkResult make_buffer(VkDevice device, const VkPhysicalDeviceMemoryProperties *props,
+                            struct buffer *out, VkDeviceSize *allocated) {
+    VkBufferCreateInfo info = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = BYTES,
+        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
+    VkResult result = vkCreateBuffer(device, &info, NULL, &out->buffer);
+    if (result != VK_SUCCESS) return result;
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(device, out->buffer, &req);
+    VkMemoryPropertyFlags flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    uint32_t i = 0;
+    while (i < props->memoryTypeCount && (!(req.memoryTypeBits & (1u << i)) ||
+           (props->memoryTypes[i].propertyFlags & flags) != flags)) ++i;
+    if (i == props->memoryTypeCount || req.size > 1024 * 1024) return VK_ERROR_FEATURE_NOT_PRESENT;
+    VkMemoryAllocateInfo alloc = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = req.size, .memoryTypeIndex = i };
+    result = vkAllocateMemory(device, &alloc, NULL, &out->memory);
+    if (result != VK_SUCCESS) return result;
+    *allocated += req.size;
+    result = vkBindBufferMemory(device, out->buffer, out->memory, 0);
+    if (result != VK_SUCCESS) return result;
+    return vkMapMemory(device, out->memory, 0, BYTES, 0, &out->mapped);
+}
+
+/* Sanitize line-oriented evidence; device names are not commands or paths. */
+static void print_name(const char *text) {
+    for (size_t n = 0; n < VK_MAX_PHYSICAL_DEVICE_NAME_SIZE && text[n]; n++) {
+        unsigned char c = (unsigned char)text[n];
+        putchar(c >= 32 && c < 127 ? c : '?');
+    }
+    putchar('\n');
+}
+
+#define CHECK(call) do { VkResult _r = (call); if (_r != VK_SUCCESS) { \
+    fprintf(stderr, "%s: VkResult %d\n", #call, (int)_r); goto cleanup; } } while (0)
+
+int main(int argc, char **argv) {
+    int status = 1;
+    VkInstance instance = VK_NULL_HANDLE;
+    VkDevice device = VK_NULL_HANDLE;
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
+    VkShaderModule shader = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;
+    VkCommandPool command_pool = VK_NULL_HANDLE;
+    VkFence fence = VK_NULL_HANDLE;
+    struct buffer buffers[3] = {0};
+    VkDeviceSize allocated = 0;
+    VkPhysicalDevice physical[32];
+    VkPhysicalDeviceProperties properties;
+    uint32_t count = 0, queues = 0, choice = 0;
+    char *end = NULL;
+    uint32_t spirv[MAX_SHADER / 4];
+    unsigned char inputs[2][BYTES], output[CASES][BYTES];
+    const float progress[CASES] = {0, .25f, .5f, .75f, 1};
+    if (argc != 3 || (strcmp(argv[2], "software") && strcmp(argv[2], "hardware"))) {
+        fprintf(stderr, "Usage: fixture DEVICE_INDEX software|hardware\n"); return 2;
+    }
+    unsigned long index = strtoul(argv[1], &end, 10);
+    if (end == argv[1] || *end || index >= 32) return 2;
+    size_t bytes = read_file("dissolve.spv", spirv, sizeof spirv);
+    if (!bytes || bytes % 4 || spirv[0] != 0x07230203 ||
+        read_file("sources.rgba", inputs, sizeof inputs) != sizeof inputs) {
+        fprintf(stderr, "Invalid bounded fixture input\n"); return 2;
+    }
+    VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_0,
+                              .pApplicationName = "FrameRudiments dissolve qualification" };
+    VkInstanceCreateInfo instance_info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
+    CHECK(vkCreateInstance(&instance_info, NULL, &instance));
+    CHECK(vkEnumeratePhysicalDevices(instance, &count, NULL));
+    if (count > 32 || index >= count) { fprintf(stderr, "Selected Vulkan device is unavailable\n"); goto cleanup; }
+    CHECK(vkEnumeratePhysicalDevices(instance, &count, physical));
+    if (index >= count) goto cleanup;
+    vkGetPhysicalDeviceProperties(physical[index], &properties);
+    if ((!strcmp(argv[2], "software") && properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) ||
+        (!strcmp(argv[2], "hardware") && properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
+         properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)) {
+        fprintf(stderr, "Selected Vulkan device does not match the requested class\n"); goto cleanup;
+    }
+    vkGetPhysicalDeviceQueueFamilyProperties(physical[index], &queues, NULL);
+    if (!queues || queues > 32) goto cleanup;
+    VkQueueFamilyProperties family[32];
+    vkGetPhysicalDeviceQueueFamilyProperties(physical[index], &queues, family);
+    while (choice < queues && (!(family[choice].queueFlags & VK_QUEUE_COMPUTE_BIT) || !family[choice].queueCount)) ++choice;
+    if (choice == queues) goto cleanup;
+    float priority = 1;
+    VkDeviceQueueCreateInfo queue_info = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+        .queueFamilyIndex = choice, .queueCount = 1, .pQueuePriorities = &priority };
+    VkDeviceCreateInfo device_info = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+        .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue_info };
+    CHECK(vkCreateDevice(physical[index], &device_info, NULL, &device));
+    VkQueue queue;
+    vkGetDeviceQueue(device, choice, 0, &queue);
+    VkPhysicalDeviceMemoryProperties memory;
+    vkGetPhysicalDeviceMemoryProperties(physical[index], &memory);
+    for (int n = 0; n < 3; n++) CHECK(make_buffer(device, &memory, &buffers[n], &allocated));
+    memcpy(buffers[0].mapped, inputs[0], BYTES);
+    memcpy(buffers[1].mapped, inputs[1], BYTES);
+
+    VkDescriptorSetLayoutBinding bindings[3];
+    for (uint32_t n = 0; n < 3; n++) bindings[n] = (VkDescriptorSetLayoutBinding){
+        .binding = n, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT };
+    VkDescriptorSetLayoutCreateInfo layout_info = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 3, .pBindings = bindings };
+    CHECK(vkCreateDescriptorSetLayout(device, &layout_info, NULL, &layout));
+    VkPushConstantRange range = { .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT, .size = sizeof(struct push) };
+    VkPipelineLayoutCreateInfo pl_info = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1, .pSetLayouts = &layout, .pushConstantRangeCount = 1, .pPushConstantRanges = &range };
+    CHECK(vkCreatePipelineLayout(device, &pl_info, NULL, &pipeline_layout));
+    VkShaderModuleCreateInfo shader_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = bytes, .pCode = spirv };
+    CHECK(vkCreateShaderModule(device, &shader_info, NULL, &shader));
+    VkComputePipelineCreateInfo compute = { .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                   .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = shader, .pName = "main" },
+        .layout = pipeline_layout };
+    CHECK(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &compute, NULL, &pipeline));
+
+    VkDescriptorPoolSize pool_size = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 };
+    VkDescriptorPoolCreateInfo dp_info = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &pool_size };
+    CHECK(vkCreateDescriptorPool(device, &dp_info, NULL, &descriptor_pool));
+    VkDescriptorSet set;
+    VkDescriptorSetAllocateInfo ds_info = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = descriptor_pool, .descriptorSetCount = 1, .pSetLayouts = &layout };
+    CHECK(vkAllocateDescriptorSets(device, &ds_info, &set));
+    VkDescriptorBufferInfo bi[3];
+    VkWriteDescriptorSet writes[3];
+    for (uint32_t n = 0; n < 3; n++) {
+        bi[n] = (VkDescriptorBufferInfo){ .buffer = buffers[n].buffer, .range = BYTES };
+        writes[n] = (VkWriteDescriptorSet){ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = set, .dstBinding = n, .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[n] };
+    }
+    vkUpdateDescriptorSets(device, 3, writes, 0, NULL);
+    VkCommandPoolCreateInfo cp_info = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = choice };
+    CHECK(vkCreateCommandPool(device, &cp_info, NULL, &command_pool));
+    VkCommandBuffer commands;
+    VkCommandBufferAllocateInfo cb_info = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = command_pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
+    CHECK(vkAllocateCommandBuffers(device, &cb_info, &commands));
+    VkFenceCreateInfo fence_info = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    CHECK(vkCreateFence(device, &fence_info, NULL, &fence));
+
+    for (int n = 0; n < CASES; n++) {
+        CHECK(vkResetCommandPool(device, command_pool, 0));
+        CHECK(vkResetFences(device, 1, &fence));
+        VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+        CHECK(vkBeginCommandBuffer(commands, &begin));
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, 1, &set, 0, NULL);
+        struct push parameters = { PIXELS, progress[n] };
+        vkCmdPushConstants(commands, pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof parameters, &parameters);
+        vkCmdDispatch(commands, (PIXELS + 63) / 64, 1, 1);
+        VkMemoryBarrier barrier = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT };
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                             0, 1, &barrier, 0, NULL, 0, NULL);
+        CHECK(vkEndCommandBuffer(commands));
+        VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .commandBufferCount = 1, .pCommandBuffers = &commands };
+        CHECK(vkQueueSubmit(queue, 1, &submit, fence));
+        CHECK(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_C(2000000000)));
+        memcpy(output[n], buffers[2].mapped, BYTES);
+    }
+    FILE *raw = fopen("result.rgba", "wb");
+    if (!raw) goto cleanup;
+    size_t written = fwrite(output, 1, sizeof output, raw);
+    if (fclose(raw) || written != sizeof output) goto cleanup;
+    printf("FR_VULKAN_DEVICE %u %u %u %u %u %llu\n", properties.vendorID, properties.deviceID,
+           properties.deviceType, properties.apiVersion, properties.driverVersion, (unsigned long long)allocated);
+    print_name(properties.deviceName);
+    status = 0;
+
+cleanup:
+    if (device) {
+        /* The subprocess supervisor also bounds a stuck driver during teardown. */
+        vkDeviceWaitIdle(device);
+        if (fence) vkDestroyFence(device, fence, NULL);
+        if (command_pool) vkDestroyCommandPool(device, command_pool, NULL);
+        if (descriptor_pool) vkDestroyDescriptorPool(device, descriptor_pool, NULL);
+        if (pipeline) vkDestroyPipeline(device, pipeline, NULL);
+        if (shader) vkDestroyShaderModule(device, shader, NULL);
+        if (pipeline_layout) vkDestroyPipelineLayout(device, pipeline_layout, NULL);
+        if (layout) vkDestroyDescriptorSetLayout(device, layout, NULL);
+        for (int n = 0; n < 3; n++) {
+            if (buffers[n].mapped) vkUnmapMemory(device, buffers[n].memory);
+            if (buffers[n].buffer) vkDestroyBuffer(device, buffers[n].buffer, NULL);
+            if (buffers[n].memory) vkFreeMemory(device, buffers[n].memory, NULL);
+        }
+        vkDestroyDevice(device, NULL);
+    }
+    if (instance) vkDestroyInstance(instance, NULL);
+    return status;
+}
