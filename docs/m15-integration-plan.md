@@ -138,6 +138,9 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
 - [x] [Offline WebGPU transition adapter](webgpu-transition-m15.md): render
   pinned local RGBA8 PNGs with the three qualified styles, explicit adapter
   selection, bounded readback and complete output receipts.
+- [x] [Offline Vulkan transition adapter](vulkan-transition-m15.md): render the
+  same pinned PNG manifest through the qualified native host, with explicit
+  device selection and measured buffer allocation in the receipt.
 - [ ] Broader Vulkan/WebGPU graph operations, production device selection,
   driver memory telemetry and physical cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed

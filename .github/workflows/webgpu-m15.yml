@@ -6,6 +6,7 @@ on:
     paths:
       - 'src/framerudiments/webgpu_m15.py'
       - 'src/framerudiments/webgpu_transition_m15.py'
+      - 'src/framerudiments/rgba_transition_m15.py'
       - 'src/framerudiments/gpu_dissolve_fixture.py'
       - 'src/framerudiments/visualiser_assets/**'
       - 'src/framerudiments/effect_graph*'
@@ -20,6 +21,7 @@ on:
     paths:
       - 'src/framerudiments/webgpu_m15.py'
       - 'src/framerudiments/webgpu_transition_m15.py'
+      - 'src/framerudiments/rgba_transition_m15.py'
       - 'src/framerudiments/gpu_dissolve_fixture.py'
       - 'src/framerudiments/visualiser_assets/**'
       - 'src/framerudiments/effect_graph*'

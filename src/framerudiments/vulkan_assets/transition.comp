@@ -5,19 +5,20 @@ layout(set = 0, binding = 0, std430) readonly buffer Outgoing { uint a[]; };
 layout(set = 0, binding = 1, std430) readonly buffer Incoming { uint b[]; };
 layout(set = 0, binding = 2, std430) writeonly buffer Output { uint pixels[]; };
 layout(push_constant) uniform Settings {
-    uint count; float progress; uint shape; float feather; float cx; float cy;
+    uint width; uint height; float progress; uint shape; float feather; float cx; float cy;
 } params;
 
 void main() {
-    uint i = gl_GlobalInvocationID.x;
-    if (i >= params.count) return;
+    uvec2 at = gl_GlobalInvocationID.xy;
+    if (at.x >= params.width || at.y >= params.height) return;
+    uint i = at.y * params.width + at.x;
     float p = params.progress;
     if (p == 0.0) { pixels[i] = a[i]; return; }
     if (p == 1.0) { pixels[i] = b[i]; return; }
     float weight = p;
     if (params.shape != 4u) {
-        float x = (float(i % 19u) + 0.5) / 19.0;
-        float y = (float(i / 19u) + 0.5) / 11.0;
+        float x = (float(at.x) + 0.5) / float(params.width);
+        float y = (float(at.y) + 0.5) / float(params.height);
         float coordinate;
         if (params.shape == 5u) {
             vec2 center = vec2(params.cx, params.cy);

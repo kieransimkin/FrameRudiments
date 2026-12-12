@@ -1,15 +1,15 @@
-/* Native Vulkan fixture only: inputs and SPIR-V come from the Python owner. */
+/* Native offline host: input buffers and built-in SPIR-V come from the Python owner. */
 #include <vulkan/vulkan.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { PIXELS = 19 * 11, BYTES = PIXELS * 4, MAX_CASES = 10, MAX_SHADER = 65536 };
+enum { MAX_CASES = 16, MAX_SHADER = 65536, MAX_OUTPUT = 32 * 1024 * 1024, MAX_BUFFER_ALLOCATION = 16 * 1024 * 1024 };
 struct buffer { VkBuffer buffer; VkDeviceMemory memory; void *mapped; };
 struct fixture_case { float progress; uint32_t shape; float feather, cx, cy; };
-struct push { uint32_t count; struct fixture_case config; };
-_Static_assert(sizeof(struct fixture_case) == 20 && sizeof(struct push) == 24, "Unexpected fixture ABI");
+struct push { uint32_t width, height; struct fixture_case config; };
+_Static_assert(sizeof(struct fixture_case) == 20 && sizeof(struct push) == 28, "Unexpected transition ABI");
 
 static size_t read_file(const char *name, void *data, size_t limit) {
     FILE *f = fopen(name, "rb");
@@ -21,8 +21,8 @@ static size_t read_file(const char *name, void *data, size_t limit) {
 }
 
 static VkResult make_buffer(VkDevice device, const VkPhysicalDeviceMemoryProperties *props,
-                            struct buffer *out, VkDeviceSize *allocated) {
-    VkBufferCreateInfo info = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = BYTES,
+                            VkDeviceSize bytes, struct buffer *out, VkDeviceSize *allocated) {
+    VkBufferCreateInfo info = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = bytes,
         .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
     VkResult result = vkCreateBuffer(device, &info, NULL, &out->buffer);
     if (result != VK_SUCCESS) return result;
@@ -32,7 +32,7 @@ static VkResult make_buffer(VkDevice device, const VkPhysicalDeviceMemoryPropert
     uint32_t i = 0;
     while (i < props->memoryTypeCount && (!(req.memoryTypeBits & (1u << i)) ||
            (props->memoryTypes[i].propertyFlags & flags) != flags)) ++i;
-    if (i == props->memoryTypeCount || req.size > 1024 * 1024) return VK_ERROR_FEATURE_NOT_PRESENT;
+    if (i == props->memoryTypeCount || req.size > MAX_BUFFER_ALLOCATION) return VK_ERROR_FEATURE_NOT_PRESENT;
     VkMemoryAllocateInfo alloc = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         .allocationSize = req.size, .memoryTypeIndex = i };
     result = vkAllocateMemory(device, &alloc, NULL, &out->memory);
@@ -40,7 +40,14 @@ static VkResult make_buffer(VkDevice device, const VkPhysicalDeviceMemoryPropert
     *allocated += req.size;
     result = vkBindBufferMemory(device, out->buffer, out->memory, 0);
     if (result != VK_SUCCESS) return result;
-    return vkMapMemory(device, out->memory, 0, BYTES, 0, &out->mapped);
+    return vkMapMemory(device, out->memory, 0, bytes, 0, &out->mapped);
+}
+
+static unsigned long bounded_number(const char *arg, unsigned long limit) {
+    if (!*arg || *arg < '0' || *arg > '9') return limit + 1;
+    char *end;
+    unsigned long value = strtoul(arg, &end, 10);
+    return *end || value > limit ? limit + 1 : value;
 }
 
 /* Sanitize line-oriented evidence; device names are not commands or paths. */
@@ -71,22 +78,22 @@ int main(int argc, char **argv) {
     VkPhysicalDevice physical[32];
     VkPhysicalDeviceProperties properties;
     uint32_t count = 0, queues = 0, choice = 0;
-    char *end = NULL;
     uint32_t spirv[MAX_SHADER / 4];
-    unsigned char inputs[2][BYTES], output[MAX_CASES][BYTES];
+    FILE *raw = NULL;
     struct fixture_case cases[MAX_CASES];
-    if (argc != 3 || (strcmp(argv[2], "software") && strcmp(argv[2], "hardware"))) {
-        fprintf(stderr, "Usage: fixture DEVICE_INDEX software|hardware\n"); return 2;
+    if (argc != 5 || (strcmp(argv[2], "software") && strcmp(argv[2], "hardware"))) {
+        fprintf(stderr, "Usage: transition DEVICE_INDEX software|hardware WIDTH HEIGHT\n"); return 2;
     }
-    unsigned long index = strtoul(argv[1], &end, 10);
-    if (end == argv[1] || *end || index >= 32) return 2;
-    size_t bytes = read_file("dissolve.spv", spirv, sizeof spirv);
+    unsigned long index = bounded_number(argv[1], 31);
+    uint32_t width = (uint32_t)bounded_number(argv[3], 1920), height = (uint32_t)bounded_number(argv[4], 1080);
+    if (index >= 32 || !width || width > 1920 || !height || height > 1080) return 2;
+    size_t frame_bytes = (size_t)width * height * 4;
+    size_t bytes = read_file("transition.spv", spirv, sizeof spirv);
     size_t case_bytes = read_file("cases.bin", cases, sizeof cases);
     size_t case_count = case_bytes / sizeof cases[0];
     if (!bytes || bytes % 4 || spirv[0] != 0x07230203 ||
-        case_bytes % sizeof cases[0] || (case_count != 5 && case_count != 7 && case_count != MAX_CASES) ||
-        read_file("sources.rgba", inputs, sizeof inputs) != sizeof inputs) {
-        fprintf(stderr, "Invalid bounded fixture input\n"); return 2;
+        case_bytes % sizeof cases[0] || !case_count || case_count > MAX_CASES || case_count * frame_bytes > MAX_OUTPUT) {
+        fprintf(stderr, "Invalid bounded transition input\n"); return 2;
     }
     for (size_t n = 0; n < case_count; n++) {
         if (!(cases[n].progress >= 0.0f && cases[n].progress <= 1.0f && cases[n].shape <= 5 &&
@@ -94,7 +101,7 @@ int main(int argc, char **argv) {
               cases[n].cx >= 0.0f && cases[n].cx <= 1.0f && cases[n].cy >= 0.0f && cases[n].cy <= 1.0f)) return 2;
     }
     VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_0,
-                              .pApplicationName = "FrameRudiments dissolve qualification" };
+                              .pApplicationName = "FrameRudiments offline transitions" };
     VkInstanceCreateInfo instance_info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
     CHECK(vkCreateInstance(&instance_info, NULL, &instance));
     CHECK(vkEnumeratePhysicalDevices(instance, &count, NULL));
@@ -102,6 +109,11 @@ int main(int argc, char **argv) {
     CHECK(vkEnumeratePhysicalDevices(instance, &count, physical));
     if (index >= count) goto cleanup;
     vkGetPhysicalDeviceProperties(physical[index], &properties);
+    uint32_t groups = (width + 63) / 64;
+    if (frame_bytes > properties.limits.maxStorageBufferRange ||
+        groups > properties.limits.maxComputeWorkGroupCount[0] || height > properties.limits.maxComputeWorkGroupCount[1]) {
+        fprintf(stderr, "Selected Vulkan device cannot admit the transition buffers\n"); goto cleanup;
+    }
     if ((!strcmp(argv[2], "software") && properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) ||
         (!strcmp(argv[2], "hardware") && properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
          properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)) {
@@ -123,9 +135,11 @@ int main(int argc, char **argv) {
     vkGetDeviceQueue(device, choice, 0, &queue);
     VkPhysicalDeviceMemoryProperties memory;
     vkGetPhysicalDeviceMemoryProperties(physical[index], &memory);
-    for (int n = 0; n < 3; n++) CHECK(make_buffer(device, &memory, &buffers[n], &allocated));
-    memcpy(buffers[0].mapped, inputs[0], BYTES);
-    memcpy(buffers[1].mapped, inputs[1], BYTES);
+    for (int n = 0; n < 3; n++) CHECK(make_buffer(device, &memory, frame_bytes, &buffers[n], &allocated));
+    if (read_file("a.rgba", buffers[0].mapped, frame_bytes) != frame_bytes ||
+        read_file("b.rgba", buffers[1].mapped, frame_bytes) != frame_bytes) {
+        fprintf(stderr, "Invalid staged Vulkan source size\n"); goto cleanup;
+    }
 
     VkDescriptorSetLayoutBinding bindings[3];
     for (uint32_t n = 0; n < 3; n++) bindings[n] = (VkDescriptorSetLayoutBinding){
@@ -158,7 +172,7 @@ int main(int argc, char **argv) {
     VkDescriptorBufferInfo bi[3];
     VkWriteDescriptorSet writes[3];
     for (uint32_t n = 0; n < 3; n++) {
-        bi[n] = (VkDescriptorBufferInfo){ .buffer = buffers[n].buffer, .range = BYTES };
+        bi[n] = (VkDescriptorBufferInfo){ .buffer = buffers[n].buffer, .range = frame_bytes };
         writes[n] = (VkWriteDescriptorSet){ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
             .dstSet = set, .dstBinding = n, .descriptorCount = 1,
             .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[n] };
@@ -173,6 +187,8 @@ int main(int argc, char **argv) {
     VkFenceCreateInfo fence_info = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
     CHECK(vkCreateFence(device, &fence_info, NULL, &fence));
 
+    raw = fopen("result.rgba", "wb");
+    if (!raw) goto cleanup;
     for (size_t n = 0; n < case_count; n++) {
         CHECK(vkResetCommandPool(device, command_pool, 0));
         CHECK(vkResetFences(device, 1, &fence));
@@ -181,9 +197,9 @@ int main(int argc, char **argv) {
         CHECK(vkBeginCommandBuffer(commands, &begin));
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, 1, &set, 0, NULL);
-        struct push parameters = { PIXELS, cases[n] };
+        struct push parameters = { width, height, cases[n] };
         vkCmdPushConstants(commands, pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof parameters, &parameters);
-        vkCmdDispatch(commands, (PIXELS + 63) / 64, 1, 1);
+        vkCmdDispatch(commands, groups, height, 1);
         VkMemoryBarrier barrier = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT };
         vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
@@ -193,19 +209,18 @@ int main(int argc, char **argv) {
             .commandBufferCount = 1, .pCommandBuffers = &commands };
         CHECK(vkQueueSubmit(queue, 1, &submit, fence));
         CHECK(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_C(2000000000)));
-        memcpy(output[n], buffers[2].mapped, BYTES);
+        if (fwrite(buffers[2].mapped, 1, frame_bytes, raw) != frame_bytes) goto cleanup;
     }
-    FILE *raw = fopen("result.rgba", "wb");
-    if (!raw) goto cleanup;
-    size_t output_bytes = case_count * BYTES;
-    size_t written = fwrite(output, 1, output_bytes, raw);
-    if (fclose(raw) || written != output_bytes) goto cleanup;
+    int closed = fclose(raw);
+    raw = NULL;
+    if (closed) goto cleanup;
     printf("FR_VULKAN_DEVICE %u %u %u %u %u %llu\n", properties.vendorID, properties.deviceID,
            properties.deviceType, properties.apiVersion, properties.driverVersion, (unsigned long long)allocated);
     print_name(properties.deviceName);
     status = 0;
 
 cleanup:
+    if (raw) fclose(raw);
     if (device) {
         /* The subprocess supervisor also bounds a stuck driver during teardown. */
         vkDeviceWaitIdle(device);

@@ -119,6 +119,7 @@ REQUIRED_SOURCE = (
     "integration/qualify_feedback_history_m11_2.py", "integration/fixtures/feedback_history_m11_2.json",
     "authoring/integration/graphRoundtrip.ts", "authoring/src/graphEditor.ts", "authoring/src/archive.ts",
     "src/framerudiments/visualiser_assets/butterchurn-cleanup.mjs",
+    "src/framerudiments/vulkan_assets/transition.c", "src/framerudiments/vulkan_assets/transition.comp",
 )
 
 
