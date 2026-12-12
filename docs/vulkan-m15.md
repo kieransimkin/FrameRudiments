@@ -11,7 +11,9 @@ exactly; the intermediate tolerance is one code value per 8-bit channel.
 
 On little-endian Linux, provide a C compiler, Vulkan headers and loader,
 `glslangValidator`, an installed Vulkan driver, and the FrameRudiments `[dev]`
-dependencies. Select an actual device ordinal and class explicitly:
+dependencies. Use the [device inventory](vulkan-transition-m15.md) under the
+same ICD environment if the device ordinal or class is not known. Select both
+explicitly:
 
 ```sh
 VK_ICD_FILENAMES=/path/to/lvp_icd.x86_64.json \
