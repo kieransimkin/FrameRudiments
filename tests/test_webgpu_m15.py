@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from framerudiments import webgpu_m15 as webgpu
+from framerudiments.gpu_dissolve_fixture import PROFILES, SIZE
 from framerudiments.io import read_json, sha256
 
 
@@ -25,19 +26,19 @@ def _reply(*, damage=None, profile='dissolve'):
     if damage:
         damage(output)
     return {'adapter': {'isFallbackAdapter': True}, 'browser': 'fixture-browser', 'node': 'fixture-node',
-            'outputs': output, 'logical_buffer_bytes': 3360, 'dispatch_readback_ms': 1,
+            'outputs': output, 'logical_buffer_bytes': 4 * len(output[0]) + 24, 'dispatch_readback_ms': 1,
             'cleanup': dict.fromkeys(('browser_closed', 'page_closed', 'owned_profile_removed',
                                       'owned_process_closed'), True)}
 
 
-@pytest.mark.parametrize('profile', ['dissolve', 'wipe'])
+@pytest.mark.parametrize('profile', PROFILES)
 def test_receipt_pins_native_outputs_and_omits_local_paths(tmp_path, local, monkeypatch, profile):
     target = tmp_path / 'proof'
     cases = webgpu.configs(profile)
 
     def run(command, work):
         fixture = read_json(Path(command[-2]))
-        assert len(fixture['a']) == len(fixture['b']) == 836
+        assert len(fixture['a']) == len(fixture['b']) == SIZE[0] * SIZE[1] * 4
         assert fixture['cases'] == [list(webgpu.wire_parameters(case)) for case in cases]
         assert not target.exists() and work.parent == tmp_path
         return _reply(profile=profile)
@@ -54,6 +55,9 @@ def test_receipt_pins_native_outputs_and_omits_local_paths(tmp_path, local, monk
     if profile == 'wipe':
         assert {row['direction'] for row in report['cases']} == {'right', 'left', 'down', 'up'}
         assert {row['feather'] for row in report['cases'][1:-1]} == {0, .23}
+    if profile == 'radial':
+        assert {tuple(row['center']) for row in report['cases']} == {(.5, .5), (.27, .72), (0, 1), (1, 0)}
+        assert report['schema'] == 'framerudiments.webgpu-radial-qualification.v1'
 
 
 def test_wrong_wipe_direction_fails_instead_of_publishing(tmp_path, local, monkeypatch):
@@ -62,6 +66,17 @@ def test_wrong_wipe_direction_fails_instead_of_publishing(tmp_path, local, monke
     monkeypatch.setattr(webgpu, '_run_browser', lambda *_: reply)
     with pytest.raises(RuntimeError, match='parity failed'):
         webgpu.qualify_dissolve(tmp_path / 'proof', **local, profile='wipe')
+    assert not (tmp_path / 'proof').exists()
+
+
+def test_radial_rejects_a_plausible_but_wrong_center(tmp_path, local, monkeypatch):
+    reply = _reply(profile='radial')
+    case = webgpu.configs('radial')[4]
+    a, b = webgpu._sources()
+    reply['outputs'][4] = list(webgpu.render_transition(a, b, case | {'center': [.5, .5]}).tobytes())
+    monkeypatch.setattr(webgpu, '_run_browser', lambda *_: reply)
+    with pytest.raises(RuntimeError, match='radial parity failed'):
+        webgpu.qualify_dissolve(tmp_path / 'proof', **local, profile='radial')
     assert not (tmp_path / 'proof').exists()
 
 

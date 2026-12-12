@@ -100,7 +100,7 @@ def _pixels(result, *, mode, expected_bytes, case_count):
     if (not isinstance(outputs, list) or len(outputs) != case_count or
             any(not isinstance(row, list) or len(row) != expected_bytes or
                 any(type(v) is not int or not 0 <= v <= 255 for v in row) for row in outputs) or
-            result.get('logical_buffer_bytes') != 4 * expected_bytes + 16):
+            result.get('logical_buffer_bytes') != 4 * expected_bytes + 24):
         raise ValueError('WebGPU receipt has an invalid pixel or resource payload')
     return [bytes(row) for row in outputs]
 
@@ -164,8 +164,8 @@ def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=
                   'opengl_reference': renderer, 'logical_buffer_bytes': result['logical_buffer_bytes'],
                   'dispatch_readback_ms': result['dispatch_readback_ms'], 'cleanup': result['cleanup'],
                   'production_backend_supported': False, 'physical_gpu_qualified': False}
-        if profile == 'wipe':
-            report['schema'] = 'framerudiments.webgpu-wipe-qualification.v1'
+        if profile != 'dissolve':
+            report['schema'] = f'framerudiments.webgpu-{profile}-qualification.v1'
         write_json(directory / 'qualification.json', report)
         _publish_directory(target, directory)
     return report

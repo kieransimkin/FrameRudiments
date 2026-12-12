@@ -64,6 +64,9 @@ jobs:
           python integration/qualify_webgpu_m15.py \
             --browser "$(command -v google-chrome)" --runtime "$RUNNER_TEMP/fr-webgpu-runtime" \
             --mode swiftshader --profile wipe --gl-reference --output webgpu-wipe-qualification
+          python integration/qualify_webgpu_m15.py \
+            --browser "$(command -v google-chrome)" --runtime "$RUNNER_TEMP/fr-webgpu-runtime" \
+            --mode swiftshader --profile radial --gl-reference --output webgpu-radial-qualification
       - uses: actions/upload-artifact@v6
         with:
           name: webgpu-dissolve-parity
@@ -73,4 +76,9 @@ jobs:
         with:
           name: webgpu-wipe-parity
           path: webgpu-wipe-qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: webgpu-radial-parity
+          path: webgpu-radial-qualification/
           if-no-files-found: error

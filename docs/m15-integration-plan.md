@@ -133,6 +133,8 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
   verify RGBA8 readback against the same CPU fixture as WebGPU.
 - [x] [Directional wipe parity](gpu-wipe-m15.md): exercise all four directions,
   hard and feathered boundaries, and exact endpoints in the native qualifiers.
+- [x] [Radial reveal parity](gpu-radial-m15.md): qualify centered, off-center and
+  corner origins, with exact endpoints and hard/feathered boundaries.
 - [ ] Broader Vulkan/WebGPU graph operations, production device selection,
   driver memory telemetry and physical cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed
