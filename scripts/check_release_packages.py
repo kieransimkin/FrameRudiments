@@ -120,6 +120,7 @@ REQUIRED_SOURCE = (
     "authoring/integration/graphRoundtrip.ts", "authoring/src/graphEditor.ts", "authoring/src/archive.ts",
     "src/framerudiments/visualiser_assets/butterchurn-cleanup.mjs",
     "src/framerudiments/vulkan_assets/transition.c", "src/framerudiments/vulkan_assets/transition.comp",
+    "integration/fixtures/vulkan-memory-budget.c",
 )
 
 

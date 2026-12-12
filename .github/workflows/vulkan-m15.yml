@@ -12,6 +12,7 @@ on:
       - 'integration/qualify_vulkan_m15.py'
       - 'integration/qualify_vulkan_transition_m15.py'
       - 'integration/qualify_webgpu_transition_m15.py'
+      - 'integration/fixtures/vulkan-memory-budget.c'
       - 'tests/test_vulkan*.py'
       - 'MANIFEST.in'
       - 'pyproject.toml'
@@ -45,6 +46,16 @@ jobs:
         run: >-
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q
           tests/test_vulkan_m15.py tests/test_vulkan_transition_m15.py tests/test_vulkan_inventory_m15.py
+          tests/test_vulkan_memory_budget_m15.py
+      - name: Exercise native KHR and core heap reporting against a controlled Vulkan query
+        run: |
+          python -c 'from pathlib import Path; from framerudiments.gstreamer_ingest_m15 import _probe_capture_parent; _probe_capture_parent(Path.cwd())'
+          work=$(mktemp -d "$PWD/.vk-budget-XXXXXX")
+          trap 'rm -f "$work/fixture"; rmdir "$work"' EXIT
+          cc -std=c11 -O2 -Wall -Wextra -Werror integration/fixtures/vulkan-memory-budget.c -o "$work/fixture" -lvulkan
+          for route in khr core; do
+            "$work/fixture" "$route" | python -c 'import sys; from framerudiments.vulkan_transition_m15 import _memory_budget_receipt; sample = _memory_budget_receipt(sys.stdin.read()); assert [h["usage_bytes"] for h in sample["heaps"]] == [6442450944, 0]; assert [h["device_local"] for h in sample["heaps"]] == [True, False]'
+          done
       - name: Dispatch the actual SPIR-V on Mesa lavapipe
         run: |
           icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
@@ -59,6 +70,8 @@ jobs:
             --output vulkan-radial-qualification --profile radial --device-index 0 --device-class software
           VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_transition_m15.py \
             --output vulkan-transition-qualification --device-index 0 --device-class software
+          VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_transition_m15.py \
+            --output vulkan-memory-qualification --device-index 0 --device-class software --memory-budget
           python - <<'PY'
           import json
           with open('vulkan-devices.json') as source:
@@ -71,6 +84,18 @@ jobs:
           for field in ('name', 'vendor_id', 'device_id', 'device_type', 'api_version', 'driver_version_raw'):
               assert selected[field] == receipt['device'][field], field
           assert inventory['host_source_sha256'] == receipt['host_source_sha256']
+          with open('vulkan-memory-qualification/receipt.json') as source:
+              measured = json.load(source)
+          assert 'memory_budget' not in receipt
+          for field in ('frames', 'device', 'device_index', 'host_source_sha256', 'logical_buffer_bytes'):
+              assert receipt[field] == measured[field], field
+          sample = measured['memory_budget']
+          assert sample['extension'] == 'VK_EXT_memory_budget'
+          assert sample['sample_point'] == 'after_batch_readback_before_cleanup'
+          if sample['status'] == 'available':
+              assert sample['heaps']
+          else:
+              assert sample['status'] == 'unavailable' and sample['reason'] and not sample['heaps']
           PY
       - uses: actions/upload-artifact@v6
         with:
@@ -96,4 +121,9 @@ jobs:
         with:
           name: vulkan-device-inventory
           path: vulkan-devices.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vulkan-memory-budget
+          path: vulkan-memory-qualification/
           if-no-files-found: error
