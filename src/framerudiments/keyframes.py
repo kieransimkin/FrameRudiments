@@ -8,7 +8,7 @@ import bisect
 import math
 
 
-def validate_envelope(config):
+def validate_envelope(config, *, minimum=0, maximum=1):
     if not isinstance(config, dict) or set(config) != {"keys"}:
         raise ValueError("Keyframe envelope needs only keys")
     keys = config["keys"]
@@ -26,8 +26,8 @@ def validate_envelope(config):
         t, v = item["time"], item["value"]
         if type(t) not in (int, float) or not math.isfinite(t) or t < 0:
             raise ValueError("Keyframe time must be finite nonnegative seconds")
-        if type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= 1:
-            raise ValueError("Keyframe value must be between 0 and 1")
+        if type(v) not in (int, float) or not math.isfinite(v) or not minimum <= v <= maximum:
+            raise ValueError(f"Keyframe value must be between {minimum:g} and {maximum:g}")
         if times and t <= times[-1]:
             raise ValueError("Keyframe times must strictly increase")
         ease = item.get("ease", "linear")

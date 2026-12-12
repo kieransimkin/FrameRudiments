@@ -30,6 +30,7 @@ from .layer_displacement import LayerDisplacement
 from .note_renderers import NoteLayer
 from .shooting_star import ShootingStarLayer
 from .sprite_groups import SpriteGroupLayer
+from .rigged_sprite import RiggedSpriteLayer
 from .sonic_visualisers import SonicVisualiserLayer
 from .type_choreography import TypeChoreographyLayer
 from .sprite_animation import SpriteSheet
@@ -384,6 +385,8 @@ class Compositor:
             if cfg.get("type") == "notes"
             else ShootingStarLayer(project, cfg, self.context)
             if cfg.get("type") == "shooting-star"
+            else RiggedSpriteLayer(project, cfg)
+            if cfg.get("type") == "rigged-sprite"
             else SpriteGroupLayer(project, cfg, self.context)
             if cfg.get("type") == "sprite-group"
             else SonicVisualiserLayer(project, cfg)
