@@ -1,4 +1,4 @@
-name: M15 GStreamer export, VFR ingest and RTP/TCP qualification
+name: M15 GStreamer export, VFR ingest and RTP/TCP session qualification
 
 on:
   push:
@@ -6,14 +6,19 @@ on:
     paths:
       - 'src/framerudiments/gstreamer_m15*.py'
       - 'src/framerudiments/gstreamer_ingest_m15.py'
+      - 'src/framerudiments/gstreamer_session_m15.py'
+      - 'src/framerudiments/work_cache.py'
       - 'tests/test_gstreamer_m15.py'
       - 'tests/test_gstreamer_ingest_m15.py'
+      - 'tests/test_gstreamer_session_m15.py'
       - 'integration/qualify_gstreamer_m15.py'
       - 'integration/qualify_gstreamer_ingest_m15.py'
       - 'integration/qualify_rtp_tcp_m15.py'
+      - 'integration/qualify_rtp_session_m15.py'
       - 'docs/gstreamer-m15.md'
       - 'docs/gstreamer-m15-2.md'
       - 'docs/rtp-tcp-m15.md'
+      - 'docs/rtp-session-m15.md'
       - 'docs/m15-integration-plan.md'
       - '.github/workflows/gstreamer-m15.yml'
       - 'pyproject.toml'
@@ -55,6 +60,10 @@ jobs:
         run: |
           ruff check src/framerudiments/gstreamer_ingest_m15.py tests/test_gstreamer_ingest_m15.py integration/qualify_gstreamer_ingest_m15.py integration/qualify_rtp_tcp_m15.py
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_gstreamer_ingest_m15.py
+      - name: Verify session admission, recovery and exclusive ownership
+        run: |
+          ruff check src/framerudiments/gstreamer_session_m15.py integration/qualify_rtp_session_m15.py tests/test_gstreamer_session_m15.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_gstreamer_session_m15.py
       - name: Require every native GStreamer element (no skip/fallback)
         run: |
           framerudiments-gstreamer inspect
@@ -65,6 +74,8 @@ jobs:
         run: python integration/qualify_gstreamer_ingest_m15.py --output gstreamer-ingest-qa
       - name: Require native RTP/TCP PTS, real disconnect and whole-attempt retry
         run: python integration/qualify_rtp_tcp_m15.py --output gstreamer-rtp-qa
+      - name: Require native RTP/TCP disconnect and restart across CLI processes
+        run: python integration/qualify_rtp_session_m15.py --output gstreamer-rtp-session-qa
       - uses: actions/upload-artifact@v6
         with:
           name: gstreamer-m15-${{ matrix.python }}-encoded-evidence
@@ -79,4 +90,9 @@ jobs:
         with:
           name: gstreamer-rtp-tcp-${{ matrix.python }}
           path: gstreamer-rtp-qa/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: gstreamer-rtp-session-${{ matrix.python }}
+          path: gstreamer-rtp-session-qa/
           if-no-files-found: error
