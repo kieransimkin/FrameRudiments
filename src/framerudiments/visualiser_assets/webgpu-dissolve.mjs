@@ -21,12 +21,18 @@ try {
   const {width = 19, height = 11, cases} = fixture;
   const hasMatte = fixture.matte === true;
   const validCase = row => {
-    if (!Array.isArray(row) || row.length !== 6 || !row.every(Number.isFinite)) return false;
-    const [progress, shape, feather, x, y, zoom] = row;
-    if (!Number.isInteger(shape) || shape < 0 || shape > 11 || progress < 0 || progress > 1 ||
+    if (!Array.isArray(row) || row.length !== 8 || !row.every(Number.isFinite)) return false;
+    const [progress, shape, feather, x, y, amount, key, softness] = row;
+    if (!Number.isInteger(shape) || shape < 0 || shape > 13 || progress < 0 || progress > 1 ||
         feather < 0 || feather > 1) return false;
-    if (shape >= 8) return hasMatte && x >= -0.5 && x <= 1.5 && y >= 0.1 && y <= 8 && zoom === 0;
-    return x >= 0 && x <= 1 && y >= 0 && y <= 1 && zoom >= 0 && zoom <= (shape >= 6 ? 4 : 0);
+    if (shape >= 12) {
+      return hasMatte && x >= -0.5 && x <= 1.5 && y >= 0.1 && y <= 8 &&
+        amount >= 0 && amount <= 1 && Number.isInteger(key) && key >= 0 && key <= 0xffffff &&
+        softness >= 0 && softness <= 1;
+    }
+    if (key !== 0 || softness !== 0) return false;
+    if (shape >= 8) return hasMatte && x >= -0.5 && x <= 1.5 && y >= 0.1 && y <= 8 && amount === 0;
+    return x >= 0 && x <= 1 && y >= 0 && y <= 1 && amount >= 0 && amount <= (shape >= 6 ? 4 : 0);
   };
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
       width > 1920 || height > 1080 || (!binary && (width !== 19 || height !== 11)) ||
@@ -73,9 +79,28 @@ try {
     @group(0) @binding(0) var<storage, read> a: array<u32>;
     @group(0) @binding(1) var<storage, read> b: array<u32>;
     @group(0) @binding(2) var<storage, read_write> dest: array<u32>;
-    struct Params { width: u32, height: u32, progress: f32, shape: u32, feather: f32, cx: f32, cy: f32, zoomAmount: f32 };
+    struct Params { width: u32, height: u32, progress: f32, shape: u32, feather: f32, cx: f32, cy: f32,
+                    zoomOrTolerance: f32, keyRgb: u32, softness: f32 };
     @group(0) @binding(3) var<uniform> params: Params;
     ${hasMatte ? '@group(0) @binding(4) var<storage, read> mattePixels: array<u32>;' : ''}
+    ${hasMatte ? `fn chromaStrength(mask: vec4<f32>) -> f32 {
+      let rgb = params.keyRgb;
+      let key = vec3<f32>(f32((rgb >> 16u) & 255u), f32((rgb >> 8u) & 255u), f32(rgb & 255u)) / 255.0;
+      let delta = mask.rgb - key;
+      let squared = delta * delta;
+      let distance = sqrt((squared.r + squared.g + squared.b) / 3.0);
+      var keep = select(0.0, 1.0, distance > params.zoomOrTolerance);
+      if (params.softness > 0.0) {
+        let t = clamp((distance - params.zoomOrTolerance) / params.softness, 0.0, 1.0);
+        keep = t*t*(3.0-2.0*t);
+      }
+      // The CPU reference rounds the kept alpha to the nearest even byte.
+      let scaled = (mask.a * keep) * 255.0;
+      let base = floor(scaled);
+      let rest = scaled - base;
+      let kept = base + select(0.0, 1.0, rest > 0.5 || (rest == 0.5 && (u32(base) & 1u) != 0u));
+      return max(0.0, mask.a - kept / 255.0);
+    }` : ''}
     fn premultiplied(pos: vec2<i32>, incoming: bool) -> vec4<f32> {
       if (pos.x < 0 || pos.y < 0 || pos.x >= i32(params.width) || pos.y >= i32(params.height)) {
         return vec4<f32>(0.0);
@@ -108,8 +133,8 @@ try {
         let feather = max(params.feather, 1.0/max(size.x, size.y));
         let t = clamp((p-coordinate)/feather + 0.5, 0.0, 1.0);
         let w = t*t*(3.0-2.0*t);
-        let lhs = bilinear(center + dx/(1.0 + params.zoomAmount*p) - 0.5, false);
-        let rhs = bilinear(center + dx/(1.0 + params.zoomAmount*(1.0-p)) - 0.5, true);
+        let lhs = bilinear(center + dx/(1.0 + params.zoomOrTolerance*p) - 0.5, false);
+        let rhs = bilinear(center + dx/(1.0 + params.zoomOrTolerance*(1.0-p)) - 0.5, true);
         let mixed = lhs*(1.0-w) + rhs*w;
         var rgb = vec3<f32>(0.0);
         if (mixed.a > 1e-7) { rgb = mixed.rgb/mixed.a; }
@@ -121,7 +146,8 @@ try {
         let mask = unpack4x8unorm(mattePixels[i]);
         let luma = mask.r * 0.299 + mask.g * 0.587 + mask.b * 0.114;
         var strength = select(mask.a, luma * mask.a, (params.shape & 1u) == 1u);
-        if (params.shape >= 10u) { strength = 1.0 - strength; }
+        if (params.shape >= 12u) { strength = chromaStrength(mask); }
+        if (params.shape == 10u || params.shape == 11u || params.shape == 13u) { strength = 1.0 - strength; }
         // Matte cases use cx for cutoff and cy for the bounded mask exponent.
         if (params.cy != 1.0) { strength = pow(clamp(strength, 0.0, 1.0), params.cy); }
         if (params.feather > 0.0) {
@@ -196,7 +222,7 @@ try {
       const rhs = make(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
       const out = make(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
       const readback = make(bytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
-      const uniform = make(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+      const uniform = make(40, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       const mask = matte === null ? null : make(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
       const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
         entries:[lhs,rhs,out,uniform,...(mask ? [mask] : [])].map((buffer,binding) => ({binding,resource:{buffer}}))});
@@ -204,18 +230,20 @@ try {
       device.queue.writeBuffer(lhs,0,decode(a));
       device.queue.writeBuffer(rhs,0,decode(b));
       if (mask) device.queue.writeBuffer(mask,0,decode(matte));
-      const params = new DataView(new ArrayBuffer(32));
+      const params = new DataView(new ArrayBuffer(40));
       params.setUint32(0,width,true);
       params.setUint32(4,height,true);
       const outputs = [];
       const start = performance.now();
-      for (const [index,[value,shape,feather,cx,cy,zoomAmount]] of cases.entries()) {
+      for (const [index,[value,shape,feather,cx,cy,amount,key,softness]] of cases.entries()) {
         params.setFloat32(8,value,true);
         params.setUint32(12,shape,true);
         params.setFloat32(16,feather,true);
         params.setFloat32(20,cx,true);
         params.setFloat32(24,cy,true);
-        params.setFloat32(28,zoomAmount,true);
+        params.setFloat32(28,amount,true);
+        params.setUint32(32,key,true);
+        params.setFloat32(36,softness,true);
         device.queue.writeBuffer(uniform,0,params);
         const commands = device.createCommandEncoder();
         const compute = commands.beginComputePass();
@@ -240,7 +268,7 @@ try {
       if (error) throw Error('WebGPU dissolve validation failed');
       return {adapter:{vendor,architecture,device:deviceId,description,isFallbackAdapter},
         ...(binary ? {frame_count:cases.length} : {outputs}),
-        logical_buffer_bytes:(mask ? 5 : 4)*bytes+32, dispatch_readback_ms:performance.now()-start};
+        logical_buffer_bytes:(mask ? 5 : 4)*bytes+40, dispatch_readback_ms:performance.now()-start};
     } finally {
       for (const buffer of buffers) buffer.destroy();
       device.destroy();

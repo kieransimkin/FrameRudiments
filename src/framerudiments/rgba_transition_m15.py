@@ -75,6 +75,8 @@ def _cases(value):
             allowed |= {'strength', 'zoom'}
         if style == 'matte':
             allowed |= {'matte_channel', 'invert', 'threshold', 'mask_gamma'}
+            if case.get('matte_channel') == 'chroma':
+                allowed |= {'key_color', 'key_space', 'tolerance', 'softness'}
         fields(case, allowed, 'transition case')
         config = dict(transition_style=style, progress=number(case.get('progress'), 'progress', minimum=0, maximum=1))
         if style != 'dissolve':
@@ -95,12 +97,21 @@ def _cases(value):
                 config[key] = number(case.get(key, GEOMETRY_DEFAULTS[key]), key, minimum=low, maximum=high)
         if style == 'matte':
             channel, invert = case.get('matte_channel', 'alpha'), case.get('invert', False)
-            if channel not in ('alpha', 'luminance') or type(invert) is not bool:
-                raise ValueError('Offline matte requires an alpha or luminance channel and a boolean invert')
+            if channel not in ('alpha', 'luminance', 'chroma') or type(invert) is not bool:
+                raise ValueError('Offline matte requires an alpha, luminance or chroma channel and a boolean invert')
             config.update(matte_channel=channel, invert=invert,
                           threshold=number(case.get('threshold', .5), 'threshold', minimum=0, maximum=1))
             if 'mask_gamma' in case:
                 config['mask_gamma'] = number(case['mask_gamma'], 'mask_gamma', minimum=.1, maximum=8)
+            if channel == 'chroma':
+                colour = case.get('key_color', '#00ff00')
+                if not isinstance(colour, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', colour):
+                    raise ValueError('Offline chroma key_color must be #RRGGBB')
+                if case.get('key_space', 'rgb') != 'rgb':
+                    raise ValueError('Offline chroma key_space must be rgb')
+                config.update(key_color=colour.lower(), key_space='rgb')
+                for key in ('tolerance', 'softness'):
+                    config[key] = number(case.get(key, .1), key, minimum=0, maximum=1)
         result.append(config)
     return tuple(result)
 

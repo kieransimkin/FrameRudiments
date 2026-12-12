@@ -91,6 +91,9 @@ jobs:
           python integration/qualify_webgpu_transition_m15.py \
             --browser "$(command -v google-chrome)" --runtime "$RUNNER_TEMP/fr-webgpu-runtime" \
             --mode swiftshader --output webgpu-matte-qualification --matte
+          python integration/qualify_webgpu_transition_m15.py \
+            --browser "$(command -v google-chrome)" --runtime "$RUNNER_TEMP/fr-webgpu-runtime" \
+            --mode swiftshader --output webgpu-chroma-qualification --chroma
       - uses: actions/upload-artifact@v6
         with:
           name: webgpu-dissolve-parity
@@ -120,4 +123,9 @@ jobs:
         with:
           name: webgpu-matte-parity
           path: webgpu-matte-qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: webgpu-chroma-parity
+          path: webgpu-chroma-qualification/
           if-no-files-found: error

@@ -43,25 +43,31 @@ def configs(profile):
 
 
 def wire_parameters(config):
-    """Codes 0–7 encode two-source operations; 8–11 select matte channel and inversion."""
+    """Codes 0–7 encode two-source operations; 8–13 select matte channel and inversion."""
     from .effect_graph_transition_geometry import GEOMETRY_DEFAULTS
 
     style = config['transition_style']
     progress = config['progress']
     feather = config.get('feather', 0)
     if style == 'matte':
-        code = 8 + int(config.get('matte_channel') == 'luminance') + 2 * int(config.get('invert', False))
+        channel = config.get('matte_channel', 'alpha')
+        inverted = int(config.get('invert', False))
+        code = 12 + inverted if channel == 'chroma' else 8 + int(channel == 'luminance') + 2 * inverted
         # Form the cutoff before the float32 wire conversion, as the CPU does.
         cutoff = config.get('threshold', .5) + .5 - progress
         # Reuse the otherwise unused Y slot of a matte case for the exponent.
-        return progress, code, feather, cutoff, config.get('mask_gamma', 1), 0
+        gamma = config.get('mask_gamma', 1)
+        if channel == 'chroma':
+            colour = int(config.get('key_color', '#00ff00')[1:], 16)
+            return progress, code, feather, cutoff, gamma, config.get('tolerance', .1), colour, config.get('softness', .1)
+        return progress, code, feather, cutoff, gamma, 0, 0, 0
     if style == 'zoom':
         code = 7 if config.get('direction') in ('left', 'up') else 6
         amount = config.get('strength', GEOMETRY_DEFAULTS['strength']) * config.get('zoom', GEOMETRY_DEFAULTS['zoom'])
     else:
         code = DIRECTIONS.index(config['direction']) if style == 'wipe' else {'dissolve': 4, 'radial': 5}[style]
         amount = 0
-    return progress, code, feather, *config.get('center', (.5, .5)), amount
+    return progress, code, feather, *config.get('center', (.5, .5)), amount, 0, 0
 
 
 def sources():
