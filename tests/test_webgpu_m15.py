@@ -19,9 +19,9 @@ def local(tmp_path):
     return {'browser': browser, 'node': node, 'runtime': runtime, 'mode': 'swiftshader'}
 
 
-def _reply(*, damage=None):
+def _reply(*, damage=None, profile='dissolve'):
     images = webgpu._sources()
-    output = [list(webgpu.render_transition(*images, {'progress': p}).tobytes()) for p in webgpu._PROGRESS]
+    output = [list(webgpu.render_transition(*images, case).tobytes()) for case in webgpu.configs(profile)]
     if damage:
         damage(output)
     return {'adapter': {'isFallbackAdapter': True}, 'browser': 'fixture-browser', 'node': 'fixture-node',
@@ -30,24 +30,39 @@ def _reply(*, damage=None):
                                       'owned_process_closed'), True)}
 
 
-def test_receipt_pins_native_outputs_and_omits_local_paths(tmp_path, local, monkeypatch):
+@pytest.mark.parametrize('profile', ['dissolve', 'wipe'])
+def test_receipt_pins_native_outputs_and_omits_local_paths(tmp_path, local, monkeypatch, profile):
     target = tmp_path / 'proof'
+    cases = webgpu.configs(profile)
 
     def run(command, work):
         fixture = read_json(Path(command[-2]))
-        assert len(fixture['a']) == len(fixture['b']) == 836 and fixture['progress'] == [0, .25, .5, .75, 1]
+        assert len(fixture['a']) == len(fixture['b']) == 836
+        assert fixture['cases'] == [list(webgpu.wire_parameters(case)) for case in cases]
         assert not target.exists() and work.parent == tmp_path
-        return _reply()
+        return _reply(profile=profile)
 
     monkeypatch.setattr(webgpu, '_run_browser', run)
-    report = webgpu.qualify_dissolve(target, **local)
+    report = webgpu.qualify_dissolve(target, **local, profile=profile)
     assert report['browser_sha256'] == sha256(local['browser'])
     assert report['worker_sha256'] == sha256(webgpu._ASSETS / 'webgpu-dissolve.mjs')
     assert report['opengl_reference'] is None and report['production_backend_supported'] is False
     assert all(row['sha256'] == sha256(target / row['path']) for row in report['cases'])
     assert read_json(target / 'qualification.json') == report
     assert str(tmp_path) not in (target / 'qualification.json').read_text()
-    assert len(list(target.iterdir())) == 6
+    assert len(list(target.iterdir())) == len(cases) + 1
+    if profile == 'wipe':
+        assert {row['direction'] for row in report['cases']} == {'right', 'left', 'down', 'up'}
+        assert {row['feather'] for row in report['cases'][1:-1]} == {0, .23}
+
+
+def test_wrong_wipe_direction_fails_instead_of_publishing(tmp_path, local, monkeypatch):
+    reply = _reply(profile='wipe')
+    reply['outputs'][1], reply['outputs'][2] = reply['outputs'][2], reply['outputs'][1]
+    monkeypatch.setattr(webgpu, '_run_browser', lambda *_: reply)
+    with pytest.raises(RuntimeError, match='parity failed'):
+        webgpu.qualify_dissolve(tmp_path / 'proof', **local, profile='wipe')
+    assert not (tmp_path / 'proof').exists()
 
 
 @pytest.mark.parametrize('damage,diagnostic', [

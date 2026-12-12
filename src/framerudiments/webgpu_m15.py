@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 from PIL import Image
 
 from .effect_graph_transitions import render_transition
-from .gpu_dissolve_fixture import PROGRESS as _PROGRESS, SIZE as _SIZE, max_difference as _max_difference, sources as _sources
+from .gpu_dissolve_fixture import SIZE as _SIZE, configs, wire_parameters
+from .gpu_dissolve_fixture import max_difference as _max_difference, sources as _sources
 from .gstreamer_ingest_m15 import _probe_capture_parent, _publish_directory, _target_directory
 from .gstreamer_m15 import _executable
 from .io import sha256, write_json
@@ -88,7 +89,7 @@ def _run_browser(command, directory):
         process.close()
 
 
-def _pixels(result, *, mode, expected_bytes):
+def _pixels(result, *, mode, expected_bytes, case_count):
     if not isinstance(result, dict) or not isinstance(result.get('adapter'), dict) or (
             result['adapter'].get('isFallbackAdapter') is not (mode == 'swiftshader')):
         raise ValueError('WebGPU receipt does not identify the requested adapter policy')
@@ -96,7 +97,7 @@ def _pixels(result, *, mode, expected_bytes):
                                  'owned_profile_removed': True, 'owned_process_closed': True}:
         raise ValueError('WebGPU receipt does not verify browser cleanup')
     outputs = result.get('outputs')
-    if (not isinstance(outputs, list) or len(outputs) != len(_PROGRESS) or
+    if (not isinstance(outputs, list) or len(outputs) != case_count or
             any(not isinstance(row, list) or len(row) != expected_bytes or
                 any(type(v) is not int or not 0 <= v <= 255 for v in row) for row in outputs) or
             result.get('logical_buffer_bytes') != 4 * expected_bytes + 16):
@@ -104,10 +105,11 @@ def _pixels(result, *, mode, expected_bytes):
     return [bytes(row) for row in outputs]
 
 
-def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=False):
+def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=False, profile='dissolve'):
     """Run a fixed WGSL fixture and compare complete RGBA8 readback with references."""
     if mode not in {'default', 'swiftshader'}:
         raise ValueError('Explicit WebGPU mode must be default or swiftshader')
+    cases = configs(profile)
     browser = _local_browser(browser)
     node = _executable(node, 'node')
     if not browser or not node:
@@ -120,15 +122,14 @@ def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=
     target = _target_directory(output)
     _probe_capture_parent(target.parent)
     a, b = _sources()
-    configs = [{'transition_style': 'dissolve', 'progress': p} for p in _PROGRESS]
-    cpu = [render_transition(a, b, config).tobytes() for config in configs]
+    cpu = [render_transition(a, b, config).tobytes() for config in cases]
     gl = renderer = None
     if gl_reference:
         from .effect_graph_gpu import GLMatteBackend
         backend = GLMatteBackend(backend='egl')
         try:
             renderer = backend.capabilities.renderer
-            gl = [backend.render_transition(a, b, config).tobytes() for config in configs]
+            gl = [backend.render_transition(a, b, config).tobytes() for config in cases]
         finally:
             backend.close()
     worker = _ASSETS / 'webgpu-dissolve.mjs'
@@ -137,21 +138,24 @@ def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=
     with TemporaryDirectory(prefix='.fr-m15-webgpu-', dir=target.parent) as work:
         directory = Path(work)
         fixture = directory / 'inputs.json'
-        write_json(fixture, {'a': list(a.tobytes()), 'b': list(b.tobytes()), 'progress': list(_PROGRESS)})
+        write_json(fixture, {'a': list(a.tobytes()), 'b': list(b.tobytes()),
+                             'cases': [wire_parameters(case) for case in cases]})
         result = _run_browser([node, str(worker), str(runtime), browser, mode, str(fixture), work], directory)
-        outputs = _pixels(result, mode=mode, expected_bytes=len(cpu[0]))
+        outputs = _pixels(result, mode=mode, expected_bytes=len(cpu[0]), case_count=len(cases))
         if sha256(browser) != browser_pin or sha256(lock) != lock_pin or sha256(worker) != worker_pin:
             raise ValueError('Selected WebGPU runtime changed during qualification')
         reports = []
-        for index, (progress, actual, reference) in enumerate(zip(_PROGRESS, outputs, cpu, strict=True)):
+        for index, (case, actual, reference) in enumerate(zip(cases, outputs, cpu, strict=True)):
+            progress = case['progress']
             tolerance = 0 if progress in (0, 1) else 1
             error = _max_difference(actual, reference)
             gl_error = _max_difference(actual, gl[index]) if gl is not None else None
             if error > tolerance or (gl_error is not None and gl_error > tolerance):
-                raise RuntimeError(f'WebGPU RGBA8 parity failed at {progress}: CPU {error}, OpenGL {gl_error}')
-            name = f'dissolve-{index}.png'
+                raise RuntimeError(f'WebGPU {profile} parity failed at {progress}: CPU {error}, OpenGL {gl_error}')
+            name = f'{profile}-{index}.png'
             Image.frombytes('RGBA', _SIZE, actual).save(directory / name)
-            reports.append({'progress': progress, 'path': name, 'sha256': sha256(directory / name),
+            reports.append({**({} if profile == 'dissolve' else case),
+                            'progress': progress, 'path': name, 'sha256': sha256(directory / name),
                             'max_cpu_error': error, 'max_opengl_error': gl_error})
         fixture.unlink()
         report = {'schema': SCHEMA, 'mode': mode, 'dimensions': list(_SIZE), 'cases': reports,
@@ -160,6 +164,8 @@ def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=
                   'opengl_reference': renderer, 'logical_buffer_bytes': result['logical_buffer_bytes'],
                   'dispatch_readback_ms': result['dispatch_readback_ms'], 'cleanup': result['cleanup'],
                   'production_backend_supported': False, 'physical_gpu_qualified': False}
+        if profile == 'wipe':
+            report['schema'] = 'framerudiments.webgpu-wipe-qualification.v1'
         write_json(directory / 'qualification.json', report)
         _publish_directory(target, directory)
     return report

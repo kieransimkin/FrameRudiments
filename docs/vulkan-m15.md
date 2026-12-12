@@ -1,4 +1,4 @@
-# M15.5 — Native Vulkan dissolve qualification
+# M15.5 — Native Vulkan transition qualification
 
 The native fixture runs the same 19×11, five-progress-value RGBA8 test used by
 the [WebGPU qualifier](webgpu-m15.md). It compiles only the checked-in GLSL to
@@ -21,7 +21,10 @@ reported integrated or discrete GPU; a class mismatch or missing device is a
 failure, not a reason to try a different device. The CI run selects Mesa
 lavapipe and verifies the reported renderer. It is not physical GPU acceptance.
 
-Five verified PNGs and `qualification.json` are published after success. The
+Add `--profile wipe` for the [shared directional wipe cases](gpu-wipe-m15.md).
+The default remains five dissolve cases.
+
+Verified PNGs and `qualification.json` are published after success. The
 receipt keeps device/vendor and version data, native and shader source hashes,
 SPIR-V and fixture binary hashes, per-picture pixel errors, and logical versus
 allocated **buffer** bytes. Those allocations do not measure driver memory,

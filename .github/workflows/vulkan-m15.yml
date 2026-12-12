@@ -1,4 +1,4 @@
-name: M15 native Vulkan dissolve parity
+name: M15 native Vulkan transition parity
 
 on:
   pull_request:
@@ -49,8 +49,15 @@ jobs:
           VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_m15.py \
             --output vulkan-qualification --device-index 0 --device-class software
           python -c 'import json; r=json.load(open("vulkan-qualification/qualification.json")); assert "llvmpipe" in r["device"]["name"].lower()'
+          VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_m15.py \
+            --output vulkan-wipe-qualification --profile wipe --device-index 0 --device-class software
       - uses: actions/upload-artifact@v6
         with:
           name: vulkan-dissolve-parity
           path: vulkan-qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vulkan-wipe-parity
+          path: vulkan-wipe-qualification/
           if-no-files-found: error

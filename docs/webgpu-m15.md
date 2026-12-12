@@ -1,4 +1,4 @@
-# M15.5 — WebGPU dissolve qualification
+# M15.5 — WebGPU transition qualification
 
 This **developer qualification route**, not a compositor backend, runs a fixed
 two-source RGBA8 dissolve in a local Chromium browser. It compiles the checked-in
@@ -26,13 +26,16 @@ a CPU or other backend result. The browser version and binary hash, WebGPU
 adapter information, WGSL worker and package-lock hashes, output PNG hashes,
 pixel error and cleanup status are retained in `qualification.json`.
 
-The output includes five actual GPU-readback PNGs when all comparisons and
+Add `--profile wipe` for the [shared directional wipe cases](gpu-wipe-m15.md).
+The default remains five dissolve cases.
+
+The dissolve output includes five actual GPU-readback PNGs when all comparisons and
 cleanup checks pass. Their 19×11 pixels cover opaque, semi-transparent and
 fully transparent sources. The reported buffer bytes are logical payloads,
 not driver allocation or VRAM usage. Dispatch/readback time is illustrative, not
 a general performance benchmark. CI uses Chrome/SwiftShader and Mesa llvmpipe;
 a passing software run does not certify a physical GPU, Vulkan, cross-vendor
-drivers, or other graph nodes. No project schema or source/audio clock changes.
+drivers, or graph operations outside these fixtures. No project schema or source/audio clock changes.
 
 The fixture reuses the existing renderer contracts and browser driver. StemLab,
 DanceRudiments, timeline authoring and other ecosystem tools do not need new

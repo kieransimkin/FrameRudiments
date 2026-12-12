@@ -12,6 +12,8 @@ operation with the existing CPU and OpenGL implementations. It does not change
 production backend selection.
 The [native Vulkan fixture](docs/vulkan-m15.md) runs the same dissolve through
 SPIR-V on an explicitly selected device and checks the returned pixels.
+[Directional wipe qualification](docs/gpu-wipe-m15.md) extends both routes to
+hard and feathered wipes in four directions.
 
 Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
 

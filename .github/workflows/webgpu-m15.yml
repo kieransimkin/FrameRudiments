@@ -1,4 +1,4 @@
-name: M15 WebGPU dissolve parity
+name: M15 WebGPU transition parity
 
 on:
   pull_request:
@@ -61,8 +61,16 @@ jobs:
             --browser "$(command -v google-chrome)" --runtime "$RUNNER_TEMP/fr-webgpu-runtime" \
             --mode swiftshader --gl-reference --output webgpu-qualification
           python -c 'import json; r=json.load(open("webgpu-qualification/qualification.json")); assert "llvmpipe" in r["opengl_reference"].lower()'
+          python integration/qualify_webgpu_m15.py \
+            --browser "$(command -v google-chrome)" --runtime "$RUNNER_TEMP/fr-webgpu-runtime" \
+            --mode swiftshader --profile wipe --gl-reference --output webgpu-wipe-qualification
       - uses: actions/upload-artifact@v6
         with:
           name: webgpu-dissolve-parity
           path: webgpu-qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: webgpu-wipe-parity
+          path: webgpu-wipe-qualification/
           if-no-files-found: error

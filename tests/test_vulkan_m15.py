@@ -1,5 +1,6 @@
 """Native Vulkan qualifier contracts without needing an installed SDK."""
 from pathlib import Path
+import struct
 from types import SimpleNamespace
 
 import pytest
@@ -21,10 +22,12 @@ def test_receipt_rejects_wrong_device_or_resources(line, mode):
 
 
 @pytest.mark.parametrize('bad', [None, 'short', 'pixel', 'changed'])
-def test_publication_requires_five_native_frames_and_matching_identity(tmp_path, monkeypatch, bad):
+@pytest.mark.parametrize('profile', ['dissolve', 'wipe'])
+def test_publication_requires_all_native_frames_and_matching_identity(tmp_path, monkeypatch, bad, profile):
     monkeypatch.setattr(vk, 'sys', SimpleNamespace(platform='linux', byteorder='little'))
     monkeypatch.setattr(vk, '_executable', lambda _value, default: default)
     monkeypatch.setattr(vk.subprocess, 'check_output', lambda *_a, **_k: 'tool version\n')
+    cases = vk.configs(profile)
 
     def run(command, *, cwd, timeout):
         if '-o' in command:
@@ -33,7 +36,11 @@ def test_publication_requires_five_native_frames_and_matching_identity(tmp_path,
         assert command[1:] == ['0', 'software'] and timeout == 20
         a, b = vk.sources()
         assert (cwd / 'sources.rgba').read_bytes() == a.tobytes() + b.tobytes()
-        pixels = bytearray(b''.join(vk.render_transition(a, b, {'progress': p}).tobytes() for p in vk.PROGRESS))
+        params = list(struct.iter_unpack('<fIf', (cwd / 'cases.bin').read_bytes()))
+        assert len(params) == len(cases)
+        for (p, d, f), case in zip(params, cases, strict=True):
+            assert (p, d, f) == pytest.approx(vk.wire_parameters(case))
+        pixels = bytearray(b''.join(vk.render_transition(a, b, case).tobytes() for case in cases))
         if bad == 'short':
             pixels.pop()
         if bad == 'pixel':
@@ -47,11 +54,11 @@ def test_publication_requires_five_native_frames_and_matching_identity(tmp_path,
     target = tmp_path / 'proof'
     if bad:
         with pytest.raises(RuntimeError, match={'short': 'RGBA8 bytes', 'pixel': 'parity', 'changed': 'changed'}[bad]):
-            vk.qualify(target, device_index=0, device_class='software')
+            vk.qualify(target, device_index=0, device_class='software', profile=profile)
         assert not list(tmp_path.iterdir())
     else:
-        report = vk.qualify(target, device_index=0, device_class='software')
+        report = vk.qualify(target, device_index=0, device_class='software', profile=profile)
         assert report == read_json(target / 'qualification.json')
         assert report['device']['allocated_buffer_bytes'] == 4096 and report['logical_buffer_bytes'] == 2508
-        assert len(list(target.iterdir())) == 6
+        assert len(list(target.iterdir())) == len(cases) + 1
         assert all(row['sha256'] == sha256(target / row['path']) for row in report['cases'])
