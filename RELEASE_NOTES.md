@@ -1,3 +1,24 @@
+# FrameRudiments 1.3.0
+
+- Render checksum-pinned local RGBA8 PNG batches with the opt-in
+  [WebGPU](docs/webgpu-transition-m15.md) and [Vulkan](docs/vulkan-transition-m15.md)
+  adapters. The shared manifest supports dissolve, directional wipe, radial
+  reveal, geometric zoom and three-input matte reveals. Matte transitions can
+  use alpha, alpha-weighted luminance, or up to eight RGB or OKLab chroma keys
+  per case, with inversion, gamma, threshold and feather controls. Endpoints
+  preserve the exact source RGBA bytes; output receipts pin inputs and frames.
+- On little-endian Linux, inventory Vulkan devices before selecting an index and
+  class. Optionally pin the selected device's UUID and record the driver's
+  memory budget estimates separately from measured adapter allocations. Neither
+  adapter silently falls back to CPU. Software parity is not physical GPU
+  qualification and does not change production backend selection.
+- Add explicitly consented [H.264 RTP/TCP capture](docs/rtp-tcp-m15.md),
+  [restartable capture sessions](docs/rtp-session-m15.md) and
+  [single-connection recording](docs/rtp-recording-m15.md) through optional
+  GStreamer. Receipts preserve actual receiver timestamps and checksum-pin
+  decoded frames. No project or audio clock changes, A/V muxing, or physical
+  LAN qualification are implied.
+
 # FrameRudiments 1.2.0
 
 Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).

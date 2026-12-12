@@ -1,6 +1,6 @@
 # FrameRudiments
 
-In development: [finite H.264 RTP/TCP capture](docs/rtp-tcp-m15.md) receives
+Version **1.3.0** adds [finite H.264 RTP/TCP capture](docs/rtp-tcp-m15.md), which receives
 an explicitly consented local stream and records its real timestamps without
 changing any project or audio clock. [Restartable capture sessions](docs/rtp-session-m15.md)
 retain verified segments after a pause or failed connection.
@@ -15,12 +15,12 @@ SPIR-V on an explicitly selected device and checks the returned pixels.
 [Directional wipe qualification](docs/gpu-wipe-m15.md) extends both routes to
 hard and feathered wipes in four directions. [Radial reveal qualification](docs/gpu-radial-m15.md)
 tests centered, off-center and corner origins on both backends.
-The offline [WebGPU](docs/webgpu-transition-m15.md) and [Vulkan](docs/vulkan-transition-m15.md)
-adapters also support [geometric zoom](docs/gpu-zoom-m15.md) and
+Version **1.3.0** also adds the offline [WebGPU](docs/webgpu-transition-m15.md)
+and [Vulkan](docs/vulkan-transition-m15.md) adapters, with [geometric zoom](docs/gpu-zoom-m15.md) and
 [pinned matte reveals with RGB or OKLab multi-colour keying and gamma control](docs/gpu-matte-m15.md).
-Both read the same
-checksum-pinned local PNG manifest, without changing project clocks. `framerudiments-vulkan --list-devices
---work-dir .` reports Vulkan device ordinals and classes without rendering or
+Both read the same checksum-pinned local PNG manifest without changing project
+clocks. `framerudiments-vulkan --list-devices --work-dir .` reports Vulkan device
+ordinals and classes without rendering or
 selecting a device. Offline Vulkan renders can also opt into a driver memory
 budget snapshot with `--memory-budget`.
 To guard against device reordering, add `--include-device-uuids` to discovery
