@@ -9,7 +9,8 @@ layout(set = 0, binding = 3, std430) readonly buffer Matte { uint matte[]; };
 #endif
 layout(push_constant) uniform Settings {
     uint width; uint height; float progress; uint shape; float feather; float cx; float cy;
-    float zoomOrTolerance; uint keyRgb; float softness;
+    float zoomOrTolerance; uint keyCount; float softness;
+    uvec4 keys0; uvec4 keys1;
 } params;
 
 #ifdef HAS_MATTE
@@ -26,20 +27,27 @@ vec3 oklab(vec3 rgb) {
 }
 
 float chromaStrength(vec4 mask, uint maskPixel) {
-    uint rgb = params.keyRgb;
-    vec3 key = vec3((rgb >> 16u) & 255u, (rgb >> 8u) & 255u, rgb & 255u) / 255.0;
-    precise vec3 delta = mask.rgb - key;
     bool perceptual = params.shape >= 14u;
-    if (perceptual) {
+    // A hard zero-radius OKLab key is an exact RGB byte comparison.
+    bool exact = perceptual && params.zoomOrTolerance == 0.0 && params.softness == 0.0;
+    vec3 sampleColour = perceptual && !exact ? oklab(mask.rgb) : mask.rgb;
+    float nearest = 4.0;
+    for (uint k = 0u; k < params.keyCount; k++) {
+        uint rgb = k < 4u ? params.keys0[k] : params.keys1[k - 4u];
         uint keyPixel = ((rgb >> 16u) & 255u) | (rgb & 0xff00u) | ((rgb & 255u) << 16u);
-        // A hard zero-radius key is byte equality, not a floating-point comparison after conversion.
-        if (params.zoomOrTolerance == 0.0 && params.softness == 0.0)
-            return (maskPixel & 0xffffffu) == keyPixel ? mask.a : 0.0;
-        delta = oklab(mask.rgb) - oklab(unpackUnorm4x8(keyPixel).rgb);
+        if (exact) {
+            if ((maskPixel & 0xffffffu) == keyPixel) return mask.a;
+            continue;
+        }
+        vec3 key = perceptual ? oklab(unpackUnorm4x8(keyPixel).rgb) :
+            vec3((rgb >> 16u) & 255u, (rgb >> 8u) & 255u, rgb & 255u) / 255.0;
+        precise vec3 delta = sampleColour - key;
+        precise vec3 squared = delta * delta;
+        precise float sum = squared.r + squared.g + squared.b;
+        nearest = min(nearest, perceptual ? sum : sum / 3.0);
     }
-    precise vec3 squared = delta * delta;
-    precise float sum = squared.r + squared.g + squared.b;
-    precise float distance = sqrt(perceptual ? sum : sum / 3.0);
+    if (exact) return 0.0;
+    precise float distance = sqrt(nearest);
     precise float keep = distance > params.zoomOrTolerance ? 1.0 : 0.0;
     if (params.softness > 0.0) {
         float t = clamp((distance - params.zoomOrTolerance) / params.softness, 0.0, 1.0);

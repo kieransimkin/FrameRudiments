@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
 
-from .gpu_dissolve_fixture import wire_parameters
+from .gpu_dissolve_fixture import VULKAN_CASE_FORMAT, wire_parameters
 from .gstreamer_ingest_m15 import _probe_capture_parent, _publish_directory, _run, _target_directory
 from .gstreamer_m15 import _executable
 from .io import sha256, write_json
@@ -205,7 +205,7 @@ def native_frames(parent, size, a, b, cases, *, device_index, device_class, comp
     _probe_capture_parent(parent)
     shader = ASSETS / 'transition.comp'
     shader_pin = sha256(shader)
-    params = b''.join(struct.pack('<fIffffIf', *wire_parameters(case)) for case in cases)
+    params = b''.join(struct.pack(VULKAN_CASE_FORMAT, *wire_parameters(case)) for case in cases)
     with TemporaryDirectory(prefix='.vk-', dir=parent) as work:
         directory = Path(work)
         exe, pins = _compile_host(directory, cc, sdk_root)

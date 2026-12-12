@@ -17,7 +17,7 @@ hard and feathered wipes in four directions. [Radial reveal qualification](docs/
 tests centered, off-center and corner origins on both backends.
 The offline [WebGPU](docs/webgpu-transition-m15.md) and [Vulkan](docs/vulkan-transition-m15.md)
 adapters also support [geometric zoom](docs/gpu-zoom-m15.md) and
-[pinned matte reveals with RGB or OKLab chroma key and gamma control](docs/gpu-matte-m15.md).
+[pinned matte reveals with RGB or OKLab multi-colour keying and gamma control](docs/gpu-matte-m15.md).
 Both read the same
 checksum-pinned local PNG manifest, without changing project clocks. `framerudiments-vulkan --list-devices
 --work-dir .` reports Vulkan device ordinals and classes without rendering or

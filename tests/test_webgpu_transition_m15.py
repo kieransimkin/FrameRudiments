@@ -4,7 +4,7 @@ import pytest
 from PIL import Image
 
 from framerudiments import webgpu_transition_m15 as adapter
-from framerudiments.gpu_dissolve_fixture import wire_parameters
+from framerudiments.gpu_dissolve_fixture import GPU_PARAMETER_BYTES, wire_parameters
 from framerudiments.io import read_json, sha256, write_json
 from framerudiments.rgba_transition_m15 import SCHEMA, TransitionRequest
 
@@ -49,7 +49,7 @@ def reply(staging, *, damage=None):
             (staging / f'frame-{i}.rgba').write_bytes(payload)
     return {'adapter': {'isFallbackAdapter': damage != 'wrong-adapter'},
             'browser': 'fixture-browser', 'node': 'fixture-node', 'frame_count': 3,
-            'logical_buffer_bytes': 4 * len(a) + 40, 'cleanup': dict.fromkeys(
+            'logical_buffer_bytes': 4 * len(a) + GPU_PARAMETER_BYTES, 'cleanup': dict.fromkeys(
                 ('browser_closed', 'page_closed', 'owned_profile_removed', 'owned_process_closed'), True)}
 
 
@@ -122,8 +122,8 @@ def test_shared_zoom_parameters_have_bounded_defaults(manifest, schema):
     write_json(manifest, raw)
     a, b = TransitionRequest.load(manifest).cases
     assert a['strength'] == .75 and a['zoom'] == 1.0
-    assert wire_parameters(a) == (.5, 6, 0, .5, .5, .75, 0, 0)
-    assert wire_parameters(b) == (.37, 7, .4, 0, 1, 4, 0, 0)
+    assert wire_parameters(a) == (.5, 6, 0, .5, .5, .75, 0, 0) + (0,) * 8
+    assert wire_parameters(b) == (.37, 7, .4, 0, 1, 4, 0, 0) + (0,) * 8
 
 
 @pytest.mark.parametrize('extra', [{'strength': -1}, {'strength': True}, {'zoom': 4.1},

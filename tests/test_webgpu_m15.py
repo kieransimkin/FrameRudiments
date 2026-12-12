@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from framerudiments import webgpu_m15 as webgpu
-from framerudiments.gpu_dissolve_fixture import PROFILES, SIZE
+from framerudiments.gpu_dissolve_fixture import GPU_PARAMETER_BYTES, PROFILES, SIZE
 from framerudiments.io import read_json, sha256
 
 
@@ -26,7 +26,8 @@ def _reply(*, damage=None, profile='dissolve'):
     if damage:
         damage(output)
     return {'adapter': {'isFallbackAdapter': True}, 'browser': 'fixture-browser', 'node': 'fixture-node',
-            'outputs': output, 'logical_buffer_bytes': 4 * len(output[0]) + 40, 'dispatch_readback_ms': 1,
+            'outputs': output, 'logical_buffer_bytes': 4 * len(output[0]) + GPU_PARAMETER_BYTES,
+            'dispatch_readback_ms': 1,
             'cleanup': dict.fromkeys(('browser_closed', 'page_closed', 'owned_profile_removed',
                                       'owned_process_closed'), True)}
 
