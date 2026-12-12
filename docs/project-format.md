@@ -70,7 +70,7 @@ retain their selected cadence. See [Canvas presentation](canvas-presentation.md)
 | `background` | `colour`, optional pinned `image` and `fit` (`cover` or `contain`). |
 | `captions` | `box` [left,top,right,bottom], `font_size`, optional `min_font_size`, `colour`, `panel`, `stroke`, `line_spacing`, `mode` (`current` or `neighbours`). |
 | `identity` | List of `{text, style}`; each style uses the same text-block fields as captions. |
-| `layers` | Ordered sprite, legacy bar and modular rudiment layers described below. |
+| `layers` | Ordered [rigged sprite](rigged-sprites.md), sprite, legacy bar and modular rudiment layers described below. |
 | Peak and spectrum visualisers | Use `type: "sonic-visualiser"` for [saved StemLab-driven views](sonic-visualisers.md), including [fluid modes](sonic-fluid-visualisers.md). |
 | MIDI practice | Use `type: "notes"` with [vocal-guide, rhythm-receptors or keyboard-practice](note-practice.md). |
 | Beat-synced sprite sheets | [`sprite_animation` and individual frame offsets](sprite-animation.md) across image-backed sprite and particle renderers. |

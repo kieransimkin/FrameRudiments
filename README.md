@@ -1,5 +1,7 @@
 # FrameRudiments
 
+[Rigged sprites](docs/rigged-sprites.md) render separate body-part PNGs on a hierarchical joint rig, with source-clocked poses and costume swaps.
+
 Version **1.3.0** adds [finite H.264 RTP/TCP capture](docs/rtp-tcp-m15.md), which receives
 an explicitly consented local stream and records its real timestamps without
 changing any project or audio clock. [Restartable capture sessions](docs/rtp-session-m15.md)
