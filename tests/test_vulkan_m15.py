@@ -7,7 +7,7 @@ import pytest
 
 from integration import qualify_vulkan_m15 as vk
 from framerudiments import vulkan_transition_m15 as native
-from framerudiments.gpu_dissolve_fixture import wire_parameters
+from framerudiments.gpu_dissolve_fixture import VULKAN_CASE_FORMAT, wire_parameters
 from framerudiments.io import read_json, sha256
 
 
@@ -40,7 +40,7 @@ def test_publication_requires_all_native_frames_and_matching_identity(tmp_path, 
         a, b = vk.sources()
         assert (cwd / 'a.rgba').read_bytes() == a.tobytes()
         assert (cwd / 'b.rgba').read_bytes() == b.tobytes()
-        params = list(struct.iter_unpack('<fIffffIf', (cwd / 'cases.bin').read_bytes()))
+        params = list(struct.iter_unpack(VULKAN_CASE_FORMAT, (cwd / 'cases.bin').read_bytes()))
         assert len(params) == len(cases)
         for values, case in zip(params, cases, strict=True):
             assert values == pytest.approx(wire_parameters(case))

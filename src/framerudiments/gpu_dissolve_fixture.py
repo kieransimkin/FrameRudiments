@@ -1,7 +1,12 @@
 """Shared reference pixels for experimental backend qualification."""
 from PIL import Image
 
+from .effect_graph_mattes import MAX_KEY_COLOURS
+
 SIZE = (19, 11)
+GPU_PARAMETER_BYTES = 80
+# The two u32 padding words align the shader's two vec4 key groups.
+VULKAN_CASE_FORMAT = '<fIffffIf8x8I'
 PROGRESS = (0, .25, .5, .75, 1)
 DIRECTIONS = ('right', 'left', 'down', 'up')
 PROFILES = ('dissolve', 'wipe', 'radial', 'zoom')
@@ -61,16 +66,22 @@ def wire_parameters(config):
         # Reuse the otherwise unused Y slot of a matte case for the exponent.
         gamma = config.get('mask_gamma', 1)
         if channel == 'chroma':
-            colour = int(config.get('key_color', '#00ff00')[1:], 16)
-            return progress, code, feather, cutoff, gamma, config.get('tolerance', .1), colour, config.get('softness', .1)
-        return progress, code, feather, cutoff, gamma, 0, 0, 0
+            colours = config.get('key_colors', [])
+            if 'key_color' in config or not colours:
+                colours = [config.get('key_color', '#00ff00'), *colours]
+            keys = [int(colour[1:], 16) for colour in colours]
+            if len(keys) > MAX_KEY_COLOURS:
+                raise ValueError('Too many offline chroma colours')
+            return (progress, code, feather, cutoff, gamma, config.get('tolerance', .1), len(keys),
+                    config.get('softness', .1), *keys, *([0] * (MAX_KEY_COLOURS - len(keys))))
+        return progress, code, feather, cutoff, gamma, 0, 0, 0, *((0,) * MAX_KEY_COLOURS)
     if style == 'zoom':
         code = 7 if config.get('direction') in ('left', 'up') else 6
         amount = config.get('strength', GEOMETRY_DEFAULTS['strength']) * config.get('zoom', GEOMETRY_DEFAULTS['zoom'])
     else:
         code = DIRECTIONS.index(config['direction']) if style == 'wipe' else {'dissolve': 4, 'radial': 5}[style]
         amount = 0
-    return progress, code, feather, *config.get('center', (.5, .5)), amount, 0, 0
+    return progress, code, feather, *config.get('center', (.5, .5)), amount, 0, 0, *((0,) * MAX_KEY_COLOURS)
 
 
 def sources():

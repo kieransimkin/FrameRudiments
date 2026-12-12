@@ -26,7 +26,10 @@ RGBA bytes, respectively, regardless of the mask.
 ## RGB chroma mattes
 
 Set `matte_channel` to `chroma` to reveal where the pinned mask matches a
-colour. `key_color` accepts one `#RRGGBB` colour (default `#00ff00`).
+colour. `key_color` accepts one `#RRGGBB` colour. Use `key_colors` for a list
+of 1–8 colours. If both fields are present, `key_color` is prepended to the
+list and counts toward the same limit of eight. With neither field, the key
+is `#00ff00`. Each mask pixel is compared with its nearest supplied key.
 `tolerance` and `softness` are normalized values from 0 to 1, both defaulting
 to 0.1. Set `softness` to 0 for a hard colour key. The selected colour
 contributes only where the matte has alpha; the rule applies to the mask, not
@@ -37,19 +40,18 @@ sRGB to OKLab, using the same rule as the CPU graph. The numeric tolerance and
 softness describe distance in the chosen space and aren't interchangeable
 between the two modes. An OKLab key with zero tolerance and zero softness
 matches exact RGB bytes without relying on floating-point colour conversion.
-Multiple key colours and arbitrary shaders are not
-accepted offline. Chroma-only settings are rejected for other channels and
+Arbitrary shaders are not accepted offline. Chroma-only settings are rejected for other channels and
 transition styles.
 
 Receipts include `source_sha256.matte`. The additional GPU buffer is counted
 only for matte batches (four frame-sized buffers on Vulkan; five plus the
-40-byte uniform on WebGPU). Chroma uses the same matte buffer. The adapter
+80-byte uniform on WebGPU). Chroma uses the same matte buffer. The adapter
 re-checks the pin before publication.
 Each backend runs the same 129×73 synthetic mixed batch in CI and compares
 native readback with the existing CPU matte implementation. The batch checks
 unchanged pixels at gamma 1, both exponent limits, and a hard threshold with
 nondefault gamma. The separate chroma batch compares RGB and OKLab on the same
-mask, with multiple single-colour cases, transparent and partially transparent
+mask, with single-colour and multi-colour cases, transparent and partially transparent
 pixels, near-black and exact colour matches, hard and soft keys, inversion, and
 exact endpoints. This proves
 software parity within one code value per channel and exact endpoints, not

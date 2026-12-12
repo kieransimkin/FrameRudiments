@@ -11,7 +11,7 @@ from time import monotonic, sleep
 from PIL import Image
 
 from .effect_graph_transitions import render_transition
-from .gpu_dissolve_fixture import SIZE as _SIZE, configs, wire_parameters
+from .gpu_dissolve_fixture import GPU_PARAMETER_BYTES, SIZE as _SIZE, configs, wire_parameters
 from .gpu_dissolve_fixture import max_difference as _max_difference, sources as _sources
 from .gstreamer_ingest_m15 import _probe_capture_parent, _publish_directory, _target_directory
 from .gstreamer_m15 import _executable
@@ -121,7 +121,7 @@ def _validate_runtime_receipt(result, *, mode, expected_bytes, has_matte=False):
     if result.get('cleanup') != {'browser_closed': True, 'page_closed': True,
                                  'owned_profile_removed': True, 'owned_process_closed': True}:
         raise ValueError('WebGPU receipt does not verify browser cleanup')
-    if result.get('logical_buffer_bytes') != (4 + int(has_matte)) * expected_bytes + 40:
+    if result.get('logical_buffer_bytes') != (4 + int(has_matte)) * expected_bytes + GPU_PARAMETER_BYTES:
         raise ValueError('WebGPU receipt has an invalid resource payload')
 
 

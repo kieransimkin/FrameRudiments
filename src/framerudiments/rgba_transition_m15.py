@@ -8,7 +8,7 @@ import re
 from PIL import Image
 
 from .effect_graph_transition_geometry import GEOMETRY_DEFAULTS, GEOMETRY_RANGES
-from .effect_graph_mattes import KEY_SPACES
+from .effect_graph_mattes import KEY_SPACES, MAX_KEY_COLOURS
 from .gpu_dissolve_fixture import DIRECTIONS, PROFILES
 from .io import fields, number, parse_json, sha256
 
@@ -77,7 +77,7 @@ def _cases(value):
         if style == 'matte':
             allowed |= {'matte_channel', 'invert', 'threshold', 'mask_gamma'}
             if case.get('matte_channel') == 'chroma':
-                allowed |= {'key_color', 'key_space', 'tolerance', 'softness'}
+                allowed |= {'key_color', 'key_colors', 'key_space', 'tolerance', 'softness'}
         fields(case, allowed, 'transition case')
         config = dict(transition_style=style, progress=number(case.get('progress'), 'progress', minimum=0, maximum=1))
         if style != 'dissolve':
@@ -105,17 +105,28 @@ def _cases(value):
             if 'mask_gamma' in case:
                 config['mask_gamma'] = number(case['mask_gamma'], 'mask_gamma', minimum=.1, maximum=8)
             if channel == 'chroma':
-                colour = case.get('key_color', '#00ff00')
-                if not isinstance(colour, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', colour):
-                    raise ValueError('Offline chroma key_color must be #RRGGBB')
                 space = case.get('key_space', 'rgb')
                 if not isinstance(space, str) or space not in KEY_SPACES:
                     raise ValueError('Offline chroma key_space must be rgb or oklab')
-                config.update(key_color=colour.lower(), key_space=space)
+                config['key_space'] = space
+                if 'key_colors' in case:
+                    colours = case['key_colors']
+                    limit = MAX_KEY_COLOURS - int('key_color' in case)
+                    if not isinstance(colours, list) or not 1 <= len(colours) <= limit:
+                        raise ValueError(f'Offline chroma key_colors must contain 1..{limit} colours')
+                    config['key_colors'] = [_key_colour(colour) for colour in colours]
+                if 'key_color' in case or 'key_colors' not in case:
+                    config['key_color'] = _key_colour(case.get('key_color', '#00ff00'))
                 for key in ('tolerance', 'softness'):
                     config[key] = number(case.get(key, .1), key, minimum=0, maximum=1)
         result.append(config)
     return tuple(result)
+
+
+def _key_colour(colour):
+    if not isinstance(colour, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', colour):
+        raise ValueError('Offline chroma key colours must be #RRGGBB')
+    return colour.lower()
 
 
 @dataclass(frozen=True)

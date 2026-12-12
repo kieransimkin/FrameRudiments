@@ -164,6 +164,9 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
 - [x] [OKLab chroma matte reveals on both offline backends](gpu-matte-m15.md#rgb-chroma-mattes):
   opt in to the CPU graph's perceptual distance while preserving the RGB default,
   image buffer counts, parameter size and exact endpoints.
+- [x] [Multi-colour chroma matte reveals](gpu-matte-m15.md#rgb-chroma-mattes):
+  select the nearest of up to eight keys in either colour space, including
+  exact-byte OKLab keys, without allocating another image buffer.
 - [ ] Broader Vulkan/WebGPU graph operations, production device selection,
   live or production memory monitoring, and physical cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed

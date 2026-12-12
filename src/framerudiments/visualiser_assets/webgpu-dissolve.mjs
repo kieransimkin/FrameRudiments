@@ -20,17 +20,21 @@ try {
   const binary = fixture.input === 'rgba-files-v1';
   const {width = 19, height = 11, cases} = fixture;
   const hasMatte = fixture.matte === true;
+  const maxKeys = 8;
+  const paramBytes = 80;
   const validCase = row => {
-    if (!Array.isArray(row) || row.length !== 8 || !row.every(Number.isFinite)) return false;
-    const [progress, shape, feather, x, y, amount, key, softness] = row;
+    if (!Array.isArray(row) || row.length !== 8 + maxKeys || !row.every(Number.isFinite)) return false;
+    const [progress, shape, feather, x, y, amount, keyCount, softness, ...keys] = row;
     if (!Number.isInteger(shape) || shape < 0 || shape > 15 || progress < 0 || progress > 1 ||
         feather < 0 || feather > 1) return false;
+    if (!Number.isInteger(keyCount) || keys.some((key, i) =>
+      !Number.isInteger(key) || key < 0 || key > (i < keyCount ? 0xffffff : 0))) return false;
     if (shape >= 12) {
       return hasMatte && x >= -0.5 && x <= 1.5 && y >= 0.1 && y <= 8 &&
-        amount >= 0 && amount <= 1 && Number.isInteger(key) && key >= 0 && key <= 0xffffff &&
+        amount >= 0 && amount <= 1 && keyCount >= 1 && keyCount <= maxKeys &&
         softness >= 0 && softness <= 1;
     }
-    if (key !== 0 || softness !== 0) return false;
+    if (keyCount !== 0 || softness !== 0) return false;
     if (shape >= 8) return hasMatte && x >= -0.5 && x <= 1.5 && y >= 0.1 && y <= 8 && amount === 0;
     return x >= 0 && x <= 1 && y >= 0 && y <= 1 && amount >= 0 && amount <= (shape >= 6 ? 4 : 0);
   };
@@ -80,7 +84,7 @@ try {
     @group(0) @binding(1) var<storage, read> b: array<u32>;
     @group(0) @binding(2) var<storage, read_write> dest: array<u32>;
     struct Params { width: u32, height: u32, progress: f32, shape: u32, feather: f32, cx: f32, cy: f32,
-                    zoomOrTolerance: f32, keyRgb: u32, softness: f32 };
+                    zoomOrTolerance: f32, keyCount: u32, softness: f32, keys0: vec4<u32>, keys1: vec4<u32> };
     @group(0) @binding(3) var<uniform> params: Params;
     ${hasMatte ? '@group(0) @binding(4) var<storage, read> mattePixels: array<u32>;' : ''}
     ${hasMatte ? `fn oklab(rgb: vec3<f32>) -> vec3<f32> {
@@ -94,20 +98,28 @@ try {
                        dot(root, vec3<f32>(0.0259040371, 0.7827717662, -0.8086757660)));
     }
     fn chromaStrength(mask: vec4<f32>, maskPixel: u32) -> f32 {
-      let rgb = params.keyRgb;
-      let key = vec3<f32>(f32((rgb >> 16u) & 255u), f32((rgb >> 8u) & 255u), f32(rgb & 255u)) / 255.0;
       let perceptual = params.shape >= 14u;
-      var delta = mask.rgb - key;
-      if (perceptual) {
+      let exact = perceptual && params.zoomOrTolerance == 0.0 && params.softness == 0.0;
+      var sampleColour = mask.rgb;
+      if (perceptual && !exact) { sampleColour = oklab(mask.rgb); }
+      var nearest = 4.0;
+      for (var k = 0u; k < params.keyCount; k++) {
+        var rgb: u32;
+        if (k < 4u) { rgb = params.keys0[k]; } else { rgb = params.keys1[k - 4u]; }
         let keyPixel = ((rgb >> 16u) & 255u) | (rgb & 0xff00u) | ((rgb & 255u) << 16u);
-        if (params.zoomOrTolerance == 0.0 && params.softness == 0.0) {
-          return select(0.0, mask.a, (maskPixel & 0xffffffu) == keyPixel);
+        if (exact) {
+          if ((maskPixel & 0xffffffu) == keyPixel) { return mask.a; }
+          continue;
         }
-        delta = oklab(mask.rgb) - oklab(unpack4x8unorm(keyPixel).rgb);
+        var key = vec3<f32>(f32((rgb >> 16u) & 255u), f32((rgb >> 8u) & 255u), f32(rgb & 255u)) / 255.0;
+        if (perceptual) { key = oklab(unpack4x8unorm(keyPixel).rgb); }
+        let delta = sampleColour - key;
+        let squared = delta * delta;
+        let sum = squared.r + squared.g + squared.b;
+        nearest = min(nearest, select(sum / 3.0, sum, perceptual));
       }
-      let squared = delta * delta;
-      let sum = squared.r + squared.g + squared.b;
-      let distance = sqrt(select(sum / 3.0, sum, perceptual));
+      if (exact) { return 0.0; }
+      let distance = sqrt(nearest);
       var keep = select(0.0, 1.0, distance > params.zoomOrTolerance);
       if (params.softness > 0.0) {
         let t = clamp((distance - params.zoomOrTolerance) / params.softness, 0.0, 1.0);
@@ -213,7 +225,7 @@ try {
     if (data.length !== bytes) throw Error('Invalid staged WebGPU byte count');
     await writeFile(join(work, `frame-${index}.rgba`), data, {flag:'wx'});
   });
-  const evidence = await page.evaluate(async ({shader,a,b,matte,width,height,cases,mode,binary,bytes}) => {
+  const evidence = await page.evaluate(async ({shader,a,b,matte,width,height,cases,mode,binary,bytes,paramBytes}) => {
     if (!navigator.gpu) throw Error('Browser WebGPU is unavailable');
     const adapter = await navigator.gpu.requestAdapter({forceFallbackAdapter:mode === 'swiftshader'});
     if (!adapter) throw Error('Requested WebGPU adapter unavailable');
@@ -244,7 +256,7 @@ try {
       const rhs = make(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
       const out = make(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
       const readback = make(bytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
-      const uniform = make(40, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+      const uniform = make(paramBytes, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       const mask = matte === null ? null : make(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
       const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
         entries:[lhs,rhs,out,uniform,...(mask ? [mask] : [])].map((buffer,binding) => ({binding,resource:{buffer}}))});
@@ -252,20 +264,21 @@ try {
       device.queue.writeBuffer(lhs,0,decode(a));
       device.queue.writeBuffer(rhs,0,decode(b));
       if (mask) device.queue.writeBuffer(mask,0,decode(matte));
-      const params = new DataView(new ArrayBuffer(40));
+      const params = new DataView(new ArrayBuffer(paramBytes));
       params.setUint32(0,width,true);
       params.setUint32(4,height,true);
       const outputs = [];
       const start = performance.now();
-      for (const [index,[value,shape,feather,cx,cy,amount,key,softness]] of cases.entries()) {
+      for (const [index,[value,shape,feather,cx,cy,amount,keyCount,softness,...keys]] of cases.entries()) {
         params.setFloat32(8,value,true);
         params.setUint32(12,shape,true);
         params.setFloat32(16,feather,true);
         params.setFloat32(20,cx,true);
         params.setFloat32(24,cy,true);
         params.setFloat32(28,amount,true);
-        params.setUint32(32,key,true);
+        params.setUint32(32,keyCount,true);
         params.setFloat32(36,softness,true);
+        keys.forEach((key, k) => params.setUint32(48+4*k,key,true));
         device.queue.writeBuffer(uniform,0,params);
         const commands = device.createCommandEncoder();
         const compute = commands.beginComputePass();
@@ -290,12 +303,12 @@ try {
       if (error) throw Error('WebGPU dissolve validation failed');
       return {adapter:{vendor,architecture,device:deviceId,description,isFallbackAdapter},
         ...(binary ? {frame_count:cases.length} : {outputs}),
-        logical_buffer_bytes:(mask ? 5 : 4)*bytes+40, dispatch_readback_ms:performance.now()-start};
+        logical_buffer_bytes:(mask ? 5 : 4)*bytes+paramBytes, dispatch_readback_ms:performance.now()-start};
     } finally {
       for (const buffer of buffers) buffer.destroy();
       device.destroy();
     }
-  }, {shader,a,b,matte,width,height,cases,mode,binary,bytes});
+  }, {shader,a,b,matte,width,height,cases,mode,binary,bytes,paramBytes});
   evidence.browser = await browser.version();
   evidence.node = process.version;
   evidence.cleanup = await closeButterchurnResources({page,browser,scopedProcess,profile});
