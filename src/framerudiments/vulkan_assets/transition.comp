@@ -13,12 +13,33 @@ layout(push_constant) uniform Settings {
 } params;
 
 #ifdef HAS_MATTE
-float chromaStrength(vec4 mask) {
+vec3 oklab(vec3 rgb) {
+    vec3 linear = mix(pow((rgb + 0.055) / 1.055, vec3(2.4)), rgb / 12.92,
+                      lessThanEqual(rgb, vec3(0.04045)));
+    vec3 lms = vec3(dot(linear, vec3(0.4122214708, 0.5363325363, 0.0514459929)),
+                    dot(linear, vec3(0.2119034982, 0.6806995451, 0.1073969566)),
+                    dot(linear, vec3(0.0883024619, 0.2817188376, 0.6299787005)));
+    vec3 root = pow(lms, vec3(1.0 / 3.0));
+    return vec3(dot(root, vec3(0.2104542553, 0.7936177850, -0.0040720468)),
+                dot(root, vec3(1.9779984951, -2.4285922050, 0.4505937099)),
+                dot(root, vec3(0.0259040371, 0.7827717662, -0.8086757660)));
+}
+
+float chromaStrength(vec4 mask, uint maskPixel) {
     uint rgb = params.keyRgb;
     vec3 key = vec3((rgb >> 16u) & 255u, (rgb >> 8u) & 255u, rgb & 255u) / 255.0;
     precise vec3 delta = mask.rgb - key;
+    bool perceptual = params.shape >= 14u;
+    if (perceptual) {
+        uint keyPixel = ((rgb >> 16u) & 255u) | (rgb & 0xff00u) | ((rgb & 255u) << 16u);
+        // A hard zero-radius key is byte equality, not a floating-point comparison after conversion.
+        if (params.zoomOrTolerance == 0.0 && params.softness == 0.0)
+            return (maskPixel & 0xffffffu) == keyPixel ? mask.a : 0.0;
+        delta = oklab(mask.rgb) - oklab(unpackUnorm4x8(keyPixel).rgb);
+    }
     precise vec3 squared = delta * delta;
-    precise float distance = sqrt((squared.r + squared.g + squared.b) / 3.0);
+    precise float sum = squared.r + squared.g + squared.b;
+    precise float distance = sqrt(perceptual ? sum : sum / 3.0);
     precise float keep = distance > params.zoomOrTolerance ? 1.0 : 0.0;
     if (params.softness > 0.0) {
         float t = clamp((distance - params.zoomOrTolerance) / params.softness, 0.0, 1.0);
@@ -72,11 +93,13 @@ void main() {
     float weight = p;
 #ifdef HAS_MATTE
     if (params.shape >= 8u) {
-        vec4 mask = unpackUnorm4x8(matte[i]);
+        uint maskPixel = matte[i];
+        vec4 mask = unpackUnorm4x8(maskPixel);
         precise float luma = mask.r * .299 + mask.g * .587 + mask.b * .114;
         float strength = (params.shape & 1u) == 0u ? mask.a : luma * mask.a;
-        if (params.shape >= 12u) strength = chromaStrength(mask);
-        if (params.shape == 10u || params.shape == 11u || params.shape == 13u) strength = 1.0 - strength;
+        if (params.shape >= 12u) strength = chromaStrength(mask, maskPixel);
+        if (params.shape == 10u || params.shape == 11u || params.shape == 13u || params.shape == 15u)
+            strength = 1.0 - strength;
         // Matte cases use cx for cutoff and cy for the bounded mask exponent.
         if (params.cy != 1.0) strength = pow(clamp(strength, 0.0, 1.0), params.cy);
         if (params.feather > 0.0) {

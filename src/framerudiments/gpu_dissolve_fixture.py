@@ -43,7 +43,7 @@ def configs(profile):
 
 
 def wire_parameters(config):
-    """Codes 0–7 encode two-source operations; 8–13 select matte channel and inversion."""
+    """Codes 0–7 are two-source; 8–11 are alpha/luma, 12/13 RGB and 14/15 OKLab."""
     from .effect_graph_transition_geometry import GEOMETRY_DEFAULTS
 
     style = config['transition_style']
@@ -52,7 +52,10 @@ def wire_parameters(config):
     if style == 'matte':
         channel = config.get('matte_channel', 'alpha')
         inverted = int(config.get('invert', False))
-        code = 12 + inverted if channel == 'chroma' else 8 + int(channel == 'luminance') + 2 * inverted
+        if channel == 'chroma':
+            code = (14 if config.get('key_space') == 'oklab' else 12) + inverted
+        else:
+            code = 8 + int(channel == 'luminance') + 2 * inverted
         # Form the cutoff before the float32 wire conversion, as the CPU does.
         cutoff = config.get('threshold', .5) + .5 - progress
         # Reuse the otherwise unused Y slot of a matte case for the exponent.

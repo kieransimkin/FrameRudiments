@@ -14,6 +14,19 @@ from framerudiments.rgba_transition_m15 import SCHEMA
 from framerudiments.webgpu_transition_m15 import render_transition_batch
 
 
+def _cpu_reference(pair, case, mask):
+    if case['transition_style'] != 'matte':
+        return render_transition(*pair, case)
+    if case.get('key_space') == 'oklab' and case.get('tolerance') == case.get('softness') == 0:
+        # Check the exact-byte contract independently. CPU OKLab can differ by
+        # an ULP when its one-row key and full-image matrix products are rounded.
+        key = tuple(bytes.fromhex(case['key_color'][1:]))
+        exact = Image.new('RGBA', mask.size)
+        exact.putdata([(0, 0, 0, a if (r, g, b) == key else 0) for r, g, b, a in mask.getdata()])
+        return render_transition(*pair, {**case, 'matte_channel': 'alpha'}, matte_image=exact)
+    return render_transition(*pair, case, matte_image=mask)
+
+
 def qualify_batch(output, render, *, matte=False, chroma=False):
     if matte and chroma:
         raise ValueError('Choose either the alpha/luminance or chroma qualification batch')
@@ -45,16 +58,24 @@ def qualify_batch(output, render, *, matte=False, chroma=False):
             dict(transition_style='matte', progress=.5, matte_channel='alpha', threshold=.25, mask_gamma=2)]
     if chroma:
         mask = Image.new('RGBA', pair[0].size)
-        palette = [(0, 255, 0), (14, 233, 4), (79, 176, 79), (181, 69, 180), (255, 0, 255), (243, 34, 220)]
+        palette = [(0, 255, 0), (14, 233, 4), (79, 176, 79), (181, 69, 180), (255, 0, 255), (243, 34, 220),
+                   (0, 0, 0), (6, 9, 4)]
         alphas = (0, 1, 63, 127, 239, 255)
-        mask.putdata([(*palette[(x + 3 * y) % len(palette)], alphas[(x // 6 + y) % len(alphas)])
+        mask.putdata([(*palette[(x + 3 * y) % len(palette)], alphas[(x // len(palette) + y) % len(alphas)])
                       for y in range(mask.height) for x in range(mask.width)])
         green = dict(transition_style='matte', matte_channel='chroma', progress=.52, tolerance=.06, softness=0)
+        soft = {**green, 'softness': .30, 'feather': .35, 'threshold': .24}
+        inverted = {**green, 'key_color': '#ff00ff', 'softness': .27, 'feather': .23, 'invert': True, 'mask_gamma': 2}
         cases = [cases[2], {**green, 'progress': 0}, green,
                  {**green, 'key_color': '#ff00ff'},
-                 {**green, 'softness': .30, 'feather': .35, 'threshold': .24},
-                 {**green, 'key_color': '#ff00ff', 'softness': .27, 'feather': .23, 'invert': True, 'mask_gamma': 2},
-                 {**green, 'progress': 1}]
+                 soft, inverted,
+                 {**green, 'progress': 1}, {**green, 'key_space': 'oklab', 'progress': 0},
+                 {**soft, 'key_space': 'oklab'}, {**inverted, 'key_space': 'oklab'},
+                 {**green, 'key_space': 'oklab', 'key_color': '#060904', 'tolerance': 0, 'threshold': .25},
+                 {**green, 'key_space': 'oklab', 'key_color': '#060904', 'tolerance': .001, 'threshold': .25},
+                 {**green, 'key_space': 'oklab', 'key_color': '#000000', 'tolerance': .14, 'softness': .08,
+                  'feather': .2, 'threshold': .29},
+                 {**green, 'key_space': 'oklab', 'progress': 1}]
     with TemporaryDirectory(prefix='.wq-', dir=target.parent) as name:
         staging = Path(name)
         manifest = staging / 'input.json'
@@ -77,7 +98,7 @@ def qualify_batch(output, render, *, matte=False, chroma=False):
             if sha256(path) != row['sha256']:
                 raise RuntimeError('Transition PNG changed')
             with Image.open(path) as got:
-                reference = render_transition(*pair, case, matte_image=mask if case['transition_style'] == 'matte' else None)
+                reference = _cpu_reference(pair, case, mask)
                 error = max_difference(got.tobytes(), reference.tobytes())
             if error > (0 if case['progress'] in (0, 1) else 1):
                 raise RuntimeError(f'Transition image parity failed: {case}, maximum {error}')
@@ -90,6 +111,11 @@ def qualify_batch(output, render, *, matte=False, chroma=False):
             hashes = [row['sha256'] for row in report['frames'][2:6]]
             if len(set(hashes)) != len(hashes):
                 raise RuntimeError('Chroma keys, softness and inversion must yield distinguishable pictures')
+            for rgb, oklab in ((4, 8), (5, 9)):
+                if report['frames'][rgb]['sha256'] == report['frames'][oklab]['sha256']:
+                    raise RuntimeError('Chroma key spaces must yield distinguishable pictures')
+            if report['frames'][10]['sha256'] != report['frames'][11]['sha256']:
+                raise RuntimeError('The exact OKLab key must match the narrow positive key on this fixture')
         write_json(rendered / 'qualification.json', {'scope': 'synthetic pinned input, CPU comparison',
                                                      'dimensions': report['dimensions'], 'errors': errors})
         # Publish only the already verified PNGs and reports, not compiler/browser scratch.
@@ -112,5 +138,5 @@ if __name__ == '__main__':
     parser.add_argument('--mode', choices=('default', 'swiftshader'), required=True)
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument('--matte', action='store_true', help='Qualify alpha and luminance matte reveals')
-    profile.add_argument('--chroma', action='store_true', help='Qualify RGB chroma matte reveals')
+    profile.add_argument('--chroma', action='store_true', help='Qualify RGB and OKLab chroma matte reveals')
     print(json.dumps(qualify(**vars(parser.parse_args())), indent=2))

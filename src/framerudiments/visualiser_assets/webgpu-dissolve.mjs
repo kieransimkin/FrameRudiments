@@ -23,7 +23,7 @@ try {
   const validCase = row => {
     if (!Array.isArray(row) || row.length !== 8 || !row.every(Number.isFinite)) return false;
     const [progress, shape, feather, x, y, amount, key, softness] = row;
-    if (!Number.isInteger(shape) || shape < 0 || shape > 13 || progress < 0 || progress > 1 ||
+    if (!Number.isInteger(shape) || shape < 0 || shape > 15 || progress < 0 || progress > 1 ||
         feather < 0 || feather > 1) return false;
     if (shape >= 12) {
       return hasMatte && x >= -0.5 && x <= 1.5 && y >= 0.1 && y <= 8 &&
@@ -83,12 +83,31 @@ try {
                     zoomOrTolerance: f32, keyRgb: u32, softness: f32 };
     @group(0) @binding(3) var<uniform> params: Params;
     ${hasMatte ? '@group(0) @binding(4) var<storage, read> mattePixels: array<u32>;' : ''}
-    ${hasMatte ? `fn chromaStrength(mask: vec4<f32>) -> f32 {
+    ${hasMatte ? `fn oklab(rgb: vec3<f32>) -> vec3<f32> {
+      let linear = select(pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb / 12.92, rgb <= vec3<f32>(0.04045));
+      let lms = vec3<f32>(dot(linear, vec3<f32>(0.4122214708, 0.5363325363, 0.0514459929)),
+                         dot(linear, vec3<f32>(0.2119034982, 0.6806995451, 0.1073969566)),
+                         dot(linear, vec3<f32>(0.0883024619, 0.2817188376, 0.6299787005)));
+      let root = pow(lms, vec3<f32>(1.0 / 3.0));
+      return vec3<f32>(dot(root, vec3<f32>(0.2104542553, 0.7936177850, -0.0040720468)),
+                       dot(root, vec3<f32>(1.9779984951, -2.4285922050, 0.4505937099)),
+                       dot(root, vec3<f32>(0.0259040371, 0.7827717662, -0.8086757660)));
+    }
+    fn chromaStrength(mask: vec4<f32>, maskPixel: u32) -> f32 {
       let rgb = params.keyRgb;
       let key = vec3<f32>(f32((rgb >> 16u) & 255u), f32((rgb >> 8u) & 255u), f32(rgb & 255u)) / 255.0;
-      let delta = mask.rgb - key;
+      let perceptual = params.shape >= 14u;
+      var delta = mask.rgb - key;
+      if (perceptual) {
+        let keyPixel = ((rgb >> 16u) & 255u) | (rgb & 0xff00u) | ((rgb & 255u) << 16u);
+        if (params.zoomOrTolerance == 0.0 && params.softness == 0.0) {
+          return select(0.0, mask.a, (maskPixel & 0xffffffu) == keyPixel);
+        }
+        delta = oklab(mask.rgb) - oklab(unpack4x8unorm(keyPixel).rgb);
+      }
       let squared = delta * delta;
-      let distance = sqrt((squared.r + squared.g + squared.b) / 3.0);
+      let sum = squared.r + squared.g + squared.b;
+      let distance = sqrt(select(sum / 3.0, sum, perceptual));
       var keep = select(0.0, 1.0, distance > params.zoomOrTolerance);
       if (params.softness > 0.0) {
         let t = clamp((distance - params.zoomOrTolerance) / params.softness, 0.0, 1.0);
@@ -143,11 +162,14 @@ try {
       }
       var weight = p;
       ${hasMatte ? `if (params.shape >= 8u) {
-        let mask = unpack4x8unorm(mattePixels[i]);
+        let maskPixel = mattePixels[i];
+        let mask = unpack4x8unorm(maskPixel);
         let luma = mask.r * 0.299 + mask.g * 0.587 + mask.b * 0.114;
         var strength = select(mask.a, luma * mask.a, (params.shape & 1u) == 1u);
-        if (params.shape >= 12u) { strength = chromaStrength(mask); }
-        if (params.shape == 10u || params.shape == 11u || params.shape == 13u) { strength = 1.0 - strength; }
+        if (params.shape >= 12u) { strength = chromaStrength(mask, maskPixel); }
+        if (params.shape == 10u || params.shape == 11u || params.shape == 13u || params.shape == 15u) {
+          strength = 1.0 - strength;
+        }
         // Matte cases use cx for cutoff and cy for the bounded mask exponent.
         if (params.cy != 1.0) { strength = pow(clamp(strength, 0.0, 1.0), params.cy); }
         if (params.feather > 0.0) {

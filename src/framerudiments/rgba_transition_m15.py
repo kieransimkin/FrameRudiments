@@ -8,6 +8,7 @@ import re
 from PIL import Image
 
 from .effect_graph_transition_geometry import GEOMETRY_DEFAULTS, GEOMETRY_RANGES
+from .effect_graph_mattes import KEY_SPACES
 from .gpu_dissolve_fixture import DIRECTIONS, PROFILES
 from .io import fields, number, parse_json, sha256
 
@@ -107,9 +108,10 @@ def _cases(value):
                 colour = case.get('key_color', '#00ff00')
                 if not isinstance(colour, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', colour):
                     raise ValueError('Offline chroma key_color must be #RRGGBB')
-                if case.get('key_space', 'rgb') != 'rgb':
-                    raise ValueError('Offline chroma key_space must be rgb')
-                config.update(key_color=colour.lower(), key_space='rgb')
+                space = case.get('key_space', 'rgb')
+                if not isinstance(space, str) or space not in KEY_SPACES:
+                    raise ValueError('Offline chroma key_space must be rgb or oklab')
+                config.update(key_color=colour.lower(), key_space=space)
                 for key in ('tolerance', 'softness'):
                     config[key] = number(case.get(key, .1), key, minimum=0, maximum=1)
         result.append(config)
