@@ -1,4 +1,4 @@
-"""Qualify the offline WebGPU adapter on two generated, SHA-pinned PNGs."""
+"""Qualify the offline WebGPU adapter on generated, SHA-pinned PNGs."""
 import argparse
 import json
 from pathlib import Path
@@ -14,7 +14,7 @@ from framerudiments.rgba_transition_m15 import SCHEMA
 from framerudiments.webgpu_transition_m15 import render_transition_batch
 
 
-def qualify_batch(output, render):
+def qualify_batch(output, render, *, matte=False):
     target = _target_directory(output)
     _probe_capture_parent(target.parent)
     # Odd, non-square and wider than one workgroup. The two sources include
@@ -22,24 +22,45 @@ def qualify_batch(output, render):
     pair = [image.resize((129, 73), Image.Resampling.NEAREST) for image in sources()]
     cases = [configs('dissolve')[0], configs('dissolve')[2], configs('wipe')[7], configs('radial')[4],
              configs('radial')[-1], *configs('zoom')]
+    mask = None
+    if matte:
+        mask = Image.new('RGBA', pair[0].size)
+        mask.putdata([((x * 11) % 256, (y * 19) % 256, (x + 3 * y) % 256, (x * 7 + y * 23) % 256)
+                      for y in range(mask.height) for x in range(mask.width)])
+        cases = [cases[2], cases[-3], *(
+            dict(transition_style='matte', progress=p, matte_channel=channel, invert=invert,
+                 feather=feather, threshold=threshold)
+            for p, channel, invert, feather, threshold in (
+                (0, 'alpha', False, 0, 0), (.5, 'alpha', False, 0, 128 / 255),
+                (.71, 'alpha', True, .23, .29), (.46, 'luminance', False, .2, .31),
+                (.62, 'luminance', True, 0, .42), (.18, 'luminance', False, .13, .98),
+                (1, 'luminance', True, 0, 1),
+            )
+        )]
     with TemporaryDirectory(prefix='.wq-', dir=target.parent) as name:
         staging = Path(name)
         manifest = staging / 'input.json'
         request = {'schema': SCHEMA, 'frames': cases}
-        for side, image in zip(('from', 'to'), pair, strict=True):
+        inputs = {'from': pair[0], 'to': pair[1]}
+        if mask is not None:
+            inputs['matte'] = mask
+        for side, image in inputs.items():
             path = staging / f'{side}.png'
             image.save(path)
             request[side] = {'path': path.name, 'sha256': sha256(path)}
         write_json(manifest, request)
         rendered = staging / 'render'
         report = render(manifest, rendered)
+        if report['source_sha256'] != {side: request[side]['sha256'] for side in inputs}:
+            raise RuntimeError('Transition receipt does not pin all requested inputs')
         errors = []
         for row, case in zip(report['frames'], cases, strict=True):
             path = rendered / row['path']
             if sha256(path) != row['sha256']:
                 raise RuntimeError('Transition PNG changed')
             with Image.open(path) as got:
-                error = max_difference(got.tobytes(), render_transition(*pair, case).tobytes())
+                reference = render_transition(*pair, case, matte_image=mask if case['transition_style'] == 'matte' else None)
+                error = max_difference(got.tobytes(), reference.tobytes())
             if error > (0 if case['progress'] in (0, 1) else 1):
                 raise RuntimeError(f'Transition image parity failed: {case}, maximum {error}')
             errors.append(error)
@@ -50,10 +71,10 @@ def qualify_batch(output, render):
     return {'cases': len(errors), 'errors': errors}, report
 
 
-def qualify(output, *, browser, runtime, mode):
+def qualify(output, *, browser, runtime, mode, matte=False):
     comparison, report = qualify_batch(
         output, lambda manifest, directory: render_transition_batch(
-            manifest, directory, browser=browser, runtime=runtime, mode=mode))
+            manifest, directory, browser=browser, runtime=runtime, mode=mode), matte=matte)
     return {**comparison, 'adapter': report['adapter'], 'browser': report['browser']}
 
 
@@ -63,4 +84,5 @@ if __name__ == '__main__':
     parser.add_argument('--browser', required=True)
     parser.add_argument('--runtime', required=True)
     parser.add_argument('--mode', choices=('default', 'swiftshader'), required=True)
+    parser.add_argument('--matte', action='store_true', help='Qualify a batch containing a third, pinned matte PNG')
     print(json.dumps(qualify(**vars(parser.parse_args())), indent=2))

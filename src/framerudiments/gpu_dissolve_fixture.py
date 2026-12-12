@@ -43,17 +43,24 @@ def configs(profile):
 
 
 def wire_parameters(config):
-    """Codes 0..3 wipe, 4 dissolves, 5 reveals radially, and 6/7 zoom outwards/inwards."""
+    """Codes 0–7 encode two-source operations; 8–11 select matte channel and inversion."""
     from .effect_graph_transition_geometry import GEOMETRY_DEFAULTS
 
     style = config['transition_style']
+    progress = config['progress']
+    feather = config.get('feather', 0)
+    if style == 'matte':
+        code = 8 + int(config.get('matte_channel') == 'luminance') + 2 * int(config.get('invert', False))
+        # Form the cutoff before the float32 wire conversion, as the CPU does.
+        cutoff = config.get('threshold', .5) + .5 - progress
+        return progress, code, feather, cutoff, 0, 0
     if style == 'zoom':
         code = 7 if config.get('direction') in ('left', 'up') else 6
         amount = config.get('strength', GEOMETRY_DEFAULTS['strength']) * config.get('zoom', GEOMETRY_DEFAULTS['zoom'])
     else:
         code = DIRECTIONS.index(config['direction']) if style == 'wipe' else {'dissolve': 4, 'radial': 5}[style]
         amount = 0
-    return config['progress'], code, config.get('feather', 0), *config.get('center', (.5, .5)), amount
+    return progress, code, feather, *config.get('center', (.5, .5)), amount
 
 
 def sources():

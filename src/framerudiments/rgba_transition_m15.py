@@ -61,8 +61,8 @@ def _cases(value):
         raise ValueError('Transition requires 1..16 authored cases')
     result = []
     for case in value:
-        if not isinstance(case, dict) or case.get('transition_style') not in PROFILES:
-            raise ValueError('Only dissolve, wipe, radial and zoom are supported')
+        if not isinstance(case, dict) or case.get('transition_style') not in (*PROFILES, 'matte'):
+            raise ValueError('Only dissolve, wipe, radial, zoom and matte are supported')
         style = case['transition_style']
         allowed = {'transition_style', 'progress'}
         if style != 'dissolve':
@@ -73,6 +73,8 @@ def _cases(value):
             allowed.add('center')
         if style == 'zoom':
             allowed |= {'strength', 'zoom'}
+        if style == 'matte':
+            allowed |= {'matte_channel', 'invert', 'threshold'}
         fields(case, allowed, 'transition case')
         config = dict(transition_style=style, progress=number(case.get('progress'), 'progress', minimum=0, maximum=1))
         if style != 'dissolve':
@@ -91,6 +93,12 @@ def _cases(value):
             for key in ('strength', 'zoom'):
                 low, high = GEOMETRY_RANGES[key]
                 config[key] = number(case.get(key, GEOMETRY_DEFAULTS[key]), key, minimum=low, maximum=high)
+        if style == 'matte':
+            channel, invert = case.get('matte_channel', 'alpha'), case.get('invert', False)
+            if channel not in ('alpha', 'luminance') or type(invert) is not bool:
+                raise ValueError('Offline matte requires an alpha or luminance channel and a boolean invert')
+            config.update(matte_channel=channel, invert=invert,
+                          threshold=number(case.get('threshold', .5), 'threshold', minimum=0, maximum=1))
         result.append(config)
     return tuple(result)
 
@@ -104,6 +112,7 @@ class TransitionRequest:
     b: bytes
     sources: tuple
     cases: tuple
+    matte: bytes | None = None
 
     @classmethod
     def load(cls, manifest):
@@ -112,15 +121,25 @@ class TransitionRequest:
             raise ValueError('Transition manifest must be a regular local file')
         raw = bounded_read(manifest, MAX_REQUEST)
         request = parse_json(raw.decode('utf-8-sig'))
-        fields(request, {'schema', 'from', 'to', 'frames'}, 'transition manifest')
+        fields(request, {'schema', 'from', 'to', 'matte', 'frames'}, 'transition manifest')
         if request.get('schema') not in (SCHEMA, LEGACY_SCHEMA):
             raise ValueError(f'Expected {SCHEMA} or {LEGACY_SCHEMA}')
         cases = _cases(request.get('frames'))
+        needs_matte = any(case['transition_style'] == 'matte' for case in cases)
+        if needs_matte != ('matte' in request):
+            raise ValueError('A pinned matte PNG is required exactly when the batch includes matte reveals')
         size, a, a_pin, a_path = _rgba(manifest.parent, request.get('from'))
         other_size, b, b_pin, b_path = _rgba(manifest.parent, request.get('to'))
         if other_size != size or len(a) * len(cases) > MAX_OUTPUT:
             raise ValueError('Transitions require equal-size sources and at most 32 MiB of output pixels')
-        return cls(manifest, raw, size, a, b, ((a_path, a_pin), (b_path, b_pin)), cases)
+        pins = ((a_path, a_pin), (b_path, b_pin))
+        matte = None
+        if needs_matte:
+            matte_size, matte, pin, path = _rgba(manifest.parent, request['matte'])
+            if matte_size != size:
+                raise ValueError('Transition matte must have the same dimensions as both sources')
+            pins += ((path, pin),)
+        return cls(manifest, raw, size, a, b, pins, cases, matte)
 
     def verify(self):
         if not exact_file(self.manifest, self.raw) or any(
@@ -129,8 +148,9 @@ class TransitionRequest:
             raise ValueError('Transition inputs changed during execution')
 
     def evidence(self):
+        sides = ('from', 'to', 'matte') if self.matte is not None else ('from', 'to')
         return {'manifest_sha256': digest_bytes(self.raw).hexdigest(),
-                'source_sha256': {side: pair[1] for side, pair in zip(('from', 'to'), self.sources, strict=True)},
+                'source_sha256': {side: pair[1] for side, pair in zip(sides, self.sources, strict=True)},
                 'dimensions': list(self.size)}
 
     def save_frame(self, staging, index, data):

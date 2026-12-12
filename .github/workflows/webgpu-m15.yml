@@ -15,6 +15,7 @@ on:
       - 'integration/qualify_webgpu_transition_m15.py'
       - 'tests/test_webgpu_m15.py'
       - 'tests/test_webgpu_transition_m15.py'
+      - 'tests/test_gpu_matte_m15.py'
       - '.github/workflows/webgpu-m15.yml'
   push:
     branches: [main]
@@ -30,6 +31,7 @@ on:
       - 'integration/qualify_webgpu_transition_m15.py'
       - 'tests/test_webgpu_m15.py'
       - 'tests/test_webgpu_transition_m15.py'
+      - 'tests/test_gpu_matte_m15.py'
       - '.github/workflows/webgpu-m15.yml'
   workflow_dispatch:
 
@@ -65,7 +67,7 @@ jobs:
       - name: Check admission and rollback without a browser
         run: >-
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q
-          tests/test_webgpu_m15.py tests/test_webgpu_transition_m15.py
+          tests/test_webgpu_m15.py tests/test_webgpu_transition_m15.py tests/test_gpu_matte_m15.py
       - name: Require actual WebGPU, CPU and Mesa pixel parity
         run: |
           python integration/qualify_webgpu_m15.py \
@@ -86,6 +88,9 @@ jobs:
           python integration/qualify_webgpu_transition_m15.py \
             --browser "$(command -v google-chrome)" --runtime "$RUNNER_TEMP/fr-webgpu-runtime" \
             --mode swiftshader --output webgpu-transition-qualification
+          python integration/qualify_webgpu_transition_m15.py \
+            --browser "$(command -v google-chrome)" --runtime "$RUNNER_TEMP/fr-webgpu-runtime" \
+            --mode swiftshader --output webgpu-matte-qualification --matte
       - uses: actions/upload-artifact@v6
         with:
           name: webgpu-dissolve-parity
@@ -110,4 +115,9 @@ jobs:
         with:
           name: webgpu-zoom-parity
           path: webgpu-zoom-qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: webgpu-matte-parity
+          path: webgpu-matte-qualification/
           if-no-files-found: error
