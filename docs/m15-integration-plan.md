@@ -144,8 +144,11 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
 - [x] [Read-only Vulkan device inventory](vulkan-transition-m15.md): enumerate
   driver-visible ordinals, device classes and compute queue support through the
   same native host before requesting an offline render. No device is selected.
+- [x] [Opt-in Vulkan heap telemetry](vulkan-transition-m15.md#optional-driver-memory-snapshot):
+  record per-heap driver budget and usage estimates on the selected device,
+  separately from exact adapter allocations. Missing extension support is explicit.
 - [ ] Broader Vulkan/WebGPU graph operations, production device selection,
-  driver memory telemetry and physical cross-vendor qualification.
+  live or production memory monitoring, and physical cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed
   effect-graph parameters rather than a competing media clock.
 

@@ -19,6 +19,8 @@ RECEIPT = 'framerudiments.vulkan-transition-receipt.v1'
 INVENTORY = 'framerudiments.vulkan-device-inventory.v1'
 MAX_ALLOCATION = 3 * 16 * 1024**2
 MAX_DEVICES = 32
+MAX_MEMORY_HEAPS = 16
+_MEMORY_REASONS = {'properties2_unavailable', 'extension_query_incomplete', 'extension_not_advertised'}
 
 
 def _device_class(kind):
@@ -51,17 +53,48 @@ def device_receipt(text, device_class, frame_bytes):
     return {**_device_info(name, vendor, device, kind, api, driver), 'allocated_buffer_bytes': allocated}
 
 
+def _wire_uints(tokens, length, bits, label):
+    if len(tokens) != length or not all(
+            1 <= len(token) <= (10 if bits == 32 else 20) and token.isascii() and token.isdecimal()
+            for token in tokens):
+        raise ValueError(f'Invalid Vulkan {label} fields')
+    values = tuple(map(int, tokens))
+    if any(value >= 1 << bits for value in values):
+        raise ValueError(f'Invalid Vulkan {label} fields')
+    return values
+
+
+def _memory_budget_receipt(text):
+    # Ignore other receipt fields and diagnostics, never unknown telemetry rows.
+    lines = [line.split(' ') for line in text.splitlines() if line.startswith(('FR_VULKAN_MEMORY', 'FR_VULKAN_HEAP'))]
+    if not lines or len(lines[0]) != 3 or lines[0][0] != 'FR_VULKAN_MEMORY':
+        raise ValueError('Missing or invalid Vulkan memory budget receipt')
+    _, status, value = lines[0]
+    report = {'extension': 'VK_EXT_memory_budget', 'sample_point': 'after_batch_readback_before_cleanup', 'heaps': []}
+    if status == 'unavailable' and value in _MEMORY_REASONS and len(lines) == 1:
+        return {**report, 'status': 'unavailable', 'reason': value}
+    if status != 'available':
+        raise ValueError('Invalid Vulkan memory budget status')
+    count, = _wire_uints([value], 1, 32, 'memory budget')
+    if not 1 <= count <= MAX_MEMORY_HEAPS or len(lines) != count + 1:
+        raise ValueError('Incomplete or oversized Vulkan memory heap receipt')
+    for i, (prefix, *fields) in enumerate(lines[1:]):
+        index, size, budget, usage, local = _wire_uints(fields, 5, 64, 'memory heap')
+        if prefix != 'FR_VULKAN_HEAP' or index != i or not 0 < budget <= size or local not in (0, 1):
+            raise ValueError('Invalid Vulkan memory heap receipt')
+        report['heaps'].append({'heap_index': index, 'size_bytes': size, 'budget_bytes': budget,
+                                'usage_bytes': usage, 'device_local': bool(local)})
+    return {**report, 'status': 'available'}
+
 def _inventory_rows(text):
     # The supervisor may append loader diagnostics; only the native protocol is data.
     lines = [line for line in text.splitlines() if line.startswith('FR_VULKAN_')]
 
     def numbers(line, prefix, length):
         kind, _, fields = line.partition(' ')
-        tokens = fields.split(' ')
-        if kind != prefix or len(tokens) != length or not all(
-                1 <= len(token) <= 10 and token.isascii() and token.isdecimal() for token in tokens):
+        if kind != prefix:
             raise ValueError('Invalid Vulkan inventory fields')
-        return tuple(map(int, tokens))
+        return _wire_uints(fields.split(' '), length, 32, 'inventory')
 
     if not lines:
         raise ValueError('Missing Vulkan inventory')
@@ -122,10 +155,12 @@ def list_devices(work_dir, *, compiler=None, sdk_root=None):
 
 
 def native_frames(parent, size, a, b, cases, *, device_index, device_class, compiler=None,
-                  shader_compiler=None, sdk_root=None):
+                  shader_compiler=None, sdk_root=None, memory_budget=False):
     """Run the same bounded C/SPIR-V host for authored and qualification inputs."""
     if type(device_index) is not int or not 0 <= device_index < MAX_DEVICES or device_class not in ('software', 'hardware'):
         raise ValueError('Select an explicit Vulkan device index (0–31) and software or hardware class')
+    if type(memory_budget) is not bool:
+        raise ValueError('Vulkan memory_budget must be a boolean')
     _require_linux()
     width, height = size
     frame_bytes = width * height * 4
@@ -155,9 +190,13 @@ def native_frames(parent, size, a, b, cases, *, device_index, device_class, comp
         for name, data in staged.items():
             (directory / name).write_bytes(data)
         start = monotonic()
-        metadata = _run([str(exe), str(device_index), device_class, str(width), str(height)], cwd=directory, timeout=45)
+        command = [str(exe), str(device_index), device_class, str(width), str(height)]
+        if memory_budget:
+            command.append('--memory-budget')
+        metadata = _run(command, cwd=directory, timeout=45)
         elapsed = monotonic() - start
         device = device_receipt(metadata, device_class, frame_bytes)
+        telemetry = {'memory_budget': _memory_budget_receipt(metadata)} if memory_budget else {}
         if (sha256(spirv), sha256(exe)) != (pins['spirv_sha256'], pins['compiled_fixture_sha256']):
             raise RuntimeError('Vulkan program changed during execution')
         if not all(exact_file(directory / name, data) for name, data in staged.items()):
@@ -174,16 +213,16 @@ def native_frames(parent, size, a, b, cases, *, device_index, device_class, comp
             raise RuntimeError('Vulkan tool version is unavailable')
         return pixels, {'device_class': device_class, 'device_index': device_index, 'device': device,
                         'logical_buffer_bytes': 3 * frame_bytes, 'fixture_wall_seconds': elapsed,
-                        'compiler': compiler_version[0], 'shader_compiler': shader_version[0], **pins}
+                        'compiler': compiler_version[0], 'shader_compiler': shader_version[0], **pins, **telemetry}
 
 
 def render_transition_batch(manifest, output, *, device_index, device_class, compiler=None,
-                            shader_compiler=None, sdk_root=None):
+                            shader_compiler=None, sdk_root=None, memory_budget=False):
     request = TransitionRequest.load(manifest)
     target = _target_directory(output)
     pixels, native = native_frames(target.parent, request.size, request.a, request.b, request.cases,
                                    device_index=device_index, device_class=device_class, compiler=compiler,
-                                   shader_compiler=shader_compiler, sdk_root=sdk_root)
+                                   shader_compiler=shader_compiler, sdk_root=sdk_root, memory_budget=memory_budget)
     size = len(request.a)
     with TemporaryDirectory(prefix='.vk-publish-', dir=target.parent) as name:
         staging = Path(name)
@@ -204,6 +243,7 @@ def add_device_arguments(parser):
     parser.add_argument('--device-index', required=True, type=int)
     parser.add_argument('--device-class', required=True, choices=('software', 'hardware'))
     parser.add_argument('--shader-compiler')
+    parser.add_argument('--memory-budget', action='store_true', help='Record an optional driver memory heap snapshot')
     _add_host_arguments(parser)
 
 

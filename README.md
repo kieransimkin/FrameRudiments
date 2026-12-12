@@ -19,7 +19,8 @@ The offline [WebGPU](docs/webgpu-transition-m15.md) and [Vulkan](docs/vulkan-tra
 adapters render those three transitions from the same checksum-pinned local PNG
 manifest, without changing project clocks. `framerudiments-vulkan --list-devices
 --work-dir .` reports Vulkan device ordinals and classes without rendering or
-selecting a device.
+selecting a device. Offline Vulkan renders can also opt into a driver memory
+budget snapshot with `--memory-budget`.
 
 Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
 

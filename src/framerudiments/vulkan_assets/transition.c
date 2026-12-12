@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MAX_DEVICES = 32, MAX_QUEUE_FAMILIES = 32, MAX_CASES = 16, MAX_SHADER = 65536,
+enum { MAX_DEVICES = 32, MAX_QUEUE_FAMILIES = 32, MAX_EXTENSIONS = 256, MAX_CASES = 16, MAX_SHADER = 65536,
        MAX_OUTPUT = 32 * 1024 * 1024, MAX_BUFFER_ALLOCATION = 16 * 1024 * 1024 };
 struct buffer { VkBuffer buffer; VkDeviceMemory memory; void *mapped; };
 struct fixture_case { float progress; uint32_t shape; float feather, cx, cy; };
@@ -63,18 +63,50 @@ static void print_name(const char *text) {
 #define CHECK(call) do { VkResult _r = (call); if (_r != VK_SUCCESS) { \
     fprintf(stderr, "%s: VkResult %d\n", #call, (int)_r); goto cleanup; } } while (0)
 
-static int open_inventory(VkInstance *instance, VkPhysicalDevice *physical, uint32_t *count) {
-    VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_0,
+static int has_extension(const VkExtensionProperties *entries, uint32_t count, const char *name) {
+    for (uint32_t i = 0; i < count; i++) {
+        if (!strcmp(entries[i].extensionName, name)) return 1;
+    }
+    return 0;
+}
+
+static VkResult open_instance(VkInstance *instance, int telemetry, uint32_t *api, int *properties2_khr) {
+    *api = VK_API_VERSION_1_0;
+    *properties2_khr = 0;
+    const char *extension = VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME;
+    if (telemetry) {
+        VkExtensionProperties entries[MAX_EXTENSIONS];
+        uint32_t count = MAX_EXTENSIONS;
+        if (vkEnumerateInstanceExtensionProperties(NULL, &count, entries) == VK_SUCCESS)
+            *properties2_khr = has_extension(entries, count, extension);
+        if (!*properties2_khr) {
+            PFN_vkEnumerateInstanceVersion version =
+                (PFN_vkEnumerateInstanceVersion)vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion");
+            uint32_t available = 0;
+            if (version && version(&available) == VK_SUCCESS && available >= VK_API_VERSION_1_1)
+                *api = VK_API_VERSION_1_1;
+        }
+    }
+    VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = *api,
                               .pApplicationName = "FrameRudiments offline transitions" };
-    VkInstanceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
-    CHECK(vkCreateInstance(&info, NULL, instance));
-    CHECK(vkEnumeratePhysicalDevices(*instance, count, NULL));
+    VkInstanceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
+        .enabledExtensionCount = (uint32_t)*properties2_khr,
+        .ppEnabledExtensionNames = *properties2_khr ? &extension : NULL };
+    VkResult result = vkCreateInstance(&info, NULL, instance);
+    if ((result == VK_ERROR_EXTENSION_NOT_PRESENT || result == VK_ERROR_INCOMPATIBLE_DRIVER) &&
+            (*properties2_khr || *api != VK_API_VERSION_1_0))
+        return open_instance(instance, 0, api, properties2_khr);
+    return result;
+}
+
+static int enumerate_devices(VkInstance instance, VkPhysicalDevice *physical, uint32_t *count) {
+    CHECK(vkEnumeratePhysicalDevices(instance, count, NULL));
     if (*count > MAX_DEVICES) {
         fprintf(stderr, "Vulkan device count exceeds the host limit\n");
         return 0;
     }
     /* Treat VK_INCOMPLETE as a failure, not an inventory of just a prefix. */
-    if (*count) CHECK(vkEnumeratePhysicalDevices(*instance, count, physical));
+    if (*count) CHECK(vkEnumeratePhysicalDevices(instance, count, physical));
     return 1;
 cleanup:
     return 0;
@@ -95,8 +127,10 @@ static uint32_t compute_family(VkPhysicalDevice physical) {
 static int list_devices(void) {
     VkInstance instance = VK_NULL_HANDLE;
     VkPhysicalDevice physical[MAX_DEVICES];
-    uint32_t count = 0;
-    int success = open_inventory(&instance, physical, &count);
+    uint32_t count = 0, api;
+    int properties2_khr, success = 0;
+    CHECK(open_instance(&instance, 0, &api, &properties2_khr));
+    success = enumerate_devices(instance, physical, &count);
     if (success) {
         printf("FR_VULKAN_INVENTORY %u\n", count);
         for (uint32_t i = 0; i < count; i++) {
@@ -109,8 +143,45 @@ static int list_devices(void) {
             print_name(p.deviceName);
         }
     }
+cleanup:
     if (instance) vkDestroyInstance(instance, NULL);
     return success && fflush(stdout) == 0 ? 0 : 1;
+}
+
+static void print_memory_budget(VkInstance instance, VkPhysicalDevice physical, uint32_t instance_api,
+                                uint32_t device_api, int properties2_khr) {
+    PFN_vkGetPhysicalDeviceMemoryProperties2 query = NULL;
+    if (properties2_khr) {
+        query = (PFN_vkGetPhysicalDeviceMemoryProperties2)
+            vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceMemoryProperties2KHR");
+    } else if (instance_api >= VK_API_VERSION_1_1 && device_api >= VK_API_VERSION_1_1) {
+        query = (PFN_vkGetPhysicalDeviceMemoryProperties2)
+            vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceMemoryProperties2");
+    }
+    if (!query) { puts("FR_VULKAN_MEMORY unavailable properties2_unavailable"); return; }
+
+    VkExtensionProperties entries[MAX_EXTENSIONS];
+    uint32_t count = MAX_EXTENSIONS;
+    if (vkEnumerateDeviceExtensionProperties(physical, NULL, &count, entries) != VK_SUCCESS) {
+        puts("FR_VULKAN_MEMORY unavailable extension_query_incomplete"); return;
+    }
+    if (!has_extension(entries, count, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) {
+        puts("FR_VULKAN_MEMORY unavailable extension_not_advertised"); return;
+    }
+
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT };
+    VkPhysicalDeviceMemoryProperties2 properties = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &budget };
+    query(physical, &properties);
+    count = properties.memoryProperties.memoryHeapCount;
+    printf("FR_VULKAN_MEMORY available %u\n", count);
+    for (uint32_t i = 0; i < count && i < VK_MAX_MEMORY_HEAPS; i++) {
+        const VkMemoryHeap *heap = &properties.memoryProperties.memoryHeaps[i];
+        printf("FR_VULKAN_HEAP %u %llu %llu %llu %u\n", i, (unsigned long long)heap->size,
+               (unsigned long long)budget.heapBudget[i], (unsigned long long)budget.heapUsage[i],
+               (unsigned)((heap->flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0));
+    }
 }
 
 int main(int argc, char **argv) {
@@ -129,12 +200,14 @@ int main(int argc, char **argv) {
     VkDeviceSize allocated = 0;
     VkPhysicalDevice physical[MAX_DEVICES];
     VkPhysicalDeviceProperties properties;
-    uint32_t count = 0;
+    uint32_t count = 0, instance_api;
+    int properties2_khr, telemetry = argc == 6 && !strcmp(argv[5], "--memory-budget");
     uint32_t spirv[MAX_SHADER / 4];
     FILE *raw = NULL;
     struct fixture_case cases[MAX_CASES];
-    if (argc != 5 || (strcmp(argv[2], "software") && strcmp(argv[2], "hardware"))) {
-        fprintf(stderr, "Usage: transition --list-devices | DEVICE_INDEX software|hardware WIDTH HEIGHT\n"); return 2;
+    if ((argc != 5 && !telemetry) || (strcmp(argv[2], "software") && strcmp(argv[2], "hardware"))) {
+        fprintf(stderr, "Usage: transition --list-devices | DEVICE_INDEX software|hardware WIDTH HEIGHT [--memory-budget]\n");
+        return 2;
     }
     unsigned long index = bounded_number(argv[1], MAX_DEVICES - 1);
     uint32_t width = (uint32_t)bounded_number(argv[3], 1920), height = (uint32_t)bounded_number(argv[4], 1080);
@@ -152,7 +225,8 @@ int main(int argc, char **argv) {
               cases[n].feather >= 0.0f && cases[n].feather <= 1.0f &&
               cases[n].cx >= 0.0f && cases[n].cx <= 1.0f && cases[n].cy >= 0.0f && cases[n].cy <= 1.0f)) return 2;
     }
-    if (!open_inventory(&instance, physical, &count)) goto cleanup;
+    CHECK(open_instance(&instance, telemetry, &instance_api, &properties2_khr));
+    if (!enumerate_devices(instance, physical, &count)) goto cleanup;
     if (index >= count) { fprintf(stderr, "Selected Vulkan device is unavailable\n"); goto cleanup; }
     vkGetPhysicalDeviceProperties(physical[index], &properties);
     uint32_t groups = (width + 63) / 64;
@@ -259,6 +333,8 @@ int main(int argc, char **argv) {
     printf("FR_VULKAN_DEVICE %u %u %u %u %u %llu\n", properties.vendorID, properties.deviceID,
            properties.deviceType, properties.apiVersion, properties.driverVersion, (unsigned long long)allocated);
     print_name(properties.deviceName);
+    if (telemetry) print_memory_budget(instance, physical[index], instance_api, properties.apiVersion, properties2_khr);
+    if (fflush(stdout) != 0) goto cleanup;
     status = 0;
 
 cleanup:

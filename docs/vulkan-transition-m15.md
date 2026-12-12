@@ -56,3 +56,23 @@ three effects and exact endpoints. Software parity does not certify physical
 devices, perceptual approval or a production compositor backend. Audio and
 retiming are unchanged; no further DanceFlow tools are needed for this
 image-only path.
+
+## Optional driver memory snapshot
+
+Append `--memory-budget` to a render command to request one sample from
+`VK_EXT_memory_budget` on the explicitly selected device, after batch readback
+and before the native host frees its buffers. It does not apply to
+`--list-devices`. Without the flag the receipt is unchanged.
+
+`receipt.json` adds `memory_budget` with `status: "available"`, the sample
+point, and one row per heap: `heap_index`, `size_bytes`, `budget_bytes`,
+`usage_bytes`, and `device_local`. These driver-reported budgets and usage
+estimates can change with system activity. Usage is an estimate for the native
+process, not the whole system or an estimate of free VRAM. The numbers are not
+used to pick a device, admit a render, or cap allocation. The existing
+`device.allocated_buffer_bytes` still records the exact sum of buffer allocations.
+
+If the runtime cannot query the extension, the receipt instead records
+`status: "unavailable"`, a `reason`, and an empty `heaps` array. No values are
+fabricated and no other device is tried. Invalid or incomplete telemetry does
+not get published as a successful receipt.
