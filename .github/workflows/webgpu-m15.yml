@@ -1,6 +1,7 @@
 name: M15 WebGPU transition parity
 
 on:
+  workflow_call:
   pull_request:
     paths:
       - 'src/framerudiments/webgpu_m15.py'

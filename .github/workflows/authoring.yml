@@ -1,13 +1,33 @@
 name: FrameRudiments authoring / shared timeline
 on:
+  workflow_call:
   push:
     branches: [main]
+    paths: &authoring_paths
+      - 'authoring/**'
+      - 'src/framerudiments/graph_authoring*.py'
+      - 'src/framerudiments/effect_graph*.py'
+      - 'src/framerudiments/preview_*.py'
+      - 'src/framerudiments/project.py'
+      - 'src/framerudiments/compositor*.py'
+      - 'src/framerudiments/render.py'
+      - 'scripts/authoring_*.py'
+      - 'scripts/Invoke-Tests.ps1'
+      - 'scripts/install_ci_render_dependencies.sh'
+      - 'tests/test_authoring_*.py'
+      - 'tests/test_graph_authoring*.py'
+      - 'tests/test_effect_graph_parameters.py'
+      - 'integration/qualify_graph_*.py'
+      - 'integration/qualify_authoring_*.py'
+      - 'pyproject.toml'
+      - '.github/workflows/authoring.yml'
   pull_request:
+    paths: *authoring_paths
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: authoring-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   POWERSHELL_TELEMETRY_OPTOUT: '1'

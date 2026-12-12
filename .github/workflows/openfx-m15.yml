@@ -1,10 +1,14 @@
 name: M15.3 owned OpenFX v1 Filter/RGBA8 qualification
 
 on:
+  workflow_call:
   push:
     branches: [main]
-    paths:
+    paths: &openfx_paths
       - 'src/framerudiments/openfx_*.py'
+      - 'src/framerudiments/preview_process_scope.py'
+      - 'src/framerudiments/io.py'
+      - 'scripts/Invoke-Tests.ps1'
       - 'tests/test_openfx_m15.py'
       - 'tests/fixtures/openfx_m15/**'
       - 'integration/qualify_openfx_m15.py'
@@ -13,12 +17,13 @@ on:
       - '.github/workflows/openfx-m15.yml'
       - 'pyproject.toml'
   pull_request:
+    paths: *openfx_paths
   workflow_dispatch:
 
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: openfx-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

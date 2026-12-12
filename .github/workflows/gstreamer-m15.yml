@@ -1,11 +1,16 @@
 name: M15 GStreamer export, VFR ingest and RTP/TCP session qualification
 
 on:
+  workflow_call:
   push:
     branches: [main]
-    paths:
+    paths: &gstreamer_paths
       - 'src/framerudiments/gstreamer_m15*.py'
       - 'src/framerudiments/gstreamer_ingest_m15.py'
+      - 'src/framerudiments/video_adapters.py'
+      - 'src/framerudiments/encoding.py'
+      - 'src/framerudiments/io.py'
+      - 'scripts/Invoke-Tests.ps1'
       - 'src/framerudiments/gstreamer_session_m15.py'
       - 'src/framerudiments/gstreamer_recording_m15.py'
       - 'src/framerudiments/work_cache.py'
@@ -23,16 +28,16 @@ on:
       - 'docs/rtp-tcp-m15.md'
       - 'docs/rtp-session-m15.md'
       - 'docs/rtp-recording-m15.md'
-      - 'docs/m15-integration-plan.md'
       - '.github/workflows/gstreamer-m15.yml'
       - 'pyproject.toml'
   pull_request:
+    paths: *gstreamer_paths
   workflow_dispatch:
 
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: gstreamer-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

@@ -146,14 +146,16 @@ spectrum/spectrogram modes, and 64 to motion modes; override for longer trails.
 
 ## Public CI gallery and verification
 
-`.github/workflows/visualisation-gallery.yml` builds the entire test gallery on
-PRs and main. It first runs the full visualisation mode tests and linting, then
+The [gallery workflow](../.github/workflows/visualisation-gallery.yml) builds
+the entire gallery only after [a successful release](ci-workflows.md). It runs
+the visualisation tests and linting at the exact published tag, then
 renders **four** frames per registered mode and twelve native-modulated style scenes, checks every expected preview and
 publishes the complete `catalogue.json` and HTML/PNG site as a portable Actions
-artifact. **Only main** (or manual runs on main) can deploy via GitHub Pages;
-PRs run verification without publishing unreviewed changes. Configure repository
+artifact. Deployment still uses the **main-only** GitHub Pages environment;
+the completed-release workflow runs from the default branch and checks out the
+tag for content. PRs do not rebuild or publish the gallery. Configure repository
 Settings → Pages → **Source: GitHub Actions** once. The public URL after the
-first successful main deployment is:
+first successful release deployment is:
 
 https://kieransimkin.github.io/FrameRudiments/
 

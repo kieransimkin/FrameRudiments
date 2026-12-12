@@ -1,24 +1,30 @@
 name: M14.5 live vision preview and revision cancellation
 on:
+  workflow_call:
   push:
     branches: [main]
-    paths:
+    paths: &vision_live_paths
       - 'src/framerudiments/vision_*.py'
       - 'src/framerudiments/preview_native_renderer.py'
       - 'src/framerudiments/preview_quality.py'
       - 'src/framerudiments/preview_stream_s2.py'
       - 'src/framerudiments/effect_graph_integration.py'
       - 'src/framerudiments/compositor.py'
+      - 'src/framerudiments/project.py'
+      - 'src/framerudiments/preview_process_scope.py'
+      - 'scripts/Invoke-Tests.ps1'
+      - 'pyproject.toml'
       - 'tests/test_vision_live_m14.py'
       - 'authoring/src/StreamPreview.tsx'
       - 'docs/vision-live-m14-5.md'
       - '.github/workflows/vision-live-m14.yml'
   pull_request:
+    paths: *vision_live_paths
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: vision-live-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   live-vision:

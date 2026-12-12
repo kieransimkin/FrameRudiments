@@ -1,10 +1,15 @@
 name: M13 OpenTimelineIO exact-frame interoperability
 
 on:
+  workflow_call:
   push:
     branches: [main]
-    paths:
+    paths: &timeline_paths
       - 'src/framerudiments/timeline_otio*.py'
+      - 'src/framerudiments/project.py'
+      - 'src/framerudiments/video_adapters.py'
+      - 'src/framerudiments/io.py'
+      - 'scripts/Invoke-Tests.ps1'
       - 'tests/test_timeline_otio*.py'
       - 'tests/test_m13_timeline_pages.py'
       - 'scripts/generate_m13_timeline_example.py'
@@ -12,12 +17,13 @@ on:
       - '.github/workflows/timeline-otio-m13.yml'
       - 'pyproject.toml'
   pull_request:
+    paths: *timeline_paths
   workflow_dispatch:
 
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: timeline-otio-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
