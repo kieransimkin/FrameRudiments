@@ -9,11 +9,11 @@ from framerudiments.io import read_json, sha256
 
 
 @pytest.mark.parametrize(('line', 'mode'), [
-    ('1 2 4 4194304 2 4096\nSoftware', 'hardware'),
-    ('1 2 2 4194304 2 4096\nHardware', 'software'),
-    ('1 2 4 4194304 2 44\nSoftware', 'software'),
-    ('1 2 4 -1 2 4096\nSoftware', 'software'),
-    ('1 2 4 4194304 2 4096\nSoftware\nextra', 'software'),
+    ('FR_VULKAN_DEVICE 1 2 4 4194304 2 4096\nSoftware', 'hardware'),
+    ('FR_VULKAN_DEVICE 1 2 2 4194304 2 4096\nHardware', 'software'),
+    ('FR_VULKAN_DEVICE 1 2 4 4194304 2 44\nSoftware', 'software'),
+    ('FR_VULKAN_DEVICE 1 2 4 -1 2 4096\nSoftware', 'software'),
+    ('FR_VULKAN_DEVICE 1 2 4 4194304 2 4096\nSoftware\nFR_VULKAN_DEVICE 1 2 4 4194304 2 4096', 'software'),
 ])
 def test_receipt_rejects_wrong_device_or_resources(line, mode):
     with pytest.raises(ValueError, match='Vulkan device'):
@@ -41,7 +41,7 @@ def test_publication_requires_five_native_frames_and_matching_identity(tmp_path,
         if bad == 'changed':
             Path(command[0]).write_bytes(b'changed native fixture')
         (cwd / 'result.rgba').write_bytes(pixels)
-        return '1 2 4 4194304 2 4096\nSoftware reference\n'
+        return 'FR_VULKAN_DEVICE 1 2 4 4194304 2 4096\nSoftware reference\nLoader advisory on stderr\n'
 
     monkeypatch.setattr(vk, '_run', run)
     target = tmp_path / 'proof'

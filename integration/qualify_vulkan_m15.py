@@ -23,16 +23,21 @@ SCHEMA = 'framerudiments.vulkan-dissolve-qualification.v1'
 
 def _device_receipt(text, device_class):
     lines = text.splitlines()
-    if len(lines) != 2 or not 1 <= len(lines[1]) <= 255:
+    positions = [n for n, line in enumerate(lines) if line.startswith('FR_VULKAN_DEVICE ')]
+    if len(positions) != 1 or positions[0] + 1 >= len(lines):
         raise ValueError('Invalid Vulkan device receipt')
+    row = positions[0]
+    name = lines[row + 1]
+    if not 1 <= len(name) <= 255 or not name.isascii() or not name.isprintable():
+        raise ValueError('Invalid Vulkan device name')
     try:
-        vendor, device, kind, api, driver, allocated = map(int, lines[0].split())
+        vendor, device, kind, api, driver, allocated = map(int, lines[row].split()[1:])
     except ValueError as exc:
         raise ValueError('Invalid Vulkan device receipt') from exc
     if (kind not in ({4} if device_class == 'software' else {1, 2}) or not 3 * NBYTES <= allocated <= 3 * 1024**2
             or not all(0 <= x < 2**32 for x in (vendor, device, api, driver)) or api < 1 << 22):
         raise ValueError('Vulkan device class, API or allocation does not match the plan')
-    return {'vendor_id': vendor, 'device_id': device, 'name': lines[1], 'device_type': kind,
+    return {'vendor_id': vendor, 'device_id': device, 'name': name, 'device_type': kind,
             'api_version': f'{(api >> 22) & 127}.{(api >> 12) & 1023}.{api & 4095}',
             'driver_version_raw': driver, 'allocated_buffer_bytes': allocated}
 

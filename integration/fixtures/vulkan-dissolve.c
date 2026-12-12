@@ -189,7 +189,7 @@ int main(int argc, char **argv) {
     if (!raw) goto cleanup;
     size_t written = fwrite(output, 1, sizeof output, raw);
     if (fclose(raw) || written != sizeof output) goto cleanup;
-    printf("%u %u %u %u %u %llu\n", properties.vendorID, properties.deviceID,
+    printf("FR_VULKAN_DEVICE %u %u %u %u %u %llu\n", properties.vendorID, properties.deviceID,
            properties.deviceType, properties.apiVersion, properties.driverVersion, (unsigned long long)allocated);
     print_name(properties.deviceName);
     status = 0;
