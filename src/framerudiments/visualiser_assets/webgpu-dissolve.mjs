@@ -1,12 +1,12 @@
 import {createRequire} from 'node:module';
-import {readFile, mkdtemp} from 'node:fs/promises';
+import {readFile, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {closeButterchurnResources} from './butterchurn-cleanup.mjs';
 
-// This worker executes only the repository-owned dissolve. Its parent owns the
-// process tree and passes one bounded synthetic fixture from private staging.
-const [runtime, executablePath, mode, fixturePath, work] = process.argv.slice(2);
-let browser, page, scopedProcess, profile;
+// The parent owns the process tree. All image bytes come from its private staging.
+const [runtime, executablePath, mode, fixturePath, work, profile] = process.argv.slice(2);
+let browser, page, scopedProcess, cleaned = false;
 try {
   if (!['swiftshader', 'default'].includes(mode)) throw new Error('Unsupported WebGPU launch mode');
   const require = createRequire(join(runtime, 'package.json'));
@@ -15,9 +15,39 @@ try {
   }
   const puppeteer = require('puppeteer-core');
   const {launch, CDP_WEBSOCKET_ENDPOINT_REGEX} = require('@puppeteer/browsers');
+  if ((await stat(fixturePath)).size > 16000) throw Error('WebGPU request exceeds its byte limit');
   const fixture = JSON.parse(await readFile(fixturePath, 'utf8'));
-  profile = await mkdtemp(join(work, 'owned-webgpu-'));
-  const flags = ['--enable-unsafe-webgpu', '--remote-debugging-port=0'];
+  const binary = fixture.input === 'rgba-files-v1';
+  const {width = 19, height = 11, cases} = fixture;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
+      width > 1920 || height > 1080 || (!binary && (width !== 19 || height !== 11)) ||
+      !Array.isArray(cases) || cases.length < 1 || cases.length > 16 ||
+      width * height * 4 * cases.length > 32 * 1024 * 1024 || cases.some(row =>
+        !Array.isArray(row) || row.length !== 5 || row.some((v,i) => !Number.isFinite(v) ||
+          (i === 1 ? !Number.isInteger(v) || v < 0 || v > 5 : v < 0 || v > 1)))) {
+    throw Error('Invalid bounded transition request');
+  }
+  const bytes = width * height * 4;
+  async function source(side) {
+    if (!binary) {
+      const values = fixture[side];
+      if (!Array.isArray(values) || values.length !== bytes || values.some(v => !Number.isInteger(v) || v < 0 || v > 255)) {
+        throw Error('Invalid RGBA8 qualification input');
+      }
+      return Buffer.from(values);
+    }
+    const path = join(work, side + '.rgba');
+    if ((await stat(path)).size !== bytes) throw Error('Invalid length of staged RGBA8 input');
+    const data = await readFile(path);
+    if (data.length !== bytes) throw Error('Staged RGBA8 input changed');
+    return data;
+  }
+  const a = (await source('a')).toString('base64');
+  const b = (await source('b')).toString('base64');
+  const document = join(profile, 'fixture.html');
+  await writeFile(document, '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'">');
+  const url = pathToFileURL(document).href;
+  const flags = ['--enable-unsafe-webgpu', '--remote-debugging-port=0', '--disable-component-update'];
   if (mode === 'swiftshader') flags.push('--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader');
   scopedProcess = launch({executablePath, env:process.env, detached:false,
     handleSIGINT:false, handleSIGTERM:false, handleSIGHUP:false,
@@ -26,31 +56,30 @@ try {
   browser = await puppeteer.connect({browserWSEndpoint:endpoint, protocolTimeout:15000});
   page = await browser.newPage();
   await page.setRequestInterception(true);
-  page.on('request', request => request.url() === 'https://framerudiments.invalid/webgpu'
-    ? request.respond({contentType:'text/html', body:'<!doctype html><title>WebGPU dissolve qualification</title>'})
-    : request.abort());
-  await page.goto('https://framerudiments.invalid/webgpu', {waitUntil:'load', timeout:10000});
+  page.on('request', request => request.url() === url ? request.continue() : request.abort());
+  await page.goto(url, {waitUntil:'domcontentloaded', timeout:10000});
 
   const shader = `
     @group(0) @binding(0) var<storage, read> a: array<u32>;
     @group(0) @binding(1) var<storage, read> b: array<u32>;
     @group(0) @binding(2) var<storage, read_write> dest: array<u32>;
-    struct Params { pixels: u32, progress: f32, shape: u32, feather: f32, center: vec2<f32> };
+    struct Params { width: u32, height: u32, progress: f32, shape: u32, feather: f32, cx: f32, cy: f32 };
     @group(0) @binding(3) var<uniform> params: Params;
     @compute @workgroup_size(64) fn dissolve(@builtin(global_invocation_id) gid: vec3<u32>) {
-      let i = gid.x;
-      if (i >= params.pixels) { return; }
+      if (gid.x >= params.width || gid.y >= params.height) { return; }
+      let i = gid.y * params.width + gid.x;
       let p = params.progress;
       if (p == 0.0) { dest[i] = a[i]; return; }
       if (p == 1.0) { dest[i] = b[i]; return; }
       var weight = p;
       if (params.shape != 4u) {
-        let x = (f32(i % 19u) + 0.5) / 19.0;
-        let y = (f32(i / 19u) + 0.5) / 11.0;
+        let x = (f32(gid.x) + 0.5) / f32(params.width);
+        let y = (f32(gid.y) + 0.5) / f32(params.height);
         var coordinate: f32;
         if (params.shape == 5u) {
-          let radius = length(max(params.center, vec2<f32>(1.0)-params.center));
-          coordinate = distance(vec2<f32>(x,y), params.center) / radius;
+          let center = vec2<f32>(params.cx, params.cy);
+          let radius = length(max(center, vec2<f32>(1.0)-center));
+          coordinate = distance(vec2<f32>(x,y), center) / radius;
         } else {
           coordinate = array<f32, 4>(x, 1.0-x, y, 1.0-y)[params.shape];
         }
@@ -70,13 +99,24 @@ try {
       if (alpha > 0.0) { rgb = (ax * x.rgb + ay * y.rgb) / alpha; }
       dest[i] = pack4x8unorm(vec4<f32>(rgb, alpha));
     }`;
-  const evidence = await page.evaluate(async ({shader, fixture, mode}) => {
+  if (binary) await page.exposeFunction('stageFrame', async (index, encoded) => {
+    if (!Number.isInteger(index) || index < 0 || index >= cases.length || typeof encoded !== 'string' ||
+        encoded.length !== Math.ceil(bytes/3)*4) throw Error('Invalid staged WebGPU result');
+    const data = Buffer.from(encoded, 'base64');
+    if (data.length !== bytes) throw Error('Invalid staged WebGPU byte count');
+    await writeFile(join(work, `frame-${index}.rgba`), data, {flag:'wx'});
+  });
+  const evidence = await page.evaluate(async ({shader,a,b,width,height,cases,mode,binary,bytes}) => {
     if (!navigator.gpu) throw Error('Browser WebGPU is unavailable');
     const adapter = await navigator.gpu.requestAdapter({forceFallbackAdapter:mode === 'swiftshader'});
     if (!adapter) throw Error('Requested WebGPU adapter unavailable');
     const {vendor, architecture, device:deviceId, description, isFallbackAdapter} = adapter.info;
     if (isFallbackAdapter !== (mode === 'swiftshader')) {
       throw Error('WebGPU adapter did not match the explicitly selected fallback policy');
+    }
+    if (adapter.limits.maxBufferSize < bytes || adapter.limits.maxStorageBufferBindingSize < bytes ||
+        adapter.limits.maxComputeWorkgroupsPerDimension < Math.max(Math.ceil(width/64), height)) {
+      throw Error('Requested WebGPU adapter cannot admit the image buffers');
     }
     const device = await adapter.requestDevice();
     const buffers = [];
@@ -86,13 +126,6 @@ try {
       return buffer;
     };
     try {
-      const {a,b,cases} = fixture;
-      const bytes = a.length;
-      if (bytes !== 19*11*4 || bytes !== b.length || ![5,7,10].includes(cases.length) || cases.some(
-        ([progress,shape,feather,cx,cy]) => !(progress >= 0 && progress <= 1 && Number.isInteger(shape)
-          && shape >= 0 && shape <= 5 && feather >= 0 && feather <= 1 && cx >= 0 && cx <= 1 && cy >= 0 && cy <= 1))) {
-        throw Error('Invalid bounded transition fixture');
-      }
       device.pushErrorScope('validation');
       const module = device.createShaderModule({code:shader});
       if ((await module.getCompilationInfo()).messages.some(message => message.type === 'error')) {
@@ -103,48 +136,58 @@ try {
       const rhs = make(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
       const out = make(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
       const readback = make(bytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
-      const uniform = make(24, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+      const uniform = make(28, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
         entries:[lhs,rhs,out,uniform].map((buffer,binding) => ({binding,resource:{buffer}}))});
-      device.queue.writeBuffer(lhs,0,Uint8Array.from(a));
-      device.queue.writeBuffer(rhs,0,Uint8Array.from(b));
-      const params = new DataView(new ArrayBuffer(24));
-      params.setUint32(0,bytes/4,true);
+      const decode = input => Uint8Array.from(atob(input), c => c.charCodeAt(0));
+      device.queue.writeBuffer(lhs,0,decode(a));
+      device.queue.writeBuffer(rhs,0,decode(b));
+      const params = new DataView(new ArrayBuffer(28));
+      params.setUint32(0,width,true);
+      params.setUint32(4,height,true);
       const outputs = [];
       const start = performance.now();
-      for (const [value,shape,feather,cx,cy] of cases) {
-        params.setFloat32(4,value,true);
-        params.setUint32(8,shape,true);
-        params.setFloat32(12,feather,true);
-        params.setFloat32(16,cx,true);
-        params.setFloat32(20,cy,true);
+      for (const [index,[value,shape,feather,cx,cy]] of cases.entries()) {
+        params.setFloat32(8,value,true);
+        params.setUint32(12,shape,true);
+        params.setFloat32(16,feather,true);
+        params.setFloat32(20,cx,true);
+        params.setFloat32(24,cy,true);
         device.queue.writeBuffer(uniform,0,params);
         const commands = device.createCommandEncoder();
         const compute = commands.beginComputePass();
         compute.setPipeline(pipeline);
         compute.setBindGroup(0,group);
-        compute.dispatchWorkgroups(Math.ceil(bytes/256));
+        compute.dispatchWorkgroups(Math.ceil(width/64), height);
         compute.end();
         commands.copyBufferToBuffer(out,0,readback,0,bytes);
         device.queue.submit([commands.finish()]);
         await readback.mapAsync(GPUMapMode.READ);
-        outputs.push(Array.from(new Uint8Array(readback.getMappedRange())));
+        const data = new Uint8Array(readback.getMappedRange()).slice();
         readback.unmap();
+        if (binary) {
+          const chunks = [];
+          for (let offset=0; offset<data.length; offset+=16384) {
+            chunks.push(String.fromCharCode(...data.subarray(offset,offset+16384)));
+          }
+          await window.stageFrame(index,btoa(chunks.join('')));
+        } else outputs.push(Array.from(data));
       }
       const error = await device.popErrorScope();
       if (error) throw Error('WebGPU dissolve validation failed');
       return {adapter:{vendor,architecture,device:deviceId,description,isFallbackAdapter},
-        outputs, logical_buffer_bytes:4*bytes+24, dispatch_readback_ms:performance.now()-start};
+        ...(binary ? {frame_count:cases.length} : {outputs}),
+        logical_buffer_bytes:4*bytes+28, dispatch_readback_ms:performance.now()-start};
     } finally {
       for (const buffer of buffers) buffer.destroy();
       device.destroy();
     }
-  }, {shader, fixture, mode});
+  }, {shader,a,b,width,height,cases,mode,binary,bytes});
   evidence.browser = await browser.version();
   evidence.node = process.version;
   evidence.cleanup = await closeButterchurnResources({page,browser,scopedProcess,profile});
-  page = browser = scopedProcess = profile = undefined;
+  cleaned = true;
   process.stdout.write(JSON.stringify(evidence));
 } finally {
-  if (profile) await closeButterchurnResources({page,browser,scopedProcess,profile});
+  if (!cleaned && profile) await closeButterchurnResources({page,browser,scopedProcess,profile});
 }

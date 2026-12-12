@@ -26,7 +26,7 @@ def _reply(*, damage=None, profile='dissolve'):
     if damage:
         damage(output)
     return {'adapter': {'isFallbackAdapter': True}, 'browser': 'fixture-browser', 'node': 'fixture-node',
-            'outputs': output, 'logical_buffer_bytes': 4 * len(output[0]) + 24, 'dispatch_readback_ms': 1,
+            'outputs': output, 'logical_buffer_bytes': 4 * len(output[0]) + 28, 'dispatch_readback_ms': 1,
             'cleanup': dict.fromkeys(('browser_closed', 'page_closed', 'owned_profile_removed',
                                       'owned_process_closed'), True)}
 
@@ -37,7 +37,7 @@ def test_receipt_pins_native_outputs_and_omits_local_paths(tmp_path, local, monk
     cases = webgpu.configs(profile)
 
     def run(command, work):
-        fixture = read_json(Path(command[-2]))
+        fixture = read_json(Path(command[-3]))
         assert len(fixture['a']) == len(fixture['b']) == SIZE[0] * SIZE[1] * 4
         assert fixture['cases'] == [list(webgpu.wire_parameters(case)) for case in cases]
         assert not target.exists() and work.parent == tmp_path
@@ -112,3 +112,22 @@ def test_runtime_pin_precedes_browser_launch(tmp_path, local, monkeypatch):
     monkeypatch.setattr(webgpu, '_run_browser', lambda *_: pytest.fail('must not start the browser'))
     with pytest.raises(ValueError, match='pinned Butterchurn'):
         webgpu.qualify_dissolve(tmp_path / 'proof', **local)
+
+
+def test_process_failure_removes_only_the_owned_browser_profile(tmp_path, monkeypatch):
+    work = tmp_path / 'work'
+    work.mkdir()
+    unrelated = tmp_path / 'unrelated'
+    unrelated.mkdir()
+
+    def fail(command, directory):
+        assert directory == work
+        profile = Path(command[-1])
+        assert profile.parent == tmp_path and profile.name.startswith('.wp-')
+        (profile / 'browser-state').write_bytes(b'owned')
+        raise TimeoutError('fixture timeout')
+
+    monkeypatch.setattr(webgpu, '_run_browser', fail)
+    with pytest.raises(TimeoutError, match='fixture timeout'):
+        webgpu._browser_result(['browser'], work / 'input.json', work)
+    assert work.is_dir() and unrelated.is_dir() and not list(tmp_path.glob('.wp-*'))

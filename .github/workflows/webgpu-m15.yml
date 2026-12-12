@@ -5,23 +5,29 @@ on:
   pull_request:
     paths:
       - 'src/framerudiments/webgpu_m15.py'
+      - 'src/framerudiments/webgpu_transition_m15.py'
       - 'src/framerudiments/gpu_dissolve_fixture.py'
       - 'src/framerudiments/visualiser_assets/**'
       - 'src/framerudiments/effect_graph*'
       - 'src/framerudiments/preview_process_scope.py'
       - 'integration/qualify_webgpu_m15.py'
+      - 'integration/qualify_webgpu_transition_m15.py'
       - 'tests/test_webgpu_m15.py'
+      - 'tests/test_webgpu_transition_m15.py'
       - '.github/workflows/webgpu-m15.yml'
   push:
     branches: [main]
     paths:
       - 'src/framerudiments/webgpu_m15.py'
+      - 'src/framerudiments/webgpu_transition_m15.py'
       - 'src/framerudiments/gpu_dissolve_fixture.py'
       - 'src/framerudiments/visualiser_assets/**'
       - 'src/framerudiments/effect_graph*'
       - 'src/framerudiments/preview_process_scope.py'
       - 'integration/qualify_webgpu_m15.py'
+      - 'integration/qualify_webgpu_transition_m15.py'
       - 'tests/test_webgpu_m15.py'
+      - 'tests/test_webgpu_transition_m15.py'
       - '.github/workflows/webgpu-m15.yml'
   workflow_dispatch:
 
@@ -55,7 +61,9 @@ jobs:
           python -m pip install -e '.[gpu,dev]'
           framerudiments effects-setup butterchurn "$RUNNER_TEMP/fr-webgpu-runtime"
       - name: Check admission and rollback without a browser
-        run: pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_webgpu_m15.py
+        run: >-
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q
+          tests/test_webgpu_m15.py tests/test_webgpu_transition_m15.py
       - name: Require actual WebGPU, CPU and Mesa pixel parity
         run: |
           python integration/qualify_webgpu_m15.py \
@@ -68,6 +76,11 @@ jobs:
           python integration/qualify_webgpu_m15.py \
             --browser "$(command -v google-chrome)" --runtime "$RUNNER_TEMP/fr-webgpu-runtime" \
             --mode swiftshader --profile radial --gl-reference --output webgpu-radial-qualification
+      - name: Require pinned PNGs to render through the new offline WebGPU adapter
+        run: |
+          python integration/qualify_webgpu_transition_m15.py \
+            --browser "$(command -v google-chrome)" --runtime "$RUNNER_TEMP/fr-webgpu-runtime" \
+            --mode swiftshader --output webgpu-transition-qualification
       - uses: actions/upload-artifact@v6
         with:
           name: webgpu-dissolve-parity
@@ -82,4 +95,9 @@ jobs:
         with:
           name: webgpu-radial-parity
           path: webgpu-radial-qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: webgpu-offline-transition-parity
+          path: webgpu-transition-qualification/
           if-no-files-found: error

@@ -1,5 +1,8 @@
 # M15.5 — WebGPU transition qualification
 
+To render your own checksum-pinned local PNGs instead of the fixed fixture, use
+the [offline WebGPU transition adapter](webgpu-transition-m15.md).
+
 This **developer qualification route**, not a compositor backend, runs a fixed
 two-source RGBA8 dissolve in a local Chromium browser. It compiles the checked-in
 WGSL, dispatches on the requested WebGPU adapter, and compares every read-back

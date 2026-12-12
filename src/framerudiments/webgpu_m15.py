@@ -3,8 +3,10 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import shutil
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
+from time import monotonic, sleep
 
 from PIL import Image
 
@@ -68,7 +70,7 @@ def _run_browser(command, directory):
             raise RuntimeError('Invalid WebGPU worker handshake')
         scope = ParentProcessScope(process, mode=mode)
         parent.send(True)
-        if not parent.poll(45):
+        if not parent.poll(65):
             raise TimeoutError('WebGPU qualification exceeded its deadline')
         ok, result = parent.recv()
         if not ok:
@@ -77,39 +79,65 @@ def _run_browser(command, directory):
     except EOFError as exc:
         raise RuntimeError('WebGPU worker exited before its receipt') from exc
     finally:
-        if scope is not None:
-            scope.terminate(timeout_seconds=5)
-        elif process.pid is not None:
-            process.terminate()  # No browser was admitted without scope ownership.
-            process.join(5)
-            if process.is_alive():
-                raise RuntimeError('Unauthorised WebGPU worker did not terminate')
-        parent.close()
-        child.close()
-        process.close()
+        try:
+            if scope is not None:
+                scope.terminate(timeout_seconds=5)
+            elif process.pid is not None:
+                process.terminate()  # No browser was admitted without scope ownership.
+                process.join(5)
+                if process.is_alive():
+                    raise RuntimeError('Unauthorised WebGPU worker did not terminate')
+        finally:
+            parent.close()
+            child.close()
+            process.close()
 
 
-def _pixels(result, *, mode, expected_bytes, case_count):
+def _clean_browser_profile(profile):
+    # After scope termination Windows may release Chromium's file locks a
+    # little later. Only retry the exact profile owned by this invocation.
+    deadline = monotonic() + 8
+    while profile.exists():
+        try:
+            shutil.rmtree(profile)
+        except PermissionError:
+            if monotonic() >= deadline:
+                raise
+            sleep(.2)
+
+
+def _browser_result(command, fixture, work):
+    profile = Path(mkdtemp(prefix='.wp-', dir=work.parent))
+    try:
+        return _run_browser([*command, str(fixture), str(work), str(profile)], work)
+    finally:
+        _clean_browser_profile(profile)
+
+
+def _validate_runtime_receipt(result, *, mode, expected_bytes):
     if not isinstance(result, dict) or not isinstance(result.get('adapter'), dict) or (
             result['adapter'].get('isFallbackAdapter') is not (mode == 'swiftshader')):
         raise ValueError('WebGPU receipt does not identify the requested adapter policy')
     if result.get('cleanup') != {'browser_closed': True, 'page_closed': True,
                                  'owned_profile_removed': True, 'owned_process_closed': True}:
         raise ValueError('WebGPU receipt does not verify browser cleanup')
+    if result.get('logical_buffer_bytes') != 4 * expected_bytes + 28:
+        raise ValueError('WebGPU receipt has an invalid resource payload')
+
+
+def _pixels(result, *, mode, expected_bytes, case_count):
+    _validate_runtime_receipt(result, mode=mode, expected_bytes=expected_bytes)
     outputs = result.get('outputs')
     if (not isinstance(outputs, list) or len(outputs) != case_count or
             any(not isinstance(row, list) or len(row) != expected_bytes or
-                any(type(v) is not int or not 0 <= v <= 255 for v in row) for row in outputs) or
-            result.get('logical_buffer_bytes') != 4 * expected_bytes + 24):
+                any(type(v) is not int or not 0 <= v <= 255 for v in row) for row in outputs)):
         raise ValueError('WebGPU receipt has an invalid pixel or resource payload')
     return [bytes(row) for row in outputs]
 
 
-def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=False, profile='dissolve'):
-    """Run a fixed WGSL fixture and compare complete RGBA8 readback with references."""
+def _browser_runtime(browser, runtime, mode, node):
     if mode not in {'default', 'swiftshader'}:
         raise ValueError('Explicit WebGPU mode must be default or swiftshader')
-    cases = configs(profile)
     browser = _local_browser(browser)
     node = _executable(node, 'node')
     if not browser or not node:
@@ -119,6 +147,20 @@ def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=
     lock_pin = sha256(_ASSETS / 'package-lock.json')
     if not lock.is_file() or sha256(lock) != lock_pin:
         raise ValueError('Use the existing pinned Butterchurn dependency setup for Puppeteer')
+    worker = _ASSETS / 'webgpu-dissolve.mjs'
+    pins = {Path(browser): sha256(browser), lock: lock_pin, worker: sha256(worker)}
+    return [node, str(worker), str(runtime), browser, mode], pins
+
+
+def _check_browser_runtime(pins):
+    if any(sha256(path) != digest for path, digest in pins.items()):
+        raise ValueError('Selected WebGPU runtime changed during execution')
+
+
+def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=False, profile='dissolve'):
+    """Run a fixed WGSL fixture and compare complete RGBA8 readback with references."""
+    cases = configs(profile)
+    command, pins = _browser_runtime(browser, runtime, mode, node)
     target = _target_directory(output)
     _probe_capture_parent(target.parent)
     a, b = _sources()
@@ -132,18 +174,14 @@ def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=
             gl = [backend.render_transition(a, b, config).tobytes() for config in cases]
         finally:
             backend.close()
-    worker = _ASSETS / 'webgpu-dissolve.mjs'
-    browser_pin = sha256(browser)
-    worker_pin = sha256(worker)
     with TemporaryDirectory(prefix='.fr-m15-webgpu-', dir=target.parent) as work:
         directory = Path(work)
         fixture = directory / 'inputs.json'
         write_json(fixture, {'a': list(a.tobytes()), 'b': list(b.tobytes()),
                              'cases': [wire_parameters(case) for case in cases]})
-        result = _run_browser([node, str(worker), str(runtime), browser, mode, str(fixture), work], directory)
+        result = _browser_result(command, fixture, directory)
         outputs = _pixels(result, mode=mode, expected_bytes=len(cpu[0]), case_count=len(cases))
-        if sha256(browser) != browser_pin or sha256(lock) != lock_pin or sha256(worker) != worker_pin:
-            raise ValueError('Selected WebGPU runtime changed during qualification')
+        _check_browser_runtime(pins)
         reports = []
         for index, (case, actual, reference) in enumerate(zip(cases, outputs, cpu, strict=True)):
             progress = case['progress']
@@ -159,8 +197,9 @@ def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=
                             'max_cpu_error': error, 'max_opengl_error': gl_error})
         fixture.unlink()
         report = {'schema': SCHEMA, 'mode': mode, 'dimensions': list(_SIZE), 'cases': reports,
-                  'adapter': result['adapter'], 'browser': result['browser'], 'browser_sha256': browser_pin,
-                  'node': result['node'], 'worker_sha256': worker_pin, 'package_lock_sha256': lock_pin,
+                  'adapter': result['adapter'], 'browser': result['browser'], 'browser_sha256': pins[Path(command[3])],
+                  'node': result['node'], 'worker_sha256': pins[Path(command[1])],
+                  'package_lock_sha256': pins[Path(command[2]) / 'package-lock.json'],
                   'opengl_reference': renderer, 'logical_buffer_bytes': result['logical_buffer_bytes'],
                   'dispatch_readback_ms': result['dispatch_readback_ms'], 'cleanup': result['cleanup'],
                   'production_backend_supported': False, 'physical_gpu_qualified': False}
