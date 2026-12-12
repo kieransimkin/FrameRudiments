@@ -34,12 +34,12 @@ def test_matte_options_and_wire_cutoff(batch, schema):
     request = TransitionRequest.load(batch)
     assert request.matte == bytes((5, 20, 50, 128)) * 35
     assert 'mask_gamma' not in request.cases[0]
-    assert wire_parameters(request.cases[0]) == (0, 8, 0, 1, 1, 0)
-    assert wire_parameters(request.cases[1]) == pytest.approx((.9, 11, .1, -.2, 2.5, 0))
+    assert wire_parameters(request.cases[0]) == (0, 8, 0, 1, 1, 0, 0, 0)
+    assert wire_parameters(request.cases[1]) == pytest.approx((.9, 11, .1, -.2, 2.5, 0, 0, 0))
     assert request.evidence()['source_sha256']['matte'] == doc['matte']['sha256']
 
 
-@pytest.mark.parametrize('damage', ['missing', 'unused', 'pin', 'size', 'traversal', 'chroma', 'gamma', 'invert', 'cutoff'])
+@pytest.mark.parametrize('damage', ['missing', 'unused', 'pin', 'size', 'traversal', 'channel', 'gamma', 'invert', 'cutoff'])
 def test_invalid_matte_admission(batch, damage):
     doc = read_json(batch)
     if damage == 'missing':
@@ -55,7 +55,7 @@ def test_invalid_matte_admission(batch, damage):
     elif damage == 'traversal':
         doc['matte']['path'] = '../matte.png'
     else:
-        doc['frames'][1].update({'chroma': {'matte_channel': 'chroma'}, 'gamma': {'mask_gamma': .09},
+        doc['frames'][1].update({'channel': {'matte_channel': 'red'}, 'gamma': {'mask_gamma': .09},
                                  'invert': {'invert': 1}, 'cutoff': {'threshold': 1.1}}[damage])
     write_json(batch, doc)
     with pytest.raises(ValueError):
@@ -76,6 +76,33 @@ def test_gamma_is_not_accepted_by_other_transition_styles(batch):
     doc['frames'][1] = dict(transition_style='zoom', progress=.5, mask_gamma=2)
     write_json(batch, doc)
     with pytest.raises(ValueError, match='mask_gamma'):
+        TransitionRequest.load(batch)
+
+
+@pytest.mark.parametrize('schema', [SCHEMA, LEGACY_SCHEMA])
+def test_chroma_fields_are_pinned_and_encoded_per_frame(batch, schema):
+    doc = read_json(batch)
+    doc['schema'] = schema
+    doc['frames'][0].update(matte_channel='chroma')
+    doc['frames'][1].update(matte_channel='chroma', invert=True, key_color='#A1b2C3', tolerance=.2, softness=0)
+    write_json(batch, doc)
+    request = TransitionRequest.load(batch)
+    assert request.cases[0]['key_space'] == 'rgb'
+    assert request.cases[1]['key_color'] == '#a1b2c3'
+    assert wire_parameters(request.cases[0]) == (0, 12, 0, 1, 1, .1, 0x00ff00, .1)
+    assert wire_parameters(request.cases[1]) == (.5, 13, 0, .5, 1, .2, 0xa1b2c3, 0)
+
+
+@pytest.mark.parametrize('fields', [
+    {'key_color': 'green'}, {'key_color': '#00ff0080'}, {'key_color': [0, 255, 0]},
+    {'key_space': 'oklab'}, {'key_color': '#0f0'}, {'tolerance': -1}, {'softness': True},
+    {'softness': 1.01}, {'matte_channel': 'alpha', 'key_color': '#00ff00'}, {'key_colors': ['#00ff00']},
+])
+def test_invalid_chroma_fields_cannot_enter_a_batch(batch, fields):
+    doc = read_json(batch)
+    doc['frames'][1].update({'matte_channel': 'chroma', **fields})
+    write_json(batch, doc)
+    with pytest.raises(ValueError):
         TransitionRequest.load(batch)
 
 
@@ -124,14 +151,14 @@ def test_matte_stage_and_pin_are_transactional(batch, tmp_path, monkeypatch, bac
             for i, payload in enumerate(readback(staging)):
                 (staging / f'frame-{i}.rgba').write_bytes(payload)
             return {'adapter': {'isFallbackAdapter': True}, 'browser': 'test', 'node': 'test', 'frame_count': 3,
-                    'logical_buffer_bytes': (4 if damage == 'allocation' else 5) * frame_bytes + 32,
+                    'logical_buffer_bytes': (4 if damage == 'allocation' else 5) * frame_bytes + 40,
                     'cleanup': dict.fromkeys(('browser_closed', 'page_closed', 'owned_profile_removed',
                                               'owned_process_closed'), True)}
 
         monkeypatch.setattr(wg, '_browser_result', run)
         render = wg.render_transition_batch
         options = {'browser': browser, 'runtime': tmp_path, 'mode': 'swiftshader'}
-        logical = 732
+        logical = 740
     target = tmp_path / 'render'
     if damage:
         with pytest.raises((ValueError, RuntimeError), match='inputs changed|allocation|resource payload'):

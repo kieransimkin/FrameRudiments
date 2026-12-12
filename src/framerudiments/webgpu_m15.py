@@ -121,7 +121,7 @@ def _validate_runtime_receipt(result, *, mode, expected_bytes, has_matte=False):
     if result.get('cleanup') != {'browser_closed': True, 'page_closed': True,
                                  'owned_profile_removed': True, 'owned_process_closed': True}:
         raise ValueError('WebGPU receipt does not verify browser cleanup')
-    if result.get('logical_buffer_bytes') != (4 + int(has_matte)) * expected_bytes + 32:
+    if result.get('logical_buffer_bytes') != (4 + int(has_matte)) * expected_bytes + 40:
         raise ValueError('WebGPU receipt has an invalid resource payload')
 
 

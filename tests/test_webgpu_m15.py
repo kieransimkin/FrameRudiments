@@ -26,7 +26,7 @@ def _reply(*, damage=None, profile='dissolve'):
     if damage:
         damage(output)
     return {'adapter': {'isFallbackAdapter': True}, 'browser': 'fixture-browser', 'node': 'fixture-node',
-            'outputs': output, 'logical_buffer_bytes': 4 * len(output[0]) + 32, 'dispatch_readback_ms': 1,
+            'outputs': output, 'logical_buffer_bytes': 4 * len(output[0]) + 40, 'dispatch_readback_ms': 1,
             'cleanup': dict.fromkeys(('browser_closed', 'page_closed', 'owned_profile_removed',
                                       'owned_process_closed'), True)}
 

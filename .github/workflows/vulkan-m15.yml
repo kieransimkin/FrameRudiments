@@ -11,6 +11,7 @@ on:
       - 'src/framerudiments/effect_graph_transitions.py'
       - 'src/framerudiments/effect_graph_transition_geometry.py'
       - 'src/framerudiments/effect_graph_transition_mattes.py'
+      - 'src/framerudiments/effect_graph_mattes.py'
       - 'integration/qualify_vulkan_m15.py'
       - 'integration/qualify_vulkan_transition_m15.py'
       - 'integration/qualify_webgpu_transition_m15.py'
@@ -82,6 +83,8 @@ jobs:
             --output vulkan-memory-qualification --device-index 0 --device-class software --memory-budget
           VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_transition_m15.py \
             --output vulkan-matte-qualification --device-index 0 --device-class software --matte
+          VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_transition_m15.py \
+            --output vulkan-chroma-qualification --device-index 0 --device-class software --chroma
           python - <<'PY'
           import json
           with open('vulkan-devices.json') as source:
@@ -177,4 +180,9 @@ jobs:
         with:
           name: vulkan-matte-parity
           path: vulkan-matte-qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vulkan-chroma-parity
+          path: vulkan-chroma-qualification/
           if-no-files-found: error

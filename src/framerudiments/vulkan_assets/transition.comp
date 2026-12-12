@@ -8,8 +8,26 @@ layout(set = 0, binding = 2, std430) writeonly buffer Output { uint pixels[]; };
 layout(set = 0, binding = 3, std430) readonly buffer Matte { uint matte[]; };
 #endif
 layout(push_constant) uniform Settings {
-    uint width; uint height; float progress; uint shape; float feather; float cx; float cy; float zoomAmount;
+    uint width; uint height; float progress; uint shape; float feather; float cx; float cy;
+    float zoomOrTolerance; uint keyRgb; float softness;
 } params;
+
+#ifdef HAS_MATTE
+float chromaStrength(vec4 mask) {
+    uint rgb = params.keyRgb;
+    vec3 key = vec3((rgb >> 16u) & 255u, (rgb >> 8u) & 255u, rgb & 255u) / 255.0;
+    precise vec3 delta = mask.rgb - key;
+    precise vec3 squared = delta * delta;
+    precise float distance = sqrt((squared.r + squared.g + squared.b) / 3.0);
+    precise float keep = distance > params.zoomOrTolerance ? 1.0 : 0.0;
+    if (params.softness > 0.0) {
+        float t = clamp((distance - params.zoomOrTolerance) / params.softness, 0.0, 1.0);
+        keep = t*t*(3.0-2.0*t);
+    }
+    // Match the CPU's intermediate 8-bit keyed alpha before subtracting it.
+    return max(0.0, mask.a - roundEven((mask.a * keep) * 255.0) / 255.0);
+}
+#endif
 
 vec4 premultiplied(ivec2 pos, bool incoming) {
     if (pos.x < 0 || pos.y < 0 || pos.x >= int(params.width) || pos.y >= int(params.height)) return vec4(0);
@@ -44,8 +62,8 @@ void main() {
         float feather = max(params.feather, 1.0/max(size.x, size.y));
         float t = clamp((p-coordinate)/feather + 0.5, 0.0, 1.0);
         float w = t*t*(3.0-2.0*t);
-        vec4 lhs = bilinear(center + dx/(1.0 + params.zoomAmount*p) - 0.5, false);
-        vec4 rhs = bilinear(center + dx/(1.0 + params.zoomAmount*(1.0-p)) - 0.5, true);
+        vec4 lhs = bilinear(center + dx/(1.0 + params.zoomOrTolerance*p) - 0.5, false);
+        vec4 rhs = bilinear(center + dx/(1.0 + params.zoomOrTolerance*(1.0-p)) - 0.5, true);
         vec4 mixed = lhs*(1.0-w) + rhs*w;
         vec3 rgb = mixed.a > 1e-7 ? mixed.rgb/mixed.a : vec3(0);
         pixels[i] = packUnorm4x8(vec4(rgb, mixed.a));
@@ -57,7 +75,8 @@ void main() {
         vec4 mask = unpackUnorm4x8(matte[i]);
         precise float luma = mask.r * .299 + mask.g * .587 + mask.b * .114;
         float strength = (params.shape & 1u) == 0u ? mask.a : luma * mask.a;
-        if (params.shape >= 10u) strength = 1.0 - strength;
+        if (params.shape >= 12u) strength = chromaStrength(mask);
+        if (params.shape == 10u || params.shape == 11u || params.shape == 13u) strength = 1.0 - strength;
         // Matte cases use cx for cutoff and cy for the bounded mask exponent.
         if (params.cy != 1.0) strength = pow(clamp(strength, 0.0, 1.0), params.cy);
         if (params.feather > 0.0) {

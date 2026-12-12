@@ -14,7 +14,9 @@ from framerudiments.rgba_transition_m15 import SCHEMA
 from framerudiments.webgpu_transition_m15 import render_transition_batch
 
 
-def qualify_batch(output, render, *, matte=False):
+def qualify_batch(output, render, *, matte=False, chroma=False):
+    if matte and chroma:
+        raise ValueError('Choose either the alpha/luminance or chroma qualification batch')
     target = _target_directory(output)
     _probe_capture_parent(target.parent)
     # Odd, non-square and wider than one workgroup. The two sources include
@@ -41,6 +43,18 @@ def qualify_batch(output, render, *, matte=False):
         ), gamma_base, {**gamma_base, 'mask_gamma': 1}, {**gamma_base, 'mask_gamma': .1},
             {**gamma_base, 'mask_gamma': 8},
             dict(transition_style='matte', progress=.5, matte_channel='alpha', threshold=.25, mask_gamma=2)]
+    if chroma:
+        mask = Image.new('RGBA', pair[0].size)
+        palette = [(0, 255, 0), (14, 233, 4), (79, 176, 79), (181, 69, 180), (255, 0, 255), (243, 34, 220)]
+        alphas = (0, 1, 63, 127, 239, 255)
+        mask.putdata([(*palette[(x + 3 * y) % len(palette)], alphas[(x // 6 + y) % len(alphas)])
+                      for y in range(mask.height) for x in range(mask.width)])
+        green = dict(transition_style='matte', matte_channel='chroma', progress=.52, tolerance=.06, softness=0)
+        cases = [cases[2], {**green, 'progress': 0}, green,
+                 {**green, 'key_color': '#ff00ff'},
+                 {**green, 'softness': .30, 'feather': .35, 'threshold': .24},
+                 {**green, 'key_color': '#ff00ff', 'softness': .27, 'feather': .23, 'invert': True, 'mask_gamma': 2},
+                 {**green, 'progress': 1}]
     with TemporaryDirectory(prefix='.wq-', dir=target.parent) as name:
         staging = Path(name)
         manifest = staging / 'input.json'
@@ -72,6 +86,10 @@ def qualify_batch(output, render, *, matte=False):
             baseline, explicit, low, high, _ = (row['sha256'] for row in report['frames'][-5:])
             if baseline != explicit or len({baseline, low, high}) != 3:
                 raise RuntimeError('Matte gamma must preserve the default and distinguish nonidentity curves')
+        if chroma:
+            hashes = [row['sha256'] for row in report['frames'][2:6]]
+            if len(set(hashes)) != len(hashes):
+                raise RuntimeError('Chroma keys, softness and inversion must yield distinguishable pictures')
         write_json(rendered / 'qualification.json', {'scope': 'synthetic pinned input, CPU comparison',
                                                      'dimensions': report['dimensions'], 'errors': errors})
         # Publish only the already verified PNGs and reports, not compiler/browser scratch.
@@ -79,10 +97,10 @@ def qualify_batch(output, render, *, matte=False):
     return {'cases': len(errors), 'errors': errors}, report
 
 
-def qualify(output, *, browser, runtime, mode, matte=False):
+def qualify(output, *, browser, runtime, mode, matte=False, chroma=False):
     comparison, report = qualify_batch(
         output, lambda manifest, directory: render_transition_batch(
-            manifest, directory, browser=browser, runtime=runtime, mode=mode), matte=matte)
+            manifest, directory, browser=browser, runtime=runtime, mode=mode), matte=matte, chroma=chroma)
     return {**comparison, 'adapter': report['adapter'], 'browser': report['browser']}
 
 
@@ -92,5 +110,7 @@ if __name__ == '__main__':
     parser.add_argument('--browser', required=True)
     parser.add_argument('--runtime', required=True)
     parser.add_argument('--mode', choices=('default', 'swiftshader'), required=True)
-    parser.add_argument('--matte', action='store_true', help='Qualify a batch containing a third, pinned matte PNG')
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument('--matte', action='store_true', help='Qualify alpha and luminance matte reveals')
+    profile.add_argument('--chroma', action='store_true', help='Qualify RGB chroma matte reveals')
     print(json.dumps(qualify(**vars(parser.parse_args())), indent=2))

@@ -8,9 +8,11 @@
 enum { MAX_DEVICES = 32, MAX_QUEUE_FAMILIES = 32, MAX_EXTENSIONS = 256, MAX_CASES = 16, MAX_SHADER = 65536,
        MAX_OUTPUT = 32 * 1024 * 1024, MAX_BUFFER_ALLOCATION = 16 * 1024 * 1024 };
 struct buffer { VkBuffer buffer; VkDeviceMemory memory; void *mapped; };
-struct fixture_case { float progress; uint32_t shape; float feather, cx, cy, zoom_amount; };
+struct fixture_case {
+    float progress; uint32_t shape; float feather, cx, cy, zoom_or_tolerance; uint32_t key_rgb; float softness;
+};
 struct push { uint32_t width, height; struct fixture_case config; };
-_Static_assert(sizeof(struct fixture_case) == 24 && sizeof(struct push) == 32, "Unexpected transition ABI");
+_Static_assert(sizeof(struct fixture_case) == 32 && sizeof(struct push) == 40, "Unexpected transition ABI");
 
 static size_t read_file(const char *name, void *data, size_t limit) {
     FILE *f = fopen(name, "rb");
@@ -267,8 +269,12 @@ int main(int argc, char **argv) {
     for (size_t n = 0; n < case_count; n++) {
         uint32_t shape = cases[n].shape;
         int matte = shape >= 8;
-        if (!(cases[n].progress >= 0.0f && cases[n].progress <= 1.0f && shape <= 11 &&
-              cases[n].zoom_amount >= 0.0f && cases[n].zoom_amount <= (shape == 6 || shape == 7 ? 4.0f : 0.0f) &&
+        int chroma = shape >= 12;
+        float max_amount = chroma ? 1.0f : (shape == 6 || shape == 7 ? 4.0f : 0.0f);
+        if (!(cases[n].progress >= 0.0f && cases[n].progress <= 1.0f && shape <= 13 &&
+              cases[n].zoom_or_tolerance >= 0.0f && cases[n].zoom_or_tolerance <= max_amount &&
+              cases[n].key_rgb <= (chroma ? 0xffffffu : 0u) &&
+              cases[n].softness >= 0.0f && cases[n].softness <= (chroma ? 1.0f : 0.0f) &&
               cases[n].feather >= 0.0f && cases[n].feather <= 1.0f &&
               cases[n].cx >= (matte ? -0.5f : 0.0f) && cases[n].cx <= (matte ? 1.5f : 1.0f) &&
               cases[n].cy >= (matte ? 0.1f : 0.0f) && cases[n].cy <= (matte ? 8.0f : 1.0f))) return 2;
