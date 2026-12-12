@@ -7,6 +7,10 @@ retain verified segments after a pause or failed connection.
 [Single-connection recording](docs/rtp-recording-m15.md) captures a longer span
 without resetting the receiver clock between segments.
 
+The [WebGPU dissolve qualifier](docs/webgpu-m15.md) compares one trusted WGSL
+operation with the existing CPU and OpenGL implementations. It does not change
+production backend selection.
+
 Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
 
 Version **1.2.0** keeps karaoke highlights visible through short release gaps

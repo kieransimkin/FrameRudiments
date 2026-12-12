@@ -124,8 +124,12 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
   reconciliation are not part of this increment.
 - [ ] Additional transport profiles (NDI, Spout, Syphon) with separately
   qualified device, licensing, clock and resource contracts.
-- Vulkan/WebGPU adapter capability plans with shader parity against CPU/Mesa
-  reference, real device identity, memory telemetry and zero silent fallback.
+- [x] First [WebGPU capability and parity fixture](webgpu-m15.md): one fixed
+  built-in RGBA8 dissolve, compared with the existing CPU and software-EGL
+  paths. Explicit adapter policy, checked pixel readback and logical buffer
+  accounting are qualified separately from production use.
+- [ ] Native Vulkan execution, broader WebGPU graph operations, production
+  device selection, driver memory telemetry and cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed
   effect-graph parameters rather than a competing media clock.
 
