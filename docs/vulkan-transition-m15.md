@@ -57,6 +57,23 @@ devices, perceptual approval or a production compositor backend. Audio and
 retiming are unchanged; no further DanceFlow tools are needed for this
 image-only path.
 
+## Pin the selected device
+
+Use `framerudiments-vulkan --list-devices --work-dir . --include-device-uuids`
+to include `device_uuid` in the inventory. Copy the selected device's value
+into `--device-uuid` on the render command, in addition to `--device-index`
+and `--device-class`. The pin is exactly 32 lowercase hexadecimal digits,
+without separators. The loader and selected device must support Vulkan 1.1 and
+the driver must return a nonzero UUID. Otherwise the inventory shows `null`.
+
+The renderer rejects a mismatch or unavailable UUID before creating the logical
+device or dispatching a shader. It does not look for a matching UUID at another
+index. Recheck the inventory if the driver configuration changes. A successful
+pinned render includes the observed `device.device_uuid` in its receipt. The
+UUID is a local device identifier: it is omitted without an explicit request,
+and UUID-bearing inventories and receipts should not be shared by default.
+An identity match is not a hardware qualification or a guarantee of pixel parity.
+
 ## Optional driver memory snapshot
 
 Append `--memory-budget` to a render command to request one sample from

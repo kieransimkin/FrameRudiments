@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import struct
 import sys
 from tempfile import TemporaryDirectory
@@ -86,7 +87,20 @@ def _memory_budget_receipt(text):
                                 'usage_bytes': usage, 'device_local': bool(local)})
     return {**report, 'status': 'available'}
 
-def _inventory_rows(text):
+def _checked_uuid(value):
+    if not isinstance(value, str) or not re.fullmatch('[0-9a-f]{32}', value) or value == '0' * 32:
+        raise ValueError('Vulkan device UUID must be 32 lowercase hex digits and not all zero')
+    return value
+
+
+def _uuid_row(line, index):
+    fields = line.split(' ')
+    if len(fields) != 3 or fields[:2] != ['FR_VULKAN_UUID', str(index)]:
+        raise ValueError('Invalid Vulkan device UUID receipt')
+    return None if fields[2] == 'unavailable' else _checked_uuid(fields[2])
+
+
+def _inventory_rows(text, include_device_uuids=False):
     # The supervisor may append loader diagnostics; only the native protocol is data.
     lines = [line for line in text.splitlines() if line.startswith('FR_VULKAN_')]
 
@@ -99,17 +113,20 @@ def _inventory_rows(text):
     if not lines:
         raise ValueError('Missing Vulkan inventory')
     count, = numbers(lines[0], 'FR_VULKAN_INVENTORY', 1)
-    if count > MAX_DEVICES or len(lines) != 1 + 2 * count:
+    row_size = 3 if include_device_uuids else 2
+    if count > MAX_DEVICES or len(lines) != 1 + row_size * count:
         raise ValueError('Incomplete or oversized Vulkan inventory')
     devices = []
     for position in range(count):
-        row = 1 + 2 * position
+        row = 1 + row_size * position
         index, vendor, device, kind, api, driver, compute = numbers(lines[row], 'FR_VULKAN_ADAPTER', 7)
         prefix, _, name = lines[row + 1].partition(' ')
         if index != position or compute not in (0, 1) or prefix != 'FR_VULKAN_NAME':
             raise ValueError('Invalid Vulkan inventory row')
         devices.append({'device_index': index, **_device_info(name, vendor, device, kind, api, driver),
                         'device_class': _device_class(kind), 'has_compute_queue': bool(compute)})
+        if include_device_uuids:
+            devices[-1]['device_uuid'] = _uuid_row(lines[row + 2], index)
     return devices
 
 
@@ -136,8 +153,10 @@ def _check_host_source(pins):
         raise RuntimeError('Vulkan host source changed during compilation')
 
 
-def list_devices(work_dir, *, compiler=None, sdk_root=None):
+def list_devices(work_dir, *, compiler=None, sdk_root=None, include_device_uuids=False):
     """Enumerate Vulkan physical devices without selecting one or dispatching a shader."""
+    if type(include_device_uuids) is not bool:
+        raise ValueError('Vulkan include_device_uuids must be a boolean')
     _require_linux()
     cc = _executable(compiler, 'cc')
     if cc is None:
@@ -148,19 +167,24 @@ def list_devices(work_dir, *, compiler=None, sdk_root=None):
         directory = Path(work)
         exe, pins = _compile_host(directory, cc, sdk_root)
         _check_host_source(pins)
-        devices = _inventory_rows(_run([str(exe), '--list-devices'], cwd=directory, timeout=15))
+        command = [str(exe), '--list-devices']
+        if include_device_uuids:
+            command.append('--include-device-uuids')
+        devices = _inventory_rows(_run(command, cwd=directory, timeout=15), include_device_uuids)
         if sha256(exe) != pins['compiled_fixture_sha256']:
             raise RuntimeError('Vulkan program changed during enumeration')
     return {'schema': INVENTORY, 'devices': devices, **pins}
 
 
 def native_frames(parent, size, a, b, cases, *, device_index, device_class, compiler=None,
-                  shader_compiler=None, sdk_root=None, memory_budget=False):
+                  shader_compiler=None, sdk_root=None, memory_budget=False, device_uuid=None):
     """Run the same bounded C/SPIR-V host for authored and qualification inputs."""
     if type(device_index) is not int or not 0 <= device_index < MAX_DEVICES or device_class not in ('software', 'hardware'):
         raise ValueError('Select an explicit Vulkan device index (0–31) and software or hardware class')
     if type(memory_budget) is not bool:
         raise ValueError('Vulkan memory_budget must be a boolean')
+    if device_uuid is not None:
+        _checked_uuid(device_uuid)
     _require_linux()
     width, height = size
     frame_bytes = width * height * 4
@@ -193,9 +217,16 @@ def native_frames(parent, size, a, b, cases, *, device_index, device_class, comp
         command = [str(exe), str(device_index), device_class, str(width), str(height)]
         if memory_budget:
             command.append('--memory-budget')
+        if device_uuid is not None:
+            command.extend(('--device-uuid', device_uuid))
         metadata = _run(command, cwd=directory, timeout=45)
         elapsed = monotonic() - start
         device = device_receipt(metadata, device_class, frame_bytes)
+        if device_uuid is not None:
+            rows = [line for line in metadata.splitlines() if line.startswith('FR_VULKAN_UUID')]
+            if len(rows) != 1 or _uuid_row(rows[0], device_index) != device_uuid:
+                raise ValueError('Vulkan device UUID receipt does not match the requested UUID')
+            device['device_uuid'] = device_uuid
         telemetry = {'memory_budget': _memory_budget_receipt(metadata)} if memory_budget else {}
         if (sha256(spirv), sha256(exe)) != (pins['spirv_sha256'], pins['compiled_fixture_sha256']):
             raise RuntimeError('Vulkan program changed during execution')
@@ -217,12 +248,13 @@ def native_frames(parent, size, a, b, cases, *, device_index, device_class, comp
 
 
 def render_transition_batch(manifest, output, *, device_index, device_class, compiler=None,
-                            shader_compiler=None, sdk_root=None, memory_budget=False):
+                            shader_compiler=None, sdk_root=None, memory_budget=False, device_uuid=None):
     request = TransitionRequest.load(manifest)
     target = _target_directory(output)
     pixels, native = native_frames(target.parent, request.size, request.a, request.b, request.cases,
                                    device_index=device_index, device_class=device_class, compiler=compiler,
-                                   shader_compiler=shader_compiler, sdk_root=sdk_root, memory_budget=memory_budget)
+                                   shader_compiler=shader_compiler, sdk_root=sdk_root,
+                                   memory_budget=memory_budget, device_uuid=device_uuid)
     size = len(request.a)
     with TemporaryDirectory(prefix='.vk-publish-', dir=target.parent) as name:
         staging = Path(name)
@@ -242,6 +274,7 @@ def _add_host_arguments(parser):
 def add_device_arguments(parser):
     parser.add_argument('--device-index', required=True, type=int)
     parser.add_argument('--device-class', required=True, choices=('software', 'hardware'))
+    parser.add_argument('--device-uuid', help='Require this driver-reported device UUID at the selected index')
     parser.add_argument('--shader-compiler')
     parser.add_argument('--memory-budget', action='store_true', help='Record an optional driver memory heap snapshot')
     _add_host_arguments(parser)
@@ -253,6 +286,7 @@ def main(argv=None):
         parser = argparse.ArgumentParser(usage='%(prog)s --list-devices --work-dir DIR [options]',
                                          description='List Vulkan devices without rendering.')
         parser.add_argument('--work-dir', required=True, help='Existing directory for disposable compiler files')
+        parser.add_argument('--include-device-uuids', action='store_true', help='Include local device identifiers')
         _add_host_arguments(parser)
         action, options = list_devices, parser.parse_args(args[1:])
     else:

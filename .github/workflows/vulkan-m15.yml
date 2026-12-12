@@ -47,7 +47,8 @@ jobs:
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q
           tests/test_vulkan_m15.py tests/test_vulkan_transition_m15.py tests/test_vulkan_inventory_m15.py
           tests/test_vulkan_memory_budget_m15.py
-      - name: Exercise native KHR and core heap reporting against a controlled Vulkan query
+      - name: Exercise native heap and identity reporting against controlled Vulkan queries
+        shell: bash
         run: |
           python -c 'from pathlib import Path; from framerudiments.gstreamer_ingest_m15 import _probe_capture_parent; _probe_capture_parent(Path.cwd())'
           work=$(mktemp -d "$PWD/.vk-budget-XXXXXX")
@@ -56,6 +57,7 @@ jobs:
           for route in khr core; do
             "$work/fixture" "$route" | python -c 'import sys; from framerudiments.vulkan_transition_m15 import _memory_budget_receipt; sample = _memory_budget_receipt(sys.stdin.read()); assert [h["usage_bytes"] for h in sample["heaps"]] == [6442450944, 0]; assert [h["device_local"] for h in sample["heaps"]] == [True, False]'
           done
+          "$work/fixture" uuid
       - name: Dispatch the actual SPIR-V on Mesa lavapipe
         run: |
           icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
@@ -97,6 +99,37 @@ jobs:
           else:
               assert sample['status'] == 'unavailable' and sample['reason'] and not sample['heaps']
           PY
+      - name: Verify the selected device UUID and reject a different UUID
+        shell: bash
+        run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          export VK_ICD_FILENAMES="$icd"
+          uuid=$(framerudiments-vulkan --list-devices --work-dir "$PWD" --include-device-uuids | python -c 'import json, sys; print(json.load(sys.stdin)["devices"][0]["device_uuid"] or "")')
+          expected='Selected Vulkan device UUID is unavailable'
+          if [ -n "$uuid" ]; then
+            python integration/qualify_vulkan_transition_m15.py \
+              --output vulkan-uuid-check --device-index 0 --device-class software --device-uuid "$uuid" --memory-budget >/dev/null
+            python - "$uuid" <<'PY'
+          import json, sys
+          with open('vulkan-uuid-check/receipt.json') as source:
+              pinned = json.load(source)
+          with open('vulkan-memory-qualification/receipt.json') as source:
+              unpinned = json.load(source)
+          assert pinned['device']['device_uuid'] == sys.argv[1]
+          assert 'device_uuid' not in unpinned['device']
+          assert pinned['frames'] == unpinned['frames']
+          PY
+            expected='Selected Vulkan device UUID does not match the requested UUID'
+          fi
+          wrong=11111111111111111111111111111111
+          if [ "$uuid" = "$wrong" ]; then wrong=22222222222222222222222222222222; fi
+          if diagnostic=$(python integration/qualify_vulkan_transition_m15.py \
+            --output vulkan-uuid-reject --device-index 0 --device-class software --device-uuid "$wrong" 2>&1); then
+            exit 1
+          fi
+          [[ "$diagnostic" == *"$expected"* ]]
+          test ! -e vulkan-uuid-reject
       - uses: actions/upload-artifact@v6
         with:
           name: vulkan-dissolve-parity

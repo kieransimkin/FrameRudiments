@@ -70,22 +70,22 @@ static int has_extension(const VkExtensionProperties *entries, uint32_t count, c
     return 0;
 }
 
-static VkResult open_instance(VkInstance *instance, int telemetry, uint32_t *api, int *properties2_khr) {
+static VkResult open_instance(VkInstance *instance, int telemetry, int identity, uint32_t *api, int *properties2_khr) {
     *api = VK_API_VERSION_1_0;
     *properties2_khr = 0;
     const char *extension = VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME;
-    if (telemetry) {
+    if (telemetry && !identity) {
         VkExtensionProperties entries[MAX_EXTENSIONS];
         uint32_t count = MAX_EXTENSIONS;
         if (vkEnumerateInstanceExtensionProperties(NULL, &count, entries) == VK_SUCCESS)
             *properties2_khr = has_extension(entries, count, extension);
-        if (!*properties2_khr) {
-            PFN_vkEnumerateInstanceVersion version =
-                (PFN_vkEnumerateInstanceVersion)vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion");
-            uint32_t available = 0;
-            if (version && version(&available) == VK_SUCCESS && available >= VK_API_VERSION_1_1)
-                *api = VK_API_VERSION_1_1;
-        }
+    }
+    if ((telemetry || identity) && !*properties2_khr) {
+        PFN_vkEnumerateInstanceVersion version =
+            (PFN_vkEnumerateInstanceVersion)vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion");
+        uint32_t available = 0;
+        if (version && version(&available) == VK_SUCCESS && available >= VK_API_VERSION_1_1)
+            *api = VK_API_VERSION_1_1;
     }
     VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = *api,
                               .pApplicationName = "FrameRudiments offline transitions" };
@@ -95,7 +95,7 @@ static VkResult open_instance(VkInstance *instance, int telemetry, uint32_t *api
     VkResult result = vkCreateInstance(&info, NULL, instance);
     if ((result == VK_ERROR_EXTENSION_NOT_PRESENT || result == VK_ERROR_INCOMPATIBLE_DRIVER) &&
             (*properties2_khr || *api != VK_API_VERSION_1_0))
-        return open_instance(instance, 0, api, properties2_khr);
+        return open_instance(instance, 0, 0, api, properties2_khr);
     return result;
 }
 
@@ -124,12 +124,38 @@ static uint32_t compute_family(VkPhysicalDevice physical) {
     return UINT32_MAX;
 }
 
-static int list_devices(void) {
+static int device_uuid(VkInstance instance, VkPhysicalDevice device, uint32_t instance_api, uint32_t device_api,
+                       char hex[2 * VK_UUID_SIZE + 1]) {
+    if (instance_api < VK_API_VERSION_1_1 || device_api < VK_API_VERSION_1_1) return 0;
+    PFN_vkGetPhysicalDeviceProperties2 query = (PFN_vkGetPhysicalDeviceProperties2)
+        vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2");
+    if (!query) return 0;
+    VkPhysicalDeviceIDProperties ids = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
+    VkPhysicalDeviceProperties2 props = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &ids };
+    query(device, &props);
+    static const char digits[] = "0123456789abcdef";
+    unsigned nonzero = 0;
+    for (unsigned i = 0; i < VK_UUID_SIZE; i++) {
+        unsigned byte = ids.deviceUUID[i];
+        nonzero |= byte;
+        hex[2 * i] = digits[byte >> 4];
+        hex[2 * i + 1] = digits[byte & 15];
+    }
+    hex[2 * VK_UUID_SIZE] = '\0';
+    return nonzero != 0;
+}
+
+static int valid_uuid(const char *text) {
+    return strlen(text) == 2 * VK_UUID_SIZE && strspn(text, "0123456789abcdef") == 2 * VK_UUID_SIZE &&
+        strspn(text, "0") != 2 * VK_UUID_SIZE;
+}
+
+static int list_devices(int include_uuids) {
     VkInstance instance = VK_NULL_HANDLE;
     VkPhysicalDevice physical[MAX_DEVICES];
     uint32_t count = 0, api;
     int properties2_khr, success = 0;
-    CHECK(open_instance(&instance, 0, &api, &properties2_khr));
+    CHECK(open_instance(&instance, 0, include_uuids, &api, &properties2_khr));
     success = enumerate_devices(instance, physical, &count);
     if (success) {
         printf("FR_VULKAN_INVENTORY %u\n", count);
@@ -141,6 +167,11 @@ static int list_devices(void) {
                    (unsigned)(compute_family(physical[i]) != UINT32_MAX));
             fputs("FR_VULKAN_NAME ", stdout);
             print_name(p.deviceName);
+            if (include_uuids) {
+                char hex[2 * VK_UUID_SIZE + 1];
+                printf("FR_VULKAN_UUID %u %s\n", i,
+                       device_uuid(instance, physical[i], api, p.apiVersion, hex) ? hex : "unavailable");
+            }
         }
     }
 cleanup:
@@ -185,7 +216,11 @@ static void print_memory_budget(VkInstance instance, VkPhysicalDevice physical, 
 }
 
 int main(int argc, char **argv) {
-    if (argc == 2 && !strcmp(argv[1], "--list-devices")) return list_devices();
+    if (argc > 1 && !strcmp(argv[1], "--list-devices")) {
+        if (argc == 2) return list_devices(0);
+        if (argc == 3 && !strcmp(argv[2], "--include-device-uuids")) return list_devices(1);
+        return 2;
+    }
     int status = 1;
     VkInstance instance = VK_NULL_HANDLE;
     VkDevice device = VK_NULL_HANDLE;
@@ -201,13 +236,21 @@ int main(int argc, char **argv) {
     VkPhysicalDevice physical[MAX_DEVICES];
     VkPhysicalDeviceProperties properties;
     uint32_t count = 0, instance_api;
-    int properties2_khr, telemetry = argc == 6 && !strcmp(argv[5], "--memory-budget");
+    int properties2_khr, telemetry = 0;
+    const char *expected_uuid = NULL;
+    char selected_uuid[2 * VK_UUID_SIZE + 1];
     uint32_t spirv[MAX_SHADER / 4];
     FILE *raw = NULL;
     struct fixture_case cases[MAX_CASES];
-    if ((argc != 5 && !telemetry) || (strcmp(argv[2], "software") && strcmp(argv[2], "hardware"))) {
-        fprintf(stderr, "Usage: transition --list-devices | DEVICE_INDEX software|hardware WIDTH HEIGHT [--memory-budget]\n");
+    if (argc < 5 || argc > 8 || (strcmp(argv[2], "software") && strcmp(argv[2], "hardware"))) {
+        fprintf(stderr, "Usage: transition DEVICE_INDEX software|hardware WIDTH HEIGHT [--memory-budget] [--device-uuid HEX]\n");
         return 2;
+    }
+    for (int i = 5; i < argc; i++) {
+        if (!telemetry && !strcmp(argv[i], "--memory-budget")) telemetry = 1;
+        else if (!expected_uuid && !strcmp(argv[i], "--device-uuid") && i + 1 < argc && valid_uuid(argv[i + 1]))
+            expected_uuid = argv[++i];
+        else return 2;
     }
     unsigned long index = bounded_number(argv[1], MAX_DEVICES - 1);
     uint32_t width = (uint32_t)bounded_number(argv[3], 1920), height = (uint32_t)bounded_number(argv[4], 1080);
@@ -225,7 +268,7 @@ int main(int argc, char **argv) {
               cases[n].feather >= 0.0f && cases[n].feather <= 1.0f &&
               cases[n].cx >= 0.0f && cases[n].cx <= 1.0f && cases[n].cy >= 0.0f && cases[n].cy <= 1.0f)) return 2;
     }
-    CHECK(open_instance(&instance, telemetry, &instance_api, &properties2_khr));
+    CHECK(open_instance(&instance, telemetry, expected_uuid != NULL, &instance_api, &properties2_khr));
     if (!enumerate_devices(instance, physical, &count)) goto cleanup;
     if (index >= count) { fprintf(stderr, "Selected Vulkan device is unavailable\n"); goto cleanup; }
     vkGetPhysicalDeviceProperties(physical[index], &properties);
@@ -238,6 +281,14 @@ int main(int argc, char **argv) {
         (!strcmp(argv[2], "hardware") && properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
          properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)) {
         fprintf(stderr, "Selected Vulkan device does not match the requested class\n"); goto cleanup;
+    }
+    if (expected_uuid) {
+        if (!device_uuid(instance, physical[index], instance_api, properties.apiVersion, selected_uuid)) {
+            fprintf(stderr, "Selected Vulkan device UUID is unavailable\n"); goto cleanup;
+        }
+        if (strcmp(expected_uuid, selected_uuid)) {
+            fprintf(stderr, "Selected Vulkan device UUID does not match the requested UUID\n"); goto cleanup;
+        }
     }
     uint32_t choice = compute_family(physical[index]);
     if (choice == UINT32_MAX) { fprintf(stderr, "No usable Vulkan compute queue family\n"); goto cleanup; }
@@ -333,6 +384,7 @@ int main(int argc, char **argv) {
     printf("FR_VULKAN_DEVICE %u %u %u %u %u %llu\n", properties.vendorID, properties.deviceID,
            properties.deviceType, properties.apiVersion, properties.driverVersion, (unsigned long long)allocated);
     print_name(properties.deviceName);
+    if (expected_uuid) printf("FR_VULKAN_UUID %lu %s\n", index, selected_uuid);
     if (telemetry) print_memory_budget(instance, physical[index], instance_api, properties.apiVersion, properties2_khr);
     if (fflush(stdout) != 0) goto cleanup;
     status = 0;

@@ -21,6 +21,8 @@ manifest, without changing project clocks. `framerudiments-vulkan --list-devices
 --work-dir .` reports Vulkan device ordinals and classes without rendering or
 selecting a device. Offline Vulkan renders can also opt into a driver memory
 budget snapshot with `--memory-budget`.
+To guard against device reordering, add `--include-device-uuids` to discovery
+and supply the chosen UUID with `--device-uuid` when rendering.
 
 Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
 
