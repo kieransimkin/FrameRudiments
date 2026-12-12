@@ -27,6 +27,8 @@ def qualify_batch(output, render, *, matte=False):
         mask = Image.new('RGBA', pair[0].size)
         mask.putdata([((x * 11) % 256, (y * 19) % 256, (x + 3 * y) % 256, (x * 7 + y * 23) % 256)
                       for y in range(mask.height) for x in range(mask.width)])
+        gamma_base = dict(transition_style='matte', progress=.46, matte_channel='luminance', invert=True,
+                          feather=.22, threshold=.5)
         cases = [cases[2], cases[-3], *(
             dict(transition_style='matte', progress=p, matte_channel=channel, invert=invert,
                  feather=feather, threshold=threshold)
@@ -36,7 +38,9 @@ def qualify_batch(output, render, *, matte=False):
                 (.62, 'luminance', True, 0, .42), (.18, 'luminance', False, .13, .98),
                 (1, 'luminance', True, 0, 1),
             )
-        )]
+        ), gamma_base, {**gamma_base, 'mask_gamma': 1}, {**gamma_base, 'mask_gamma': .1},
+            {**gamma_base, 'mask_gamma': 8},
+            dict(transition_style='matte', progress=.5, matte_channel='alpha', threshold=.25, mask_gamma=2)]
     with TemporaryDirectory(prefix='.wq-', dir=target.parent) as name:
         staging = Path(name)
         manifest = staging / 'input.json'
@@ -64,6 +68,10 @@ def qualify_batch(output, render, *, matte=False):
             if error > (0 if case['progress'] in (0, 1) else 1):
                 raise RuntimeError(f'Transition image parity failed: {case}, maximum {error}')
             errors.append(error)
+        if matte:
+            baseline, explicit, low, high, _ = (row['sha256'] for row in report['frames'][-5:])
+            if baseline != explicit or len({baseline, low, high}) != 3:
+                raise RuntimeError('Matte gamma must preserve the default and distinguish nonidentity curves')
         write_json(rendered / 'qualification.json', {'scope': 'synthetic pinned input, CPU comparison',
                                                      'dimensions': report['dimensions'], 'errors': errors})
         # Publish only the already verified PNGs and reports, not compiler/browser scratch.

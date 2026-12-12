@@ -28,12 +28,14 @@ def batch(tmp_path):
 def test_matte_options_and_wire_cutoff(batch, schema):
     doc = read_json(batch)
     doc['schema'] = schema
-    doc['frames'][1].update(matte_channel='luminance', invert=True, threshold=.2, progress=.9, feather=.1)
+    doc['frames'][1].update(matte_channel='luminance', invert=True, threshold=.2, progress=.9, feather=.1,
+                            mask_gamma=2.5)
     write_json(batch, doc)
     request = TransitionRequest.load(batch)
     assert request.matte == bytes((5, 20, 50, 128)) * 35
-    assert wire_parameters(request.cases[0]) == (0, 8, 0, 1, 0, 0)
-    assert wire_parameters(request.cases[1]) == pytest.approx((.9, 11, .1, -.2, 0, 0))
+    assert 'mask_gamma' not in request.cases[0]
+    assert wire_parameters(request.cases[0]) == (0, 8, 0, 1, 1, 0)
+    assert wire_parameters(request.cases[1]) == pytest.approx((.9, 11, .1, -.2, 2.5, 0))
     assert request.evidence()['source_sha256']['matte'] == doc['matte']['sha256']
 
 
@@ -53,10 +55,27 @@ def test_invalid_matte_admission(batch, damage):
     elif damage == 'traversal':
         doc['matte']['path'] = '../matte.png'
     else:
-        doc['frames'][1].update({'chroma': {'matte_channel': 'chroma'}, 'gamma': {'mask_gamma': 2},
+        doc['frames'][1].update({'chroma': {'matte_channel': 'chroma'}, 'gamma': {'mask_gamma': .09},
                                  'invert': {'invert': 1}, 'cutoff': {'threshold': 1.1}}[damage])
     write_json(batch, doc)
     with pytest.raises(ValueError):
+        TransitionRequest.load(batch)
+
+
+@pytest.mark.parametrize('gamma', [True, None, '1', .0999, 8.0001, -1])
+def test_gamma_guardrails(batch, gamma):
+    doc = read_json(batch)
+    doc['frames'][1]['mask_gamma'] = gamma
+    write_json(batch, doc)
+    with pytest.raises(ValueError, match='mask_gamma'):
+        TransitionRequest.load(batch)
+
+
+def test_gamma_is_not_accepted_by_other_transition_styles(batch):
+    doc = read_json(batch)
+    doc['frames'][1] = dict(transition_style='zoom', progress=.5, mask_gamma=2)
+    write_json(batch, doc)
+    with pytest.raises(ValueError, match='mask_gamma'):
         TransitionRequest.load(batch)
 
 

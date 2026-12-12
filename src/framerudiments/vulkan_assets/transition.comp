@@ -58,6 +58,8 @@ void main() {
         precise float luma = mask.r * .299 + mask.g * .587 + mask.b * .114;
         float strength = (params.shape & 1u) == 0u ? mask.a : luma * mask.a;
         if (params.shape >= 10u) strength = 1.0 - strength;
+        // Matte cases use cx for cutoff and cy for the bounded mask exponent.
+        if (params.cy != 1.0) strength = pow(clamp(strength, 0.0, 1.0), params.cy);
         if (params.feather > 0.0) {
             float t = clamp((strength-params.cx)/params.feather + 0.5, 0.0, 1.0);
             weight = t*t*(3.0-2.0*t);

@@ -25,7 +25,7 @@ try {
     const [progress, shape, feather, x, y, zoom] = row;
     if (!Number.isInteger(shape) || shape < 0 || shape > 11 || progress < 0 || progress > 1 ||
         feather < 0 || feather > 1) return false;
-    if (shape >= 8) return hasMatte && x >= -0.5 && x <= 1.5 && y === 0 && zoom === 0;
+    if (shape >= 8) return hasMatte && x >= -0.5 && x <= 1.5 && y >= 0.1 && y <= 8 && zoom === 0;
     return x >= 0 && x <= 1 && y >= 0 && y <= 1 && zoom >= 0 && zoom <= (shape >= 6 ? 4 : 0);
   };
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
@@ -122,6 +122,8 @@ try {
         let luma = mask.r * 0.299 + mask.g * 0.587 + mask.b * 0.114;
         var strength = select(mask.a, luma * mask.a, (params.shape & 1u) == 1u);
         if (params.shape >= 10u) { strength = 1.0 - strength; }
+        // Matte cases use cx for cutoff and cy for the bounded mask exponent.
+        if (params.cy != 1.0) { strength = pow(clamp(strength, 0.0, 1.0), params.cy); }
         if (params.feather > 0.0) {
           let t = clamp((strength-params.cx)/params.feather + 0.5, 0.0, 1.0);
           weight = t*t*(3.0-2.0*t);

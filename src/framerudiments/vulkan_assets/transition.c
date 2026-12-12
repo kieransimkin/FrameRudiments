@@ -271,7 +271,7 @@ int main(int argc, char **argv) {
               cases[n].zoom_amount >= 0.0f && cases[n].zoom_amount <= (shape == 6 || shape == 7 ? 4.0f : 0.0f) &&
               cases[n].feather >= 0.0f && cases[n].feather <= 1.0f &&
               cases[n].cx >= (matte ? -0.5f : 0.0f) && cases[n].cx <= (matte ? 1.5f : 1.0f) &&
-              cases[n].cy >= 0.0f && cases[n].cy <= (matte ? 0.0f : 1.0f))) return 2;
+              cases[n].cy >= (matte ? 0.1f : 0.0f) && cases[n].cy <= (matte ? 8.0f : 1.0f))) return 2;
         if (matte) buffer_count = 4;
     }
     CHECK(open_instance(&instance, telemetry, expected_uuid != NULL, &instance_api, &properties2_khr));
