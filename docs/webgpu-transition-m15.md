@@ -15,7 +15,7 @@ with the SHA-256 values of the exact PNG bytes:
 
 ```json
 {
-  "schema": "framerudiments.webgpu-transition.v1",
+  "schema": "framerudiments.rgba-transition.v1",
   "from": {"path": "outgoing.png", "sha256": "OUTGOING_SHA256"},
   "to": {"path": "incoming.png", "sha256": "INCOMING_SHA256"},
   "frames": [
@@ -26,6 +26,9 @@ with the SHA-256 values of the exact PNG bytes:
   ]
 }
 ```
+
+The original `framerudiments.webgpu-transition.v1` identifier still works. The
+same manifest also runs through the [offline Vulkan adapter](vulkan-transition-m15.md).
 
 ```sh
 framerudiments-webgpu ./transition.json --output ./webgpu-render \

@@ -1,0 +1,41 @@
+# M15.5 — Render pinned local images with Vulkan
+
+`framerudiments-vulkan` runs the three existing basic transitions—dissolve,
+directional wipe, and radial reveal—through native Vulkan. It accepts the same
+ordered list of cases and pinned RGBA8 sources as the
+[offline WebGPU adapter](webgpu-transition-m15.md). Both commands accept
+`framerudiments.rgba-transition.v1` (recommended) and the original
+`framerudiments.webgpu-transition.v1`. No project or timeline schema changes.
+
+Install FrameRudiments and provide a trusted little-endian Linux Vulkan host:
+an installed loader and driver, development headers, a C compiler, and
+`glslangValidator`. The command compiles the packaged C and shader sources
+into temporary files. It neither downloads dependencies nor loads arbitrary
+shader source from the manifest. Use explicit tool paths if needed.
+
+```sh
+framerudiments-vulkan ./transition.json --output ./vk-render \
+  --device-index 0 --device-class hardware
+```
+
+Choose the device ordinal in your Vulkan runtime. `hardware` rejects CPU
+devices; `software` requires a device reported as CPU by Vulkan. For a local
+software check, select an installed Mesa lavapipe ICD using the route described
+in the [Vulkan qualifier](vulkan-m15.md). There is no implicit fallback to a
+different device or to CPU compositing.
+
+The shared limit is 16 ordered cases, 1920×1080 per source, and a maximum of
+32 MiB of decoded RGBA8 output across the batch. Sources must be same-size,
+single-image, straight-alpha PNGs beneath the manifest directory, with exact
+SHA-256 pins. All inputs are checked before drawing and revalidated before the
+new output directory is published. Exact endpoints preserve the original RGBA
+values, including RGB under zero alpha. Output indices are not timestamps.
+
+`receipt.json` records the device, raw driver version, measured buffer
+allocation and logical payload bytes, compiled program hashes, input pins and
+each output PNG hash. Buffer bytes are not total VRAM usage. CI qualifies a
+generated 129×73 batch against the existing CPU implementation, including all
+three effects and exact endpoints. Software parity does not certify physical
+devices, perceptual approval or a production compositor backend. Audio and
+retiming are unchanged; no further DanceFlow tools are needed for this
+image-only path.

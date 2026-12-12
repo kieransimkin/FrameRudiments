@@ -1,5 +1,8 @@
 # M15.5 — Native Vulkan transition qualification
 
+To render pinned local artwork instead of the fixed fixtures, use the
+[offline Vulkan transition adapter](vulkan-transition-m15.md).
+
 The native fixture runs the same 19×11, five-progress-value RGBA8 test used by
 the [WebGPU qualifier](webgpu-m15.md). It compiles only the checked-in GLSL to
 SPIR-V, dispatches it through a small C Vulkan host, and checks all returned

@@ -10,16 +10,17 @@ from framerudiments.effect_graph_transitions import render_transition
 from framerudiments.gpu_dissolve_fixture import configs, max_difference, sources
 from framerudiments.gstreamer_ingest_m15 import _probe_capture_parent, _publish_directory, _target_directory
 from framerudiments.io import sha256, write_json
-from framerudiments.webgpu_transition_m15 import SCHEMA, render_transition_batch
+from framerudiments.rgba_transition_m15 import SCHEMA
+from framerudiments.webgpu_transition_m15 import render_transition_batch
 
 
-def qualify(output, *, browser, runtime, mode):
+def qualify_batch(output, render):
     target = _target_directory(output)
     _probe_capture_parent(target.parent)
     # Odd, non-square and wider than one workgroup. The two sources include
     # asymmetrical alpha and nonzero RGB under fully transparent pixels.
     pair = [image.resize((129, 73), Image.Resampling.NEAREST) for image in sources()]
-    cases = [configs('dissolve')[0], configs('wipe')[7], configs('radial')[4], configs('radial')[-1]]
+    cases = [configs('dissolve')[0], configs('dissolve')[2], configs('wipe')[7], configs('radial')[4], configs('radial')[-1]]
     with TemporaryDirectory(prefix='.wq-', dir=target.parent) as name:
         staging = Path(name)
         manifest = staging / 'input.json'
@@ -30,22 +31,29 @@ def qualify(output, *, browser, runtime, mode):
             request[side] = {'path': path.name, 'sha256': sha256(path)}
         write_json(manifest, request)
         rendered = staging / 'render'
-        report = render_transition_batch(manifest, rendered, browser=browser, runtime=runtime, mode=mode)
+        report = render(manifest, rendered)
         errors = []
         for row, case in zip(report['frames'], cases, strict=True):
             path = rendered / row['path']
             if sha256(path) != row['sha256']:
-                raise RuntimeError('WebGPU rendered PNG changed')
+                raise RuntimeError('Transition PNG changed')
             with Image.open(path) as got:
                 error = max_difference(got.tobytes(), render_transition(*pair, case).tobytes())
             if error > (0 if case['progress'] in (0, 1) else 1):
-                raise RuntimeError(f'WebGPU image parity failed: {case}, maximum {error}')
+                raise RuntimeError(f'Transition image parity failed: {case}, maximum {error}')
             errors.append(error)
         write_json(rendered / 'qualification.json', {'scope': 'synthetic pinned input, CPU comparison',
                                                      'dimensions': report['dimensions'], 'errors': errors})
         # Publish only the already verified PNGs and reports, not compiler/browser scratch.
         _publish_directory(target, rendered)
-    return {'cases': len(errors), 'errors': errors, 'adapter': report['adapter'], 'browser': report['browser']}
+    return {'cases': len(errors), 'errors': errors}, report
+
+
+def qualify(output, *, browser, runtime, mode):
+    comparison, report = qualify_batch(
+        output, lambda manifest, directory: render_transition_batch(
+            manifest, directory, browser=browser, runtime=runtime, mode=mode))
+    return {**comparison, 'adapter': report['adapter'], 'browser': report['browser']}
 
 
 if __name__ == '__main__':
