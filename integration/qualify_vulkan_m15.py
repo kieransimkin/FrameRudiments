@@ -1,7 +1,8 @@
-"""Compile and qualify the built-in native Vulkan dissolve outside the compositor."""
+"""Qualify a fixed native Vulkan transition outside the compositor."""
 import argparse
 import json
 from pathlib import Path
+import struct
 import sys
 import subprocess
 from tempfile import TemporaryDirectory
@@ -10,7 +11,7 @@ from time import monotonic
 from PIL import Image
 
 from framerudiments.effect_graph_transitions import render_transition
-from framerudiments.gpu_dissolve_fixture import PROGRESS, SIZE, max_difference, sources
+from framerudiments.gpu_dissolve_fixture import PROFILES, SIZE, configs, max_difference, sources, wire_parameters
 from framerudiments.gstreamer_ingest_m15 import _probe_capture_parent, _publish_directory, _run, _target_directory
 from framerudiments.gstreamer_m15 import _executable
 from framerudiments.io import sha256, write_json
@@ -42,7 +43,9 @@ def _device_receipt(text, device_class):
             'driver_version_raw': driver, 'allocated_buffer_bytes': allocated}
 
 
-def qualify(output, *, device_index, device_class, compiler=None, shader_compiler=None, sdk_root=None):
+def qualify(output, *, device_index, device_class, compiler=None, shader_compiler=None, sdk_root=None,
+            profile='dissolve'):
+    cases = configs(profile)
     if type(device_index) is not int or not 0 <= device_index < 32 or device_class not in {'software', 'hardware'}:
         raise ValueError('Select an explicit Vulkan device index (0–31) and software or hardware class')
     if not sys.platform.startswith('linux') or sys.byteorder != 'little':
@@ -74,6 +77,7 @@ def qualify(output, *, device_index, device_class, compiler=None, shader_compile
         pins = {'host_source_sha256': host_pin, 'shader_source_sha256': shader_pin,
                 'spirv_sha256': sha256(spirv), 'compiled_fixture_sha256': sha256(exe)}
         (directory / 'sources.rgba').write_bytes(source_pixels)
+        (directory / 'cases.bin').write_bytes(b''.join(struct.pack('<fIf', *wire_parameters(case)) for case in cases))
         start = monotonic()
         metadata = _run([str(exe), str(device_index), device_class], cwd=directory, timeout=20)
         elapsed = monotonic() - start
@@ -81,26 +85,30 @@ def qualify(output, *, device_index, device_class, compiler=None, shader_compile
         if (sha256(spirv), sha256(exe)) != (pins['spirv_sha256'], pins['compiled_fixture_sha256']):
             raise RuntimeError('Vulkan fixture program changed during execution')
         raw = directory / 'result.rgba'
-        if raw.stat().st_size != len(PROGRESS) * NBYTES:
+        if raw.stat().st_size != len(cases) * NBYTES:
             raise RuntimeError('Vulkan returned the wrong number of RGBA8 bytes')
         pixels = raw.read_bytes()
-        cases = []
-        for n, p in enumerate(PROGRESS):
+        reports = []
+        for n, case in enumerate(cases):
+            p = case['progress']
             actual = pixels[n * NBYTES:(n + 1) * NBYTES]
-            expected = render_transition(a, b, {'transition_style': 'dissolve', 'progress': p}).tobytes()
+            expected = render_transition(a, b, case).tobytes()
             maximum = max_difference(actual, expected)
             if maximum > (0 if p in (0, 1) else 1):
-                raise RuntimeError(f'Vulkan dissolve parity failed at {p}: maximum channel error {maximum}')
-            path = directory / f'dissolve-{n}.png'
+                raise RuntimeError(f'Vulkan {profile} parity failed at {p}: maximum channel error {maximum}')
+            path = directory / f'{profile}-{n}.png'
             Image.frombytes('RGBA', SIZE, actual).save(path)
-            cases.append({'progress': p, 'max_cpu_error': maximum, 'path': path.name, 'sha256': sha256(path)})
-        for name in ('result.rgba', 'sources.rgba', 'dissolve.spv', exe.name):
+            reports.append({**({} if profile == 'dissolve' else case), 'progress': p, 'max_cpu_error': maximum,
+                            'path': path.name, 'sha256': sha256(path)})
+        for name in ('result.rgba', 'sources.rgba', 'cases.bin', 'dissolve.spv', exe.name):
             (directory / name).unlink()
         report = {'schema': SCHEMA, 'dimensions': list(SIZE), 'device_class': device_class, 'device_index': device_index,
-                  'device': device, 'cases': cases, 'logical_buffer_bytes': 3 * NBYTES, 'fixture_wall_seconds': elapsed,
+                  'device': device, 'cases': reports, 'logical_buffer_bytes': 3 * NBYTES, 'fixture_wall_seconds': elapsed,
                   'compiler': subprocess.check_output([cc, '--version'], text=True, timeout=10).splitlines()[0],
                   'shader_compiler': subprocess.check_output([glslang, '--version'], text=True, timeout=10).splitlines()[0],
                   'production_backend_supported': False, **pins}
+        if profile == 'wipe':
+            report['schema'] = 'framerudiments.vulkan-wipe-qualification.v1'
         write_json(directory / 'qualification.json', report)
         _publish_directory(target, directory)
     return report
@@ -114,4 +122,5 @@ if __name__ == '__main__':
     parser.add_argument('--compiler')
     parser.add_argument('--shader-compiler')
     parser.add_argument('--sdk-root')
+    parser.add_argument('--profile', choices=PROFILES, default='dissolve')
     print(json.dumps(qualify(**vars(parser.parse_args())), indent=2, sort_keys=True))

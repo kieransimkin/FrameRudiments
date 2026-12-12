@@ -1,4 +1,4 @@
-"""Run the opt-in WebGPU dissolve parity fixture and preserve actual pixels."""
+"""Run an opt-in WebGPU transition parity fixture and preserve actual pixels."""
 import argparse
 import json
 
@@ -13,5 +13,6 @@ if __name__ == '__main__':
     parser.add_argument('--mode', choices=('swiftshader', 'default'), required=True)
     parser.add_argument('--node')
     parser.add_argument('--gl-reference', action='store_true')
+    parser.add_argument('--profile', choices=('dissolve', 'wipe'), default='dissolve')
     args = parser.parse_args()
     print(json.dumps(qualify_dissolve(**vars(args)), indent=2, sort_keys=True))

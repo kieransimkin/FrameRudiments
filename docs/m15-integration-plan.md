@@ -131,6 +131,8 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
 - [x] First [native Vulkan execution fixture](vulkan-m15.md): compile the fixed
   dissolve to SPIR-V, dispatch on an explicitly selected Vulkan device, and
   verify RGBA8 readback against the same CPU fixture as WebGPU.
+- [x] [Directional wipe parity](gpu-wipe-m15.md): exercise all four directions,
+  hard and feathered boundaries, and exact endpoints in the native qualifiers.
 - [ ] Broader Vulkan/WebGPU graph operations, production device selection,
   driver memory telemetry and physical cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed

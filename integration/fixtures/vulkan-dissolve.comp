@@ -4,7 +4,7 @@ layout(local_size_x = 64) in;
 layout(set = 0, binding = 0, std430) readonly buffer Outgoing { uint a[]; };
 layout(set = 0, binding = 1, std430) readonly buffer Incoming { uint b[]; };
 layout(set = 0, binding = 2, std430) writeonly buffer Output { uint pixels[]; };
-layout(push_constant) uniform Settings { uint count; float progress; } params;
+layout(push_constant) uniform Settings { uint count; float progress; uint direction; float feather; } params;
 
 void main() {
     uint i = gl_GlobalInvocationID.x;
@@ -12,10 +12,22 @@ void main() {
     float p = params.progress;
     if (p == 0.0) { pixels[i] = a[i]; return; }
     if (p == 1.0) { pixels[i] = b[i]; return; }
+    float weight = p;
+    if (params.direction < 4u) {
+        float x = (float(i % 19u) + 0.5) / 19.0;
+        float y = (float(i / 19u) + 0.5) / 11.0;
+        float coordinate = vec4(x, 1.0-x, y, 1.0-y)[params.direction];
+        if (params.feather > 0.0) {
+            float t = clamp((p-coordinate) / params.feather + 0.5, 0.0, 1.0);
+            weight = t*t*(3.0-2.0*t);
+        } else {
+            weight = coordinate <= p ? 1.0 : 0.0;
+        }
+    }
     vec4 x = unpackUnorm4x8(a[i]);
     vec4 y = unpackUnorm4x8(b[i]);
-    float ax = (1.0 - p) * x.a;
-    float ay = p * y.a;
+    float ax = (1.0 - weight) * x.a;
+    float ay = weight * y.a;
     float alpha = ax + ay;
     vec3 rgb = alpha > 0.0 ? (ax * x.rgb + ay * y.rgb) / alpha : vec3(0.0);
     pixels[i] = packUnorm4x8(vec4(rgb, alpha));

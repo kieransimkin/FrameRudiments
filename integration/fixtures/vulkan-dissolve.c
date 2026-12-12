@@ -5,9 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { PIXELS = 19 * 11, BYTES = PIXELS * 4, CASES = 5, MAX_SHADER = 65536 };
+enum { PIXELS = 19 * 11, BYTES = PIXELS * 4, MAX_CASES = 10, MAX_SHADER = 65536 };
 struct buffer { VkBuffer buffer; VkDeviceMemory memory; void *mapped; };
-struct push { uint32_t count; float progress; };
+struct fixture_case { float progress; uint32_t direction; float feather; };
+struct push { uint32_t count; struct fixture_case config; };
+_Static_assert(sizeof(struct fixture_case) == 12 && sizeof(struct push) == 16, "Unexpected fixture ABI");
 
 static size_t read_file(const char *name, void *data, size_t limit) {
     FILE *f = fopen(name, "rb");
@@ -71,17 +73,24 @@ int main(int argc, char **argv) {
     uint32_t count = 0, queues = 0, choice = 0;
     char *end = NULL;
     uint32_t spirv[MAX_SHADER / 4];
-    unsigned char inputs[2][BYTES], output[CASES][BYTES];
-    const float progress[CASES] = {0, .25f, .5f, .75f, 1};
+    unsigned char inputs[2][BYTES], output[MAX_CASES][BYTES];
+    struct fixture_case cases[MAX_CASES];
     if (argc != 3 || (strcmp(argv[2], "software") && strcmp(argv[2], "hardware"))) {
         fprintf(stderr, "Usage: fixture DEVICE_INDEX software|hardware\n"); return 2;
     }
     unsigned long index = strtoul(argv[1], &end, 10);
     if (end == argv[1] || *end || index >= 32) return 2;
     size_t bytes = read_file("dissolve.spv", spirv, sizeof spirv);
+    size_t case_bytes = read_file("cases.bin", cases, sizeof cases);
+    size_t case_count = case_bytes / sizeof cases[0];
     if (!bytes || bytes % 4 || spirv[0] != 0x07230203 ||
+        case_bytes % sizeof cases[0] || (case_count != 5 && case_count != MAX_CASES) ||
         read_file("sources.rgba", inputs, sizeof inputs) != sizeof inputs) {
         fprintf(stderr, "Invalid bounded fixture input\n"); return 2;
+    }
+    for (size_t n = 0; n < case_count; n++) {
+        if (!(cases[n].progress >= 0.0f && cases[n].progress <= 1.0f && cases[n].direction <= 4 &&
+              cases[n].feather >= 0.0f && cases[n].feather <= 1.0f)) return 2;
     }
     VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_0,
                               .pApplicationName = "FrameRudiments dissolve qualification" };
@@ -163,7 +172,7 @@ int main(int argc, char **argv) {
     VkFenceCreateInfo fence_info = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
     CHECK(vkCreateFence(device, &fence_info, NULL, &fence));
 
-    for (int n = 0; n < CASES; n++) {
+    for (size_t n = 0; n < case_count; n++) {
         CHECK(vkResetCommandPool(device, command_pool, 0));
         CHECK(vkResetFences(device, 1, &fence));
         VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -171,7 +180,7 @@ int main(int argc, char **argv) {
         CHECK(vkBeginCommandBuffer(commands, &begin));
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, 1, &set, 0, NULL);
-        struct push parameters = { PIXELS, progress[n] };
+        struct push parameters = { PIXELS, cases[n] };
         vkCmdPushConstants(commands, pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof parameters, &parameters);
         vkCmdDispatch(commands, (PIXELS + 63) / 64, 1, 1);
         VkMemoryBarrier barrier = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -187,8 +196,9 @@ int main(int argc, char **argv) {
     }
     FILE *raw = fopen("result.rgba", "wb");
     if (!raw) goto cleanup;
-    size_t written = fwrite(output, 1, sizeof output, raw);
-    if (fclose(raw) || written != sizeof output) goto cleanup;
+    size_t output_bytes = case_count * BYTES;
+    size_t written = fwrite(output, 1, output_bytes, raw);
+    if (fclose(raw) || written != output_bytes) goto cleanup;
     printf("FR_VULKAN_DEVICE %u %u %u %u %u %llu\n", properties.vendorID, properties.deviceID,
            properties.deviceType, properties.apiVersion, properties.driverVersion, (unsigned long long)allocated);
     print_name(properties.deviceName);

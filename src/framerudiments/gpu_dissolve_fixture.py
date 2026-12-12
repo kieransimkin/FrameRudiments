@@ -3,6 +3,28 @@ from PIL import Image
 
 SIZE = (19, 11)
 PROGRESS = (0, .25, .5, .75, 1)
+DIRECTIONS = ('right', 'left', 'down', 'up')
+PROFILES = ('dissolve', 'wipe')
+
+
+def configs(profile):
+    """Return the fixed, shared case order used by both native qualifiers."""
+    if profile == 'dissolve':
+        return tuple(dict(transition_style='dissolve', progress=p) for p in PROGRESS)
+    if profile != 'wipe':
+        raise ValueError('GPU fixture profile must be dissolve or wipe')
+    return tuple(dict(transition_style='wipe', direction=d, progress=p, feather=f) for d, p, f in (
+        ('right', 0, .18),
+        *((direction, .37, 0) for direction in DIRECTIONS),
+        *((direction, .63, .23) for direction in DIRECTIONS),
+        ('up', 1, .18),
+    ))
+
+
+def wire_parameters(config):
+    """Codes 0..3 select the wipe direction; code 4 is spatially uniform."""
+    direction = DIRECTIONS.index(config['direction']) if config['transition_style'] == 'wipe' else 4
+    return config['progress'], direction, config.get('feather', 0)
 
 
 def sources():

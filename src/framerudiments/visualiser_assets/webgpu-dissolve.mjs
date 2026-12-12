@@ -35,7 +35,7 @@ try {
     @group(0) @binding(0) var<storage, read> a: array<u32>;
     @group(0) @binding(1) var<storage, read> b: array<u32>;
     @group(0) @binding(2) var<storage, read_write> dest: array<u32>;
-    struct Params { pixels: u32, progress: f32 };
+    struct Params { pixels: u32, progress: f32, direction: u32, feather: f32 };
     @group(0) @binding(3) var<uniform> params: Params;
     @compute @workgroup_size(64) fn dissolve(@builtin(global_invocation_id) gid: vec3<u32>) {
       let i = gid.x;
@@ -43,10 +43,22 @@ try {
       let p = params.progress;
       if (p == 0.0) { dest[i] = a[i]; return; }
       if (p == 1.0) { dest[i] = b[i]; return; }
+      var weight = p;
+      if (params.direction < 4u) {
+        let x = (f32(i % 19u) + 0.5) / 19.0;
+        let y = (f32(i / 19u) + 0.5) / 11.0;
+        let coordinate = array<f32, 4>(x, 1.0-x, y, 1.0-y)[params.direction];
+        if (params.feather > 0.0) {
+          let t = clamp((p-coordinate) / params.feather + 0.5, 0.0, 1.0);
+          weight = t*t*(3.0-2.0*t);
+        } else {
+          weight = select(0.0, 1.0, coordinate <= p);
+        }
+      }
       let x = unpack4x8unorm(a[i]);
       let y = unpack4x8unorm(b[i]);
-      let ax = (1.0 - p) * x.a;
-      let ay = p * y.a;
+      let ax = (1.0 - weight) * x.a;
+      let ay = weight * y.a;
       let alpha = ax + ay;
       var rgb = vec3<f32>(0.0);
       if (alpha > 0.0) { rgb = (ax * x.rgb + ay * y.rgb) / alpha; }
@@ -68,10 +80,12 @@ try {
       return buffer;
     };
     try {
-      const {a,b,progress} = fixture;
+      const {a,b,cases} = fixture;
       const bytes = a.length;
-      if (bytes !== b.length || bytes < 4 || bytes > 4096 || bytes % 4 || progress.length !== 5) {
-        throw Error('Invalid bounded dissolve fixture');
+      if (bytes !== 19*11*4 || bytes !== b.length || ![5,10].includes(cases.length) || cases.some(
+        ([progress,direction,feather]) => !(progress >= 0 && progress <= 1 && Number.isInteger(direction)
+          && direction >= 0 && direction <= 4 && feather >= 0 && feather <= 1))) {
+        throw Error('Invalid bounded transition fixture');
       }
       device.pushErrorScope('validation');
       const module = device.createShaderModule({code:shader});
@@ -92,8 +106,10 @@ try {
       params.setUint32(0,bytes/4,true);
       const outputs = [];
       const start = performance.now();
-      for (const value of progress) {
+      for (const [value,direction,feather] of cases) {
         params.setFloat32(4,value,true);
+        params.setUint32(8,direction,true);
+        params.setFloat32(12,feather,true);
         device.queue.writeBuffer(uniform,0,params);
         const commands = device.createCommandEncoder();
         const compute = commands.beginComputePass();
