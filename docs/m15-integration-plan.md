@@ -160,7 +160,10 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
   Qualify bounded extremes and exact equivalence between omitted and explicit gamma 1.
 - [x] [RGB chroma matte reveals on both offline backends](gpu-matte-m15.md#rgb-chroma-mattes):
   match the CPU's alpha-weighted single-colour key with hard or soft edges.
-  The pinned matte buffer is reused; OKLab keying remains separate.
+  The pinned matte buffer is reused.
+- [x] [OKLab chroma matte reveals on both offline backends](gpu-matte-m15.md#rgb-chroma-mattes):
+  opt in to the CPU graph's perceptual distance while preserving the RGB default,
+  image buffer counts, parameter size and exact endpoints.
 - [ ] Broader Vulkan/WebGPU graph operations, production device selection,
   live or production memory monitoring, and physical cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed

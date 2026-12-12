@@ -31,9 +31,15 @@ colour. `key_color` accepts one `#RRGGBB` colour (default `#00ff00`).
 to 0.1. Set `softness` to 0 for a hard colour key. The selected colour
 contributes only where the matte has alpha; the rule applies to the mask, not
 the outgoing or incoming image. Inversion, gamma, threshold and feather still
-operate on the extracted matte. `key_space` may be omitted or set to `rgb`;
-OKLab, multiple key colours and arbitrary shaders are not accepted offline.
-The chroma-only settings are rejected for other channels and transition styles.
+operate on the extracted matte. `key_space` defaults to `rgb`; set it to
+`oklab` to compare perceptual distance after converting the mask and key from
+sRGB to OKLab, using the same rule as the CPU graph. The numeric tolerance and
+softness describe distance in the chosen space and aren't interchangeable
+between the two modes. An OKLab key with zero tolerance and zero softness
+matches exact RGB bytes without relying on floating-point colour conversion.
+Multiple key colours and arbitrary shaders are not
+accepted offline. Chroma-only settings are rejected for other channels and
+transition styles.
 
 Receipts include `source_sha256.matte`. The additional GPU buffer is counted
 only for matte batches (four frame-sized buffers on Vulkan; five plus the
@@ -42,9 +48,10 @@ re-checks the pin before publication.
 Each backend runs the same 129×73 synthetic mixed batch in CI and compares
 native readback with the existing CPU matte implementation. The batch checks
 unchanged pixels at gamma 1, both exponent limits, and a hard threshold with
-nondefault gamma. The separate chroma batch covers two key colours, transparent
-and partially transparent mask pixels, hard and soft keys, inversion and exact
-endpoints. This proves
+nondefault gamma. The separate chroma batch compares RGB and OKLab on the same
+mask, with multiple single-colour cases, transparent and partially transparent
+pixels, near-black and exact colour matches, hard and soft keys, inversion, and
+exact endpoints. This proves
 software parity within one code value per channel and exact endpoints, not
 physical GPU qualification. The production graph and project/audio clocks
 are unchanged. The CPU reference and generated PNGs are sufficient here;

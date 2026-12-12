@@ -80,22 +80,27 @@ def test_gamma_is_not_accepted_by_other_transition_styles(batch):
 
 
 @pytest.mark.parametrize('schema', [SCHEMA, LEGACY_SCHEMA])
-def test_chroma_fields_are_pinned_and_encoded_per_frame(batch, schema):
+@pytest.mark.parametrize(('space', 'code'), [('rgb', 13), ('oklab', 15)])
+def test_chroma_fields_are_pinned_and_encoded_per_frame(batch, schema, space, code):
     doc = read_json(batch)
     doc['schema'] = schema
     doc['frames'][0].update(matte_channel='chroma')
-    doc['frames'][1].update(matte_channel='chroma', invert=True, key_color='#A1b2C3', tolerance=.2, softness=0)
+    doc['frames'][1].update(matte_channel='chroma', invert=True, key_color='#A1b2C3', key_space=space,
+                            tolerance=.2, softness=0)
+    doc['frames'][2].update(matte_channel='chroma', key_space='oklab', key_color='#060904', tolerance=0, softness=0)
     write_json(batch, doc)
     request = TransitionRequest.load(batch)
     assert request.cases[0]['key_space'] == 'rgb'
     assert request.cases[1]['key_color'] == '#a1b2c3'
+    assert request.cases[1]['key_space'] == space
     assert wire_parameters(request.cases[0]) == (0, 12, 0, 1, 1, .1, 0x00ff00, .1)
-    assert wire_parameters(request.cases[1]) == (.5, 13, 0, .5, 1, .2, 0xa1b2c3, 0)
+    assert wire_parameters(request.cases[1]) == (.5, code, 0, .5, 1, .2, 0xa1b2c3, 0)
+    assert wire_parameters(request.cases[2]) == (1, 14, 0, 0, 1, 0, 0x060904, 0)
 
 
 @pytest.mark.parametrize('fields', [
     {'key_color': 'green'}, {'key_color': '#00ff0080'}, {'key_color': [0, 255, 0]},
-    {'key_space': 'oklab'}, {'key_color': '#0f0'}, {'tolerance': -1}, {'softness': True},
+    {'key_space': 'hsl'}, {'key_space': []}, {'key_color': '#0f0'}, {'tolerance': -1}, {'softness': True},
     {'softness': 1.01}, {'matte_channel': 'alpha', 'key_color': '#00ff00'}, {'key_colors': ['#00ff00']},
 ])
 def test_invalid_chroma_fields_cannot_enter_a_batch(batch, fields):

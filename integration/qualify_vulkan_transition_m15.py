@@ -12,7 +12,7 @@ if __name__ == '__main__':
     parser.add_argument('--output', required=True)
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument('--matte', action='store_true', help='Qualify alpha and luminance matte reveals')
-    profile.add_argument('--chroma', action='store_true', help='Qualify RGB chroma matte reveals')
+    profile.add_argument('--chroma', action='store_true', help='Qualify RGB and OKLab chroma matte reveals')
     add_device_arguments(parser)
     args = vars(parser.parse_args())
     output, matte, chroma = args.pop('output'), args.pop('matte'), args.pop('chroma')

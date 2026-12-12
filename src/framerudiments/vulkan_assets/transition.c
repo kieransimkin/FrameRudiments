@@ -271,7 +271,7 @@ int main(int argc, char **argv) {
         int matte = shape >= 8;
         int chroma = shape >= 12;
         float max_amount = chroma ? 1.0f : (shape == 6 || shape == 7 ? 4.0f : 0.0f);
-        if (!(cases[n].progress >= 0.0f && cases[n].progress <= 1.0f && shape <= 13 &&
+        if (!(cases[n].progress >= 0.0f && cases[n].progress <= 1.0f && shape <= 15 &&
               cases[n].zoom_or_tolerance >= 0.0f && cases[n].zoom_or_tolerance <= max_amount &&
               cases[n].key_rgb <= (chroma ? 0xffffffu : 0u) &&
               cases[n].softness >= 0.0f && cases[n].softness <= (chroma ? 1.0f : 0.0f) &&
