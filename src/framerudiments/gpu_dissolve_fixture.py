@@ -53,7 +53,8 @@ def wire_parameters(config):
         code = 8 + int(config.get('matte_channel') == 'luminance') + 2 * int(config.get('invert', False))
         # Form the cutoff before the float32 wire conversion, as the CPU does.
         cutoff = config.get('threshold', .5) + .5 - progress
-        return progress, code, feather, cutoff, 0, 0
+        # Reuse the otherwise unused Y slot of a matte case for the exponent.
+        return progress, code, feather, cutoff, config.get('mask_gamma', 1), 0
     if style == 'zoom':
         code = 7 if config.get('direction') in ('left', 'up') else 6
         amount = config.get('strength', GEOMETRY_DEFAULTS['strength']) * config.get('zoom', GEOMETRY_DEFAULTS['zoom'])

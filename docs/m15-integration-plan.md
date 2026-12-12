@@ -155,6 +155,9 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
 - [x] [Matte reveals on offline Vulkan and WebGPU](gpu-matte-m15.md): qualify
   a third pinned PNG as an alpha or luminance mask with exact endpoints and
   receipt verification. Ordinary two-source batches need no mask buffer.
+- [x] [Matte gamma on both offline backends](gpu-matte-m15.md): match the CPU
+  exponent after channel extraction and inversion, without another image buffer.
+  Qualify bounded extremes and exact equivalence between omitted and explicit gamma 1.
 - [ ] Broader Vulkan/WebGPU graph operations, production device selection,
   live or production memory monitoring, and physical cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed

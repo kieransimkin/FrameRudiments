@@ -74,7 +74,7 @@ def _cases(value):
         if style == 'zoom':
             allowed |= {'strength', 'zoom'}
         if style == 'matte':
-            allowed |= {'matte_channel', 'invert', 'threshold'}
+            allowed |= {'matte_channel', 'invert', 'threshold', 'mask_gamma'}
         fields(case, allowed, 'transition case')
         config = dict(transition_style=style, progress=number(case.get('progress'), 'progress', minimum=0, maximum=1))
         if style != 'dissolve':
@@ -99,6 +99,8 @@ def _cases(value):
                 raise ValueError('Offline matte requires an alpha or luminance channel and a boolean invert')
             config.update(matte_channel=channel, invert=invert,
                           threshold=number(case.get('threshold', .5), 'threshold', minimum=0, maximum=1))
+            if 'mask_gamma' in case:
+                config['mask_gamma'] = number(case['mask_gamma'], 'mask_gamma', minimum=.1, maximum=8)
         result.append(config)
     return tuple(result)
 
