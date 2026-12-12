@@ -1,6 +1,6 @@
 # M15.5 — finite H.264 RTP/TCP capture
 
-**Status:** development increment. This is a receiver for one explicitly
+**Since 1.3.0.** This is a receiver for one explicitly
 consented stream, not a network service or a new project input type.
 
 ```sh
