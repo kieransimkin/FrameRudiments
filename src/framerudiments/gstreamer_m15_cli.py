@@ -1,4 +1,4 @@
-"""Explicit M15.1 GStreamer adapter CLI; no new compositor or media input hooks."""
+"""Explicit GStreamer adapter CLI; no implicit compositor or network hooks."""
 import argparse
 import json
 import subprocess
@@ -9,7 +9,7 @@ from .gstreamer_ingest_m15 import capture_live, ingest_video, ingest_capabilitie
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Optional pinned, offline GStreamer video export")
+    parser = argparse.ArgumentParser(description="Optional GStreamer video export, ingest and finite capture")
     commands = parser.add_subparsers(dest="command", required=True)
     inspect = commands.add_parser("inspect", help="Inspect installed, trusted GStreamer elements")
     export = commands.add_parser("encode-video", help="Encode M11.4 pinned RGB frames as H.264/MP4")
@@ -32,10 +32,12 @@ def main(argv=None):
     ingest.add_argument("--ffprobe")
     ingest.add_argument("--timeout", type=int, default=120)
     live = commands.add_parser("capture-live", help="Finite opt-in capture, no default device/network")
-    live.add_argument("--source", choices=("test", "v4l2", "rtsp"), required=True)
+    live.add_argument("--source", choices=("test", "v4l2", "rtsp", "rtp-tcp"), required=True)
     live.add_argument("--output", required=True, help="New output directory")
     live.add_argument("--device", help="Explicit permitted /dev/videoN")
     live.add_argument("--rtsp-url", help="Explicit unauthenticated loopback RTSP source")
+    live.add_argument("--rtp-host", help="Consented RFC 1918 IPv4 or 127.0.0.1 RTP/TCP source")
+    live.add_argument("--rtp-port", type=int, help="Explicit TCP port for RTP/TCP")
     live.add_argument("--allow-network", action="store_true")
     live.add_argument("--frames", type=int, default=24)
     live.add_argument("--fps", default="30")
@@ -67,6 +69,7 @@ def main(argv=None):
             result = capture_live(args.output, source=args.source, limit=args.frames,
                                   fps=args.fps, width=args.width, height=args.height,
                                   device=args.device, rtsp_url=args.rtsp_url,
+                                  rtp_host=args.rtp_host, rtp_port=args.rtp_port,
                                   allow_network=args.allow_network, gst_launch=args.gst_launch,
                                   timeout=args.timeout, retries=args.retries)
         print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))

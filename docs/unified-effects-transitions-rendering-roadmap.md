@@ -29,9 +29,12 @@ the hosted dependency installer. See [preview qualification](preview-qualificati
 and [PR #52](https://github.com/kieransimkin/FrameRudiments/pull/52).
 
 Full platform and native-adapter CI, package admission, installed-wheel smoke,
-immutable release and registry readback remain separate gates. M15.5 remains
-the next implementation phase; physical-device, third-party-plugin and
-cross-vendor acceptance is not inferred from these repairs.
+immutable release and registry readback remain separate gates. M15.5 has shipped
+finite OSC and MIDI takes. Its first local-network transport increment is
+[finite GStreamer RTP/TCP capture](rtp-tcp-m15.md); see the
+[M15 plan](m15-integration-plan.md#m155--live-transport-webgpuvulkan-and-control-protocols)
+for remaining phases. Physical-device, third-party-plugin and cross-vendor
+acceptance is not inferred from these repairs.
 
 ## Scope, principles and non-goals
 
