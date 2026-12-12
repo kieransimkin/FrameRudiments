@@ -114,8 +114,12 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
   capture](rtp-tcp-m15.md), with explicit private IPv4 consent, monotonic receiver
   PTS, frame pins and whole-attempt retry. Exact-head native loopback CI is the
   software qualification gate; physical LAN testing remains separate.
-- [ ] Additional transport profiles (NDI, Spout, Syphon) and persistent sessions
-  with separately qualified device, licensing, clock and resource contracts.
+- [x] [Restartable RTP/TCP capture sessions](rtp-session-m15.md): independent
+  connections commit verified segments; a failed segment cannot erase the
+  completed prefix. Read-only inspection and restart verify the pins, with
+  separate receiver clocks and no generated timeline.
+- [ ] Continuous recording and additional transport profiles (NDI, Spout,
+  Syphon) with separately qualified device, licensing, clock and resource contracts.
 - Vulkan/WebGPU adapter capability plans with shader parity against CPU/Mesa
   reference, real device identity, memory telemetry and zero silent fallback.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed

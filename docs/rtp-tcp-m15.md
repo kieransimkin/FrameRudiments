@@ -38,6 +38,8 @@ the protocol but omit the private endpoint; native errors may mention it.
 The existing live frame/size caps, 1–120 second per-attempt timeout, and at most
 two retries apply. A short or failed attempt is discarded in full. Only the
 complete final attempt is published; its PTS are not spliced to earlier data.
+Use [restartable capture sessions](rtp-session-m15.md) to retain multiple
+completed captures from the same endpoint across program exits.
 
 ## Qualification
 

@@ -6,6 +6,18 @@ import sys
 
 from .gstreamer_m15 import capabilities, encode_video
 from .gstreamer_ingest_m15 import capture_live, ingest_video, ingest_capabilities
+from .gstreamer_session_m15 import capture_session, inspect_capture_session
+
+
+def _capture_options(command):
+    command.add_argument("--rtp-host", help="Consented RFC 1918 IPv4 or 127.0.0.1 RTP/TCP source")
+    command.add_argument("--rtp-port", type=int, help="Explicit TCP port for RTP/TCP")
+    command.add_argument("--allow-network", action="store_true")
+    command.add_argument("--fps", default="30")
+    command.add_argument("--width", type=int, default=128)
+    command.add_argument("--height", type=int, default=72)
+    command.add_argument("--timeout", type=int, default=120)
+    command.add_argument("--retries", type=int, default=0)
 
 
 def main(argv=None):
@@ -36,15 +48,17 @@ def main(argv=None):
     live.add_argument("--output", required=True, help="New output directory")
     live.add_argument("--device", help="Explicit permitted /dev/videoN")
     live.add_argument("--rtsp-url", help="Explicit unauthenticated loopback RTSP source")
-    live.add_argument("--rtp-host", help="Consented RFC 1918 IPv4 or 127.0.0.1 RTP/TCP source")
-    live.add_argument("--rtp-port", type=int, help="Explicit TCP port for RTP/TCP")
-    live.add_argument("--allow-network", action="store_true")
     live.add_argument("--frames", type=int, default=24)
-    live.add_argument("--fps", default="30")
-    live.add_argument("--width", type=int, default=128)
-    live.add_argument("--height", type=int, default=72)
-    live.add_argument("--timeout", type=int, default=120)
-    live.add_argument("--retries", type=int, default=0)
+    _capture_options(live)
+    session = commands.add_parser("capture-session", help="Start or resume segmented RTP/TCP capture")
+    session.add_argument("--output", required=True, help="New or previously created capture session directory")
+    session.add_argument("--segments", type=int, required=True, help="Fixed total number of completed segments")
+    session.add_argument("--frames-per-segment", type=int, default=24)
+    session.add_argument("--max-new-segments", type=int, help="Stop after this many new segments this invocation")
+    session.add_argument("--gst-launch")
+    _capture_options(session)
+    inspect_session = commands.add_parser("inspect-session", help="Verify saved segments without connecting")
+    inspect_session.add_argument("directory")
     for command in (inspect, inspect_ingest, export, ingest, live):
         command.add_argument("--gst-launch")
         command.add_argument("--gst-inspect")
@@ -65,13 +79,21 @@ def main(argv=None):
                                   audio_source=args.audio_source, audio_sha256=args.audio_sha256,
                                   audio_rate=args.audio_rate, audio_origin=args.audio_origin,
                                   timeout=args.timeout)
-        else:
+        elif args.command == "capture-live":
             result = capture_live(args.output, source=args.source, limit=args.frames,
                                   fps=args.fps, width=args.width, height=args.height,
                                   device=args.device, rtsp_url=args.rtsp_url,
                                   rtp_host=args.rtp_host, rtp_port=args.rtp_port,
                                   allow_network=args.allow_network, gst_launch=args.gst_launch,
                                   timeout=args.timeout, retries=args.retries)
+        elif args.command == "capture-session":
+            result = capture_session(args.output, rtp_host=args.rtp_host, rtp_port=args.rtp_port,
+                                     allow_network=args.allow_network, width=args.width, height=args.height,
+                                     fps=args.fps, frames_per_segment=args.frames_per_segment, segments=args.segments,
+                                     max_new_segments=args.max_new_segments, gst_launch=args.gst_launch,
+                                     timeout=args.timeout, retries=args.retries)
+        else:
+            result = inspect_capture_session(args.directory)
         print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
         return 0 if args.command not in ("inspect", "inspect-ingest") or result["available"] else 2
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:

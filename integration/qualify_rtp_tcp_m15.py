@@ -54,8 +54,8 @@ def _make_fixture(launcher, stage, *, pattern, count):
     return frames, sha256(data).hexdigest()
 
 
-def _send_attempts(listener, short, full):
-    for frames in (short, full):
+def _send_attempts(listener, attempts):
+    for frames in attempts:
         connection, _ = listener.accept()
         with connection:
             connection.settimeout(2)
@@ -67,7 +67,7 @@ def _send_attempts(listener, short, full):
                     connection.sendall(wire[:1])
                     connection.sendall(wire[1:])
                 except (BrokenPipeError, ConnectionResetError):
-                    if frames is not full or ordinal < LIMIT:
+                    if ordinal < LIMIT:
                         raise
                     break
 
@@ -91,7 +91,7 @@ def qualify(output, *, gst_launch=None, gst_inspect=None):
             listener.bind(('127.0.0.1', 0))
             listener.listen(1)
             listener.settimeout(15)
-            sender = executor.submit(_send_attempts, listener, short, full)
+            sender = executor.submit(_send_attempts, listener, (short, full))
             ledger = capture_live(capture, source='rtp-tcp', allow_network=True, rtp_host='127.0.0.1',
                                   rtp_port=listener.getsockname()[1], gst_launch=launcher, width=WIDTH,
                                   height=HEIGHT, fps='24', limit=LIMIT, retries=1, timeout=8)
