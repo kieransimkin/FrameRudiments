@@ -1,5 +1,9 @@
 # FrameRudiments
 
+In development: [finite H.264 RTP/TCP capture](docs/rtp-tcp-m15.md) receives
+an explicitly consented local stream and records its real timestamps without
+changing any project or audio clock.
+
 Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
 
 Version **1.2.0** keeps karaoke highlights visible through short release gaps

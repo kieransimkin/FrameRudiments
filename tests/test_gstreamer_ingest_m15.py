@@ -9,6 +9,7 @@ from PIL import Image
 import pytest
 
 from framerudiments import gstreamer_ingest_m15 as ingest
+from framerudiments.gstreamer_m15_cli import main
 
 
 def _line(n, pts):
@@ -93,6 +94,88 @@ def test_rational_live_test_and_explicit_loopback_rtsp():
                                       allow_network=True)
     assert src[:2] == ['rtspsrc', 'location=rtsp://127.0.0.1:8554/live']
     assert 'protocols=tcp' in src
+
+
+@pytest.mark.parametrize('host', ['127.0.0.1', '10.2.3.4', '172.31.0.5', '192.168.4.5'])
+def test_rtp_tcp_admits_only_the_fixed_h264_pipeline(host):
+    source, nominal = ingest._admit_live_source(
+        'rtp-tcp', rtp_host=host, rtp_port=5600, allow_network=True, width=80, height=64, fps='30000/1001')
+    assert source[:4] == ['tcpclientsrc', f'host={host}', 'port=5600', 'do-timestamp=true']
+    assert 'application/x-rtp-stream,media=video,clock-rate=90000,encoding-name=H264,payload=96' in source
+    assert 'mode=none' in source and 'drop-on-latency=true' in source
+    assert 'video/x-h264,width=80,height=64,alignment=au' in source
+    assert nominal == Fraction(30000, 1001)
+
+
+@pytest.mark.parametrize('overrides', [
+    {'allow_network': False}, {'allow_network': 'true'}, {'rtsp_url': 'rtsp://127.0.0.1/live'},
+    {'device': '/dev/video0'}, {'rtp_host': None}, {'rtp_host': 'localhost'}, {'rtp_host': '::1'},
+    {'rtp_host': '169.254.1.2'}, {'rtp_host': '100.64.1.2'}, {'rtp_host': '192.0.2.1'},
+    {'rtp_host': '172.32.1.2'}, {'rtp_host': '8.8.8.8'}, {'rtp_host': '224.0.0.1'},
+    {'rtp_host': '127.0.0.1 ! fakesink'}, {'rtp_host': 'rtp://127.0.0.1'},
+    {'rtp_port': None}, {'rtp_port': 0}, {'rtp_port': True}, {'rtp_port': 65536},
+    {'source': 'test'}, {'source': 'rtsp'}, {'source': 'v4l2'}, {'timeout': 121},
+])
+def test_rtp_tcp_rejects_unsafe_or_mixed_endpoints_before_launch(overrides, tmp_path, monkeypatch):
+    monkeypatch.setattr(ingest, '_launcher', lambda *_: pytest.fail('GST must not start'))
+    options = {'source': 'rtp-tcp', 'rtp_host': '127.0.0.1', 'rtp_port': 5600, 'allow_network': True}
+    with pytest.raises(ValueError):
+        ingest.capture_live(tmp_path / 'capture', **(options | overrides))
+    assert not list(tmp_path.iterdir())
+
+
+def test_rtp_tcp_plugin_probe_is_optional_and_never_connects(monkeypatch):
+    monkeypatch.setattr(ingest, '_executable', lambda _value, fallback: fallback)
+    commands = []
+
+    def inspect(command):
+        commands.append(command)
+        name = command[-1]
+        stdout = b'gst-launch-1.0 version' if name == '--version' else b'Factory Details'
+        return SimpleNamespace(returncode=int(name == 'rtpstreamdepay'), stdout=stdout)
+
+    monkeypatch.setattr(ingest, '_bounded_command', inspect)
+    report = ingest.ingest_capabilities()
+    assert report['available'] and report['live_synthetic'] and not report['network_opened']
+    assert not report['rtp_tcp']['available'] and not report['rtp_tcp']['native_qualified']
+    assert report['rtp_tcp']['elements']['rtpstreamdepay'] is False
+    assert commands[0] == ['gst-launch-1.0', '--version']
+    assert all(command[0] == 'gst-inspect-1.0' and len(command) == 2 for command in commands[1:])
+
+
+def test_rtp_tcp_cli_publishes_native_pts_but_not_the_endpoint(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ingest, '_launcher', lambda *_: 'gst')
+
+    def run(command, *, cwd, timeout):
+        assert 'host=192.168.4.5' in command and 'port=5600' in command
+        for i in range(2):
+            Image.new('RGB', (32, 24), (i, 20, 30)).save(cwd / f'frame-{i:06d}.png')
+        return '\n'.join((_line(0, 823), _line(1, 40_000_823)))
+
+    monkeypatch.setattr(ingest, '_run', run)
+    target = tmp_path / 'capture'
+    assert main(['capture-live', '--source', 'rtp-tcp', '--rtp-host', '192.168.4.5', '--rtp-port', '5600',
+                 '--allow-network', '--output', str(target), '--width', '32', '--height', '24', '--frames', '2']) == 0
+    text = (target / 'index.json').read_text(encoding='utf-8')
+    report = json.loads(capsys.readouterr().out)
+    assert report == json.loads(text)
+    assert [frame['gst_pts_ns'] for frame in report['frames']] == [823, 40_000_823]
+    assert report['nominal_fps'] == '30' and report['transport']['rtp_clock_hz'] == 90000
+    assert '192.168.4.5' not in text and not report['network_bound']
+    assert not list(tmp_path.glob('.fr-m15-*'))
+
+
+def test_live_capture_stops_on_failed_temp_probe(tmp_path, monkeypatch):
+    monkeypatch.setattr(ingest, '_launcher', lambda *_: 'gst')
+    monkeypatch.setattr(ingest, '_run', lambda *_a, **_k: pytest.fail('GST must not start'))
+
+    def denied(*_args):
+        raise PermissionError('test atomic rename denied')
+
+    monkeypatch.setattr(Path, 'rename', denied)
+    with pytest.raises(PermissionError, match='test atomic rename denied'):
+        ingest.capture_live(tmp_path / 'failed', retries=2)
+    assert not list(tmp_path.iterdir())
 
 
 def test_raw_image_resource_gates(tmp_path):

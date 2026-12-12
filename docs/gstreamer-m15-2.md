@@ -44,12 +44,14 @@ pipeline string, URL or device is accepted by offline ingest.
 
 ## Live capture is always explicitly initiated
 
-`capture-live` is a finite command, **not a service**. It supports three source
+`capture-live` is a finite command, **not a service**. M15.2 supports three source
 kinds: `test` (GStreamer's own test source), `v4l2` (caller-selected,
 OS-permitted `/dev/videoN` on Linux), and `rtsp` (explicit unauthenticated
 **loopback** TCP H.264 URL with `--allow-network`; no remote servers by default).
 The RTSP and physical-device paths are feature candidates requiring their own
 real source acceptance. The automated CI only certifies `videotestsrc`.
+The separate M15.5 [RTP/TCP transport profile](rtp-tcp-m15.md) adds an opt-in
+private IPv4 path with its own loopback qualification; it does not broaden RTSP.
 
 ```bash
 framerudiments-gstreamer capture-live --source test \

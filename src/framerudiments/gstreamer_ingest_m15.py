@@ -32,6 +32,10 @@ MAX_LOG_BYTES = 512 * 1024
 MAX_RETRIES = 2
 REQUIRED_INGEST_ELEMENTS = ("filesrc", "decodebin", "videoconvert", "pngenc",
                             "multifilesink", "videotestsrc", "identity", "queue")
+RTP_TCP_ELEMENTS = ("tcpclientsrc", "rtpstreamdepay", "rtpjitterbuffer", "rtph264depay",
+                    "h264parse", "avdec_h264")
+RTP_TCP_LATENCY_MS = 120
+_PRIVATE_IPV4 = tuple(ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 TIMEOUT_SECONDS = 120
 _MESSAGE = re.compile(r"GstMultiFileSink,\s*filename=\(string\)([^,;]+),\s*"
                       r"index=\(int\)(\d+),\s*timestamp=\(guint64\)(\d+)")
@@ -43,7 +47,8 @@ def ingest_capabilities(*, gst_launch=None, gst_inspect=None):
     launch = _executable(gst_launch, "gst-launch-1.0")
     inspect = _executable(gst_inspect, "gst-inspect-1.0")
     status = {"schema": SCHEMA, "available": False, "required_elements": {},
-              "live_synthetic": False, "device_opened": False, "network_opened": False}
+              "live_synthetic": False, "device_opened": False, "network_opened": False,
+              "rtp_tcp": {"available": False, "elements": {}, "native_qualified": False}}
     if not launch or not inspect:
         status["reason"] = "gst-launch-1.0 and gst-inspect-1.0 are required"
         return status
@@ -51,12 +56,15 @@ def ingest_capabilities(*, gst_launch=None, gst_inspect=None):
     if version.returncode or b"gst-launch-1.0 version" not in version.stdout:
         status["reason"] = "Invalid GStreamer launcher/version"
         return status
-    for name in REQUIRED_INGEST_ELEMENTS:
-        result = _bounded_command([inspect, name])
-        status["required_elements"][name] = bool(
-            result.returncode == 0 and b"Factory Details" in result.stdout)
+    for names, elements in ((REQUIRED_INGEST_ELEMENTS, status["required_elements"]),
+                            (RTP_TCP_ELEMENTS, status["rtp_tcp"]["elements"])):
+        for name in names:
+            result = _bounded_command([inspect, name])
+            elements[name] = result.returncode == 0 and b"Factory Details" in result.stdout
     status["available"] = all(status["required_elements"].values())
     status["live_synthetic"] = status["available"]
+    status["rtp_tcp"]["available"] = all(status["rtp_tcp"]["elements"].values()) and all(
+        status["required_elements"][name] for name in ("videoconvert", "pngenc", "multifilesink", "identity", "queue"))
     status["reason"] = None if status["available"] else "M15.2 decode/capture plugins missing"
     return status
 
@@ -84,7 +92,7 @@ def _run(command, *, cwd, timeout=TIMEOUT_SECONDS):
         raise RuntimeError("Cannot start trusted local GStreamer launcher") from exc
     try:
         stdout, stderr = child.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
+    except BaseException as exc:
         # Never leave an active live decoder after a cancelled/failed capture.
         try:
             if os.name == "posix":
@@ -95,7 +103,9 @@ def _run(command, *, cwd, timeout=TIMEOUT_SECONDS):
         except ProcessLookupError:
             pass
         child.communicate()
-        raise TimeoutError("GStreamer capture deadline exceeded") from exc
+        if isinstance(exc, subprocess.TimeoutExpired):
+            raise TimeoutError("GStreamer capture deadline exceeded") from exc
+        raise
     if len(stdout) > MAX_LOG_BYTES or len(stderr) > MAX_LOG_BYTES:
         raise ValueError("GStreamer capture diagnostic output exceeds its budget")
     if child.returncode:
@@ -171,6 +181,17 @@ def _target_directory(output):
     if not target.parent.is_dir() or target.exists() or target.is_symlink():
         raise ValueError("Output must be a new directory beneath an existing parent")
     return target
+
+
+def _probe_capture_parent(parent):
+    """Fail before launching capture if staging cannot be written, renamed or removed."""
+    with TemporaryDirectory(prefix=".fr-m15-probe-", dir=parent) as tmp:
+        probe = Path(tmp) / "write"
+        payload = b"FrameRudiments capture preflight"
+        probe.write_bytes(payload)
+        if probe.read_bytes() != payload:
+            raise OSError("GStreamer capture preflight readback failed")
+        probe.rename(probe.with_name("renamed")).unlink()
 
 
 def _launcher(gst_launch):
@@ -338,14 +359,33 @@ def ingest_video(source, output, *, sha256, gst_launch=None, ffmpeg=None, ffprob
     return ledger
 
 
-def _admit_live_source(kind, *, rtsp_url=None, device=None, allow_network=False, limit=30,
-                       fps="30", width=128, height=72):
+def _rtp_tcp_source(host, port, *, width, height):
+    if not isinstance(host, str) or len(host) > 15:
+        raise ValueError("RTP/TCP host must be a literal RFC 1918 IPv4 address or 127.0.0.1")
+    try:
+        address = ipaddress.IPv4Address(host)
+    except ValueError:
+        raise ValueError("RTP/TCP host must be a literal RFC 1918 IPv4 address or 127.0.0.1") from None
+    if str(address) != "127.0.0.1" and not any(address in net for net in _PRIVATE_IPV4):
+        raise ValueError("RTP/TCP host must be a literal RFC 1918 IPv4 address or 127.0.0.1")
+    _positive_int(port, "RTP/TCP port", 65535)
+    return ["tcpclientsrc", f"host={address}", f"port={port}", "do-timestamp=true", "!",
+            "application/x-rtp-stream,media=video,clock-rate=90000,encoding-name=H264,payload=96", "!",
+            "rtpstreamdepay", "!", "rtpjitterbuffer", "mode=none", f"latency={RTP_TCP_LATENCY_MS}",
+            "drop-on-latency=true", "!", "rtph264depay", "!", "h264parse", "!",
+            f"video/x-h264,width={width},height={height},alignment=au", "!", "avdec_h264"]
+
+
+def _admit_live_source(kind, *, rtsp_url=None, rtp_host=None, rtp_port=None, device=None,
+                       allow_network=False, limit=30, fps="30", width=128, height=72):
     _positive_int(limit, "live frame limit", MAX_FRAMES)
     fps = _rate(fps)
     if not 1 <= fps <= 60 or type(width) is not int or type(height) is not int or (
             not 16 <= width <= 1920 or not 16 <= height <= 1080 or
             width * height * limit * 3 > MAX_RAW_BYTES):
         raise ValueError("Live capture dimensions, rate or raw budget unsupported")
+    if kind != "rtp-tcp" and (rtp_host is not None or rtp_port is not None):
+        raise ValueError("RTP/TCP endpoint fields require --source rtp-tcp")
     if kind == "test":
         if rtsp_url is not None or device is not None or allow_network:
             raise ValueError("Synthetic live input accepts no external device or network")
@@ -381,6 +421,10 @@ def _admit_live_source(kind, *, rtsp_url=None, device=None, allow_network=False,
             raise ValueError("M15.2 RTSP is restricted to explicit unauthenticated loopback TCP URLs")
         source = ["rtspsrc", "location=" + rtsp_url, "protocols=tcp", "latency=120", "!",
                   "rtph264depay", "!", "h264parse", "!", "avdec_h264"]
+    elif kind == "rtp-tcp":
+        if device is not None or rtsp_url is not None or allow_network is not True:
+            raise ValueError("RTP/TCP requires an explicit endpoint and --allow-network, with no RTSP URL or device")
+        source = _rtp_tcp_source(rtp_host, rtp_port, width=width, height=height)
     else:
         raise ValueError("Unknown live capture source; no default device discovery")
     return source, fps
@@ -388,7 +432,7 @@ def _admit_live_source(kind, *, rtsp_url=None, device=None, allow_network=False,
 
 def capture_live(output, *, source="test", limit=30, fps="30", width=128, height=72,
                  gst_launch=None, device=None, rtsp_url=None, allow_network=False,
-                 timeout=TIMEOUT_SECONDS, retries=0):
+                 rtp_host=None, rtp_port=None, timeout=TIMEOUT_SECONDS, retries=0):
     """Finite opt-in capture; bounded queue/drop policy and whole-attempt retry.
 
     RTSP and V4L2 are manually admitted but *not* certified by synthetic CI.
@@ -397,11 +441,13 @@ def capture_live(output, *, source="test", limit=30, fps="30", width=128, height
     target = _target_directory(output)
     if type(retries) is not int or not 0 <= retries <= MAX_RETRIES:
         raise ValueError("Reconnect attempts must be between 0 and 2")
+    _positive_int(timeout, "live capture timeout", TIMEOUT_SECONDS)
     head, nominal = _admit_live_source(source, rtsp_url=rtsp_url, device=device,
+                                       rtp_host=rtp_host, rtp_port=rtp_port,
                                        allow_network=allow_network, limit=limit,
                                        fps=fps, width=width, height=height)
     launcher = _launcher(gst_launch)
-    failures = []
+    _probe_capture_parent(target.parent)
     for attempt in range(retries + 1):
         try:
             with TemporaryDirectory(prefix=".fr-m15-live-", dir=target.parent) as tmp:
@@ -419,12 +465,15 @@ def capture_live(output, *, source="test", limit=30, fps="30", width=128, height
                          "dropped_frames_possible": True, "attempt": attempt + 1,
                          "reconnections": attempt, "clock": "GStreamer live PTS nanoseconds",
                          "audio_muxed": False, "network_bound": False}
+                if source == "rtp-tcp":
+                    index["transport"] = {"protocol": "RTP/H264 over TCP (RFC 4571)", "payload_type": 96,
+                                          "rtp_clock_hz": 90000, "jitter_latency_ms": RTP_TCP_LATENCY_MS,
+                                          "timestamp_origin": "receiver PTS derived from RTP, not wall clock"}
                 (stage / "index.json").write_text(json.dumps(index, sort_keys=True, indent=2) + "\n",
                                                   encoding="utf-8")
                 _publish_directory(target, stage)
                 return index
-        except (RuntimeError, ValueError, TimeoutError) as exc:
-            failures.append(type(exc).__name__)
+        except (RuntimeError, ValueError, TimeoutError):
             if attempt == retries:
                 raise
     raise RuntimeError("Live capture exhausted reconnect budget")

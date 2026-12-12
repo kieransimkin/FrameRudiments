@@ -110,8 +110,12 @@ This does not complete all M15.5 network/device phases.
 Reference: [MIDI contract, actual frame and native demonstration](midi-controls-m15.md).
 
 
-- Transport profiles for explicit, consented local-network endpoints (GStreamer,
-  NDI, Spout, Syphon), with bounded buffers, monotonic clocks and disconnect tests.
+- [x] First local-network transport increment: [finite GStreamer H.264 RTP/TCP
+  capture](rtp-tcp-m15.md), with explicit private IPv4 consent, monotonic receiver
+  PTS, frame pins and whole-attempt retry. Exact-head native loopback CI is the
+  software qualification gate; physical LAN testing remains separate.
+- [ ] Additional transport profiles (NDI, Spout, Syphon) and persistent sessions
+  with separately qualified device, licensing, clock and resource contracts.
 - Vulkan/WebGPU adapter capability plans with shader parity against CPU/Mesa
   reference, real device identity, memory telemetry and zero silent fallback.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed
