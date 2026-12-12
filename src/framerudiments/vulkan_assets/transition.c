@@ -5,7 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MAX_CASES = 16, MAX_SHADER = 65536, MAX_OUTPUT = 32 * 1024 * 1024, MAX_BUFFER_ALLOCATION = 16 * 1024 * 1024 };
+enum { MAX_DEVICES = 32, MAX_QUEUE_FAMILIES = 32, MAX_CASES = 16, MAX_SHADER = 65536,
+       MAX_OUTPUT = 32 * 1024 * 1024, MAX_BUFFER_ALLOCATION = 16 * 1024 * 1024 };
 struct buffer { VkBuffer buffer; VkDeviceMemory memory; void *mapped; };
 struct fixture_case { float progress; uint32_t shape; float feather, cx, cy; };
 struct push { uint32_t width, height; struct fixture_case config; };
@@ -62,7 +63,58 @@ static void print_name(const char *text) {
 #define CHECK(call) do { VkResult _r = (call); if (_r != VK_SUCCESS) { \
     fprintf(stderr, "%s: VkResult %d\n", #call, (int)_r); goto cleanup; } } while (0)
 
+static int open_inventory(VkInstance *instance, VkPhysicalDevice *physical, uint32_t *count) {
+    VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_0,
+                              .pApplicationName = "FrameRudiments offline transitions" };
+    VkInstanceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
+    CHECK(vkCreateInstance(&info, NULL, instance));
+    CHECK(vkEnumeratePhysicalDevices(*instance, count, NULL));
+    if (*count > MAX_DEVICES) {
+        fprintf(stderr, "Vulkan device count exceeds the host limit\n");
+        return 0;
+    }
+    /* Treat VK_INCOMPLETE as a failure, not an inventory of just a prefix. */
+    if (*count) CHECK(vkEnumeratePhysicalDevices(*instance, count, physical));
+    return 1;
+cleanup:
+    return 0;
+}
+
+static uint32_t compute_family(VkPhysicalDevice physical) {
+    uint32_t count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, NULL);
+    if (!count || count > MAX_QUEUE_FAMILIES) return UINT32_MAX;
+    VkQueueFamilyProperties family[MAX_QUEUE_FAMILIES];
+    vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, family);
+    for (uint32_t i = 0; i < count; i++) {
+        if ((family[i].queueFlags & VK_QUEUE_COMPUTE_BIT) && family[i].queueCount) return i;
+    }
+    return UINT32_MAX;
+}
+
+static int list_devices(void) {
+    VkInstance instance = VK_NULL_HANDLE;
+    VkPhysicalDevice physical[MAX_DEVICES];
+    uint32_t count = 0;
+    int success = open_inventory(&instance, physical, &count);
+    if (success) {
+        printf("FR_VULKAN_INVENTORY %u\n", count);
+        for (uint32_t i = 0; i < count; i++) {
+            VkPhysicalDeviceProperties p;
+            vkGetPhysicalDeviceProperties(physical[i], &p);
+            printf("FR_VULKAN_ADAPTER %u %u %u %u %u %u %u\n", i, p.vendorID, p.deviceID,
+                   (unsigned)p.deviceType, p.apiVersion, p.driverVersion,
+                   (unsigned)(compute_family(physical[i]) != UINT32_MAX));
+            fputs("FR_VULKAN_NAME ", stdout);
+            print_name(p.deviceName);
+        }
+    }
+    if (instance) vkDestroyInstance(instance, NULL);
+    return success && fflush(stdout) == 0 ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--list-devices")) return list_devices();
     int status = 1;
     VkInstance instance = VK_NULL_HANDLE;
     VkDevice device = VK_NULL_HANDLE;
@@ -75,18 +127,18 @@ int main(int argc, char **argv) {
     VkFence fence = VK_NULL_HANDLE;
     struct buffer buffers[3] = {0};
     VkDeviceSize allocated = 0;
-    VkPhysicalDevice physical[32];
+    VkPhysicalDevice physical[MAX_DEVICES];
     VkPhysicalDeviceProperties properties;
-    uint32_t count = 0, queues = 0, choice = 0;
+    uint32_t count = 0;
     uint32_t spirv[MAX_SHADER / 4];
     FILE *raw = NULL;
     struct fixture_case cases[MAX_CASES];
     if (argc != 5 || (strcmp(argv[2], "software") && strcmp(argv[2], "hardware"))) {
-        fprintf(stderr, "Usage: transition DEVICE_INDEX software|hardware WIDTH HEIGHT\n"); return 2;
+        fprintf(stderr, "Usage: transition --list-devices | DEVICE_INDEX software|hardware WIDTH HEIGHT\n"); return 2;
     }
-    unsigned long index = bounded_number(argv[1], 31);
+    unsigned long index = bounded_number(argv[1], MAX_DEVICES - 1);
     uint32_t width = (uint32_t)bounded_number(argv[3], 1920), height = (uint32_t)bounded_number(argv[4], 1080);
-    if (index >= 32 || !width || width > 1920 || !height || height > 1080) return 2;
+    if (index >= MAX_DEVICES || !width || width > 1920 || !height || height > 1080) return 2;
     size_t frame_bytes = (size_t)width * height * 4;
     size_t bytes = read_file("transition.spv", spirv, sizeof spirv);
     size_t case_bytes = read_file("cases.bin", cases, sizeof cases);
@@ -100,14 +152,8 @@ int main(int argc, char **argv) {
               cases[n].feather >= 0.0f && cases[n].feather <= 1.0f &&
               cases[n].cx >= 0.0f && cases[n].cx <= 1.0f && cases[n].cy >= 0.0f && cases[n].cy <= 1.0f)) return 2;
     }
-    VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_0,
-                              .pApplicationName = "FrameRudiments offline transitions" };
-    VkInstanceCreateInfo instance_info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
-    CHECK(vkCreateInstance(&instance_info, NULL, &instance));
-    CHECK(vkEnumeratePhysicalDevices(instance, &count, NULL));
-    if (count > 32 || index >= count) { fprintf(stderr, "Selected Vulkan device is unavailable\n"); goto cleanup; }
-    CHECK(vkEnumeratePhysicalDevices(instance, &count, physical));
-    if (index >= count) goto cleanup;
+    if (!open_inventory(&instance, physical, &count)) goto cleanup;
+    if (index >= count) { fprintf(stderr, "Selected Vulkan device is unavailable\n"); goto cleanup; }
     vkGetPhysicalDeviceProperties(physical[index], &properties);
     uint32_t groups = (width + 63) / 64;
     if (frame_bytes > properties.limits.maxStorageBufferRange ||
@@ -119,12 +165,8 @@ int main(int argc, char **argv) {
          properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)) {
         fprintf(stderr, "Selected Vulkan device does not match the requested class\n"); goto cleanup;
     }
-    vkGetPhysicalDeviceQueueFamilyProperties(physical[index], &queues, NULL);
-    if (!queues || queues > 32) goto cleanup;
-    VkQueueFamilyProperties family[32];
-    vkGetPhysicalDeviceQueueFamilyProperties(physical[index], &queues, family);
-    while (choice < queues && (!(family[choice].queueFlags & VK_QUEUE_COMPUTE_BIT) || !family[choice].queueCount)) ++choice;
-    if (choice == queues) goto cleanup;
+    uint32_t choice = compute_family(physical[index]);
+    if (choice == UINT32_MAX) { fprintf(stderr, "No usable Vulkan compute queue family\n"); goto cleanup; }
     float priority = 1;
     VkDeviceQueueCreateInfo queue_info = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueFamilyIndex = choice, .queueCount = 1, .pQueuePriorities = &priority };

@@ -13,6 +13,23 @@ an installed loader and driver, development headers, a C compiler, and
 into temporary files. It neither downloads dependencies nor loads arbitrary
 shader source from the manifest. Use explicit tool paths if needed.
 
+Discover the device ordinals before choosing one. The inventory needs only the
+C compiler, Vulkan development headers and loader, and an installed driver;
+it does not need `glslangValidator` or any source images. `--work-dir` must
+already exist and is used only for disposable build files.
+
+```sh
+framerudiments-vulkan --list-devices --work-dir .
+```
+
+The JSON inventory reports the driver-visible ordinal, device name and IDs,
+API version, raw driver version, accepted class (`software`, `hardware`, or
+`null` for an unsupported class), and whether the renderer can find a compute
+queue within its limits. Use the same loader/ICD environment for inventory and
+rendering. Ordinals can change when this environment or the driver changes; they
+are not persistent device identifiers. Inventory creates no logical device and
+does not verify buffer admission, shader execution, pixel parity, or VRAM use.
+
 ```sh
 framerudiments-vulkan ./transition.json --output ./vk-render \
   --device-index 0 --device-class hardware

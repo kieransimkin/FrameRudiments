@@ -44,11 +44,12 @@ jobs:
       - name: Check strict receipt and publication contracts
         run: >-
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q
-          tests/test_vulkan_m15.py tests/test_vulkan_transition_m15.py
+          tests/test_vulkan_m15.py tests/test_vulkan_transition_m15.py tests/test_vulkan_inventory_m15.py
       - name: Dispatch the actual SPIR-V on Mesa lavapipe
         run: |
           icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
           test -n "$icd"
+          VK_ICD_FILENAMES="$icd" framerudiments-vulkan --list-devices --work-dir "$PWD" > vulkan-devices.json
           VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_m15.py \
             --output vulkan-qualification --device-index 0 --device-class software
           python -c 'import json; r=json.load(open("vulkan-qualification/qualification.json")); assert "llvmpipe" in r["device"]["name"].lower()'
@@ -58,6 +59,19 @@ jobs:
             --output vulkan-radial-qualification --profile radial --device-index 0 --device-class software
           VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_transition_m15.py \
             --output vulkan-transition-qualification --device-index 0 --device-class software
+          python - <<'PY'
+          import json
+          with open('vulkan-devices.json') as source:
+              inventory = json.load(source)
+          with open('vulkan-transition-qualification/receipt.json') as source:
+              receipt = json.load(source)
+          selected = inventory['devices'][receipt['device_index']]
+          assert selected['device_index'] == 0 and selected['device_class'] == 'software'
+          assert selected['has_compute_queue'] and 'llvmpipe' in selected['name'].lower()
+          for field in ('name', 'vendor_id', 'device_id', 'device_type', 'api_version', 'driver_version_raw'):
+              assert selected[field] == receipt['device'][field], field
+          assert inventory['host_source_sha256'] == receipt['host_source_sha256']
+          PY
       - uses: actions/upload-artifact@v6
         with:
           name: vulkan-dissolve-parity
@@ -77,4 +91,9 @@ jobs:
         with:
           name: vulkan-offline-transition-parity
           path: vulkan-transition-qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vulkan-device-inventory
+          path: vulkan-devices.json
           if-no-files-found: error

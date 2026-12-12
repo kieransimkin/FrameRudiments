@@ -16,7 +16,23 @@ from .rgba_transition_m15 import MAX_CASES, MAX_OUTPUT, TransitionRequest, bound
 
 ASSETS = Path(__file__).with_name('vulkan_assets')
 RECEIPT = 'framerudiments.vulkan-transition-receipt.v1'
+INVENTORY = 'framerudiments.vulkan-device-inventory.v1'
 MAX_ALLOCATION = 3 * 16 * 1024**2
+MAX_DEVICES = 32
+
+
+def _device_class(kind):
+    return {1: 'hardware', 2: 'hardware', 4: 'software'}.get(kind)
+
+
+def _device_info(name, vendor, device, kind, api, driver):
+    if not 1 <= len(name) <= 255 or not name.isascii() or not name.isprintable():
+        raise ValueError('Invalid Vulkan device name')
+    if not all(0 <= x < 2**32 for x in (vendor, device, kind, api, driver)) or api < 1 << 22:
+        raise ValueError('Invalid Vulkan device properties or API version')
+    return {'vendor_id': vendor, 'device_id': device, 'name': name, 'device_type': kind,
+            'api_version': f'{(api >> 22) & 127}.{(api >> 12) & 1023}.{api & 4095}',
+            'driver_version_raw': driver}
 
 
 def device_receipt(text, device_class, frame_bytes):
@@ -26,28 +42,91 @@ def device_receipt(text, device_class, frame_bytes):
         raise ValueError('Invalid Vulkan device receipt')
     row = positions[0]
     name = lines[row + 1]
-    if not 1 <= len(name) <= 255 or not name.isascii() or not name.isprintable():
-        raise ValueError('Invalid Vulkan device name')
     try:
         vendor, device, kind, api, driver, allocated = map(int, lines[row].split()[1:])
     except ValueError as exc:
         raise ValueError('Invalid Vulkan device receipt') from exc
-    if (kind not in ({4} if device_class == 'software' else {1, 2}) or
-            not 3 * frame_bytes <= allocated <= MAX_ALLOCATION or
-            not all(0 <= x < 2**32 for x in (vendor, device, api, driver)) or api < 1 << 22):
-        raise ValueError('Vulkan device class, API or allocation does not match the plan')
-    return {'vendor_id': vendor, 'device_id': device, 'name': name, 'device_type': kind,
-            'api_version': f'{(api >> 22) & 127}.{(api >> 12) & 1023}.{api & 4095}',
-            'driver_version_raw': driver, 'allocated_buffer_bytes': allocated}
+    if _device_class(kind) != device_class or not 3 * frame_bytes <= allocated <= MAX_ALLOCATION:
+        raise ValueError('Vulkan device class or allocation does not match the plan')
+    return {**_device_info(name, vendor, device, kind, api, driver), 'allocated_buffer_bytes': allocated}
+
+
+def _inventory_rows(text):
+    # The supervisor may append loader diagnostics; only the native protocol is data.
+    lines = [line for line in text.splitlines() if line.startswith('FR_VULKAN_')]
+
+    def numbers(line, prefix, length):
+        kind, _, fields = line.partition(' ')
+        tokens = fields.split(' ')
+        if kind != prefix or len(tokens) != length or not all(
+                1 <= len(token) <= 10 and token.isascii() and token.isdecimal() for token in tokens):
+            raise ValueError('Invalid Vulkan inventory fields')
+        return tuple(map(int, tokens))
+
+    if not lines:
+        raise ValueError('Missing Vulkan inventory')
+    count, = numbers(lines[0], 'FR_VULKAN_INVENTORY', 1)
+    if count > MAX_DEVICES or len(lines) != 1 + 2 * count:
+        raise ValueError('Incomplete or oversized Vulkan inventory')
+    devices = []
+    for position in range(count):
+        row = 1 + 2 * position
+        index, vendor, device, kind, api, driver, compute = numbers(lines[row], 'FR_VULKAN_ADAPTER', 7)
+        prefix, _, name = lines[row + 1].partition(' ')
+        if index != position or compute not in (0, 1) or prefix != 'FR_VULKAN_NAME':
+            raise ValueError('Invalid Vulkan inventory row')
+        devices.append({'device_index': index, **_device_info(name, vendor, device, kind, api, driver),
+                        'device_class': _device_class(kind), 'has_compute_queue': bool(compute)})
+    return devices
+
+
+def _require_linux():
+    if not sys.platform.startswith('linux') or sys.byteorder != 'little':
+        raise ValueError('This native Vulkan adapter requires a little-endian Linux host')
+
+
+def _compile_host(directory, cc, sdk_root):
+    extra = []
+    if sdk_root is not None:
+        sdk_root = Path(sdk_root).resolve(strict=True)
+        extra = ['-I', str(sdk_root / 'include'), '-L', str(sdk_root / 'lib')]
+    host = ASSETS / 'transition.c'
+    host_pin = sha256(host)
+    exe = directory / 'vulkan-transition'
+    _run([cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', *extra, str(host), '-o', str(exe), '-lvulkan'],
+         cwd=directory, timeout=30)
+    return exe, {'host_source_sha256': host_pin, 'compiled_fixture_sha256': sha256(exe)}
+
+
+def _check_host_source(pins):
+    if sha256(ASSETS / 'transition.c') != pins['host_source_sha256']:
+        raise RuntimeError('Vulkan host source changed during compilation')
+
+
+def list_devices(work_dir, *, compiler=None, sdk_root=None):
+    """Enumerate Vulkan physical devices without selecting one or dispatching a shader."""
+    _require_linux()
+    cc = _executable(compiler, 'cc')
+    if cc is None:
+        raise ValueError('Install the optional C compiler and Vulkan development headers/loader')
+    parent = Path(work_dir).resolve(strict=True)
+    _probe_capture_parent(parent)
+    with TemporaryDirectory(prefix='.vk-list-', dir=parent) as work:
+        directory = Path(work)
+        exe, pins = _compile_host(directory, cc, sdk_root)
+        _check_host_source(pins)
+        devices = _inventory_rows(_run([str(exe), '--list-devices'], cwd=directory, timeout=15))
+        if sha256(exe) != pins['compiled_fixture_sha256']:
+            raise RuntimeError('Vulkan program changed during enumeration')
+    return {'schema': INVENTORY, 'devices': devices, **pins}
 
 
 def native_frames(parent, size, a, b, cases, *, device_index, device_class, compiler=None,
                   shader_compiler=None, sdk_root=None):
     """Run the same bounded C/SPIR-V host for authored and qualification inputs."""
-    if type(device_index) is not int or not 0 <= device_index < 32 or device_class not in ('software', 'hardware'):
+    if type(device_index) is not int or not 0 <= device_index < MAX_DEVICES or device_class not in ('software', 'hardware'):
         raise ValueError('Select an explicit Vulkan device index (0–31) and software or hardware class')
-    if not sys.platform.startswith('linux') or sys.byteorder != 'little':
-        raise ValueError('This native Vulkan adapter requires a little-endian Linux host')
+    _require_linux()
     width, height = size
     frame_bytes = width * height * 4
     count = len(cases)
@@ -59,25 +138,19 @@ def native_frames(parent, size, a, b, cases, *, device_index, device_class, comp
     glslang = _executable(shader_compiler, 'glslangValidator')
     if cc is None or glslang is None:
         raise ValueError('Install the optional C compiler, Vulkan development headers/loader and glslangValidator')
-    extra = []
-    if sdk_root is not None:
-        sdk_root = Path(sdk_root).resolve(strict=True)
-        extra = ['-I', str(sdk_root / 'include'), '-L', str(sdk_root / 'lib')]
     _probe_capture_parent(parent)
-    host, shader = ASSETS / 'transition.c', ASSETS / 'transition.comp'
-    host_pin, shader_pin = sha256(host), sha256(shader)
+    shader = ASSETS / 'transition.comp'
+    shader_pin = sha256(shader)
     params = b''.join(struct.pack('<fIfff', *wire_parameters(case)) for case in cases)
     with TemporaryDirectory(prefix='.vk-', dir=parent) as work:
         directory = Path(work)
-        exe = directory / 'vulkan-transition'
+        exe, pins = _compile_host(directory, cc, sdk_root)
         spirv = directory / 'transition.spv'
-        _run([cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', *extra, str(host), '-o', str(exe), '-lvulkan'],
-             cwd=directory, timeout=30)
         _run([glslang, '-V', '--target-env', 'vulkan1.0', '-o', str(spirv), str(shader)], cwd=directory, timeout=30)
-        if (sha256(host), sha256(shader)) != (host_pin, shader_pin):
-            raise RuntimeError('Vulkan sources changed during compilation')
-        pins = {'host_source_sha256': host_pin, 'shader_source_sha256': shader_pin,
-                'spirv_sha256': sha256(spirv), 'compiled_fixture_sha256': sha256(exe)}
+        _check_host_source(pins)
+        if sha256(shader) != shader_pin:
+            raise RuntimeError('Vulkan shader source changed during compilation')
+        pins.update(shader_source_sha256=shader_pin, spirv_sha256=sha256(spirv))
         staged = {'a.rgba': a, 'b.rgba': b, 'cases.bin': params}
         for name, data in staged.items():
             (directory / name).write_bytes(data)
@@ -122,21 +195,35 @@ def render_transition_batch(manifest, output, *, device_index, device_class, com
     return evidence
 
 
-def add_device_arguments(parser):
-    parser.add_argument('--device-index', required=True, type=int)
-    parser.add_argument('--device-class', required=True, choices=('software', 'hardware'))
+def _add_host_arguments(parser):
     parser.add_argument('--compiler')
-    parser.add_argument('--shader-compiler')
     parser.add_argument('--sdk-root')
 
 
+def add_device_arguments(parser):
+    parser.add_argument('--device-index', required=True, type=int)
+    parser.add_argument('--device-class', required=True, choices=('software', 'hardware'))
+    parser.add_argument('--shader-compiler')
+    _add_host_arguments(parser)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('manifest')
-    parser.add_argument('--output', required=True)
-    add_device_arguments(parser)
+    args = sys.argv[1:] if argv is None else argv
+    if args and args[0] == '--list-devices':
+        parser = argparse.ArgumentParser(usage='%(prog)s --list-devices --work-dir DIR [options]',
+                                         description='List Vulkan devices without rendering.')
+        parser.add_argument('--work-dir', required=True, help='Existing directory for disposable compiler files')
+        _add_host_arguments(parser)
+        action, options = list_devices, parser.parse_args(args[1:])
+    else:
+        parser = argparse.ArgumentParser(description=__doc__,
+                                         epilog='To enumerate devices: %(prog)s --list-devices --work-dir DIR')
+        parser.add_argument('manifest')
+        parser.add_argument('--output', required=True)
+        add_device_arguments(parser)
+        action, options = render_transition_batch, parser.parse_args(args)
     try:
-        print(json.dumps(render_transition_batch(**vars(parser.parse_args(argv))), indent=2, allow_nan=False))
+        print(json.dumps(action(**vars(options)), indent=2, allow_nan=False))
     except (OSError, ValueError, RuntimeError) as exc:
         print(f'FrameRudiments Vulkan: {exc}', file=sys.stderr)
         return 2
