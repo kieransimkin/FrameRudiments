@@ -121,7 +121,7 @@ def _validate_runtime_receipt(result, *, mode, expected_bytes):
     if result.get('cleanup') != {'browser_closed': True, 'page_closed': True,
                                  'owned_profile_removed': True, 'owned_process_closed': True}:
         raise ValueError('WebGPU receipt does not verify browser cleanup')
-    if result.get('logical_buffer_bytes') != 4 * expected_bytes + 28:
+    if result.get('logical_buffer_bytes') != 4 * expected_bytes + 32:
         raise ValueError('WebGPU receipt has an invalid resource payload')
 
 
@@ -159,6 +159,8 @@ def _check_browser_runtime(pins):
 
 def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=False, profile='dissolve'):
     """Run a fixed WGSL fixture and compare complete RGBA8 readback with references."""
+    if gl_reference and profile == 'zoom':
+        raise ValueError('The OpenGL qualifier does not support the geometric zoom profile; use the CPU reference')
     cases = configs(profile)
     command, pins = _browser_runtime(browser, runtime, mode, node)
     target = _target_directory(output)
@@ -177,8 +179,9 @@ def qualify_dissolve(output, *, browser, runtime, mode, node=None, gl_reference=
     with TemporaryDirectory(prefix='.fr-m15-webgpu-', dir=target.parent) as work:
         directory = Path(work)
         fixture = directory / 'inputs.json'
-        write_json(fixture, {'a': list(a.tobytes()), 'b': list(b.tobytes()),
-                             'cases': [wire_parameters(case) for case in cases]})
+        fixture.write_text(json.dumps({'a': list(a.tobytes()), 'b': list(b.tobytes()),
+                                       'cases': [wire_parameters(case) for case in cases]},
+                                      separators=(',', ':'), allow_nan=False), encoding='utf-8')
         result = _browser_result(command, fixture, directory)
         outputs = _pixels(result, mode=mode, expected_bytes=len(cpu[0]), case_count=len(cases))
         _check_browser_runtime(pins)

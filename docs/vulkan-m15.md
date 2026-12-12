@@ -28,6 +28,7 @@ lavapipe and verifies the reported renderer. It is not physical GPU acceptance.
 
 Add `--profile wipe` for the [shared directional wipe cases](gpu-wipe-m15.md).
 Use `--profile radial` for the [radial reveal cases](gpu-radial-m15.md).
+Use `--profile zoom` for the [geometric zoom cases](gpu-zoom-m15.md).
 The default remains five dissolve cases.
 
 Verified PNGs and `qualification.json` are published after success. The

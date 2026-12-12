@@ -200,7 +200,7 @@ def native_frames(parent, size, a, b, cases, *, device_index, device_class, comp
     _probe_capture_parent(parent)
     shader = ASSETS / 'transition.comp'
     shader_pin = sha256(shader)
-    params = b''.join(struct.pack('<fIfff', *wire_parameters(case)) for case in cases)
+    params = b''.join(struct.pack('<fIffff', *wire_parameters(case)) for case in cases)
     with TemporaryDirectory(prefix='.vk-', dir=parent) as work:
         directory = Path(work)
         exe, pins = _compile_host(directory, cc, sdk_root)

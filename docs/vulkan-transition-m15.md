@@ -1,7 +1,7 @@
 # M15.5 — Render pinned local images with Vulkan
 
-`framerudiments-vulkan` runs the three existing basic transitions—dissolve,
-directional wipe, and radial reveal—through native Vulkan. It accepts the same
+`framerudiments-vulkan` runs dissolve, directional wipe, radial reveal, and
+[geometric zoom](gpu-zoom-m15.md) through native Vulkan. It accepts the same
 ordered list of cases and pinned RGBA8 sources as the
 [offline WebGPU adapter](webgpu-transition-m15.md). Both commands accept
 `framerudiments.rgba-transition.v1` (recommended) and the original
@@ -52,7 +52,7 @@ values, including RGB under zero alpha. Output indices are not timestamps.
 allocation and logical payload bytes, compiled program hashes, input pins and
 each output PNG hash. Buffer bytes are not total VRAM usage. CI qualifies a
 generated 129×73 batch against the existing CPU implementation, including all
-three effects and exact endpoints. Software parity does not certify physical
+four effects and exact endpoints. Software parity does not certify physical
 devices, perceptual approval or a production compositor backend. Audio and
 retiming are unchanged; no further DanceFlow tools are needed for this
 image-only path.

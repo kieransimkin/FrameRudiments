@@ -16,8 +16,8 @@ SPIR-V on an explicitly selected device and checks the returned pixels.
 hard and feathered wipes in four directions. [Radial reveal qualification](docs/gpu-radial-m15.md)
 tests centered, off-center and corner origins on both backends.
 The offline [WebGPU](docs/webgpu-transition-m15.md) and [Vulkan](docs/vulkan-transition-m15.md)
-adapters render those three transitions from the same checksum-pinned local PNG
-manifest, without changing project clocks. `framerudiments-vulkan --list-devices
+adapters also support [geometric zoom](docs/gpu-zoom-m15.md) and read the same
+checksum-pinned local PNG manifest, without changing project clocks. `framerudiments-vulkan --list-devices
 --work-dir .` reports Vulkan device ordinals and classes without rendering or
 selecting a device. Offline Vulkan renders can also opt into a driver memory
 budget snapshot with `--memory-budget`.

@@ -1,7 +1,7 @@
 # M15.5 — Render pinned local images with WebGPU
 
 `framerudiments-webgpu` is an opt-in offline adapter. It renders a finite batch
-of dissolves, directional wipes, and radial reveals between two same-size,
+of dissolves, directional wipes, radial reveals, and [geometric zooms](gpu-zoom-m15.md) between two same-size,
 checksum-pinned RGBA8 PNGs. It runs the checked-in WebGPU kernel in an owned
 Chromium process and returns PNGs with a receipt. It does not change
 `effect_graph_backend`, open either source in the browser, or retime audio.

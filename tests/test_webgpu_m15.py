@@ -26,7 +26,7 @@ def _reply(*, damage=None, profile='dissolve'):
     if damage:
         damage(output)
     return {'adapter': {'isFallbackAdapter': True}, 'browser': 'fixture-browser', 'node': 'fixture-node',
-            'outputs': output, 'logical_buffer_bytes': 4 * len(output[0]) + 28, 'dispatch_readback_ms': 1,
+            'outputs': output, 'logical_buffer_bytes': 4 * len(output[0]) + 32, 'dispatch_readback_ms': 1,
             'cleanup': dict.fromkeys(('browser_closed', 'page_closed', 'owned_profile_removed',
                                       'owned_process_closed'), True)}
 
@@ -37,7 +37,9 @@ def test_receipt_pins_native_outputs_and_omits_local_paths(tmp_path, local, monk
     cases = webgpu.configs(profile)
 
     def run(command, work):
-        fixture = read_json(Path(command[-3]))
+        path = Path(command[-3])
+        assert path.stat().st_size <= 16000
+        fixture = read_json(path)
         assert len(fixture['a']) == len(fixture['b']) == SIZE[0] * SIZE[1] * 4
         assert fixture['cases'] == [list(webgpu.wire_parameters(case)) for case in cases]
         assert not target.exists() and work.parent == tmp_path
@@ -78,6 +80,21 @@ def test_radial_rejects_a_plausible_but_wrong_center(tmp_path, local, monkeypatc
     with pytest.raises(RuntimeError, match='radial parity failed'):
         webgpu.qualify_dissolve(tmp_path / 'proof', **local, profile='radial')
     assert not (tmp_path / 'proof').exists()
+
+
+def test_wrong_zoom_sampling_cannot_pass_as_radial(tmp_path, local, monkeypatch):
+    reply = _reply(profile='zoom')
+    wrong = webgpu.configs('zoom')[2] | {'transition_style': 'radial'}
+    reply['outputs'][2] = list(webgpu.render_transition(*webgpu._sources(), wrong).tobytes())
+    monkeypatch.setattr(webgpu, '_run_browser', lambda *_: reply)
+    with pytest.raises(RuntimeError, match='zoom parity failed'):
+        webgpu.qualify_dissolve(tmp_path / 'proof', **local, profile='zoom')
+    assert not (tmp_path / 'proof').exists()
+
+
+def test_zoom_gl_reference_is_refused(tmp_path, local):
+    with pytest.raises(ValueError, match='OpenGL qualifier does not support'):
+        webgpu.qualify_dissolve(tmp_path / 'proof', **local, profile='zoom', gl_reference=True)
 
 
 @pytest.mark.parametrize('damage,diagnostic', [

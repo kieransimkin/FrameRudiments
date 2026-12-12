@@ -23,8 +23,8 @@ try {
       width > 1920 || height > 1080 || (!binary && (width !== 19 || height !== 11)) ||
       !Array.isArray(cases) || cases.length < 1 || cases.length > 16 ||
       width * height * 4 * cases.length > 32 * 1024 * 1024 || cases.some(row =>
-        !Array.isArray(row) || row.length !== 5 || row.some((v,i) => !Number.isFinite(v) ||
-          (i === 1 ? !Number.isInteger(v) || v < 0 || v > 5 : v < 0 || v > 1)))) {
+        !Array.isArray(row) || row.length !== 6 || row.some((v,i) => !Number.isFinite(v) || v < 0 ||
+          (i === 1 ? !Number.isInteger(v) || v > 7 : v > (i === 5 ? (row[1] >= 6 ? 4 : 0) : 1))))) {
     throw Error('Invalid bounded transition request');
   }
   const bytes = width * height * 4;
@@ -46,7 +46,8 @@ try {
   const b = (await source('b')).toString('base64');
   const document = join(profile, 'fixture.html');
   await writeFile(document, '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'">');
-  const url = pathToFileURL(document).href;
+  // Chromium normalizes the drive letter before exposing a Windows file request.
+  const url = pathToFileURL(document).href.replace(/^file:\/\/\/([a-z]):\//, (_, drive) => `file:///${drive.toUpperCase()}:/`);
   const flags = ['--enable-unsafe-webgpu', '--remote-debugging-port=0', '--disable-component-update'];
   if (mode === 'swiftshader') flags.push('--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader');
   scopedProcess = launch({executablePath, env:process.env, detached:false,
@@ -63,14 +64,48 @@ try {
     @group(0) @binding(0) var<storage, read> a: array<u32>;
     @group(0) @binding(1) var<storage, read> b: array<u32>;
     @group(0) @binding(2) var<storage, read_write> dest: array<u32>;
-    struct Params { width: u32, height: u32, progress: f32, shape: u32, feather: f32, cx: f32, cy: f32 };
+    struct Params { width: u32, height: u32, progress: f32, shape: u32, feather: f32, cx: f32, cy: f32, zoomAmount: f32 };
     @group(0) @binding(3) var<uniform> params: Params;
+    fn premultiplied(pos: vec2<i32>, incoming: bool) -> vec4<f32> {
+      if (pos.x < 0 || pos.y < 0 || pos.x >= i32(params.width) || pos.y >= i32(params.height)) {
+        return vec4<f32>(0.0);
+      }
+      let i = u32(pos.y)*params.width + u32(pos.x);
+      let rgba = unpack4x8unorm(select(a[i], b[i], incoming));
+      return vec4<f32>(rgba.rgb*rgba.a, rgba.a);
+    }
+    fn bilinear(pos: vec2<f32>, incoming: bool) -> vec4<f32> {
+      let base = floor(pos);
+      let i = vec2<i32>(base);
+      let t = pos-base;
+      return premultiplied(i, incoming)*((1.0-t.x)*(1.0-t.y)) +
+             premultiplied(i+vec2<i32>(1,0), incoming)*(t.x*(1.0-t.y)) +
+             premultiplied(i+vec2<i32>(0,1), incoming)*((1.0-t.x)*t.y) +
+             premultiplied(i+vec2<i32>(1,1), incoming)*(t.x*t.y);
+    }
     @compute @workgroup_size(64) fn dissolve(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (gid.x >= params.width || gid.y >= params.height) { return; }
       let i = gid.y * params.width + gid.x;
       let p = params.progress;
       if (p == 0.0) { dest[i] = a[i]; return; }
       if (p == 1.0) { dest[i] = b[i]; return; }
+      if (params.shape >= 6u) {
+        let size = vec2<f32>(f32(params.width), f32(params.height));
+        let center = vec2<f32>(params.cx, params.cy)*size;
+        let dx = vec2<f32>(gid.xy) + 0.5 - center;
+        let radial = length(dx)/length(max(center, size-center));
+        let coordinate = select(radial, 1.0-radial, params.shape == 7u);
+        let feather = max(params.feather, 1.0/max(size.x, size.y));
+        let t = clamp((p-coordinate)/feather + 0.5, 0.0, 1.0);
+        let w = t*t*(3.0-2.0*t);
+        let lhs = bilinear(center + dx/(1.0 + params.zoomAmount*p) - 0.5, false);
+        let rhs = bilinear(center + dx/(1.0 + params.zoomAmount*(1.0-p)) - 0.5, true);
+        let mixed = lhs*(1.0-w) + rhs*w;
+        var rgb = vec3<f32>(0.0);
+        if (mixed.a > 1e-7) { rgb = mixed.rgb/mixed.a; }
+        dest[i] = pack4x8unorm(vec4<f32>(rgb, mixed.a));
+        return;
+      }
       var weight = p;
       if (params.shape != 4u) {
         let x = (f32(gid.x) + 0.5) / f32(params.width);
@@ -136,23 +171,24 @@ try {
       const rhs = make(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
       const out = make(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
       const readback = make(bytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
-      const uniform = make(28, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+      const uniform = make(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
       const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
         entries:[lhs,rhs,out,uniform].map((buffer,binding) => ({binding,resource:{buffer}}))});
       const decode = input => Uint8Array.from(atob(input), c => c.charCodeAt(0));
       device.queue.writeBuffer(lhs,0,decode(a));
       device.queue.writeBuffer(rhs,0,decode(b));
-      const params = new DataView(new ArrayBuffer(28));
+      const params = new DataView(new ArrayBuffer(32));
       params.setUint32(0,width,true);
       params.setUint32(4,height,true);
       const outputs = [];
       const start = performance.now();
-      for (const [index,[value,shape,feather,cx,cy]] of cases.entries()) {
+      for (const [index,[value,shape,feather,cx,cy,zoomAmount]] of cases.entries()) {
         params.setFloat32(8,value,true);
         params.setUint32(12,shape,true);
         params.setFloat32(16,feather,true);
         params.setFloat32(20,cx,true);
         params.setFloat32(24,cy,true);
+        params.setFloat32(28,zoomAmount,true);
         device.queue.writeBuffer(uniform,0,params);
         const commands = device.createCommandEncoder();
         const compute = commands.beginComputePass();
@@ -177,7 +213,7 @@ try {
       if (error) throw Error('WebGPU dissolve validation failed');
       return {adapter:{vendor,architecture,device:deviceId,description,isFallbackAdapter},
         ...(binary ? {frame_count:cases.length} : {outputs}),
-        logical_buffer_bytes:4*bytes+28, dispatch_readback_ms:performance.now()-start};
+        logical_buffer_bytes:4*bytes+32, dispatch_readback_ms:performance.now()-start};
     } finally {
       for (const buffer of buffers) buffer.destroy();
       device.destroy();

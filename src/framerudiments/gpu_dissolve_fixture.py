@@ -4,7 +4,7 @@ from PIL import Image
 SIZE = (19, 11)
 PROGRESS = (0, .25, .5, .75, 1)
 DIRECTIONS = ('right', 'left', 'down', 'up')
-PROFILES = ('dissolve', 'wipe', 'radial')
+PROFILES = ('dissolve', 'wipe', 'radial', 'zoom')
 
 
 def configs(profile):
@@ -21,8 +21,19 @@ def configs(profile):
             (.47, .23, [0, 1]),
             (1, .18, [1, 0]),
         ))
+    if profile == 'zoom':
+        return tuple(dict(transition_style='zoom', progress=p, feather=f, center=center,
+                          direction=direction, strength=strength, zoom=zoom)
+                     for p, f, center, direction, strength, zoom in (
+                         (0, 0, [.5, .5], 'right', .75, 1),
+                         (.28, 0, [.5, .5], 'right', .75, 1),
+                         (.43, .22, [.23, .81], 'right', 1, 4),
+                         (.65, .11, [0, 1], 'up', .77, 2.7),
+                         (.73, .08, [1, 0], 'left', 0, 4),
+                         (1, .15, [.23, .81], 'down', 1, 4),
+                     ))
     if profile != 'wipe':
-        raise ValueError('GPU fixture profile must be dissolve, wipe or radial')
+        raise ValueError('GPU fixture profile must be dissolve, wipe, radial or zoom')
     return tuple(dict(transition_style='wipe', direction=d, progress=p, feather=f) for d, p, f in (
         ('right', 0, .18),
         *((direction, .37, 0) for direction in DIRECTIONS),
@@ -32,10 +43,17 @@ def configs(profile):
 
 
 def wire_parameters(config):
-    """Codes 0..3 select a wipe direction; 4 is uniform; 5 is radial."""
+    """Codes 0..3 wipe, 4 dissolves, 5 reveals radially, and 6/7 zoom outwards/inwards."""
+    from .effect_graph_transition_geometry import GEOMETRY_DEFAULTS
+
     style = config['transition_style']
-    code = DIRECTIONS.index(config['direction']) if style == 'wipe' else {'dissolve': 4, 'radial': 5}[style]
-    return config['progress'], code, config.get('feather', 0), *config.get('center', (.5, .5))
+    if style == 'zoom':
+        code = 7 if config.get('direction') in ('left', 'up') else 6
+        amount = config.get('strength', GEOMETRY_DEFAULTS['strength']) * config.get('zoom', GEOMETRY_DEFAULTS['zoom'])
+    else:
+        code = DIRECTIONS.index(config['direction']) if style == 'wipe' else {'dissolve': 4, 'radial': 5}[style]
+        amount = 0
+    return config['progress'], code, config.get('feather', 0), *config.get('center', (.5, .5)), amount
 
 
 def sources():
