@@ -10,6 +10,8 @@ without resetting the receiver clock between segments.
 The [WebGPU dissolve qualifier](docs/webgpu-m15.md) compares one trusted WGSL
 operation with the existing CPU and OpenGL implementations. It does not change
 production backend selection.
+The [native Vulkan fixture](docs/vulkan-m15.md) runs the same dissolve through
+SPIR-V on an explicitly selected device and checks the returned pixels.
 
 Circular Reveal and Ripple Wipe now ship as pinned two-source transitions. See the [shader catalogue and 60 fps comparison](docs/bundled-gl-transitions.md).
 

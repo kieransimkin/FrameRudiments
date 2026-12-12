@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'src/framerudiments/webgpu_m15.py'
+      - 'src/framerudiments/gpu_dissolve_fixture.py'
       - 'src/framerudiments/visualiser_assets/**'
       - 'src/framerudiments/effect_graph*'
       - 'src/framerudiments/preview_process_scope.py'
@@ -14,6 +15,7 @@ on:
     branches: [main]
     paths:
       - 'src/framerudiments/webgpu_m15.py'
+      - 'src/framerudiments/gpu_dissolve_fixture.py'
       - 'src/framerudiments/visualiser_assets/**'
       - 'src/framerudiments/effect_graph*'
       - 'src/framerudiments/preview_process_scope.py'
