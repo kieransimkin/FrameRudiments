@@ -50,6 +50,8 @@ background recording between segments.
 sits in the sequence, not when it played. Even adjacent segments can restart
 at the same PTS. There is no continuous recording guarantee, cross-connection
 timebase, audio muxing, or change to the project format or source clock.
+For a longer span on **one** connection, use [bounded RTP/TCP recording](rtp-recording-m15.md).
+That command cannot resume a partial take.
 
 The GStreamer CI fixture cuts the second connection short, starts a separate
 CLI process, and checks that the first segment stays byte-identical and the

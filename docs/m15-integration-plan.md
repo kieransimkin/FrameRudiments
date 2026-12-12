@@ -118,8 +118,12 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
   connections commit verified segments; a failed segment cannot erase the
   completed prefix. Read-only inspection and restart verify the pins, with
   separate receiver clocks and no generated timeline.
-- [ ] Continuous recording and additional transport profiles (NDI, Spout,
-  Syphon) with separately qualified device, licensing, clock and resource contracts.
+- [x] Bounded [single-connection RTP/TCP recording](rtp-recording-m15.md):
+  retain up to 2,048 pictures on one receiver clock, with whole-recording
+  rollback on early EOF. Unbounded recording and cross-connection timestamp
+  reconciliation are not part of this increment.
+- [ ] Additional transport profiles (NDI, Spout, Syphon) with separately
+  qualified device, licensing, clock and resource contracts.
 - Vulkan/WebGPU adapter capability plans with shader parity against CPU/Mesa
   reference, real device identity, memory telemetry and zero silent fallback.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed

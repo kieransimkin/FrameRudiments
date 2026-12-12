@@ -54,7 +54,7 @@ def _make_fixture(launcher, stage, *, pattern, count):
     return frames, sha256(data).hexdigest()
 
 
-def _send_attempts(listener, attempts):
+def _send_attempts(listener, attempts, *, min_frames=LIMIT):
     for frames in attempts:
         connection, _ = listener.accept()
         with connection:
@@ -67,7 +67,7 @@ def _send_attempts(listener, attempts):
                     connection.sendall(wire[:1])
                     connection.sendall(wire[1:])
                 except (BrokenPipeError, ConnectionResetError):
-                    if ordinal < LIMIT:
+                    if ordinal < min_frames:
                         raise
                     break
 
