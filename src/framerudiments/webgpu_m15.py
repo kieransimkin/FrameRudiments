@@ -114,14 +114,14 @@ def _browser_result(command, fixture, work):
         _clean_browser_profile(profile)
 
 
-def _validate_runtime_receipt(result, *, mode, expected_bytes):
+def _validate_runtime_receipt(result, *, mode, expected_bytes, has_matte=False):
     if not isinstance(result, dict) or not isinstance(result.get('adapter'), dict) or (
             result['adapter'].get('isFallbackAdapter') is not (mode == 'swiftshader')):
         raise ValueError('WebGPU receipt does not identify the requested adapter policy')
     if result.get('cleanup') != {'browser_closed': True, 'page_closed': True,
                                  'owned_profile_removed': True, 'owned_process_closed': True}:
         raise ValueError('WebGPU receipt does not verify browser cleanup')
-    if result.get('logical_buffer_bytes') != 4 * expected_bytes + 32:
+    if result.get('logical_buffer_bytes') != (4 + int(has_matte)) * expected_bytes + 32:
         raise ValueError('WebGPU receipt has an invalid resource payload')
 
 

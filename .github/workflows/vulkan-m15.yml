@@ -10,11 +10,13 @@ on:
       - 'src/framerudiments/vulkan_assets/**'
       - 'src/framerudiments/effect_graph_transitions.py'
       - 'src/framerudiments/effect_graph_transition_geometry.py'
+      - 'src/framerudiments/effect_graph_transition_mattes.py'
       - 'integration/qualify_vulkan_m15.py'
       - 'integration/qualify_vulkan_transition_m15.py'
       - 'integration/qualify_webgpu_transition_m15.py'
       - 'integration/fixtures/vulkan-memory-budget.c'
       - 'tests/test_vulkan*.py'
+      - 'tests/test_gpu_matte_m15.py'
       - 'MANIFEST.in'
       - 'pyproject.toml'
       - '.github/workflows/vulkan-m15.yml'
@@ -48,6 +50,7 @@ jobs:
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q
           tests/test_vulkan_m15.py tests/test_vulkan_transition_m15.py tests/test_vulkan_inventory_m15.py
           tests/test_vulkan_memory_budget_m15.py
+          tests/test_gpu_matte_m15.py
       - name: Exercise native heap and identity reporting against controlled Vulkan queries
         shell: bash
         run: |
@@ -77,6 +80,8 @@ jobs:
             --output vulkan-transition-qualification --device-index 0 --device-class software
           VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_transition_m15.py \
             --output vulkan-memory-qualification --device-index 0 --device-class software --memory-budget
+          VK_ICD_FILENAMES="$icd" python integration/qualify_vulkan_transition_m15.py \
+            --output vulkan-matte-qualification --device-index 0 --device-class software --matte
           python - <<'PY'
           import json
           with open('vulkan-devices.json') as source:
@@ -167,4 +172,9 @@ jobs:
         with:
           name: vulkan-memory-budget
           path: vulkan-memory-qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vulkan-matte-parity
+          path: vulkan-matte-qualification/
           if-no-files-found: error

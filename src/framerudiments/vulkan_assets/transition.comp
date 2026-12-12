@@ -4,6 +4,9 @@ layout(local_size_x = 64) in;
 layout(set = 0, binding = 0, std430) readonly buffer Outgoing { uint a[]; };
 layout(set = 0, binding = 1, std430) readonly buffer Incoming { uint b[]; };
 layout(set = 0, binding = 2, std430) writeonly buffer Output { uint pixels[]; };
+#ifdef HAS_MATTE
+layout(set = 0, binding = 3, std430) readonly buffer Matte { uint matte[]; };
+#endif
 layout(push_constant) uniform Settings {
     uint width; uint height; float progress; uint shape; float feather; float cx; float cy; float zoomAmount;
 } params;
@@ -32,7 +35,7 @@ void main() {
     float p = params.progress;
     if (p == 0.0) { pixels[i] = a[i]; return; }
     if (p == 1.0) { pixels[i] = b[i]; return; }
-    if (params.shape >= 6u) {
+    if (params.shape == 6u || params.shape == 7u) {
         vec2 size = vec2(params.width, params.height);
         vec2 center = vec2(params.cx, params.cy) * size;
         vec2 dx = vec2(at) + 0.5 - center;
@@ -49,6 +52,20 @@ void main() {
         return;
     }
     float weight = p;
+#ifdef HAS_MATTE
+    if (params.shape >= 8u) {
+        vec4 mask = unpackUnorm4x8(matte[i]);
+        precise float luma = mask.r * .299 + mask.g * .587 + mask.b * .114;
+        float strength = (params.shape & 1u) == 0u ? mask.a : luma * mask.a;
+        if (params.shape >= 10u) strength = 1.0 - strength;
+        if (params.feather > 0.0) {
+            float t = clamp((strength-params.cx)/params.feather + 0.5, 0.0, 1.0);
+            weight = t*t*(3.0-2.0*t);
+        } else {
+            weight = strength >= params.cx ? 1.0 : 0.0;
+        }
+    } else
+#endif
     if (params.shape != 4u) {
         float x = (float(at.x) + 0.5) / float(params.width);
         float y = (float(at.y) + 0.5) / float(params.height);

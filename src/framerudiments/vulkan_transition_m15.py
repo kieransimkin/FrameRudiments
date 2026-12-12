@@ -18,7 +18,7 @@ from .rgba_transition_m15 import MAX_CASES, MAX_OUTPUT, TransitionRequest, bound
 ASSETS = Path(__file__).with_name('vulkan_assets')
 RECEIPT = 'framerudiments.vulkan-transition-receipt.v1'
 INVENTORY = 'framerudiments.vulkan-device-inventory.v1'
-MAX_ALLOCATION = 3 * 16 * 1024**2
+MAX_BUFFER_ALLOCATION = 16 * 1024**2
 MAX_DEVICES = 32
 MAX_MEMORY_HEAPS = 16
 _MEMORY_REASONS = {'properties2_unavailable', 'extension_query_incomplete', 'extension_not_advertised'}
@@ -38,7 +38,7 @@ def _device_info(name, vendor, device, kind, api, driver):
             'driver_version_raw': driver}
 
 
-def device_receipt(text, device_class, frame_bytes):
+def device_receipt(text, device_class, frame_bytes, *, buffer_count=3):
     lines = text.splitlines()
     positions = [n for n, line in enumerate(lines) if line.startswith('FR_VULKAN_DEVICE ')]
     if len(positions) != 1 or positions[0] + 1 >= len(lines):
@@ -49,7 +49,8 @@ def device_receipt(text, device_class, frame_bytes):
         vendor, device, kind, api, driver, allocated = map(int, lines[row].split()[1:])
     except ValueError as exc:
         raise ValueError('Invalid Vulkan device receipt') from exc
-    if _device_class(kind) != device_class or not 3 * frame_bytes <= allocated <= MAX_ALLOCATION:
+    if (_device_class(kind) != device_class or
+            not buffer_count * frame_bytes <= allocated <= buffer_count * MAX_BUFFER_ALLOCATION):
         raise ValueError('Vulkan device class or allocation does not match the plan')
     return {**_device_info(name, vendor, device, kind, api, driver), 'allocated_buffer_bytes': allocated}
 
@@ -177,7 +178,7 @@ def list_devices(work_dir, *, compiler=None, sdk_root=None, include_device_uuids
 
 
 def native_frames(parent, size, a, b, cases, *, device_index, device_class, compiler=None,
-                  shader_compiler=None, sdk_root=None, memory_budget=False, device_uuid=None):
+                  shader_compiler=None, sdk_root=None, memory_budget=False, device_uuid=None, matte=None):
     """Run the same bounded C/SPIR-V host for authored and qualification inputs."""
     if type(device_index) is not int or not 0 <= device_index < MAX_DEVICES or device_class not in ('software', 'hardware'):
         raise ValueError('Select an explicit Vulkan device index (0–31) and software or hardware class')
@@ -193,6 +194,10 @@ def native_frames(parent, size, a, b, cases, *, device_index, device_class, comp
     if (not 1 <= width <= 1920 or not 1 <= height <= 1080 or len(a) != frame_bytes or len(b) != frame_bytes or
             not 1 <= count <= MAX_CASES or expected_bytes > MAX_OUTPUT):
         raise ValueError('Vulkan transition exceeds its image or readback limits')
+    if (any(case.get('transition_style') == 'matte' for case in cases) != (matte is not None) or
+            (matte is not None and len(matte) != frame_bytes)):
+        raise ValueError('Vulkan matte buffer does not match the admitted transition cases')
+    buffer_count = 3 + int(matte is not None)
     cc = _executable(compiler, 'cc')
     glslang = _executable(shader_compiler, 'glslangValidator')
     if cc is None or glslang is None:
@@ -205,12 +210,16 @@ def native_frames(parent, size, a, b, cases, *, device_index, device_class, comp
         directory = Path(work)
         exe, pins = _compile_host(directory, cc, sdk_root)
         spirv = directory / 'transition.spv'
-        _run([glslang, '-V', '--target-env', 'vulkan1.0', '-o', str(spirv), str(shader)], cwd=directory, timeout=30)
+        defines = ['-DHAS_MATTE=1'] if matte is not None else []
+        _run([glslang, '-V', '--target-env', 'vulkan1.0', *defines, '-o', str(spirv), str(shader)],
+             cwd=directory, timeout=30)
         _check_host_source(pins)
         if sha256(shader) != shader_pin:
             raise RuntimeError('Vulkan shader source changed during compilation')
         pins.update(shader_source_sha256=shader_pin, spirv_sha256=sha256(spirv))
         staged = {'a.rgba': a, 'b.rgba': b, 'cases.bin': params}
+        if matte is not None:
+            staged['matte.rgba'] = matte
         for name, data in staged.items():
             (directory / name).write_bytes(data)
         start = monotonic()
@@ -221,7 +230,7 @@ def native_frames(parent, size, a, b, cases, *, device_index, device_class, comp
             command.extend(('--device-uuid', device_uuid))
         metadata = _run(command, cwd=directory, timeout=45)
         elapsed = monotonic() - start
-        device = device_receipt(metadata, device_class, frame_bytes)
+        device = device_receipt(metadata, device_class, frame_bytes, buffer_count=buffer_count)
         if device_uuid is not None:
             rows = [line for line in metadata.splitlines() if line.startswith('FR_VULKAN_UUID')]
             if len(rows) != 1 or _uuid_row(rows[0], device_index) != device_uuid:
@@ -243,7 +252,7 @@ def native_frames(parent, size, a, b, cases, *, device_index, device_class, comp
         if not compiler_version or not shader_version:
             raise RuntimeError('Vulkan tool version is unavailable')
         return pixels, {'device_class': device_class, 'device_index': device_index, 'device': device,
-                        'logical_buffer_bytes': 3 * frame_bytes, 'fixture_wall_seconds': elapsed,
+                        'logical_buffer_bytes': buffer_count * frame_bytes, 'fixture_wall_seconds': elapsed,
                         'compiler': compiler_version[0], 'shader_compiler': shader_version[0], **pins, **telemetry}
 
 
@@ -254,7 +263,7 @@ def render_transition_batch(manifest, output, *, device_index, device_class, com
     pixels, native = native_frames(target.parent, request.size, request.a, request.b, request.cases,
                                    device_index=device_index, device_class=device_class, compiler=compiler,
                                    shader_compiler=shader_compiler, sdk_root=sdk_root,
-                                   memory_budget=memory_budget, device_uuid=device_uuid)
+                                   memory_budget=memory_budget, device_uuid=device_uuid, matte=request.matte)
     size = len(request.a)
     with TemporaryDirectory(prefix='.vk-publish-', dir=target.parent) as name:
         staging = Path(name)

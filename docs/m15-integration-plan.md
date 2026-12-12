@@ -152,6 +152,9 @@ Reference: [MIDI contract, actual frame and native demonstration](midi-controls-
   the logical device, without selecting an alternative adapter.
 - [x] [Geometric zoom on offline Vulkan and WebGPU](gpu-zoom-m15.md): qualify
   a first source-resampling graph operation against the existing CPU zoom.
+- [x] [Matte reveals on offline Vulkan and WebGPU](gpu-matte-m15.md): qualify
+  a third pinned PNG as an alpha or luminance mask with exact endpoints and
+  receipt verification. Ordinary two-source batches need no mask buffer.
 - [ ] Broader Vulkan/WebGPU graph operations, production device selection,
   live or production memory monitoring, and physical cross-vendor qualification.
 - Opt-in OSC/MIDI control bindings use existing DanceRudiments time and typed

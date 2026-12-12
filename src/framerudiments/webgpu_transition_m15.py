@@ -1,4 +1,4 @@
-"""Explicit offline WebGPU adapter for pinned two-source RGBA8 transitions."""
+"""Explicit offline WebGPU adapter for pinned RGBA8 transitions."""
 import argparse
 import json
 from pathlib import Path
@@ -25,20 +25,24 @@ def render_transition_batch(manifest, output, *, browser, runtime, mode, node=No
     _probe_capture_parent(target.parent)
     with TemporaryDirectory(prefix='.wg-', dir=target.parent) as name:
         staging = Path(name)
-        (staging / 'a.rgba').write_bytes(a)
-        (staging / 'b.rgba').write_bytes(b)
+        staged = {'a.rgba': a, 'b.rgba': b}
+        has_matte = request.matte is not None
+        if has_matte:
+            staged['matte.rgba'] = request.matte
+        for name, data in staged.items():
+            (staging / name).write_bytes(data)
         fixture = staging / 'inputs.json'
         write_json(fixture, {'input': 'rgba-files-v1', 'width': size[0], 'height': size[1],
-                             'cases': [wire_parameters(case) for case in cases]})
+                             'cases': [wire_parameters(case) for case in cases],
+                             **({'matte': True} if has_matte else {})})
         result = _browser_result(command, fixture, staging)
-        _validate_runtime_receipt(result, mode=mode, expected_bytes=len(a))
+        _validate_runtime_receipt(result, mode=mode, expected_bytes=len(a), has_matte=has_matte)
         _check_browser_runtime(pins)
-        request.verify()
-        if not exact_file(staging / 'a.rgba', a) or not exact_file(staging / 'b.rgba', b):
+        if not all(exact_file(staging / name, data) for name, data in staged.items()):
             raise ValueError('WebGPU inputs changed during execution')
         expected = {f'frame-{i}.rgba' for i in range(len(cases))}
         if (type(result.get('frame_count')) is not int or result['frame_count'] != len(cases) or
-                set(path.name for path in staging.iterdir()) != expected | {'inputs.json', 'a.rgba', 'b.rgba'}):
+                set(path.name for path in staging.iterdir()) != expected | {'inputs.json', *staged}):
             raise ValueError('WebGPU returned an incomplete or unexpected frame batch')
         rendered = []
         for i in range(len(cases)):
@@ -47,14 +51,15 @@ def render_transition_batch(manifest, output, *, browser, runtime, mode, node=No
                 raise ValueError('WebGPU returned an invalid RGBA8 frame')
             rendered.append(request.save_frame(staging, i, bounded_read(readback, len(a))))
             readback.unlink()
-        for path in (fixture, staging / 'a.rgba', staging / 'b.rgba'):
-            path.unlink()
+        for name in ('inputs.json', *staged):
+            (staging / name).unlink()
         report = {'schema': RECEIPT, **request.evidence(), 'frames': rendered,
                   'adapter': result['adapter'], 'browser': result['browser'], 'node': result['node'], 'mode': mode,
                   'browser_sha256': pins[Path(command[3])], 'worker_sha256': pins[Path(command[1])],
                   'package_lock_sha256': pins[Path(command[2]) / 'package-lock.json'],
                   'logical_buffer_bytes': result['logical_buffer_bytes'], 'cpu_fallback_used': False}
         write_json(staging / 'receipt.json', report)
+        request.verify()
         _publish_directory(target, staging)
     return report
 

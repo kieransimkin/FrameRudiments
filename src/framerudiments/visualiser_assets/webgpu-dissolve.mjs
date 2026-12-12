@@ -19,12 +19,20 @@ try {
   const fixture = JSON.parse(await readFile(fixturePath, 'utf8'));
   const binary = fixture.input === 'rgba-files-v1';
   const {width = 19, height = 11, cases} = fixture;
+  const hasMatte = fixture.matte === true;
+  const validCase = row => {
+    if (!Array.isArray(row) || row.length !== 6 || !row.every(Number.isFinite)) return false;
+    const [progress, shape, feather, x, y, zoom] = row;
+    if (!Number.isInteger(shape) || shape < 0 || shape > 11 || progress < 0 || progress > 1 ||
+        feather < 0 || feather > 1) return false;
+    if (shape >= 8) return hasMatte && x >= -0.5 && x <= 1.5 && y === 0 && zoom === 0;
+    return x >= 0 && x <= 1 && y >= 0 && y <= 1 && zoom >= 0 && zoom <= (shape >= 6 ? 4 : 0);
+  };
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
       width > 1920 || height > 1080 || (!binary && (width !== 19 || height !== 11)) ||
       !Array.isArray(cases) || cases.length < 1 || cases.length > 16 ||
-      width * height * 4 * cases.length > 32 * 1024 * 1024 || cases.some(row =>
-        !Array.isArray(row) || row.length !== 6 || row.some((v,i) => !Number.isFinite(v) || v < 0 ||
-          (i === 1 ? !Number.isInteger(v) || v > 7 : v > (i === 5 ? (row[1] >= 6 ? 4 : 0) : 1))))) {
+      width * height * 4 * cases.length > 32 * 1024 * 1024 || !cases.every(validCase) ||
+      ('matte' in fixture && (!binary || !hasMatte)) || hasMatte !== cases.some(row => row[1] >= 8)) {
     throw Error('Invalid bounded transition request');
   }
   const bytes = width * height * 4;
@@ -44,6 +52,7 @@ try {
   }
   const a = (await source('a')).toString('base64');
   const b = (await source('b')).toString('base64');
+  const matte = hasMatte ? (await source('matte')).toString('base64') : null;
   const document = join(profile, 'fixture.html');
   await writeFile(document, '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'">');
   // Chromium normalizes the drive letter before exposing a Windows file request.
@@ -66,6 +75,7 @@ try {
     @group(0) @binding(2) var<storage, read_write> dest: array<u32>;
     struct Params { width: u32, height: u32, progress: f32, shape: u32, feather: f32, cx: f32, cy: f32, zoomAmount: f32 };
     @group(0) @binding(3) var<uniform> params: Params;
+    ${hasMatte ? '@group(0) @binding(4) var<storage, read> mattePixels: array<u32>;' : ''}
     fn premultiplied(pos: vec2<i32>, incoming: bool) -> vec4<f32> {
       if (pos.x < 0 || pos.y < 0 || pos.x >= i32(params.width) || pos.y >= i32(params.height)) {
         return vec4<f32>(0.0);
@@ -89,7 +99,7 @@ try {
       let p = params.progress;
       if (p == 0.0) { dest[i] = a[i]; return; }
       if (p == 1.0) { dest[i] = b[i]; return; }
-      if (params.shape >= 6u) {
+      if (params.shape == 6u || params.shape == 7u) {
         let size = vec2<f32>(f32(params.width), f32(params.height));
         let center = vec2<f32>(params.cx, params.cy)*size;
         let dx = vec2<f32>(gid.xy) + 0.5 - center;
@@ -107,6 +117,18 @@ try {
         return;
       }
       var weight = p;
+      ${hasMatte ? `if (params.shape >= 8u) {
+        let mask = unpack4x8unorm(mattePixels[i]);
+        let luma = mask.r * 0.299 + mask.g * 0.587 + mask.b * 0.114;
+        var strength = select(mask.a, luma * mask.a, (params.shape & 1u) == 1u);
+        if (params.shape >= 10u) { strength = 1.0 - strength; }
+        if (params.feather > 0.0) {
+          let t = clamp((strength-params.cx)/params.feather + 0.5, 0.0, 1.0);
+          weight = t*t*(3.0-2.0*t);
+        } else {
+          weight = select(0.0, 1.0, strength >= params.cx);
+        }
+      } else ` : ''}
       if (params.shape != 4u) {
         let x = (f32(gid.x) + 0.5) / f32(params.width);
         let y = (f32(gid.y) + 0.5) / f32(params.height);
@@ -141,7 +163,7 @@ try {
     if (data.length !== bytes) throw Error('Invalid staged WebGPU byte count');
     await writeFile(join(work, `frame-${index}.rgba`), data, {flag:'wx'});
   });
-  const evidence = await page.evaluate(async ({shader,a,b,width,height,cases,mode,binary,bytes}) => {
+  const evidence = await page.evaluate(async ({shader,a,b,matte,width,height,cases,mode,binary,bytes}) => {
     if (!navigator.gpu) throw Error('Browser WebGPU is unavailable');
     const adapter = await navigator.gpu.requestAdapter({forceFallbackAdapter:mode === 'swiftshader'});
     if (!adapter) throw Error('Requested WebGPU adapter unavailable');
@@ -150,6 +172,7 @@ try {
       throw Error('WebGPU adapter did not match the explicitly selected fallback policy');
     }
     if (adapter.limits.maxBufferSize < bytes || adapter.limits.maxStorageBufferBindingSize < bytes ||
+        adapter.limits.maxStorageBuffersPerShaderStage < (matte === null ? 3 : 4) ||
         adapter.limits.maxComputeWorkgroupsPerDimension < Math.max(Math.ceil(width/64), height)) {
       throw Error('Requested WebGPU adapter cannot admit the image buffers');
     }
@@ -172,11 +195,13 @@ try {
       const out = make(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
       const readback = make(bytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
       const uniform = make(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+      const mask = matte === null ? null : make(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
       const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
-        entries:[lhs,rhs,out,uniform].map((buffer,binding) => ({binding,resource:{buffer}}))});
+        entries:[lhs,rhs,out,uniform,...(mask ? [mask] : [])].map((buffer,binding) => ({binding,resource:{buffer}}))});
       const decode = input => Uint8Array.from(atob(input), c => c.charCodeAt(0));
       device.queue.writeBuffer(lhs,0,decode(a));
       device.queue.writeBuffer(rhs,0,decode(b));
+      if (mask) device.queue.writeBuffer(mask,0,decode(matte));
       const params = new DataView(new ArrayBuffer(32));
       params.setUint32(0,width,true);
       params.setUint32(4,height,true);
@@ -213,12 +238,12 @@ try {
       if (error) throw Error('WebGPU dissolve validation failed');
       return {adapter:{vendor,architecture,device:deviceId,description,isFallbackAdapter},
         ...(binary ? {frame_count:cases.length} : {outputs}),
-        logical_buffer_bytes:4*bytes+32, dispatch_readback_ms:performance.now()-start};
+        logical_buffer_bytes:(mask ? 5 : 4)*bytes+32, dispatch_readback_ms:performance.now()-start};
     } finally {
       for (const buffer of buffers) buffer.destroy();
       device.destroy();
     }
-  }, {shader,a,b,width,height,cases,mode,binary,bytes});
+  }, {shader,a,b,matte,width,height,cases,mode,binary,bytes});
   evidence.browser = await browser.version();
   evidence.node = process.version;
   evidence.cleanup = await closeButterchurnResources({page,browser,scopedProcess,profile});
