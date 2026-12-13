@@ -34,17 +34,17 @@ def demo(folder):
     for name, side in (("far", -1), ("near", 1)):
         asset(name, (36, 50))
         keys = []
-        for i in range(0, 217, 2):
-            phase = min(i % 108, 96) / 48
+        for i in range(0, 193, 2):
+            phase = i / 48
             keys.append({"time": i / 60, "value": side * 29 * math.sin(2 * math.pi * phase)})
         bones.append({"id": name, "parent": "hip", "offset": [side * 9, 0], "rotation": {"keys": keys}})
         parts.append({"asset": name, "bone": name, "pivot": [9, 4]})
     parts.append({"asset": "bird", "bone": "hip", "pivot": [80, 101]})
     cfg = {"id": "bird", "type": "rigged-sprite", "position": [130, 210],
            "x": {"keys": [{"time": t, "value": v} for t, v in
-                          [(0, 0), (1.6, 380), (1.8, 380), (3.4, 0), (3.6, 0)]]},
-           "facing_keys": [{"time": 1.6, "facing": "left", "duration": .2},
-                           {"time": 3.4, "facing": "right", "duration": .2}],
+                          [(0, 0), (1.6, 380), (3.2, 0)]]},
+           "facing_keys": [{"time": 1.6, "facing": "left"},
+                           {"time": 3.2, "facing": "right"}],
            "bones": bones, "parts": parts}
     project = SimpleNamespace(ref=lambda name: {"path": folder / (name + ".png")})
     layer = RiggedSpriteLayer(project, cfg)
@@ -53,7 +53,7 @@ def demo(folder):
            "-r", "60", "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16",
            str(out / "profile-turn.mp4")]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
-        for i in range(216):
+        for i in range(192):
             frame = Image.new("RGBA", (640, 360), "#102337")
             ImageDraw.Draw(frame).rectangle((0, 255, 640, 360), fill="#203953")
             layer.draw(frame, SimpleNamespace(source_seconds=i / 60))

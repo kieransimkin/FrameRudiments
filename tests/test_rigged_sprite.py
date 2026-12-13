@@ -84,6 +84,14 @@ def test_profile_mirrors_about_translated_root_and_preserves_pixels(tmp_path):
         assert frames[0].transpose(Image.Transpose.FLIP_LEFT_RIGHT).tobytes() == frames[1].tobytes()
 
 
+def test_default_direction_changes_cut_at_full_width(tmp_path):
+    cfg = config()
+    cfg["facing_keys"] = [{"time": 1, "facing": "left"}, {"time": 2, "facing": "right"}]
+    layer = RiggedSpriteLayer(fake_project(tmp_path), cfg)
+    for i in range(180):
+        assert layer.facing_scale(i / 60) == (-1 if 60 <= i < 120 else 1)
+
+
 def test_turn_and_return_with_left_source_and_world_travel(tmp_path):
     cfg = config()
     cfg.update(source_facing="left", facing="right", x={"keys": [
