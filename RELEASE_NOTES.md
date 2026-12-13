@@ -1,3 +1,7 @@
+# FrameRudiments 1.4.0
+
+Animate pinned cutout parts on a hierarchical rig. Reuse one profile for both travel directions with instant flips or timed turns. See [rigged sprites](docs/rigged-sprites.md) for the layer format and demonstrations.
+
 # FrameRudiments 1.3.0
 
 - Render checksum-pinned local RGBA8 PNG batches with the opt-in

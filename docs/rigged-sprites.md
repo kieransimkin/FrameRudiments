@@ -61,3 +61,33 @@ during project preparation.
 ![Actual native FrameRudiments frame showing a synthetic cutout character with separate limb sprites](media/rigged-sprites.png)
 
 [Play the silent 60 fps synthetic rig demonstration](media/rigged-sprites.mp4). The torso and thighs change image variants during the walk while the head and shoes keep their original assets. The colours and simplified shapes make the shared pivots and back-to-front rendering visible.
+
+## March in both directions
+
+![Left-facing clockwork bird rendered from right-facing artwork](media/profile-turn.png)
+
+[Play the silent 60 fps example](media/profile-turn.mp4). The bird travels right, turns at the right edge, travels left and turns again at the start. Rebuild with [the example script](../scripts/render_profile_turn.py).
+
+Add these fields to a rigged sprite with a right-facing walk. Repeat the same forward joint cycle on both legs of the trip and pause it during each turn.
+
+```json
+{
+  "source_facing": "right",
+  "facing": "right",
+  "x": {"keys": [
+    {"time": 0, "value": 0}, {"time": 1.6, "value": 380},
+    {"time": 1.8, "value": 380}, {"time": 3.4, "value": 0},
+    {"time": 3.6, "value": 0}
+  ]},
+  "facing_keys": [
+    {"time": 1.6, "facing": "left", "duration": 0.2},
+    {"time": 3.4, "facing": "right", "duration": 0.2}
+  ]
+}
+```
+
+`source_facing` describes the art and defaults to right. Initial `facing` defaults to the source. Both accept left or right. A difference reflects the character about the current root joint, including offsets, rotated parts, swapped drawings and attached props. Draw order and world travel stay unchanged. Keep readable text on its own layer.
+
+Each of up to 128 keys starts at an absolute source time in seconds. Use increasing times and nonoverlapping intervals. Zero or omitted duration switches instantly. A positive duration requires a different target. It eases the projected width down to 15%, swaps sides halfway and opens back up. This stylised pivot keeps the sprite visible. For a true front view, supply separate transition artwork.
+
+`facing_scale(seconds)` returns signed width relative to the art. `pose(seconds)` returns projected joint positions and handed angles in degrees. For a local marker, rotate the offset by the original bone angle, multiply its resulting X by signed width and add the projected joint. The turn leaves height unchanged. Hold the root over a gathered stance or compensate a planted foot during the pivot. Verify both feet and grips through the change.
