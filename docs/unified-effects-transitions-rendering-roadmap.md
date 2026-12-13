@@ -1,6 +1,12 @@
 # FrameRudiments unified effect graph, transitions and rendering adapters — implementation roadmap
 
-**Version:** 1.42 — 24 November 2026
+**Version:** 1.43 — 13 December 2026
+
+**New development priority:** [M16 — GPU-resident scene compositor](gpu-compositor-plan.md).
+This planned work covers ordinary sprite, text, particle and camera composition
+before the effect graph. Existing GPU graph nodes and standalone transition
+adapters do not accelerate that complete pipeline. No M16 runtime is implemented
+or selected by this plan; current frozen renders retain their runtime and owner.
 
 M8.8 shipped in 0.4.21. The M8.9 spatial warp increment adds seven GPU warp modes
 in 0.4.26 with CPU reference comparisons and a required Mesa/EGL parity gate.
@@ -351,6 +357,13 @@ All external shader/model/media sources must be pinned or versioned, constrained
   unsupported temporal/spatial supersampling are claimed. M14.3 will qualify
   accelerated model providers, resource budgets and device parity separately.
 - **M15 Experimental adapters:** isolated OpenFX host, OpenUSD/Hydra, GStreamer/NDI/Spout/Syphon, Vulkan/WebGPU, OSC/MIDI. Each integration requires licensing review and CI capability declaration before shipping.
+- **M16 GPU scene compositor:** staged GPU residency for ordinary layers,
+  fractional camera/sprite transforms, masks/blends, cached rich-text surfaces,
+  particles/materials and exact-clock temporal integration. See the
+  [implementation stages, compatibility rules and acceptance gates](gpu-compositor-plan.md).
+  This is planned development, separate from the existing effect-graph backend
+  and from hardware video encoding. First establish a reproducible optimized-CPU
+  baseline; qualify the opt-in compositor before changing any new-job default.
 - **Exit:** no new hard runtime dependencies, pinned reproducible fixtures, explicit availability documentation.
 
 ## Test matrix and release evidence

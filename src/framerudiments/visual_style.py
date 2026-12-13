@@ -116,6 +116,24 @@ def _stops(value):
     return tuple(positions)
 
 
+def _channel_grade(image, style, background):
+    """Exact native LUT for separable grades over a transparent background.
+
+    Retain invisible RGB, scalar rounding and in-place identity. Hue,
+    saturation, gradients, thresholds and solid backgrounds use the scalar path.
+    """
+    if (style.gradient_mode is not None or style.hue_shift != 0
+            or style.saturation != 1 or style.threshold or background[3] != 0):
+        return None
+    channel = [style._colour((value, value, value), None)[0] for value in range(256)]
+    alpha = [round(value * style.opacity) for value in range(256)]
+    graded = image.point(channel * 3 + alpha)
+    # The scalar implementation skips alpha-zero pixels, including their RGB.
+    coverage = image.getchannel("A").point([0] + [255] * 255)
+    image.paste(graded, mask=coverage)
+    return image
+
+
 class VisualStyle:
     """Stateless, bounded spatial gradients + hue/saturation/level/image transforms."""
 
@@ -299,6 +317,10 @@ class VisualStyle:
                 if self.opacity != 1:
                     image.putalpha(image.getchannel("A").point([round(a * self.opacity) for a in range(256)]))
                 return apply_quality_effects(apply_post_effects(image, self), self)
+        if grade:
+            graded = _channel_grade(image, self, background)
+            if graded is not None:
+                return apply_quality_effects(apply_post_effects(graded, self), self)
         pixels = image.load()
         w, h = image.size
         # RGB results are memoised for nonspatial grading. Gradients preserve
