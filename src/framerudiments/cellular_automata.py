@@ -9,6 +9,7 @@ AUTOMATA = {
     "ca_elementary": 1,
     "ca_totalistic": 1,
     "ca_reversible": 1,
+    "ca_radius_two": 1,
     "ca_life": 2,
     "ca_highlife": 2,
     "ca_seeds": 2,
@@ -16,9 +17,14 @@ AUTOMATA = {
     "ca_cyclic": 2,
     "ca_wireworld": 2,
     "ca_excitable": 2,
+    "ca_margolus": 2,
+    "ca_immigration": 2,
+    "ca_langton_ant": 2,
     "ca_life_3d": 3,
     "ca_excitable_3d": 3,
     "ca_generations_3d": 3,
+    "ca_immigration_3d": 3,
+    "ca_parity_3d": 3,
     "ca_crystal_3d": 3,
 }
 _DEFAULT_RULES = {
@@ -27,10 +33,14 @@ _DEFAULT_RULES = {
     "ca_seeds": ((2,), ()),
     "ca_life_3d": ((5,), (4, 5)),
     "ca_generations_3d": ((5,), (4, 5)),
+    "ca_immigration": ((3,), (2, 3)),
+    "ca_immigration_3d": ((5,), (4, 5)),
     "ca_crystal_3d": ((4,), (3, 4, 5)),
 }
 LIFE_LIKE = frozenset(_DEFAULT_RULES)
 EXCITABLE = frozenset({"ca_excitable", "ca_excitable_3d"})
+IMMIGRATION = frozenset({"ca_immigration", "ca_immigration_3d"})
+RADIUS_TWO_PARITY = sum((n.bit_count() & 1) << n for n in range(32))
 VARIABLE_STATES = EXCITABLE | {"ca_cyclic", "ca_generations_3d"}
 
 
@@ -48,7 +58,7 @@ def _shift(grid, offset, wrap):
         for axis, amount in enumerate(offset):
             if amount:
                 where = [slice(None)] * grid.ndim
-                where[axis] = -1 if amount > 0 else 0
+                where[axis] = slice(-amount, None) if amount > 0 else slice(0, -amount)
                 result[tuple(where)] = 0
     return result
 
@@ -72,6 +82,58 @@ def totalistic_step(row, rule, wrap):
 def reversible_step(previous, current, rule, wrap):
     """Second-order reversible rule with a fixed-order XOR of the previous row."""
     return elementary_step(current, rule, wrap) ^ previous
+
+
+def radius_two_step(row, rule, wrap):
+    """Five-cell rule table, least-significant bit for neighborhood 00000."""
+    import numpy as np
+
+    index = np.zeros_like(row)
+    for offset in range(-2, 3):
+        neighbor = _shift(row, (offset,), wrap) if offset else row
+        index = (index << 1) | neighbor
+    table = np.asarray([(rule >> n) & 1 for n in range(32)], dtype=np.uint8)
+    return table[index]
+
+
+def margolus_step(grid, phase, wrap, *, inverse=False):
+    """Rotate blocks with exactly one or three live cells, toggling the partition."""
+    import numpy as np
+
+    h, w = grid.shape
+    y = x = phase % 2
+    if wrap:
+        work = np.roll(grid, (-y, -x), (0, 1))
+    else:
+        work = grid.copy()
+    region = work if wrap else work[y:h-y, x:w-x]
+    rh, rw = region.shape
+    blocks = region.reshape(rh // 2, 2, rw // 2, 2)
+    counts = blocks.sum(axis=(1, 3), keepdims=True)
+    rotated = np.rot90(blocks, k=1 if inverse else -1, axes=(1, 3))
+    region[:] = np.where((counts % 2) == 1, rotated, blocks).reshape(rh, rw)
+    return np.roll(work, (y, x), (0, 1)) if wrap else work
+
+
+def langton_grid(shape, steps, seed, wrap):
+    """One ant: turn right on white, left on black, flip, then move."""
+    import numpy as np
+
+    grid = np.zeros(shape, dtype=np.uint8)
+    h, w = shape
+    y, x = h // 2, w // 2
+    heading = seed % 4
+    offsets = ((-1, 0), (0, 1), (1, 0), (0, -1))
+    for _ in range(steps):
+        heading = (heading + (1 if grid[y, x] == 0 else -1)) % 4
+        grid[y, x] ^= 1
+        dy, dx = offsets[heading]
+        ny, nx = y + dy, x + dx
+        if not wrap and not (0 <= ny < h and 0 <= nx < w):
+            return grid
+        y, x = ny % h, nx % w
+    grid[y, x] = 2  # Presentation-only marker; never fed back into a transition.
+    return grid
 
 
 def _neighbor_count(grid, offsets, wrap, target=None):
@@ -157,6 +219,19 @@ def generations_step(grid, states, birth, survive, *, wrap, neighborhood):
                     np.where((grid == 1) & (next_live != 0), 1, (grid + 1) % states)).astype(np.uint8)
 
 
+def immigration_step(grid, birth, survive, *, wrap, neighborhood):
+    """Binary life occupancy with two competing species, majority on birth only."""
+    import numpy as np
+
+    offsets = _offsets(grid.ndim, neighborhood)
+    living = (grid != 0).astype(np.uint8)
+    counts = _neighbor_count(living, offsets, wrap)
+    species_two = _neighbor_count((grid == 2).astype(np.uint8), offsets, wrap)
+    live_next = life_step(living, birth, survive, wrap=wrap, neighborhood=neighborhood)
+    new_species = np.where(2 * species_two > counts, 2, 1)
+    return np.where(live_next, np.where(living, grid, new_species), 0).astype(np.uint8)
+
+
 def _seed(shape, mode, seed, density, states):
     import numpy as np
 
@@ -182,13 +257,18 @@ def _seed(shape, mode, seed, density, states):
 
 @lru_cache(maxsize=8)
 def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, wrap,
-              rule, neighborhood, states, threshold, birth_mask, survival_mask, totalistic_rule):
+              rule, neighborhood, states, threshold, birth_mask, survival_mask, totalistic_rule,
+              radius_two_rule, ant_speed):
     import numpy as np
 
     dimension = AUTOMATA[kind]
     shape = (width,) if dimension == 1 else (height, width) if dimension == 2 else (depth, height, width)
     stochastic_phases = EXCITABLE | {"ca_cyclic"}
-    seed_states = states if kind in stochastic_phases else 3 if kind == "ca_totalistic" else 2
+    seed_states = states if kind in stochastic_phases else 3 if kind in (IMMIGRATION | {"ca_totalistic"}) else 2
+    if kind == "ca_langton_ant":
+        grid = langton_grid(shape, generation * ant_speed, seed, wrap)
+        grid.setflags(write=False)
+        return grid
     grid = (_wire_seed(shape, seed, neighborhood) if kind == "ca_wireworld"
             else _seed(shape, seed_mode, seed, density, seed_states))
     if dimension == 1:
@@ -202,6 +282,8 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
             if tick < generation:
                 if kind == "ca_totalistic":
                     grid = totalistic_step(grid, totalistic_rule, wrap)
+                elif kind == "ca_radius_two":
+                    grid = radius_two_step(grid, radius_two_rule, wrap)
                 elif kind == "ca_reversible":
                     previous, grid = grid, reversible_step(previous, grid, rule, wrap)
                 else:
@@ -213,8 +295,14 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
             birth_mask = _rule_mask(birth) if birth_mask == -1 else birth_mask
             survival_mask = _rule_mask(survive) if survival_mask == -1 else survival_mask
         offsets = _offsets(dimension, neighborhood)
-        for _ in range(generation):
-            if kind == "ca_brians_brain":
+        for tick in range(generation):
+            if kind == "ca_margolus":
+                grid = margolus_step(grid, tick, wrap)
+            elif kind == "ca_parity_3d":
+                grid = _neighbor_count(grid, offsets, wrap) & 1
+            elif kind in IMMIGRATION:
+                grid = immigration_step(grid, birth_mask, survival_mask, wrap=wrap, neighborhood=neighborhood)
+            elif kind == "ca_brians_brain":
                 count = _neighbor_count((grid == 1).astype(np.uint8), offsets, wrap)
                 grid = np.where(grid == 1, 2, (grid == 0) & (count == 2)).astype(np.uint8)
             elif kind == "ca_wireworld":
@@ -254,13 +342,16 @@ def ca_settings(config):
         config.get("field_ca_states", 6), config.get("field_ca_threshold", 2),
         config.get("field_ca_birth_mask", -1), config.get("field_ca_survival_mask", -1),
         config.get("field_ca_totalistic_rule", 777),
+        config.get("field_ca_radius_two_rule", RADIUS_TWO_PARITY), config.get("field_ca_ant_speed", 32),
     )
 
 
 def validate_ca(config):
     settings = ca_settings(config)
-    kind, width, height, depth, _, _, _, _, _, _, neighborhood, _, threshold, birth, survive, _ = settings
+    kind, width, height, depth, _, _, _, _, _, _, neighborhood, _, threshold, birth, survive, *_ = settings
     dimension = AUTOMATA[kind]
+    if kind == "ca_margolus" and (width % 2 or height % 2):
+        raise ValueError("Margolus block automata require even width and height")
     if width * height * depth > 524_288:
         raise ValueError("procedural cellular automaton exceeds its 524288 cell budget")
     if kind in LIFE_LIKE:
@@ -272,11 +363,15 @@ def validate_ca(config):
 
 
 def ca_work_units(config):
-    kind, w, h, d, generation, _, _, _, _, _, neighborhood, _, _, _, _, _ = ca_settings(config)
+    settings = ca_settings(config)
+    kind, w, h, d, generation, _, _, _, _, _, neighborhood, *_ = settings
     dimension = AUTOMATA[kind]
     if dimension == 1:
-        return w * (h + 4 * (generation + 1))
-    return w * h * d * (2 + generation * (1 + len(_offsets(dimension, neighborhood))))
+        return w * (h + (10 if kind == "ca_radius_two" else 4) * (generation + 1))
+    if kind == "ca_langton_ant":
+        return w * h + 8 * generation * settings[-1]
+    multiplier = 3 if kind in IMMIGRATION else 1
+    return w * h * d * (2 + generation * (1 + multiplier * len(_offsets(dimension, neighborhood))))
 
 
 def ca_surface(config):
@@ -288,6 +383,10 @@ def ca_surface(config):
         return np.array([0., 1., .36])[grid]
     if kind == "ca_wireworld":
         return np.array([0., 1., .66, .23])[grid]
+    if kind == "ca_langton_ant":
+        return np.array([0., .58, 1.])[grid]
+    if kind in IMMIGRATION:
+        grid = np.array([0., 1., .48])[grid]
     if kind == "ca_totalistic":
         return grid.astype(np.float64) / 2
     if kind == "ca_cyclic":

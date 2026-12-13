@@ -12,9 +12,10 @@ import math
 from PIL import Image
 
 from .cellular_automata import (
-    AUTOMATA, EXCITABLE, LIFE_LIKE, VARIABLE_STATES, ca_surface, ca_work_units, sample_ca, validate_ca,
+    AUTOMATA, EXCITABLE, LIFE_LIKE, RADIUS_TWO_PARITY, VARIABLE_STATES,
+    ca_surface, ca_work_units, sample_ca, validate_ca,
 )
-from .drawn_fractals import DRAWN_DEPTH_LIMITS, DRAWN_FAMILIES
+from .drawn_fractals import DRAWN_DEPTH_LIMITS, DRAWN_FAMILIES, STROKED_FAMILIES
 from .effect_graph_spatial import _noise
 from .fractals import (
     ESCAPE_FRACTAL_FAMILIES, FRACTAL_FAMILIES, escape_time_field,
@@ -72,6 +73,8 @@ FIELD_RANGES = {
     'field_fractal_depth': (1, 12),
     'field_fractal_raster_size': (128, 1024), 'field_fractal_stroke': (1, 8),
     'field_ca_totalistic_rule': (0, 3**7 - 1),
+    'field_fractal_branch_angle': (20, 70), 'field_ca_radius_two_rule': (0, (1 << 32) - 1),
+    'field_ca_ant_speed': (1, 128),
     'field_ca_width': (4, 512), 'field_ca_height': (4, 512), 'field_ca_depth': (2, 64),
     'field_ca_generation': (0, 512), 'field_ca_density': (0, 1),
     'field_ca_elementary_rule': (0, 255), 'field_ca_states': (3, 16),
@@ -101,7 +104,8 @@ FIELD_DEFAULTS = {
     'field_newton_iterations': 48, 'field_newton_degree': 3,
     'field_newton_tolerance': 1e-6, 'field_newton_relaxation': 1,
     'field_fractal_depth': 6, 'field_fractal_raster_size': 512, 'field_fractal_stroke': 2,
-    'field_ca_totalistic_rule': 777,
+    'field_ca_totalistic_rule': 777, 'field_fractal_branch_angle': 45,
+    'field_ca_radius_two_rule': RADIUS_TWO_PARITY, 'field_ca_ant_speed': 32,
     'field_ca_width': 64, 'field_ca_height': 64, 'field_ca_depth': 24,
     'field_ca_generation': 48, 'field_ca_density': .34,
     'field_ca_elementary_rule': 30, 'field_ca_states': 6, 'field_ca_threshold': 2,
@@ -122,7 +126,7 @@ _INTEGERS = {
     'field_ca_width', 'field_ca_height', 'field_ca_depth', 'field_ca_generation',
     'field_ca_elementary_rule', 'field_ca_states', 'field_ca_threshold',
     'field_ca_birth_mask', 'field_ca_survival_mask', 'field_ca_totalistic_rule',
-    'field_fractal_raster_size', 'field_fractal_stroke',
+    'field_fractal_raster_size', 'field_fractal_stroke', 'field_ca_radius_two_rule', 'field_ca_ant_speed',
 }
 _GRAPH_FIELDS = {'id', 'type', 'inputs', 'opacity'}
 MAX_PIXELS = 33_177_600
@@ -256,7 +260,9 @@ def _active(config):
         })
         if kind in DRAWN_FAMILIES:
             active.add('field_fractal_raster_size')
-        if kind in {'dragon_curve', 'barnsley_fern'}:
+        if kind == 'pythagoras_tree':
+            active.add('field_fractal_branch_angle')
+        if kind in STROKED_FAMILIES:
             active.add('field_fractal_stroke')
         if kind == 'barnsley_fern':
             active.add('field_seed')
@@ -267,11 +273,14 @@ def _active(config):
             'field_ca_width', 'field_ca_height', 'field_ca_generation',
             'field_ca_boundary', 'field_ca_seed_mode', 'field_ca_density',
         })
-        if kind == 'ca_wireworld':
+        if kind in {'ca_wireworld', 'ca_langton_ant'}:
             active.difference_update({'field_ca_seed_mode', 'field_ca_density'})
+        if kind == 'ca_langton_ant':
+            active.add('field_ca_ant_speed')
         if dimension == 1:
-            active.add('field_ca_totalistic_rule' if kind == 'ca_totalistic' else 'field_ca_elementary_rule')
-        else:
+            active.add({'ca_totalistic': 'field_ca_totalistic_rule', 'ca_radius_two': 'field_ca_radius_two_rule'}
+                       .get(kind, 'field_ca_elementary_rule'))
+        elif kind not in {'ca_langton_ant', 'ca_margolus'}:
             active.add('field_ca_neighborhood')
         if dimension == 3:
             active.update({'field_ca_depth', 'field_ca_view'})
@@ -328,7 +337,7 @@ def field_parameter_descriptors(config=None, *, input_count=None):
                         choices=sorted(FIELD_ENUMS[name]), interpolation='discrete')
         else:
             unit = ('pixels' if base in {'field_scale', 'field_offset', 'field_derivative_step'} else
-                    'degrees' if name == 'field_angle' else
+                    'degrees' if name in {'field_angle', 'field_fractal_branch_angle'} else
                     'normalized_turn' if name in {
                         'field_julia_phase', 'field_julia_rotation',
                         'field_fractal_phase', 'field_fractal_rotation',
@@ -464,6 +473,7 @@ def _scalar(u, v, config, ca=None):
             depth=config.get('field_fractal_depth', 6),
             raster_size=config.get('field_fractal_raster_size', 512),
             stroke=config.get('field_fractal_stroke', 2), seed=seed,
+            branch_angle=config.get('field_fractal_branch_angle', 45),
             center=config.get('field_fractal_center', [0, 0]),
             orbit_radius=config.get('field_fractal_orbit_radius', 0),
             phase=config.get('field_fractal_phase', 0),
@@ -577,7 +587,9 @@ def field_work_units(size, config):
     if kind in DRAWN_FAMILIES:
         # Include the one logical raster and a conservative construction allowance.
         depth = config.get('field_fractal_depth', 6)
-        work = {'barnsley_fern': 1 << (depth + 8), 'dragon_curve': 1 << depth, 'koch_snowflake': 3 * 4**depth}
+        work = {'barnsley_fern': 1 << (depth + 8), 'dragon_curve': 1 << depth, 'koch_snowflake': 3 * 4**depth,
+                'levy_c': (1 << depth) + 1, 'hilbert_curve': depth * 4**depth,
+                'pythagoras_tree': 8 * (1 << depth), 'h_tree': 2 * 4**depth}
         simulation += config.get('field_fractal_raster_size', 512)**2 + 8 * work[kind]
     return simulation + size[0] * size[1] * per_sample * evaluations
 

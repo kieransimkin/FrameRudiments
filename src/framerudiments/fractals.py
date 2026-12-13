@@ -265,7 +265,8 @@ def newton_fractal_field(
 
 
 def geometric_fractal_field(u, v, *, family, depth=6, center=(0, 0), zoom=1,
-                            rotation=0, orbit_radius=0, phase=0, raster_size=512, stroke=2, seed=0):
+                            rotation=0, orbit_radius=0, phase=0, raster_size=512, stroke=2, seed=0,
+                            branch_angle=45):
     """Return finite recursive masks. Removed cells never re-enter the mask."""
     import numpy as np
 
@@ -277,7 +278,8 @@ def geometric_fractal_field(u, v, *, family, depth=6, center=(0, 0), zoom=1,
     shift = julia_constant(center, orbit_radius, phase)
     plane = _plane(u, v, zoom=zoom, rotation=rotation, center=(shift.real, shift.imag))
     if family in DRAWN_FAMILIES:
-        return sample_drawn_fractal(plane, family=family, depth=depth, size=raster_size, stroke=stroke, seed=seed)
+        return sample_drawn_fractal(plane, family=family, depth=depth, size=raster_size, stroke=stroke,
+                                    seed=seed, branch_angle=branch_angle)
     x, y = plane.real + .5, plane.imag + .5
     if family == "sierpinski_triangle":
         # Barycentric coordinates in a triangle with screen-space apex at the top.

@@ -55,6 +55,22 @@ NEW_AUTOMATA = (
     ("3D Generations / density", "ca_generations_3d",
      {"field_ca_view": "density", "field_ca_density": .48, "field_ca_states": 8}),
 )
+BRANCHING_FRACTALS = (
+    ("Lévy C Curve", "levy_c", {"field_fractal_depth": 9, "field_fractal_stroke": 4}),
+    ("Hilbert Curve", "hilbert_curve", {"field_fractal_depth": 4, "field_fractal_stroke": 5}),
+    ("Pythagoras Tree", "pythagoras_tree", {"field_fractal_depth": 8}),
+    ("H-Tree", "h_tree", {"field_fractal_depth": 5, "field_fractal_stroke": 4}),
+)
+PROPAGATING_AUTOMATA = (
+    ("1D Radius-two Parity", "ca_radius_two", {}),
+    ("2D Margolus Rotation", "ca_margolus", {"field_ca_density": .63, "field_ca_boundary": "wrap"}),
+    ("2D Immigration", "ca_immigration", {}),
+    ("2D Langton's Ant", "ca_langton_ant", {"field_ca_ant_speed": 56,
+                                          "field_ca_width": 88, "field_ca_height": 58, "field_ca_boundary": "wrap"}),
+    ("3D Immigration", "ca_immigration_3d", {"field_ca_density": .42}),
+    ("3D Parity / oblique", "ca_parity_3d", {"field_ca_seed_mode": "single",
+                                         "field_ca_neighborhood": "orthogonal"}),
+)
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -84,6 +100,8 @@ def config(original, field, settings):
         node.update(field_seed=7, field_ca_width=88 if is_1d else 36,
                     field_ca_height=56 if is_1d else 30, field_ca_depth=18)
         generation_span = [56, 136] if is_1d else [0, 16] if field == "ca_generations_3d" else [0, 30]
+        generation_span = {"ca_langton_ant": [2, 365], "ca_immigration_3d": [0, 14],
+                           "ca_parity_3d": [0, 18]}.get(field, generation_span)
         controls = [control("field_ca_generation", "akwf_round_saw", generation_span)]
         if settings.get("field_ca_view") == "slice":
             controls.append(control("field_ca_slice", "lfo_breathe", [.27, .72]))
@@ -95,6 +113,8 @@ def config(original, field, settings):
         controls = [control("field_fractal_phase", "akwf_round_saw", [-1, 1]),
                     control("field_fractal_rotation", "sway", [-.11, .11]),
                     control("field_fractal_zoom", "lfo_breathe", [.9, 1.32])]
+    if field == "pythagoras_tree":
+        controls.append(control("field_fractal_branch_angle", "lfo_breathe", [29, 57]))
     node.update(settings)
     data["effect_graph"] = {"nodes": [{"id": "frame", "type": "source"}, node], "output": "field"}
     data["effect_graph_controls"] = controls
@@ -113,11 +133,13 @@ def build(output, font, ffmpeg):
             ("automata", "Cellular automata in 1D, 2D and 3D", AUTOMATA),
             ("fractal-constructions", "Fern, dragon, snowflake and Vicsek cross", NEW_FRACTALS),
             ("automata-dynamics", "Reversible rules, logic tracks and excitable media", NEW_AUTOMATA),
+            ("branching-fractals", "Folded curves and recursive trees", BRANCHING_FRACTALS),
+            ("propagating-automata", "Wider neighborhoods, species and motion", PROPAGATING_AUTOMATA),
         ):
             frames = scratch / slug
             frames.mkdir()
             hashes = [set() for _ in examples]
-            columns = {"fractals": 3, "automata": 4, "fractal-constructions": 2, "automata-dynamics": 3}[slug]
+            columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2}.get(slug, 3)
             rows = (len(examples) + columns - 1) // columns
             with ExitStack() as stack:
                 compositors = []
@@ -138,7 +160,7 @@ def build(output, font, ffmpeg):
                         sheet.paste(image, (x, y))
                         draw.text((x + 8, y + HEIGHT + 3), label, font=font_face, fill="#fff8db")
                     sheet.save(frames / f"frame-{n:03d}.png")
-                    if n == 18:
+                    if n == (7 if slug == "propagating-automata" else 18):
                         sheet.save(output / f"{slug}.png")
             if any(len(values) < 2 for values in hashes):
                 raise RuntimeError(f"Static gallery examples: {[x[0] for x, h in zip(examples, hashes) if len(h) < 2]}")

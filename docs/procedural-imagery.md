@@ -137,3 +137,35 @@ uses the circuit seed instead of the random/cluster seeding controls.
 
 Background: [Barnsley and Demko, *Iterated function systems and the global construction of fractals*](https://doi.org/10.1098/rspa.1985.0057);
 [Wolfram, implementation of totalistic cellular automata](https://www.wolframscience.com/nks/notes-3-2--implementation-of-totalistic-cellular-automata/).
+
+## Folded curves, recursive trees and moving automata
+
+| Field type | Construction |
+| --- | --- |
+| `levy_c` | Replace each segment with two perpendicular segments, producing the Lévy C curve (depth 1–12). |
+| `hilbert_curve` | A continuous path through every cell of a square lattice, with no diagonal jumps (depth 1–8). |
+| `pythagoras_tree` | Recursively branch two child squares over a right triangle, using `field_fractal_branch_angle` (20–70°, default 45°; depth 1–11). |
+| `h_tree` | Repeat an H-shaped branching network from its four outer tips (depth 1–7). |
+
+All four use the bounded logical mask and can feed the same palette or
+alpha-matte pipelines. The three stroked curves/networks use
+`field_fractal_stroke`; the Pythagoras tree renders filled squares and
+can animate its branch angle independently of camera zoom or rotation.
+
+| Field type | Dimensions | Update rule |
+| --- | ---: | --- |
+| `ca_radius_two` | 1 | Configurable five-cell rule. Bit *n* of `field_ca_radius_two_rule` (0–4294967295) is the output for five-bit neighbourhood *n*, leftmost cell the most-significant input bit. The default is odd parity. |
+| `ca_margolus` | 2 | Alternating 2×2 partitions. Turn blocks with one or three live cells clockwise. Conserves population and reverses with the opposite turn in reverse partition order. Requires even width and height. |
+| `ca_immigration` | 2 | Two species using Life B3/S23 occupancy. A birth takes the local majority of live neighbours; a survivor keeps its species. |
+| `ca_langton_ant` | 2 | One agent turns, flips the current cell and moves. Its starting heading is `field_seed % 4`; a simulation step off a fixed boundary ends the walk. `field_ca_ant_speed` (1–128, default 32) gives the ant steps per selected generation. |
+| `ca_immigration_3d` | 3 | Two-species occupancy in an actual 3D lattice, default B5/S45, with the same majority rule. |
+| `ca_parity_3d` | 3 | Odd parity of live neighbours; try one seed cell and the orthogonal stencil for a volumetric XOR pattern. |
+
+Immigration supports custom birth and survival masks; even-count ties go
+to species 1. Margolus uses its own 2×2 blocks rather than a Moore or
+orthogonal neighbour stencil. With fixed boundaries its shifted partition
+leaves the outer rim untouched. Langton's ant is an agent-based lattice
+variant, not a synchronous neighbour stencil. It honours fixed or wrapped
+boundaries but has its own single-agent initialization.
+
+Background: [Margolus, *Physics-like models of computation*](https://doi.org/10.1016/0167-2789(84)90252-5).

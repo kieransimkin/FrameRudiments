@@ -96,8 +96,9 @@ def test_multi_point_gradient_and_fractal_controls_are_exposed():
     assert fractal["family"] == "julia" and fractal["escape_time"]
     assert fractal["available_families"] == [
         "barnsley_fern", "buffalo", "burning_ship", "cantor_dust", "celtic", "celtic_mandelbar",
-        "dragon_curve", "heart", "julia", "koch_snowflake", "mandelbrot", "newton",
-        "perpendicular_ship", "sierpinski_carpet", "sierpinski_triangle", "tricorn", "vicsek",
+        "dragon_curve", "h_tree", "heart", "hilbert_curve", "julia", "koch_snowflake", "levy_c",
+        "mandelbrot", "newton", "perpendicular_ship", "pythagoras_tree", "sierpinski_carpet",
+        "sierpinski_triangle", "tricorn", "vicsek",
     ]
     assert fractal["motion_normalized_range"] == [-1, 1]
     assert fractal["periodic_control_span"] == 2

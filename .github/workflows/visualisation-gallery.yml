@@ -107,8 +107,8 @@ jobs:
         run: python scripts/profile_visualisation_coverage.py --output _site/coverage-profile.json
       - name: Build and verify the procedural imagery gallery
         run: |
-          ruff check src/framerudiments/{fractals,drawn_fractals,cellular_automata,effect_graph_fields}.py tests/test_procedural_imagery.py tests/test_procedural_imagery_expansion.py integration/build_procedural_imagery_gallery.py
-          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_procedural_imagery.py tests/test_procedural_imagery_expansion.py tests/test_fractal_library.py tests/test_julia_fractal.py
+          ruff check src/framerudiments/{fractals,drawn_fractals,cellular_automata,effect_graph_fields}.py tests/test_procedural_imagery.py tests/test_procedural_imagery_expansion.py tests/test_procedural_imagery_dynamics.py integration/build_procedural_imagery_gallery.py
+          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_procedural_imagery.py tests/test_procedural_imagery_expansion.py tests/test_procedural_imagery_dynamics.py tests/test_fractal_library.py tests/test_julia_fractal.py
           python integration/build_procedural_imagery_gallery.py --output _site/procedural-imagery --font "$FRAMERUDIMENTS_TEST_FONT"
       - name: Generate isolated element and full-frame effects gallery
         run: python scripts/generate_post_effect_gallery.py --output _site
