@@ -1,3 +1,17 @@
+# FrameRudiments 1.5.2
+
+- Accelerate channel-separable brightness, contrast, gamma and posterization
+  with native Pillow lookup tables. Preserve exact scalar rounding, alpha,
+  invisible RGB and existing effect order; retain scalar handling for coupled
+  grades and solid backgrounds. No new dependency or backend setting.
+- Include a reproducible synthetic UHD benchmark with equal raw-pixel hashes
+  and focused scalar-parity regressions. Operation timings do not predict a
+  complete film's speedup. See [channel grading](docs/channel-grade-performance.md).
+- Add [M16 GPU scene composition](docs/gpu-compositor-plan.md) to the maintained
+  roadmap, with resident layers, transforms, masks/blends, text/particles,
+  temporal samples, memory budgets and encoded qualification gates. This is
+  planned work, not an implemented compositor or a change to active renders.
+
 # FrameRudiments 1.4.0
 
 Animate pinned cutout parts on a hierarchical rig. Reuse one profile for both travel directions with instant flips or timed turns. See [rigged sprites](docs/rigged-sprites.md) for the layer format and demonstrations.
