@@ -40,16 +40,19 @@ def affine_rgba(image, size, matrix):
     ).convert('RGBA')
 
 
-def sample_rgba_tile(image, position, *, scale=1, rotation=0, anchor=(0, 0), clip=None):
+def sample_rgba_tile(image, position, *, scale=1, rotation=0, anchor=(0, 0), clip=None, screen_scale_x=1):
     """Return (sampled tile, integer origin), retaining fractional transforms.
 
     ``position`` and ``anchor`` are edge coordinates in output/source pixels.
+    screen_scale_x scales output X after rotation about the anchor.
     Positive rotation follows Pillow's counter-clockwise convention. Returns
     a tile and origin, or None for a transparent/offscreen tile.
     Integer identity placements preserve exact input bytes and the fast path.
     """
     if image.mode != 'RGBA':
         raise ValueError('fractional placement requires RGBA images')
+    if type(screen_scale_x) not in (int, float) or not 0 < screen_scale_x <= 1:
+        raise ValueError('screen_scale_x must be in (0, 1]')
     px, py = _pair(position, 'position')
     ax, ay = _pair(anchor, 'anchor')
     sx, sy = _pair(scale, 'scale', positive=True)
@@ -75,7 +78,7 @@ def sample_rgba_tile(image, position, *, scale=1, rotation=0, anchor=(0, 0), cli
         sx, sy = sx*old_width/target[0], sy*old_height/target[1]
     radians = math.radians(rotation % 360)
     cs, sn = math.cos(radians), math.sin(radians)
-    if rotation % 360 == 0 and sx == sy == 1 and (px-ax).is_integer() and (py-ay).is_integer():
+    if rotation % 360 == 0 and sx == sy == screen_scale_x == 1 and (px-ax).is_integer() and (py-ay).is_integer():
         left, top = int(px-ax), int(py-ay)
         right, bottom = left+image.width, top+image.height
         x0, y0, x1, y1 = max(left, limit[0]), max(top, limit[1]), min(right, limit[2]), min(bottom, limit[3])
@@ -83,7 +86,7 @@ def sample_rgba_tile(image, position, *, scale=1, rotation=0, anchor=(0, 0), cli
             return None
         tile = image.crop((x0-left, y0-top, x1-left, y1-top))
     else:
-        corners = [(px+cs*sx*(x-ax)+sn*sy*(y-ay), py-sn*sx*(x-ax)+cs*sy*(y-ay))
+        corners = [(px+screen_scale_x*cs*sx*(x-ax)+screen_scale_x*sn*sy*(y-ay), py-sn*sx*(x-ax)+cs*sy*(y-ay))
                    for x in (0, image.width) for y in (0, image.height)]
         x0 = max(limit[0], math.floor(min(x for x, _ in corners))-2)
         y0 = max(limit[1], math.floor(min(y for _, y in corners))-2)
@@ -91,7 +94,7 @@ def sample_rgba_tile(image, position, *, scale=1, rotation=0, anchor=(0, 0), cli
         y1 = min(limit[3], math.ceil(max(y for _, y in corners))+2)
         if x0 >= x1 or y0 >= y1:
             return None
-        a, b, d, e = cs/sx, -sn/sx, sn/sy, cs/sy
+        a, b, d, e = cs/sx/screen_scale_x, -sn/sx, sn/sy/screen_scale_x, cs/sy
         tile = affine_rgba(image, (x1-x0, y1-y0),
                            (a, b, ax+a*(x0-px)+b*(y0-py),
                             d, e, ay+d*(x0-px)+e*(y0-py)))
@@ -101,7 +104,7 @@ def sample_rgba_tile(image, position, *, scale=1, rotation=0, anchor=(0, 0), cli
     return tile, (x0, y0)
 
 
-def place_rgba(canvas, image, position, *, scale=1, rotation=0, anchor=(0, 0), clip=None):
+def place_rgba(canvas, image, position, *, scale=1, rotation=0, anchor=(0, 0), clip=None, screen_scale_x=1):
     """Alpha-over a fractional transform, clipping only its raster allocation."""
     if canvas.mode != 'RGBA':
         raise ValueError('fractional placement requires an RGBA canvas')
@@ -113,10 +116,22 @@ def place_rgba(canvas, image, position, *, scale=1, rotation=0, anchor=(0, 0), c
             raise ValueError('clip needs ordered finite bounds')
         limits = (max(0, clip[0]), max(0, clip[1]),
                   min(canvas.width, clip[2]), min(canvas.height, clip[3]))
-    sampled = sample_rgba_tile(image, position, scale=scale, rotation=rotation, anchor=anchor, clip=limits)
+    # Reflect the sampled tile so a half-pixel tie selects the same source
+    # texel on either facing. Work in a virtual reflected canvas for clipping.
+    mirror = type(screen_scale_x) in (int, float) and screen_scale_x < 0
+    if mirror:
+        px, py = _pair(position, 'position')
+        position = (canvas.width - px, py)
+        limits = (canvas.width - limits[2], limits[1], canvas.width - limits[0], limits[3])
+        screen_scale_x = -screen_scale_x
+    sampled = sample_rgba_tile(image, position, scale=scale, rotation=rotation, anchor=anchor, clip=limits,
+                               screen_scale_x=screen_scale_x)
     if sampled is None:
         return None
     tile, (x0, y0) = sampled
+    if mirror:
+        tile = tile.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        x0 = canvas.width - x0 - tile.width
     painted = tile.getchannel('A').getbbox()
     canvas.alpha_composite(tile, (x0, y0))
     return (x0+painted[0], y0+painted[1], x0+painted[2], y0+painted[3])

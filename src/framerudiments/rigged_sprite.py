@@ -62,7 +62,7 @@ class RiggedSpriteLayer:
 
     def __init__(self, project, config):
         fields(config, {"id", "type", "position", "x", "y", "bones", "parts",
-                        "start_seconds", "end_seconds"}, "rigged-sprite")
+                        "source_facing", "facing", "facing_keys", "start_seconds", "end_seconds"}, "rigged-sprite")
         self.cfg = deepcopy(config)
         self.id = _identifier(config.get("id"), "rigged-sprite id")
         self.position = _pair(config.get("position", [0, 0]), "rigged-sprite position")
@@ -70,6 +70,10 @@ class RiggedSpriteLayer:
         self.start = number(config.get("start_seconds", 0), "rigged-sprite start", minimum=0)
         self.end = (number(config["end_seconds"], "rigged-sprite end", minimum=self.start)
                     if "end_seconds" in config else math.inf)
+        self.source_facing = self._direction(config.get("source_facing", "right"))
+        self.facing = self._direction(config.get("facing", self.source_facing))
+        self.turns = self._turns(config.get("facing_keys", []))
+        self.turn_times = tuple(row[0] for row in self.turns)
         self.bones = self._bones(config.get("bones"))
         self.parts = self._parts(project, config.get("parts"))
 
@@ -153,6 +157,45 @@ class RiggedSpriteLayer:
             parts.append(Part(bone, pivot, images, tuple(times), tuple(names)))
         return tuple(parts)
 
+    @staticmethod
+    def _direction(value):
+        if value not in ("left", "right"):
+            raise ValueError("Sprite facing must be left or right")
+        return value
+
+    def _turns(self, keys):
+        if not isinstance(keys, list) or len(keys) > 128:
+            raise ValueError("Use up to 128 facing keys")
+        turns = []
+        previous = self.facing
+        for key in keys:
+            fields(key, {"time", "facing", "duration"}, "facing key")
+            start = number(key.get("time"), "turn start", minimum=0)
+            duration = number(key.get("duration", 0), "turn duration", minimum=0)
+            target = self._direction(key.get("facing"))
+            if turns and (start <= turns[-1][0] or start < turns[-1][1] - 1e-12):
+                raise ValueError("Facing keys must be ordered without overlap")
+            if duration and (target == previous or not math.isfinite(start + duration)
+                             or start + duration == start):
+                raise ValueError("A timed turn needs a new facing and a finite interval")
+            turns.append((start, start + duration, target))
+            previous = target
+        return tuple(turns)
+
+    def facing_scale(self, seconds):
+        """Signed screen width relative to the source art, sampled without playback state."""
+        i = bisect_right(self.turn_times, seconds) - 1
+        if i < 0:
+            return 1 if self.facing == self.source_facing else -1
+        start, end, target = self.turns[i]
+        sign = 1 if target == self.source_facing else -1
+        if seconds >= end:
+            return sign
+        # Ease to a narrow edge-on silhouette, then open on the opposite side.
+        phase = (seconds - start) / (end - start)
+        width = 0.15 + 0.85 * math.cos(math.pi * phase) ** 2
+        return sign * width if seconds >= (start + (end - start) / 2) else -sign * width
+
     def pose(self, seconds):
         """Return output-space joint positions and accumulated CCW angles."""
         root = (self.position[0] + _sample(self.x, seconds),
@@ -165,6 +208,11 @@ class RiggedSpriteLayer:
             cosine, sine = math.cos(angle), math.sin(angle)
             joints[bone.name] = (x + cosine * dx + sine * dy, y - sine * dx + cosine * dy,
                                  parent_angle + _sample(bone.rotation, seconds))
+        scale = self.facing_scale(seconds)
+        if scale != 1:
+            pivot = next(iter(joints.values()))[0]
+            joints = {name: (pivot + (x - pivot) * scale, y, -a if scale < 0 else a)
+                      for name, (x, y, a) in joints.items()}
         return joints
 
     def draw(self, canvas, context):
@@ -172,10 +220,12 @@ class RiggedSpriteLayer:
         if not self.start <= seconds < self.end:
             return None
         joints = self.pose(seconds)
+        scale = self.facing_scale(seconds)
         bounds = []
         for part in self.parts:
             x, y, angle = joints[part.bone]
-            box = place_rgba(canvas, part.at(seconds), (x, y), rotation=angle, anchor=part.pivot)
+            box = place_rgba(canvas, part.at(seconds), (x, y), rotation=-angle if scale < 0 else angle,
+                             anchor=part.pivot, screen_scale_x=scale)
             if box is not None:
                 bounds.append(box)
         if not bounds:
