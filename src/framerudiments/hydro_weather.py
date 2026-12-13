@@ -90,8 +90,8 @@ class HydroWeatherRenderer:
                 **{key: self.uniforms[key] for key in WATER_CONTROL_RANGES if key in self.uniforms},
             }
         else:
-            if self.method != "streaks" or environment is not None:
-                raise ValueError("Rain accepts only streaks and no environment asset")
+            if self.method not in ("streaks", "droplets") or environment is not None:
+                raise ValueError("Rain accepts streaks or droplets and no environment asset")
             self.rain_count = integer(settings.get("count",3072),"rain particle count",minimum=1,maximum=8192)
             self.uniforms = dict(
                 density=number(settings.get("density", .55), "rain density", minimum=0, maximum=1),
@@ -130,6 +130,8 @@ class HydroWeatherRenderer:
                 raise ValueError("Hydro output/backplate exceeds GPU texture limit")
             vertex, fragment = ((shaders.WATER_VERTEX, shaders.WATER_FRAGMENT) if kind == "water"
                                 else (shaders.RAIN_VERTEX, shaders.RAIN_FRAGMENT))
+            if kind == "rain" and self.method == "droplets":
+                vertex, fragment = shaders.DROPLET_VERTEX, shaders.DROPLET_FRAGMENT
             self.program = self.ctx.program(vertex_shader=vertex, fragment_shader=fragment)
             self.resources.append(self.program)
             self.texture = self.ctx.texture(self.size, 4)

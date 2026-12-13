@@ -220,3 +220,23 @@ OUTPUT --font FONT.ttf --ffmpeg FFMPEG`. Its bounded preflight records cost
 before encoding and keeps a sub-15-minute job in the active caller. Inspect
 the final encoded motion at normal speed. Cross-driver pixels, measured
 real-world weather and artist acceptance remain separate evidence.
+
+## Backlit droplets
+
+[Play a synthetic 60 fps rain study](media/droplets.mp4) over a dark background. The light is strongest on the left.
+
+Set the rain material method to `droplets` for a warm, shallow-focus shower. The original streaks method stays the default. This example renders a transparent layer for an adapter.
+
+~~~python
+from framerudiments import HydroWeatherRenderer
+
+rain = HydroWeatherRenderer((640, 360), "rain", method="droplets",
+                            count=6000, density=.85, wind=-5, seed=17,
+                            shutter_seconds=.003, light_position=[.3, .55])
+try:
+    overlay = rain.render(117 / 60)
+finally:
+    rain.close()
+~~~
+
+The shader varies drop size, depth, drift and speed independently. It integrates a gust from source time, softens the nearest beads and adds a brief ballistic rebound in the lower 35% of the picture. This ground band assumes a low horizon. Mask it for an elevated view or a foreground obstruction. It does not infer geometry or simulate fluid collisions. A short exposure keeps glints compact. Requires the GPU extra and an OpenGL 3.3 context.
