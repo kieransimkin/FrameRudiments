@@ -11,7 +11,10 @@ import math
 
 from PIL import Image
 
-from .cellular_automata import AUTOMATA, LIFE_LIKE, ca_surface, ca_work_units, sample_ca, validate_ca
+from .cellular_automata import (
+    AUTOMATA, EXCITABLE, LIFE_LIKE, VARIABLE_STATES, ca_surface, ca_work_units, sample_ca, validate_ca,
+)
+from .drawn_fractals import DRAWN_DEPTH_LIMITS, DRAWN_FAMILIES
 from .effect_graph_spatial import _noise
 from .fractals import (
     ESCAPE_FRACTAL_FAMILIES, FRACTAL_FAMILIES, escape_time_field,
@@ -67,10 +70,12 @@ FIELD_RANGES = {
     'field_newton_degree': (3, 8), 'field_newton_tolerance': (1e-12, .1),
     'field_newton_relaxation': (.05, 2),
     'field_fractal_depth': (1, 12),
+    'field_fractal_raster_size': (128, 1024), 'field_fractal_stroke': (1, 8),
+    'field_ca_totalistic_rule': (0, 3**7 - 1),
     'field_ca_width': (4, 512), 'field_ca_height': (4, 512), 'field_ca_depth': (2, 64),
     'field_ca_generation': (0, 512), 'field_ca_density': (0, 1),
     'field_ca_elementary_rule': (0, 255), 'field_ca_states': (3, 16),
-    'field_ca_threshold': (1, 8), 'field_ca_slice': (0, 1),
+    'field_ca_threshold': (1, 26), 'field_ca_slice': (0, 1),
     'field_ca_birth_mask': (-1, (1 << 27) - 1),
     'field_ca_survival_mask': (-1, (1 << 27) - 1),
 }
@@ -95,7 +100,8 @@ FIELD_DEFAULTS = {
     'field_newton_zoom': 1, 'field_newton_rotation': 0,
     'field_newton_iterations': 48, 'field_newton_degree': 3,
     'field_newton_tolerance': 1e-6, 'field_newton_relaxation': 1,
-    'field_fractal_depth': 6,
+    'field_fractal_depth': 6, 'field_fractal_raster_size': 512, 'field_fractal_stroke': 2,
+    'field_ca_totalistic_rule': 777,
     'field_ca_width': 64, 'field_ca_height': 64, 'field_ca_depth': 24,
     'field_ca_generation': 48, 'field_ca_density': .34,
     'field_ca_elementary_rule': 30, 'field_ca_states': 6, 'field_ca_threshold': 2,
@@ -115,7 +121,8 @@ _INTEGERS = {
     'field_newton_iterations', 'field_newton_degree', 'field_fractal_depth',
     'field_ca_width', 'field_ca_height', 'field_ca_depth', 'field_ca_generation',
     'field_ca_elementary_rule', 'field_ca_states', 'field_ca_threshold',
-    'field_ca_birth_mask', 'field_ca_survival_mask',
+    'field_ca_birth_mask', 'field_ca_survival_mask', 'field_ca_totalistic_rule',
+    'field_fractal_raster_size', 'field_fractal_stroke',
 }
 _GRAPH_FIELDS = {'id', 'type', 'inputs', 'opacity'}
 MAX_PIXELS = 33_177_600
@@ -177,8 +184,11 @@ def validate_field(config, input_count=None):
             _number(config.get(name, FIELD_DEFAULTS[name]), name, bounds, integer=name in _INTEGERS)
     _number(config.get('opacity', 1), 'opacity', (0, 1))
     validate_overlay(_palette_config(config))
-    if config.get('field_type') in AUTOMATA:
+    family = config.get('field_type')
+    if family in AUTOMATA:
         validate_ca(config)
+    if family in DRAWN_DEPTH_LIMITS and config.get('field_fractal_depth', 6) > DRAWN_DEPTH_LIMITS[family]:
+        raise ValueError(f'field_fractal_depth exceeds the {family} limit of {DRAWN_DEPTH_LIMITS[family]}')
 
 
 def field_control_base(config, name):
@@ -244,6 +254,12 @@ def _active(config):
             'field_fractal_center', 'field_fractal_orbit_radius', 'field_fractal_phase',
             'field_fractal_zoom', 'field_fractal_rotation', 'field_fractal_depth',
         })
+        if kind in DRAWN_FAMILIES:
+            active.add('field_fractal_raster_size')
+        if kind in {'dragon_curve', 'barnsley_fern'}:
+            active.add('field_fractal_stroke')
+        if kind == 'barnsley_fern':
+            active.add('field_seed')
     elif kind in AUTOMATA:
         dimension = AUTOMATA[kind]
         active.update({
@@ -251,8 +267,10 @@ def _active(config):
             'field_ca_width', 'field_ca_height', 'field_ca_generation',
             'field_ca_boundary', 'field_ca_seed_mode', 'field_ca_density',
         })
+        if kind == 'ca_wireworld':
+            active.difference_update({'field_ca_seed_mode', 'field_ca_density'})
         if dimension == 1:
-            active.add('field_ca_elementary_rule')
+            active.add('field_ca_totalistic_rule' if kind == 'ca_totalistic' else 'field_ca_elementary_rule')
         else:
             active.add('field_ca_neighborhood')
         if dimension == 3:
@@ -261,8 +279,10 @@ def _active(config):
                 active.add('field_ca_slice')
         if kind in LIFE_LIKE:
             active.update({'field_ca_birth_mask', 'field_ca_survival_mask'})
-        if kind == 'ca_cyclic':
-            active.update({'field_ca_states', 'field_ca_threshold'})
+        if kind in VARIABLE_STATES:
+            active.add('field_ca_states')
+        if kind in EXCITABLE or kind == 'ca_cyclic':
+            active.add('field_ca_threshold')
     elif kind == 'newton':
         active.update({
             'field_scale', 'field_center', 'field_offset', 'field_angle',
@@ -320,8 +340,12 @@ def field_parameter_descriptors(config=None, *, input_count=None):
                     } else
                     'field_units' if name == 'field_phase' else
                     'integer' if name in _INTEGERS else 'ratio')
+            bounds = (0, 1) if name == 'opacity' else FIELD_RANGES[name]
+            family = config.get('field_type')
+            if name == 'field_fractal_depth' and family in DRAWN_DEPTH_LIMITS:
+                bounds = (1, DRAWN_DEPTH_LIMITS[family])
             item.update(type='integer' if name in _INTEGERS else 'number', units=unit,
-                        range=list((0, 1) if name == 'opacity' else FIELD_RANGES[name]),
+                        range=list(bounds),
                         interpolation='nearest' if name in _INTEGERS else 'linear')
         result[name] = item
     for name, item in overlay_parameter_descriptors(_palette_config(config)).items():
@@ -364,6 +388,7 @@ def field_capabilities(config=None, *, input_count=None):
             'escape_time': family in ESCAPE_FRACTAL_FAMILIES,
             'newton_basin': family == 'newton',
             'geometric': family in GEOMETRIC_FRACTAL_FAMILIES,
+            'sampled_mask': family in DRAWN_FAMILIES,
             'motion_normalized_range': [-1, 1],
             'periodic_control_span': 2,
             'periodic_control_radians': 2 * math.pi,
@@ -437,6 +462,8 @@ def _scalar(u, v, config, ca=None):
         value = geometric_fractal_field(
             u, v, family=kind,
             depth=config.get('field_fractal_depth', 6),
+            raster_size=config.get('field_fractal_raster_size', 512),
+            stroke=config.get('field_fractal_stroke', 2), seed=seed,
             center=config.get('field_fractal_center', [0, 0]),
             orbit_radius=config.get('field_fractal_orbit_radius', 0),
             phase=config.get('field_fractal_phase', 0),
@@ -538,6 +565,7 @@ def field_work_units(size, config):
                   config.get('field_fractal_iterations', 96)
                   if kind in ESCAPE_FRACTAL_FAMILIES else
                   2 * config.get('field_newton_iterations', 48) if kind == 'newton' else
+                  12 if kind in DRAWN_FAMILIES else
                   3 * config.get('field_fractal_depth', 6) if kind in GEOMETRIC_FRACTAL_FAMILIES else
                   72 if kind == 'cellular' else
                   4 * config.get('field_octaves', 3) if kind in {'fbm', 'ridged'} else
@@ -546,6 +574,11 @@ def field_work_units(size, config):
     if config.get('field_output') == 'vector':
         evaluations = 2 if config.get('field_vector', 'curl') == 'independent' else 4
     simulation = ca_work_units(config) if kind in AUTOMATA else 0
+    if kind in DRAWN_FAMILIES:
+        # Include the one logical raster and a conservative construction allowance.
+        depth = config.get('field_fractal_depth', 6)
+        work = {'barnsley_fern': 1 << (depth + 8), 'dragon_curve': 1 << depth, 'koch_snowflake': 3 * 4**depth}
+        simulation += config.get('field_fractal_raster_size', 512)**2 + 8 * work[kind]
     return simulation + size[0] * size[1] * per_sample * evaluations
 
 

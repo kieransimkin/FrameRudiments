@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageDraw, ImageFont
 
-from framerudiments import Project
+from framerudiments import CELLULAR_AUTOMATA, GEOMETRIC_FRACTAL_FAMILIES, Project
 from framerudiments.compositor import Compositor
 from framerudiments.demo import create_demo
 from framerudiments.io import write_json
@@ -40,6 +40,21 @@ AUTOMATA = (
     ("3D Crystal / density", "ca_crystal_3d", {"field_ca_view": "density"}),
     ("3D Crystal / oblique", "ca_crystal_3d", {"field_ca_density": .23}),
 )
+NEW_FRACTALS = (
+    ("Barnsley Fern", "barnsley_fern", {"field_fractal_depth": 7, "field_seed": 17}),
+    ("Heighway Dragon", "dragon_curve", {"field_fractal_depth": 10, "field_fractal_stroke": 5}),
+    ("Koch Snowflake", "koch_snowflake", {"field_fractal_depth": 4}),
+    ("Vicsek Cross", "vicsek", {"field_fractal_depth": 4}),
+)
+NEW_AUTOMATA = (
+    ("1D Ternary Totalistic 777", "ca_totalistic", {"field_ca_seed_mode": "random", "field_ca_density": .25}),
+    ("1D Reversible Rule 90", "ca_reversible", {"field_ca_elementary_rule": 90}),
+    ("2D Wireworld", "ca_wireworld", {}),
+    ("2D Excitable Medium", "ca_excitable", {"field_ca_threshold": 1, "field_ca_states": 10}),
+    ("3D Excitable / oblique", "ca_excitable_3d", {"field_ca_threshold": 1, "field_ca_states": 12}),
+    ("3D Generations / density", "ca_generations_3d",
+     {"field_ca_view": "density", "field_ca_density": .48, "field_ca_states": 8}),
+)
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -65,14 +80,15 @@ def config(original, field, settings):
                 "motion": {"kind": "named", "pattern": pattern}, "range": span}
 
     if field.startswith("ca_"):
-        is_1d = field == "ca_elementary"
+        is_1d = CELLULAR_AUTOMATA[field] == 1
         node.update(field_seed=7, field_ca_width=88 if is_1d else 36,
                     field_ca_height=56 if is_1d else 30, field_ca_depth=18)
-        controls = [control("field_ca_generation", "akwf_round_saw", [56, 136] if is_1d else [0, 30])]
+        generation_span = [56, 136] if is_1d else [0, 16] if field == "ca_generations_3d" else [0, 30]
+        controls = [control("field_ca_generation", "akwf_round_saw", generation_span)]
         if settings.get("field_ca_view") == "slice":
             controls.append(control("field_ca_slice", "lfo_breathe", [.27, .72]))
     else:
-        geometric = field.startswith(("sierpinski_", "cantor_"))
+        geometric = field in GEOMETRIC_FRACTAL_FAMILIES
         node.update(field_scale=[114, 114] if geometric else [49, 49],
                     field_fractal_depth=5, field_fractal_iterations=48,
                     field_fractal_orbit_radius=.12 if geometric else .2, field_gamma=.4)
@@ -95,11 +111,13 @@ def build(output, font, ffmpeg):
         for slug, title, examples in (
             ("fractals", "Six new fractal families", FRACTALS),
             ("automata", "Cellular automata in 1D, 2D and 3D", AUTOMATA),
+            ("fractal-constructions", "Fern, dragon, snowflake and Vicsek cross", NEW_FRACTALS),
+            ("automata-dynamics", "Reversible rules, logic tracks and excitable media", NEW_AUTOMATA),
         ):
             frames = scratch / slug
             frames.mkdir()
             hashes = [set() for _ in examples]
-            columns = 3 if slug == "fractals" else 4
+            columns = {"fractals": 3, "automata": 4, "fractal-constructions": 2, "automata-dynamics": 3}[slug]
             rows = (len(examples) + columns - 1) // columns
             with ExitStack() as stack:
                 compositors = []

@@ -5,7 +5,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from framerudiments import CELLULAR_AUTOMATA, GEOMETRIC_FRACTAL_FAMILIES, geometric_fractal_field
+from framerudiments import CELLULAR_AUTOMATA, geometric_fractal_field
 from framerudiments.cellular_automata import elementary_step, life_step
 from framerudiments.effect_graph import EffectGraph
 from framerudiments.effect_graph_fields import field_capabilities, render_procedural_field
@@ -39,7 +39,7 @@ def test_life_blinker_and_real_cross_plane_birth():
     assert stepped[2, 1, 2] == 0
 
 
-@pytest.mark.parametrize("family", sorted(GEOMETRIC_FRACTAL_FAMILIES))
+@pytest.mark.parametrize("family", ("cantor_dust", "sierpinski_carpet", "sierpinski_triangle"))
 def test_geometric_masks_known_cells(family):
     values = geometric_fractal_field(np.array([0., -.43, .62]), np.array([.12, .43, 0.]),
                                      family=family, depth=1)

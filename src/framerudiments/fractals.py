@@ -9,13 +9,17 @@ from __future__ import annotations
 
 import math
 
+from .drawn_fractals import DRAWN_FAMILIES, sample_drawn_fractal
+
 
 NORMALIZED_PERIOD = (-1.0, 1.0)
 ESCAPE_FRACTAL_FAMILIES = frozenset({
     "julia", "mandelbrot", "tricorn", "burning_ship", "celtic", "buffalo",
     "perpendicular_ship", "celtic_mandelbar", "heart",
 })
-GEOMETRIC_FRACTAL_FAMILIES = frozenset({"sierpinski_triangle", "sierpinski_carpet", "cantor_dust"})
+GEOMETRIC_FRACTAL_FAMILIES = DRAWN_FAMILIES | {
+    "sierpinski_triangle", "sierpinski_carpet", "cantor_dust", "vicsek",
+}
 FRACTAL_FAMILIES = ESCAPE_FRACTAL_FAMILIES | GEOMETRIC_FRACTAL_FAMILIES | {"newton"}
 
 _FAMILY_CENTERS = {
@@ -261,7 +265,7 @@ def newton_fractal_field(
 
 
 def geometric_fractal_field(u, v, *, family, depth=6, center=(0, 0), zoom=1,
-                            rotation=0, orbit_radius=0, phase=0):
+                            rotation=0, orbit_radius=0, phase=0, raster_size=512, stroke=2, seed=0):
     """Return finite recursive masks. Removed cells never re-enter the mask."""
     import numpy as np
 
@@ -272,6 +276,8 @@ def geometric_fractal_field(u, v, *, family, depth=6, center=(0, 0), zoom=1,
     u, v = _coordinates(u, v)
     shift = julia_constant(center, orbit_radius, phase)
     plane = _plane(u, v, zoom=zoom, rotation=rotation, center=(shift.real, shift.imag))
+    if family in DRAWN_FAMILIES:
+        return sample_drawn_fractal(plane, family=family, depth=depth, size=raster_size, stroke=stroke, seed=seed)
     x, y = plane.real + .5, plane.imag + .5
     if family == "sierpinski_triangle":
         # Barycentric coordinates in a triangle with screen-space apex at the top.
@@ -290,6 +296,9 @@ def geometric_fractal_field(u, v, *, family, depth=6, center=(0, 0), zoom=1,
         for _ in range(depth):
             x, y = 3 * x, 3 * y
             mx, my = (x >= 1) & (x < 2), (y >= 1) & (y < 2)
-            live &= ~(mx & my if family == "sierpinski_carpet" else mx | my)
+            if family == "vicsek":
+                live &= mx | my
+            else:
+                live &= ~(mx & my if family == "sierpinski_carpet" else mx | my)
             x, y = x % 1, y % 1
     return live.astype(np.float64)

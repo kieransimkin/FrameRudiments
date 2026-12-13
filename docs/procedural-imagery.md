@@ -101,3 +101,39 @@ a font and FFmpeg:
 python integration/build_procedural_imagery_gallery.py \
   --output procedural-imagery --font /path/to/font.ttf
 ```
+
+## Drawn fractals and additional automata
+
+The gallery also compares a fern, a dragon, a snowflake and a cross:
+
+| Field type | Construction |
+| --- | --- |
+| `barnsley_fern` | Four weighted affine transforms, with a seeded point sequence. Depth 1–8 controls how many points are drawn. |
+| `dragon_curve` | Heighway paper-folding curve, depth 1–12. |
+| `koch_snowflake` | A filled polygon built from three outward recursive Koch edges, depth 1–7. |
+| `vicsek` | Keep the five cross-shaped subcells of each 3×3 cell, depth 1–12. |
+
+The fern, curve and snowflake draw into a bounded logical mask
+(`field_fractal_raster_size`, 128–1024 pixels square). The fern and curve
+also expose `field_fractal_stroke` (1–8 mask pixels); `field_seed` changes
+the fern's sample sequence without changing its maps. Those three masks
+are sampled bilinearly, so zooming past the logical mask can reveal its
+finite resolution. The Vicsek field is evaluated directly at output
+sample positions. All four use the same camera, palette and matte controls.
+
+| Field type | Dimensions | Update rule |
+| --- | ---: | --- |
+| `ca_totalistic` | 1 | Three-state, radius-one. `field_ca_totalistic_rule` is a base-3 code in 0–2186. Digit *s* sets the next state when the three input cells sum to *s*. |
+| `ca_reversible` | 1 | Apply the chosen elementary rule to the current row, then XOR with the previous row. The row before the seed is zero, and reversing from a pair recovers the prior row exactly. |
+| `ca_wireworld` | 2 | Empty, head, tail and conductor. Conductor becomes a head with one or two neighbouring heads. Built-in rectangular circuits use `field_seed` to place initial pulses. |
+| `ca_excitable` | 2 | Greenberg–Hastings-style waves: neighbouring excited cells trigger a pulse; states then run through a refractory period. |
+| `ca_excitable_3d` | 3 | The same transition operates through the depth axis, not separate 2D slices. |
+| `ca_generations_3d` | 3 | B5/S45 by default with configurable refractory states. Seed cells start live; only state 1 contributes to neighbour counts. Overrides use the existing birth and survival masks. |
+
+The excitable modes use `field_ca_states` and `field_ca_threshold`;
+the maximum valid threshold is the selected neighbourhood size (up to
+26 in 3D). The 3D views preserve refractory-state shading. Wireworld
+uses the circuit seed instead of the random/cluster seeding controls.
+
+Background: [Barnsley and Demko, *Iterated function systems and the global construction of fractals*](https://doi.org/10.1098/rspa.1985.0057);
+[Wolfram, implementation of totalistic cellular automata](https://www.wolframscience.com/nks/notes-3-2--implementation-of-totalistic-cellular-automata/).

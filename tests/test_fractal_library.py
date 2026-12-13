@@ -43,6 +43,9 @@ def config(family, **overrides):
                      field_julia_iterations=72)
     elif family == "newton":
         value.update(field_newton_iterations=40, field_newton_degree=3)
+    elif family in {"barnsley_fern", "dragon_curve", "koch_snowflake", "vicsek"}:
+        # Thin recursive linework needs more than a 24-pixel footprint.
+        value.update(field_scale=[52, 52], field_fractal_depth=3, field_fractal_stroke=4)
     else:
         value.update(field_fractal_iterations=72)
     value.update(overrides)
