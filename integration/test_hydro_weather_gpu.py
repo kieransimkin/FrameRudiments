@@ -209,3 +209,16 @@ def test_modulated_wave_encode_retains_each_frame_control_and_sixty_fps(tmp_path
     assert all("modulations" in row["layers"]["ocean"] for row in rows)
     stream = next(s for s in manifest["verification"]["probe"]["streams"] if s["codec_type"] == "video")
     assert stream["avg_frame_rate"] == "60/1"
+
+
+def test_droplets_seek_drive_and_wind():
+    rain = HydroWeatherRenderer((320, 180), "rain", method="droplets", seed=17)
+    try:
+        first = rain.render(3.25)
+        assert first.getbbox()
+        assert first.tobytes() != rain.render(3.25 + 1/60).tobytes()
+        assert first.tobytes() != rain.render(3.25, controls={"wind": -6}).tobytes()
+        assert rain.render(3.25, drive=0).getbbox() is None
+        assert first.tobytes() == rain.render(3.25).tobytes()
+    finally:
+        rain.close()
