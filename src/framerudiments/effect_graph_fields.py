@@ -12,10 +12,10 @@ import math
 from PIL import Image
 
 from .cellular_automata import (
-    AUTOMATA, EXCITABLE, LIFE_LIKE, RADIUS_TWO_PARITY, VARIABLE_STATES,
+    AUTOMATA, EXCITABLE, FOREST_FIRE, LIFE_LIKE, RADIUS_TWO_PARITY, VARIABLE_STATES,
     ca_surface, ca_work_units, sample_ca, validate_ca,
 )
-from .drawn_fractals import DRAWN_DEPTH_LIMITS, DRAWN_FAMILIES, STROKED_FAMILIES
+from .drawn_fractals import DRAWN_DEPTH_LIMITS, DRAWN_FAMILIES, ORBIT_FAMILIES, STROKED_FAMILIES
 from .effect_graph_spatial import _noise
 from .fractals import (
     ESCAPE_FRACTAL_FAMILIES, FRACTAL_FAMILIES, escape_time_field,
@@ -75,6 +75,8 @@ FIELD_RANGES = {
     'field_ca_totalistic_rule': (0, 3**7 - 1),
     'field_fractal_branch_angle': (20, 70), 'field_ca_radius_two_rule': (0, (1 << 32) - 1),
     'field_ca_ant_speed': (1, 128),
+    'field_ca_traffic_limit': (1, 12), 'field_ca_traffic_braking': (0, 1),
+    'field_ca_fire_growth': (0, 1), 'field_ca_fire_lightning': (0, 1),
     'field_ca_width': (4, 512), 'field_ca_height': (4, 512), 'field_ca_depth': (2, 64),
     'field_ca_generation': (0, 512), 'field_ca_density': (0, 1),
     'field_ca_elementary_rule': (0, 255), 'field_ca_states': (3, 16),
@@ -106,6 +108,8 @@ FIELD_DEFAULTS = {
     'field_fractal_depth': 6, 'field_fractal_raster_size': 512, 'field_fractal_stroke': 2,
     'field_ca_totalistic_rule': 777, 'field_fractal_branch_angle': 45,
     'field_ca_radius_two_rule': RADIUS_TWO_PARITY, 'field_ca_ant_speed': 32,
+    'field_ca_traffic_limit': 5, 'field_ca_traffic_braking': .28,
+    'field_ca_fire_growth': .016, 'field_ca_fire_lightning': .001,
     'field_ca_width': 64, 'field_ca_height': 64, 'field_ca_depth': 24,
     'field_ca_generation': 48, 'field_ca_density': .34,
     'field_ca_elementary_rule': 30, 'field_ca_states': 6, 'field_ca_threshold': 2,
@@ -127,6 +131,7 @@ _INTEGERS = {
     'field_ca_elementary_rule', 'field_ca_states', 'field_ca_threshold',
     'field_ca_birth_mask', 'field_ca_survival_mask', 'field_ca_totalistic_rule',
     'field_fractal_raster_size', 'field_fractal_stroke', 'field_ca_radius_two_rule', 'field_ca_ant_speed',
+    'field_ca_traffic_limit',
 }
 _GRAPH_FIELDS = {'id', 'type', 'inputs', 'opacity'}
 MAX_PIXELS = 33_177_600
@@ -264,7 +269,7 @@ def _active(config):
             active.add('field_fractal_branch_angle')
         if kind in STROKED_FAMILIES:
             active.add('field_fractal_stroke')
-        if kind == 'barnsley_fern':
+        if kind in (ORBIT_FAMILIES | {'barnsley_fern'}):
             active.add('field_seed')
     elif kind in AUTOMATA:
         dimension = AUTOMATA[kind]
@@ -277,15 +282,19 @@ def _active(config):
             active.difference_update({'field_ca_seed_mode', 'field_ca_density'})
         if kind == 'ca_langton_ant':
             active.add('field_ca_ant_speed')
-        if dimension == 1:
+        if kind == 'ca_traffic':
+            active.update({'field_ca_traffic_limit', 'field_ca_traffic_braking'})
+        elif dimension == 1:
             active.add({'ca_totalistic': 'field_ca_totalistic_rule', 'ca_radius_two': 'field_ca_radius_two_rule'}
                        .get(kind, 'field_ca_elementary_rule'))
-        elif kind not in {'ca_langton_ant', 'ca_margolus'}:
+        elif kind not in {'ca_langton_ant', 'ca_margolus', 'ca_toom'}:
             active.add('field_ca_neighborhood')
         if dimension == 3:
             active.update({'field_ca_depth', 'field_ca_view'})
             if config.get('field_ca_view') == 'slice':
                 active.add('field_ca_slice')
+        if kind in FOREST_FIRE:
+            active.update({'field_ca_fire_growth', 'field_ca_fire_lightning'})
         if kind in LIFE_LIKE:
             active.update({'field_ca_birth_mask', 'field_ca_survival_mask'})
         if kind in VARIABLE_STATES:
@@ -589,7 +598,10 @@ def field_work_units(size, config):
         depth = config.get('field_fractal_depth', 6)
         work = {'barnsley_fern': 1 << (depth + 8), 'dragon_curve': 1 << depth, 'koch_snowflake': 3 * 4**depth,
                 'levy_c': (1 << depth) + 1, 'hilbert_curve': depth * 4**depth,
-                'pythagoras_tree': 8 * (1 << depth), 'h_tree': 2 * 4**depth}
+                'pythagoras_tree': 8 * (1 << depth), 'h_tree': 2 * 4**depth,
+                'sierpinski_pentagon': 5 * 5**depth, 'hexaflake': 6 * 7**depth}
+        if kind in ORBIT_FAMILIES:
+            work[kind] = 2 * (1 << (depth + 9)) * (16 + 8 * depth)
         simulation += config.get('field_fractal_raster_size', 512)**2 + 8 * work[kind]
     return simulation + size[0] * size[1] * per_sample * evaluations
 

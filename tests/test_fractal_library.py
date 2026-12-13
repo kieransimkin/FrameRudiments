@@ -44,7 +44,8 @@ def config(family, **overrides):
     elif family == "newton":
         value.update(field_newton_iterations=40, field_newton_degree=3)
     elif family in {"barnsley_fern", "dragon_curve", "koch_snowflake", "vicsek",
-                    "h_tree", "hilbert_curve", "levy_c", "pythagoras_tree"}:
+                    "h_tree", "hilbert_curve", "levy_c", "pythagoras_tree",
+                    "buddhabrot", "anti_buddhabrot", "hexaflake", "sierpinski_pentagon"}:
         # Thin recursive linework needs more than a 24-pixel footprint.
         value.update(field_scale=[52, 52], field_fractal_depth=3, field_fractal_stroke=4)
     else:

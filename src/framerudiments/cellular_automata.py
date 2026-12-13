@@ -10,6 +10,7 @@ AUTOMATA = {
     "ca_totalistic": 1,
     "ca_reversible": 1,
     "ca_radius_two": 1,
+    "ca_traffic": 1,
     "ca_life": 2,
     "ca_highlife": 2,
     "ca_seeds": 2,
@@ -20,11 +21,15 @@ AUTOMATA = {
     "ca_margolus": 2,
     "ca_immigration": 2,
     "ca_langton_ant": 2,
+    "ca_toom": 2,
+    "ca_forest_fire": 2,
     "ca_life_3d": 3,
     "ca_excitable_3d": 3,
     "ca_generations_3d": 3,
     "ca_immigration_3d": 3,
     "ca_parity_3d": 3,
+    "ca_forest_fire_3d": 3,
+    "ca_majority_3d": 3,
     "ca_crystal_3d": 3,
 }
 _DEFAULT_RULES = {
@@ -40,6 +45,7 @@ _DEFAULT_RULES = {
 LIFE_LIKE = frozenset(_DEFAULT_RULES)
 EXCITABLE = frozenset({"ca_excitable", "ca_excitable_3d"})
 IMMIGRATION = frozenset({"ca_immigration", "ca_immigration_3d"})
+FOREST_FIRE = frozenset({"ca_forest_fire", "ca_forest_fire_3d"})
 RADIUS_TWO_PARITY = sum((n.bit_count() & 1) << n for n in range(32))
 VARIABLE_STATES = EXCITABLE | {"ca_cyclic", "ca_generations_3d"}
 
@@ -232,6 +238,40 @@ def immigration_step(grid, birth, survive, *, wrap, neighborhood):
     return np.where(live_next, np.where(living, grid, new_species), 0).astype(np.uint8)
 
 
+def traffic_step(row, speed_limit, braking, rng, wrap):
+    """Nagel–Schreckenberg: accelerate, avoid collisions, brake, move."""
+    import numpy as np
+
+    cars = np.flatnonzero(row)
+    if not cars.size:
+        return row.copy()
+    w = len(row)
+    successor = np.r_[cars[1:], cars[0] + w if wrap else w + speed_limit]
+    speed = np.minimum(np.minimum(row[cars].astype(int), speed_limit), successor - cars - 1)
+    speed -= (speed > 0) & (rng.random(cars.size) < braking)
+    destination = cars + speed
+    out = np.zeros_like(row)
+    keep = np.ones(cars.shape, dtype=bool) if wrap else destination < w
+    out[destination[keep] % w] = speed[keep] + 1
+    return out
+
+
+def forest_step(grid, growth, lightning, rng, *, wrap, neighborhood):
+    """Empty -> tree with growth; trees catch from a neighbor or lightning."""
+    import numpy as np
+
+    adjacent = _neighbor_count((grid == 2).astype(np.uint8), _offsets(grid.ndim, neighborhood), wrap)
+    born = rng.random(grid.shape) < growth
+    struck = rng.random(grid.shape) < lightning
+    return np.where(grid == 0, born,
+                    np.where(grid == 1, 1 + ((adjacent > 0) | struck), 0)).astype(np.uint8)
+
+
+def toom_step(grid, wrap):
+    """Strict majority of the center, north and east cells."""
+    return ((grid + _shift(grid, (-1, 0), wrap) + _shift(grid, (0, 1), wrap)) >= 2).astype(grid.dtype)
+
+
 def _seed(shape, mode, seed, density, states):
     import numpy as np
 
@@ -258,7 +298,7 @@ def _seed(shape, mode, seed, density, states):
 @lru_cache(maxsize=8)
 def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, wrap,
               rule, neighborhood, states, threshold, birth_mask, survival_mask, totalistic_rule,
-              radius_two_rule, ant_speed):
+              radius_two_rule, ant_speed, traffic_limit, braking, fire_growth, fire_lightning):
     import numpy as np
 
     dimension = AUTOMATA[kind]
@@ -271,6 +311,11 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
         return grid
     grid = (_wire_seed(shape, seed, neighborhood) if kind == "ca_wireworld"
             else _seed(shape, seed_mode, seed, density, seed_states))
+    rng = np.random.Generator(np.random.PCG64(seed ^ 0x9E3779B9)) if kind in (FOREST_FIRE | {"ca_traffic"}) else None
+    if kind in FOREST_FIRE:
+        trees = np.flatnonzero(grid)
+        if trees.size:
+            grid.flat[trees[trees.size // 2]] = 2
     if dimension == 1:
         # A scrolling history. Keep only the requested window, newest row at bottom.
         history = np.zeros((height, width), dtype=np.uint8)
@@ -282,6 +327,8 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
             if tick < generation:
                 if kind == "ca_totalistic":
                     grid = totalistic_step(grid, totalistic_rule, wrap)
+                elif kind == "ca_traffic":
+                    grid = traffic_step(grid, traffic_limit, braking, rng, wrap)
                 elif kind == "ca_radius_two":
                     grid = radius_two_step(grid, radius_two_rule, wrap)
                 elif kind == "ca_reversible":
@@ -298,6 +345,12 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
         for tick in range(generation):
             if kind == "ca_margolus":
                 grid = margolus_step(grid, tick, wrap)
+            elif kind in FOREST_FIRE:
+                grid = forest_step(grid, fire_growth, fire_lightning, rng, wrap=wrap, neighborhood=neighborhood)
+            elif kind == "ca_toom":
+                grid = toom_step(grid, wrap)
+            elif kind == "ca_majority_3d":
+                grid = ((grid + _neighbor_count(grid, offsets, wrap)) > len(offsets) // 2).astype(np.uint8)
             elif kind == "ca_parity_3d":
                 grid = _neighbor_count(grid, offsets, wrap) & 1
             elif kind in IMMIGRATION:
@@ -343,6 +396,8 @@ def ca_settings(config):
         config.get("field_ca_birth_mask", -1), config.get("field_ca_survival_mask", -1),
         config.get("field_ca_totalistic_rule", 777),
         config.get("field_ca_radius_two_rule", RADIUS_TWO_PARITY), config.get("field_ca_ant_speed", 32),
+        config.get("field_ca_traffic_limit", 5), config.get("field_ca_traffic_braking", .28),
+        config.get("field_ca_fire_growth", .016), config.get("field_ca_fire_lightning", .001),
     )
 
 
@@ -367,10 +422,10 @@ def ca_work_units(config):
     kind, w, h, d, generation, _, _, _, _, _, neighborhood, *_ = settings
     dimension = AUTOMATA[kind]
     if dimension == 1:
-        return w * (h + (10 if kind == "ca_radius_two" else 4) * (generation + 1))
+        return w * (h + (12 if kind in {"ca_radius_two", "ca_traffic"} else 4) * (generation + 1))
     if kind == "ca_langton_ant":
-        return w * h + 8 * generation * settings[-1]
-    multiplier = 3 if kind in IMMIGRATION else 1
+        return w * h + 8 * generation * config.get("field_ca_ant_speed", 32)
+    multiplier = 3 if kind in (IMMIGRATION | FOREST_FIRE) else 1
     return w * h * d * (2 + generation * (1 + multiplier * len(_offsets(dimension, neighborhood))))
 
 
@@ -389,6 +444,10 @@ def ca_surface(config):
         grid = np.array([0., 1., .48])[grid]
     if kind == "ca_totalistic":
         return grid.astype(np.float64) / 2
+    if kind == "ca_traffic":
+        return np.where(grid > 0, .2 + .8 * grid / (1 + config.get("field_ca_traffic_limit", 5)), 0.)
+    if kind in FOREST_FIRE:
+        grid = np.array([0., .46, 1.])[grid]
     if kind == "ca_cyclic":
         return grid.astype(np.float64) / (config.get("field_ca_states", 6) - 1)
     if kind in EXCITABLE or kind == "ca_generations_3d":

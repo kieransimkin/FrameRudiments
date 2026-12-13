@@ -3,8 +3,8 @@
 [Procedural imagery](docs/procedural-imagery.md) extends the compositor's
 fractal palette and adds deterministic 1D, 2D and 3D cellular automata. The
 [gallery](https://kieransimkin.github.io/FrameRudiments/procedural-imagery/)
-compares fourteen fractals and twenty-four automata treatments, including
-recursive trees, reversible block rules, competing species and volumetric parity.
+compares eighteen fractals and twenty-nine automata treatments, including
+orbit densities, recursive trees, reversible block rules, traffic and volumetric fires.
 
 [Channel-only colour grading](docs/channel-grade-performance.md) uses native
 lookup tables for brightness, contrast, gamma and posterization, preserving the

@@ -71,6 +71,20 @@ PROPAGATING_AUTOMATA = (
     ("3D Parity / oblique", "ca_parity_3d", {"field_ca_seed_mode": "single",
                                          "field_ca_neighborhood": "orthogonal"}),
 )
+ORBIT_FRACTALS = (
+    ("Buddhabrot / escape", "buddhabrot", {"field_fractal_depth": 7, "field_fractal_raster_size": 384}),
+    ("Anti-Buddhabrot", "anti_buddhabrot", {"field_fractal_depth": 7, "field_fractal_raster_size": 384}),
+    ("Sierpiński Pentagon", "sierpinski_pentagon", {"field_fractal_depth": 4}),
+    ("Hexaflake", "hexaflake", {"field_fractal_depth": 4}),
+)
+AUTOMATA_TRANSPORT = (
+    ("1D Stop-and-go Traffic", "ca_traffic", {"field_ca_seed_mode": "random", "field_ca_boundary": "wrap"}),
+    ("2D Toom Majority", "ca_toom", {"field_ca_seed_mode": "random", "field_ca_density": .51}),
+    ("2D Forest Fire", "ca_forest_fire", {"field_ca_seed_mode": "random", "field_ca_density": .65}),
+    ("3D Forest Fire", "ca_forest_fire_3d", {"field_ca_neighborhood": "orthogonal",
+                                           "field_ca_density": .73, "field_ca_fire_lightning": .002}),
+    ("3D Voxel Majority", "ca_majority_3d", {"field_ca_density": .71, "field_ca_view": "density"}),
+)
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -135,11 +149,13 @@ def build(output, font, ffmpeg):
             ("automata-dynamics", "Reversible rules, logic tracks and excitable media", NEW_AUTOMATA),
             ("branching-fractals", "Folded curves and recursive trees", BRANCHING_FRACTALS),
             ("propagating-automata", "Wider neighborhoods, species and motion", PROPAGATING_AUTOMATA),
+            ("orbit-fractals", "Orbit densities and polygon lattices", ORBIT_FRACTALS),
+            ("transport-automata", "Traffic, majority rules and regrowing fires", AUTOMATA_TRANSPORT),
         ):
             frames = scratch / slug
             frames.mkdir()
             hashes = [set() for _ in examples]
-            columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2}.get(slug, 3)
+            columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2, "orbit-fractals": 2}.get(slug, 3)
             rows = (len(examples) + columns - 1) // columns
             with ExitStack() as stack:
                 compositors = []

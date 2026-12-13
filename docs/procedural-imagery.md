@@ -169,3 +169,37 @@ variant, not a synchronous neighbour stencil. It honours fixed or wrapped
 boundaries but has its own single-agent initialization.
 
 Background: [Margolus, *Physics-like models of computation*](https://doi.org/10.1016/0167-2789(84)90252-5).
+
+## Orbit densities, polygon lattices and transport
+
+| Field type | Construction |
+| --- | --- |
+| `buddhabrot` | Deterministic sampling of escaping Mandelbrot orbits; every retained visit contributes to a logarithmically toned histogram. |
+| `anti_buddhabrot` | Instead accumulates samples that did not escape before the finite iteration cap. These are not a proof of membership in the Mandelbrot set. |
+| `sierpinski_pentagon` | Five recursive corner copies of a regular pentagon, scale (3 − √5)/2. |
+| `hexaflake` | Six outer hexagons and one centre copy at one-third scale, recursively. |
+
+All four use the existing logical raster, camera and palette controls.
+For orbit density, `field_seed` selects the sample sequence and
+`field_fractal_depth` (1–8) jointly increases the number of samples and
+the orbit cap. Tone mapping normalizes the positive histogram to its
+99.5th percentile; a mask is not a quantitative plot of escape speed.
+For the polygon lattices, depth is the recursion level (1–6).
+
+| Field type | Dimensions | Update rule |
+| --- | ---: | --- |
+| `ca_traffic` | 1 | A Nagel–Schreckenberg-style lane. Cars accelerate, keep clear of the car ahead, may brake, then move simultaneously. The history is shaded by speed. `field_ca_traffic_limit` is 1–12 cells per step and `field_ca_traffic_braking` is a probability. Use random seeding with wrap for stop-and-go waves; fixed boundaries allow cars to leave the right edge. |
+| `ca_toom` | 2 | Toom's north–east–centre majority rule; a deliberately asymmetric stencil. |
+| `ca_forest_fire` | 2 | Empty, tree and burning states. Trees ignite from neighbours or lightning, burning trees clear, and empty cells can regrow. |
+| `ca_forest_fire_3d` | 3 | The same rule spreads between depth planes as well as within them. |
+| `ca_majority_3d` | 3 | A strict majority of a voxel and its selected neighbours. Use the initial seed density to control whether a cluster tends to erode or coalesce. |
+
+Forest-fire variants start with one ignited seeded tree when a tree is
+available. `field_ca_fire_growth` and `field_ca_fire_lightning` are
+independent probabilities per cell and generation. Like traffic braking,
+they use a fresh deterministic random stream from the authored seed on
+every seek; they do not affect existing deterministic modes. These are
+visual simulation presets, not calibrated models of traffic or wildfires.
+
+Background: [Nagel and Schreckenberg, *A cellular automaton model for freeway traffic*](https://doi.org/10.1051/jp1:1992277);
+[Drossel and Schwabl, *Self-organized critical forest-fire model*](https://doi.org/10.1103/PhysRevLett.69.1629).

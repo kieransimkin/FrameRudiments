@@ -11,7 +11,9 @@ from PIL import Image, ImageDraw
 DRAWN_DEPTH_LIMITS = {
     "barnsley_fern": 8, "dragon_curve": 12, "koch_snowflake": 7,
     "levy_c": 12, "hilbert_curve": 8, "pythagoras_tree": 11, "h_tree": 7,
+    "buddhabrot": 8, "anti_buddhabrot": 8, "sierpinski_pentagon": 6, "hexaflake": 6,
 }
+ORBIT_FAMILIES = frozenset({"buddhabrot", "anti_buddhabrot"})
 STROKED_FAMILIES = frozenset({"barnsley_fern", "dragon_curve", "levy_c", "hilbert_curve", "h_tree"})
 DRAWN_FAMILIES = frozenset(DRAWN_DEPTH_LIMITS)
 
@@ -127,10 +129,69 @@ def _fit(points, size):
              (p.imag - cy) * scale + (size - 1) / 2) for p in points]
 
 
+def polygon_ifs(sides, depth, *, center_copy):
+    """Centres and common radius of corner copies, optionally including the centre."""
+    vertices = tuple(complex(math.sin(i * math.tau / sides), -math.cos(i * math.tau / sides))
+                     for i in range(sides))
+    ratio = 1 / 3 if sides == 6 else (3 - math.sqrt(5)) / 2
+    centers, radius = [0j], 1.
+    offsets = vertices + ((0j,) if center_copy else ())
+    for _ in range(depth):
+        centers = [center + (1 - ratio) * radius * v for center in centers for v in offsets]
+        radius *= ratio
+    return centers, radius, vertices
+
+
+def orbit_density(size, depth, seed, *, bounded=False):
+    """Histogram orbit visits; bounded means no escape within the finite cap."""
+    import numpy as np
+
+    rng = np.random.Generator(np.random.PCG64(seed))
+    n = 1 << (depth + 9)
+    cap = 16 + 8 * depth
+    coordinates = rng.random((2, n))
+    c = (3.2 * coordinates[0] - 2.2) + 1j * (2.8 * coordinates[1] - 1.4)
+    z = np.zeros(n, dtype=np.complex128)
+    active = np.ones(n, dtype=bool)
+    escape = np.zeros(n, dtype=np.uint16)
+    for tick in range(1, cap + 1):
+        z[active] = z[active] ** 2 + c[active]
+        just_escaped = active & (np.abs(z) > 2)
+        escape[just_escaped] = tick
+        active &= ~just_escaped
+        if not active.any():
+            break
+    # Fast escapes mostly paint the rectangular seed distribution.
+    c = c[active if bounded else escape >= 8]
+    z = np.zeros(len(c), dtype=np.complex128)
+    density = np.zeros((size, size), dtype=np.uint32)
+    for tick in range(cap):
+        z = z * z + c
+        inside_radius = np.abs(z) <= 2
+        z, c = z[inside_radius], c[inside_radius]
+        if not len(z):
+            break
+        # Suppress initial visits where the sampled seed distribution dominates.
+        if tick < (cap // 4 if bounded else 2):
+            continue
+        x = np.floor((z.real + 2.15) / 3.6 * size).astype(np.intp)
+        y = np.floor((z.imag + 1.8) / 3.6 * size).astype(np.intp)
+        in_mask = (x >= 0) & (x < size) & (y >= 0) & (y < size)
+        np.add.at(density, (y[in_mask], x[in_mask]), 1)
+    return density
+
+
 @lru_cache(maxsize=8)
 def _raster(family, depth, size, stroke, seed, branch_angle):
     import numpy as np
 
+    if family in ORBIT_FAMILIES:
+        density = orbit_density(size, depth, seed, bounded=family == "anti_buddhabrot")
+        live = density[density > 0]
+        ceiling = max(1., float(np.percentile(live, 99.5))) if live.size else 1.
+        result = np.rint(np.minimum(1., np.log1p(density) / math.log1p(ceiling)) * 255).astype(np.uint8)
+        result.setflags(write=False)
+        return result
     image = Image.new("L", (size, size))
     brush = ImageDraw.Draw(image)
     if family == "koch_snowflake":
@@ -138,6 +199,15 @@ def _raster(family, depth, size, stroke, seed, branch_angle):
     elif family in {"dragon_curve", "levy_c", "hilbert_curve"}:
         builders = {"dragon_curve": dragon_vertices, "levy_c": levy_vertices, "hilbert_curve": hilbert_vertices}
         brush.line(_fit(builders[family](depth), size), fill=255, width=stroke)
+    elif family in {"sierpinski_pentagon", "hexaflake"}:
+        hexagonal = family == "hexaflake"
+        centers, radius, vertices = polygon_ifs(6 if hexagonal else 5, depth, center_copy=hexagonal)
+        scale = .45 * (size - 1)
+        middle = (size - 1) / 2
+        for center in centers:
+            vertices_px = [((center.real + radius * v.real) * scale + middle,
+                            (center.imag + radius * v.imag) * scale + middle) for v in vertices]
+            brush.polygon(vertices_px, fill=255)
     elif family == "h_tree":
         positions = _fit([point for line in h_segments(depth) for point in line], size)
         for i in range(0, len(positions), 2):
@@ -175,7 +245,7 @@ def sample_drawn_fractal(plane, *, family, depth, size, stroke, seed, branch_ang
             or not 20 <= branch_angle <= 70):
         raise ValueError("fractal branch angle must be finite and in [20,70] degrees")
     mask = _raster(family, depth, size, stroke if family in STROKED_FAMILIES else 1,
-                   seed if family == "barnsley_fern" else 0,
+                   seed if family in (ORBIT_FAMILIES | {"barnsley_fern"}) else 0,
                    branch_angle if family == "pythagoras_tree" else 45)
     x, y = (plane.real + .5) * (size - 1), (plane.imag + .5) * (size - 1)
     inside = (x >= 0) & (y >= 0) & (x <= size - 1) & (y <= size - 1)
