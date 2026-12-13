@@ -1,0 +1,169 @@
+"""Build the procedural-imagery Pages demo using rendered compositor frames."""
+from __future__ import annotations
+
+import argparse
+from contextlib import ExitStack
+from copy import deepcopy
+import hashlib
+from html import escape
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from PIL import Image, ImageDraw, ImageFont
+
+from framerudiments import Project
+from framerudiments.compositor import Compositor
+from framerudiments.demo import create_demo
+from framerudiments.io import write_json
+
+
+FRACTALS = (
+    ("Perpendicular Ship", "perpendicular_ship", {}),
+    ("Celtic Mandelbar", "celtic_mandelbar", {}),
+    ("Heart", "heart", {}),
+    ("Sierpiński Triangle", "sierpinski_triangle", {}),
+    ("Sierpiński Carpet", "sierpinski_carpet", {}),
+    ("Cantor Dust", "cantor_dust", {"field_fractal_depth": 3}),
+)
+AUTOMATA = (
+    ("Rule 30", "ca_elementary", {"field_ca_elementary_rule": 30}),
+    ("Rule 90", "ca_elementary", {"field_ca_elementary_rule": 90}),
+    ("Rule 110", "ca_elementary", {"field_ca_elementary_rule": 110, "field_ca_seed_mode": "random"}),
+    ("Conway's Life", "ca_life", {}),
+    ("HighLife", "ca_highlife", {}),
+    ("Seeds", "ca_seeds", {"field_ca_density": .13}),
+    ("Brian's Brain", "ca_brians_brain", {}),
+    ("Cyclic / 6 states", "ca_cyclic", {"field_ca_seed_mode": "random"}),
+    ("3D Life / oblique", "ca_life_3d", {"field_ca_density": .48}),
+    ("3D Crystal / slice", "ca_crystal_3d", {"field_ca_view": "slice"}),
+    ("3D Crystal / density", "ca_crystal_3d", {"field_ca_view": "density"}),
+    ("3D Crystal / oblique", "ca_crystal_3d", {"field_ca_density": .23}),
+)
+PALETTE = [
+    {"id": "ink", "position": 0, "color": "#071124"},
+    {"id": "violet", "position": .15, "color": "#6d36c3"},
+    {"id": "mint", "position": .5, "color": "#2ef1c4"},
+    {"id": "gold", "position": .82, "color": "#ffb753"},
+    {"id": "paper", "position": 1, "color": "#fff8db"},
+]
+WIDTH, HEIGHT, FPS, FRAME_COUNT = 192, 128, 15, 30
+
+
+def config(original, field, settings):
+    data = deepcopy(original.data)
+    data.update(width=WIDTH, height=HEIGHT, fps=FPS, title=field)
+    data["fps_reason"] = "Synthetic gallery preview."
+    data["render_quality"] = {"enabled": False}
+    node = {
+        "id": "field", "type": "procedural_field", "inputs": ["frame"], "field_type": field,
+        "field_output": "color", "field_palette": PALETTE,
+    }
+
+    def control(prop, pattern, span):
+        return {"id": prop, "node": "field", "property": prop, "axis": "x",
+                "motion": {"kind": "named", "pattern": pattern}, "range": span}
+
+    if field.startswith("ca_"):
+        is_1d = field == "ca_elementary"
+        node.update(field_seed=7, field_ca_width=88 if is_1d else 36,
+                    field_ca_height=56 if is_1d else 30, field_ca_depth=18)
+        controls = [control("field_ca_generation", "akwf_round_saw", [56, 136] if is_1d else [0, 30])]
+        if settings.get("field_ca_view") == "slice":
+            controls.append(control("field_ca_slice", "lfo_breathe", [.27, .72]))
+    else:
+        geometric = field.startswith(("sierpinski_", "cantor_"))
+        node.update(field_scale=[114, 114] if geometric else [49, 49],
+                    field_fractal_depth=5, field_fractal_iterations=48,
+                    field_fractal_orbit_radius=.12 if geometric else .2, field_gamma=.4)
+        controls = [control("field_fractal_phase", "akwf_round_saw", [-1, 1]),
+                    control("field_fractal_rotation", "sway", [-.11, .11]),
+                    control("field_fractal_zoom", "lfo_breathe", [.9, 1.32])]
+    node.update(settings)
+    data["effect_graph"] = {"nodes": [{"id": "frame", "type": "source"}, node], "output": "field"}
+    data["effect_graph_controls"] = controls
+    return data
+
+
+def build(output, font, ffmpeg):
+    output = Path(output).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    font_face = ImageFont.truetype(str(font), 13)
+    sections = []
+    with TemporaryDirectory(prefix="procedural-imagery-", dir=output.parent) as scratch:
+        scratch = Path(scratch)
+        for slug, title, examples in (
+            ("fractals", "Six new fractal families", FRACTALS),
+            ("automata", "Cellular automata in 1D, 2D and 3D", AUTOMATA),
+        ):
+            frames = scratch / slug
+            frames.mkdir()
+            hashes = [set() for _ in examples]
+            columns = 3 if slug == "fractals" else 4
+            rows = (len(examples) + columns - 1) // columns
+            with ExitStack() as stack:
+                compositors = []
+                for i, (_, field, settings) in enumerate(examples):
+                    project = create_demo(frames / f"scene-{i}", str(font), width=WIDTH, height=HEIGHT)
+                    write_json(project, config(Project.load(project), field, settings))
+                    compositor = Compositor(Project.load(project))
+                    stack.callback(compositor.close)
+                    compositors.append(compositor)
+                for n in range(FRAME_COUNT):
+                    cell_height = HEIGHT + 24
+                    sheet = Image.new("RGB", (columns * WIDTH, rows * cell_height), "#071124")
+                    draw = ImageDraw.Draw(sheet)
+                    for i, ((label, _, _), compositor) in enumerate(zip(examples, compositors)):
+                        image = compositor.frame(n, apply_quality=False)[0].convert("RGB")
+                        hashes[i].add(hashlib.sha256(image.tobytes()).hexdigest())
+                        x, y = (i % columns) * WIDTH, (i // columns) * cell_height
+                        sheet.paste(image, (x, y))
+                        draw.text((x + 8, y + HEIGHT + 3), label, font=font_face, fill="#fff8db")
+                    sheet.save(frames / f"frame-{n:03d}.png")
+                    if n == 18:
+                        sheet.save(output / f"{slug}.png")
+            if any(len(values) < 2 for values in hashes):
+                raise RuntimeError(f"Static gallery examples: {[x[0] for x, h in zip(examples, hashes) if len(h) < 2]}")
+            video = output / f"{slug}.mp4"
+            subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                            "-framerate", str(FPS), "-i", str(frames / "frame-%03d.png"),
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                            str(video)], check=True)
+            subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-xerror",
+                            "-i", str(video), "-f", "null", "-"], check=True)
+            sections.append({
+                "title": title, "video": video.name, "poster": f"{slug}.png",
+                "sha256": hashlib.sha256(video.read_bytes()).hexdigest(), "fps": FPS, "frames": FRAME_COUNT,
+                "examples": [{"label": label, "field_type": field, "overrides": overrides,
+                              "distinct_frames": len(hashes[i])}
+                             for i, (label, field, overrides) in enumerate(examples)],
+            })
+    blocks = "\n".join(
+        f'<section><h2>{escape(s["title"])}</h2>'
+        f'<video controls playsinline preload="metadata" poster="{s["poster"]}" src="{s["video"]}"></video>'
+        f'<p>{", ".join(escape(e["label"]) for e in s["examples"])}</p></section>' for s in sections)
+    (output / "index.html").write_text(
+        '<!doctype html><html lang="en"><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<title>Procedural imagery | FrameRudiments</title>'
+        '<style>body{margin:2rem auto;padding:0 1rem;max-width:68rem;background:#071124;'
+        'color:#fff8db;font:1rem system-ui}a{color:#2ef1c4}video{width:100%;height:auto}</style>'
+        '<a href="../">Visualisation Atlas</a><h1>Procedural imagery</h1>'
+        '<p>Silent synthetic examples rendered by the compositor. Native DanceRudiments motions drive '
+        'the fractal camera and the automata generations.</p>' + blocks +
+        '<a href="evidence.json">Render evidence</a></html>\n', encoding="utf-8")
+    write_json(output / "evidence.json", {"schema": "framerudiments.procedural-imagery-gallery.v1",
+                                        "sections": sections})
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--font", required=True)
+    parser.add_argument("--ffmpeg", default="ffmpeg")
+    args = parser.parse_args()
+    build(args.output, args.font, args.ffmpeg)
+
+
+if __name__ == "__main__":
+    main()

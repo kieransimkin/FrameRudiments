@@ -13,8 +13,10 @@ import math
 NORMALIZED_PERIOD = (-1.0, 1.0)
 ESCAPE_FRACTAL_FAMILIES = frozenset({
     "julia", "mandelbrot", "tricorn", "burning_ship", "celtic", "buffalo",
+    "perpendicular_ship", "celtic_mandelbar", "heart",
 })
-FRACTAL_FAMILIES = ESCAPE_FRACTAL_FAMILIES | {"newton"}
+GEOMETRIC_FRACTAL_FAMILIES = frozenset({"sierpinski_triangle", "sierpinski_carpet", "cantor_dust"})
+FRACTAL_FAMILIES = ESCAPE_FRACTAL_FAMILIES | GEOMETRIC_FRACTAL_FAMILIES | {"newton"}
 
 _FAMILY_CENTERS = {
     "mandelbrot": (-0.5, 0.0),
@@ -22,6 +24,9 @@ _FAMILY_CENTERS = {
     "burning_ship": (-0.5, -0.5),
     "celtic": (-0.5, 0.0),
     "buffalo": (-0.5, 0.0),
+    "perpendicular_ship": (-0.5, 0.0),
+    "celtic_mandelbar": (-0.5, 0.0),
+    "heart": (-0.5, 0.0),
 }
 
 
@@ -148,7 +153,11 @@ def escape_time_field(
         if family == "burning_ship":
             base_value = np.abs(current.real) + 1j * np.abs(current.imag)
             powered = base_value * base_value if power == 2 else base_value ** power
-        elif family == "tricorn":
+        elif family in {"perpendicular_ship", "heart"}:
+            base_value = (np.abs(current.real) - 1j * current.imag if family == "perpendicular_ship"
+                          else current.real + 1j * np.abs(current.imag))
+            powered = base_value * base_value if power == 2 else base_value ** power
+        elif family in {"tricorn", "celtic_mandelbar"}:
             base_value = np.conjugate(current)
             powered = base_value * base_value if power == 2 else base_value ** power
         else:
@@ -157,6 +166,8 @@ def escape_time_field(
                 powered = np.abs(powered.real) + 1j * powered.imag
             elif family == "buffalo":
                 powered = np.abs(powered.real) + 1j * np.abs(powered.imag)
+        if family == "celtic_mandelbar":
+            powered = np.abs(powered.real) + 1j * powered.imag
         updated = powered + (c if family == "julia" else c[active])
         z[active] = updated
         escaped_active = np.abs(updated) > escape_radius
@@ -246,3 +257,39 @@ def newton_fractal_field(
         result.flat[converged_indices] = (root_indices + .1 + .8 * speed) / degree
         active.flat[converged_indices] = False
     return np.clip(result, 0, 1)
+
+
+
+def geometric_fractal_field(u, v, *, family, depth=6, center=(0, 0), zoom=1,
+                            rotation=0, orbit_radius=0, phase=0):
+    """Return finite recursive masks. Removed cells never re-enter the mask."""
+    import numpy as np
+
+    if family not in GEOMETRIC_FRACTAL_FAMILIES:
+        raise ValueError("unknown geometric fractal family")
+    if type(depth) is not int or not 1 <= depth <= 12:
+        raise ValueError("geometric fractal depth must be an integer in [1,12]")
+    u, v = _coordinates(u, v)
+    shift = julia_constant(center, orbit_radius, phase)
+    plane = _plane(u, v, zoom=zoom, rotation=rotation, center=(shift.real, shift.imag))
+    x, y = plane.real + .5, plane.imag + .5
+    if family == "sierpinski_triangle":
+        # Barycentric coordinates in a triangle with screen-space apex at the top.
+        c = 1 - y
+        b = x - .5 * c
+        a = 1 - b - c
+        live = (a >= 0) & (b >= 0) & (c >= 0) & (a <= 1) & (b <= 1) & (c <= 1)
+        for _ in range(depth):
+            sa = a >= .5
+            sb = (b >= .5) & ~sa
+            sc = (c >= .5) & ~sa & ~sb
+            live &= sa | sb | sc
+            a, b, c = 2 * a - sa, 2 * b - sb, 2 * c - sc
+    else:
+        live = (x >= 0) & (x < 1) & (y >= 0) & (y < 1)
+        for _ in range(depth):
+            x, y = 3 * x, 3 * y
+            mx, my = (x >= 1) & (x < 2), (y >= 1) & (y < 2)
+            live &= ~(mx & my if family == "sierpinski_carpet" else mx | my)
+            x, y = x % 1, y % 1
+    return live.astype(np.float64)

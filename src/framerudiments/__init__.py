@@ -15,9 +15,12 @@ from .hydro_weather import HydroWeatherRenderer
 from .water_surface import WaterSurface
 from .layer_transitions import render_layer_transition
 from .transforms import affine_rgba, place_rgba, sample_rgba_tile, transform_rgba
+from .cellular_automata import AUTOMATA as CELLULAR_AUTOMATA
 from .fractals import (
     ESCAPE_FRACTAL_FAMILIES,
     FRACTAL_FAMILIES,
+    GEOMETRIC_FRACTAL_FAMILIES,
+    geometric_fractal_field,
     escape_time_field,
     julia_constant,
     julia_escape_field,
@@ -61,5 +64,8 @@ __all__ = [
     "newton_fractal_field",
     "ESCAPE_FRACTAL_FAMILIES",
     "FRACTAL_FAMILIES",
+    "GEOMETRIC_FRACTAL_FAMILIES",
+    "CELLULAR_AUTOMATA",
+    "geometric_fractal_field",
     "normalized_turn_radians",
 ]

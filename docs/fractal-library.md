@@ -1,5 +1,8 @@
 # Compositable fractal library
 
+For the six additional fractal families and 1D–3D cellular automata, see
+[Procedural imagery](procedural-imagery.md).
+
 FrameRudiments 0.4.18 provides seven deterministic fractal families through the
 existing `procedural_field` effect-graph node. They are ordinary generated RGBA
 surfaces, so the same graph can use them as visible layers, mattes, transition

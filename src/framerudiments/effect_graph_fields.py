@@ -11,10 +11,11 @@ import math
 
 from PIL import Image
 
+from .cellular_automata import AUTOMATA, LIFE_LIKE, ca_surface, ca_work_units, sample_ca, validate_ca
 from .effect_graph_spatial import _noise
 from .fractals import (
     ESCAPE_FRACTAL_FAMILIES, FRACTAL_FAMILIES, escape_time_field,
-    julia_escape_field, newton_fractal_field,
+    GEOMETRIC_FRACTAL_FAMILIES, geometric_fractal_field, julia_escape_field, newton_fractal_field,
 )
 from .effect_graph_layer_overlays import (
     DEFAULT_STOPS, _gradient_lut, _gradient_paint, overlay_control_apply,
@@ -23,7 +24,7 @@ from .effect_graph_layer_overlays import (
 
 FIELD_TYPES = frozenset({
     'constant', 'linear', 'radial', 'angular', 'stripes', 'rings', 'checker',
-    'noise', 'fbm', 'ridged', 'cellular', *FRACTAL_FAMILIES,
+    'noise', 'fbm', 'ridged', 'cellular', *FRACTAL_FAMILIES, *AUTOMATA,
 })
 FIELD_ENUMS = {
     'field_type': FIELD_TYPES,
@@ -31,6 +32,10 @@ FIELD_ENUMS = {
     'field_alpha_source': frozenset({'opaque', 'current', 'original'}),
     'field_repeat': frozenset({'clamp', 'repeat', 'mirror'}),
     'field_invert': frozenset({False, True}),
+    'field_ca_boundary': frozenset({'fixed', 'wrap'}),
+    'field_ca_neighborhood': frozenset({'moore', 'orthogonal'}),
+    'field_ca_seed_mode': frozenset({'auto', 'single', 'random', 'cluster'}),
+    'field_ca_view': frozenset({'slice', 'density', 'oblique'}),
     'field_vector': frozenset({'independent', 'gradient', 'curl'}),
     'field_color_space': frozenset({'srgb', 'linear_srgb', 'oklab'}),
     'field_interpolation': frozenset({'linear', 'smoothstep', 'constant'}),
@@ -61,6 +66,13 @@ FIELD_RANGES = {
     'field_newton_rotation': (-1, 1), 'field_newton_iterations': (1, 256),
     'field_newton_degree': (3, 8), 'field_newton_tolerance': (1e-12, .1),
     'field_newton_relaxation': (.05, 2),
+    'field_fractal_depth': (1, 12),
+    'field_ca_width': (4, 512), 'field_ca_height': (4, 512), 'field_ca_depth': (2, 64),
+    'field_ca_generation': (0, 512), 'field_ca_density': (0, 1),
+    'field_ca_elementary_rule': (0, 255), 'field_ca_states': (3, 16),
+    'field_ca_threshold': (1, 8), 'field_ca_slice': (0, 1),
+    'field_ca_birth_mask': (-1, (1 << 27) - 1),
+    'field_ca_survival_mask': (-1, (1 << 27) - 1),
 }
 FIELD_DEFAULTS = {
     'field_type': 'noise', 'field_output': 'grayscale', 'field_alpha_source': 'opaque',
@@ -83,6 +95,13 @@ FIELD_DEFAULTS = {
     'field_newton_zoom': 1, 'field_newton_rotation': 0,
     'field_newton_iterations': 48, 'field_newton_degree': 3,
     'field_newton_tolerance': 1e-6, 'field_newton_relaxation': 1,
+    'field_fractal_depth': 6,
+    'field_ca_width': 64, 'field_ca_height': 64, 'field_ca_depth': 24,
+    'field_ca_generation': 48, 'field_ca_density': .34,
+    'field_ca_elementary_rule': 30, 'field_ca_states': 6, 'field_ca_threshold': 2,
+    'field_ca_birth_mask': -1, 'field_ca_survival_mask': -1,
+    'field_ca_slice': .5, 'field_ca_view': 'oblique',
+    'field_ca_boundary': 'fixed', 'field_ca_neighborhood': 'moore', 'field_ca_seed_mode': 'auto',
 }
 FIELD_FIELDS = frozenset(FIELD_DEFAULTS) | {'field_palette'}
 FIELD_CONTROLS = frozenset(FIELD_ENUMS) | frozenset(FIELD_RANGES)
@@ -93,7 +112,10 @@ _VECTORS = {
 _INTEGERS = {
     'field_seed', 'field_octaves', 'field_julia_iterations', 'field_julia_power',
     'field_fractal_iterations', 'field_fractal_power',
-    'field_newton_iterations', 'field_newton_degree',
+    'field_newton_iterations', 'field_newton_degree', 'field_fractal_depth',
+    'field_ca_width', 'field_ca_height', 'field_ca_depth', 'field_ca_generation',
+    'field_ca_elementary_rule', 'field_ca_states', 'field_ca_threshold',
+    'field_ca_birth_mask', 'field_ca_survival_mask',
 }
 _GRAPH_FIELDS = {'id', 'type', 'inputs', 'opacity'}
 MAX_PIXELS = 33_177_600
@@ -155,6 +177,8 @@ def validate_field(config, input_count=None):
             _number(config.get(name, FIELD_DEFAULTS[name]), name, bounds, integer=name in _INTEGERS)
     _number(config.get('opacity', 1), 'opacity', (0, 1))
     validate_overlay(_palette_config(config))
+    if config.get('field_type') in AUTOMATA:
+        validate_ca(config)
 
 
 def field_control_base(config, name):
@@ -214,6 +238,31 @@ def _active(config):
             'field_fractal_zoom', 'field_fractal_rotation', 'field_fractal_iterations',
             'field_fractal_escape_radius', 'field_fractal_power',
         })
+    elif kind in GEOMETRIC_FRACTAL_FAMILIES:
+        active.update({
+            'field_scale', 'field_center', 'field_offset', 'field_angle',
+            'field_fractal_center', 'field_fractal_orbit_radius', 'field_fractal_phase',
+            'field_fractal_zoom', 'field_fractal_rotation', 'field_fractal_depth',
+        })
+    elif kind in AUTOMATA:
+        dimension = AUTOMATA[kind]
+        active.update({
+            'field_scale', 'field_center', 'field_offset', 'field_angle', 'field_seed',
+            'field_ca_width', 'field_ca_height', 'field_ca_generation',
+            'field_ca_boundary', 'field_ca_seed_mode', 'field_ca_density',
+        })
+        if dimension == 1:
+            active.add('field_ca_elementary_rule')
+        else:
+            active.add('field_ca_neighborhood')
+        if dimension == 3:
+            active.update({'field_ca_depth', 'field_ca_view'})
+            if config.get('field_ca_view') == 'slice':
+                active.add('field_ca_slice')
+        if kind in LIFE_LIKE:
+            active.update({'field_ca_birth_mask', 'field_ca_survival_mask'})
+        if kind == 'ca_cyclic':
+            active.update({'field_ca_states', 'field_ca_threshold'})
     elif kind == 'newton':
         active.update({
             'field_scale', 'field_center', 'field_offset', 'field_angle',
@@ -312,13 +361,20 @@ def field_capabilities(config=None, *, input_count=None):
         result['fractal'] = {
             'family': family,
             'available_families': sorted(FRACTAL_FAMILIES),
-            'escape_time': family != 'newton',
+            'escape_time': family in ESCAPE_FRACTAL_FAMILIES,
             'newton_basin': family == 'newton',
+            'geometric': family in GEOMETRIC_FRACTAL_FAMILIES,
             'motion_normalized_range': [-1, 1],
             'periodic_control_span': 2,
             'periodic_control_radians': 2 * math.pi,
             'joined_endpoints': True,
             'periodic_controls': [f'{prefix}_phase', f'{prefix}_rotation'],
+        }
+    if family in AUTOMATA:
+        result['cellular_automaton'] = {
+            'dimension': AUTOMATA[family], 'family': family,
+            'available_families': dict(sorted(AUTOMATA.items())),
+            'generation_control': 'field_ca_generation', 'stateless_seek': True,
         }
     return result
 
@@ -346,7 +402,7 @@ def _band(coordinate, duty, softness):
     return t * t * (3 - 2 * t)
 
 
-def _scalar(u, v, config):
+def _scalar(u, v, config, ca=None):
     import numpy as np
     kind, phase = config.get('field_type', 'noise'), config.get('field_phase', 0)
     seed = config.get('field_seed', 0)
@@ -377,6 +433,18 @@ def _scalar(u, v, config):
             escape_radius=config.get('field_fractal_escape_radius', 4),
             power=config.get('field_fractal_power', 2),
         )
+    elif kind in GEOMETRIC_FRACTAL_FAMILIES:
+        value = geometric_fractal_field(
+            u, v, family=kind,
+            depth=config.get('field_fractal_depth', 6),
+            center=config.get('field_fractal_center', [0, 0]),
+            orbit_radius=config.get('field_fractal_orbit_radius', 0),
+            phase=config.get('field_fractal_phase', 0),
+            zoom=config.get('field_fractal_zoom', 1),
+            rotation=config.get('field_fractal_rotation', 0),
+        )
+    elif kind in AUTOMATA:
+        value = sample_ca(ca, u, v)
     elif kind == 'newton':
         value = newton_fractal_field(
             u, v,
@@ -439,7 +507,7 @@ def _transform(x, y, size, config):
     return c * dx + s * dy, -s * dx + c * dy
 
 
-def _vector(u, v, config):
+def _vector(u, v, config, ca=None):
     import numpy as np
     gain = config.get('field_vector_gain', 1)
     if gain == 0:
@@ -447,16 +515,17 @@ def _vector(u, v, config):
     mode = config.get('field_vector', 'curl')
     if mode == 'independent':
         second = {**config, 'field_seed': config.get('field_seed', 0) + 101}
-        a, b = 2 * _scalar(u, v, config) - 1, 2 * _scalar(u + 31.7, v - 19.3, second) - 1
+        du, dv = (.27, -.19) if ca is not None else (31.7, -19.3)
+        a, b = 2 * _scalar(u, v, config, ca) - 1, 2 * _scalar(u + du, v + dv, second, ca) - 1
     else:
         h = config.get('field_derivative_step', 1)
         sx, sy = config.get('field_scale', [64, 64])
         angle = math.radians(config.get('field_angle', 0))
         c, s = math.cos(angle), math.sin(angle)
         du, dv = h * c / sx, -h * s / sx
-        a = (_scalar(u + du, v + dv, config) - _scalar(u - du, v - dv, config)) / (2 * h)
+        a = (_scalar(u + du, v + dv, config, ca) - _scalar(u - du, v - dv, config, ca)) / (2 * h)
         du, dv = h * s / sy, h * c / sy
-        b = (_scalar(u + du, v + dv, config) - _scalar(u - du, v - dv, config)) / (2 * h)
+        b = (_scalar(u + du, v + dv, config, ca) - _scalar(u - du, v - dv, config, ca)) / (2 * h)
         if mode == 'curl':
             a, b = b, -a
     return np.clip(a * gain, -1, 1), np.clip(b * gain, -1, 1)
@@ -469,13 +538,15 @@ def field_work_units(size, config):
                   config.get('field_fractal_iterations', 96)
                   if kind in ESCAPE_FRACTAL_FAMILIES else
                   2 * config.get('field_newton_iterations', 48) if kind == 'newton' else
+                  3 * config.get('field_fractal_depth', 6) if kind in GEOMETRIC_FRACTAL_FAMILIES else
                   72 if kind == 'cellular' else
                   4 * config.get('field_octaves', 3) if kind in {'fbm', 'ridged'} else
                   4 if kind == 'noise' else 1)
     evaluations = 1
     if config.get('field_output') == 'vector':
         evaluations = 2 if config.get('field_vector', 'curl') == 'independent' else 4
-    return size[0] * size[1] * per_sample * evaluations
+    simulation = ca_work_units(config) if kind in AUTOMATA else 0
+    return simulation + size[0] * size[1] * per_sample * evaluations
 
 
 def render_procedural_field(reference, config, *, original_alpha=None, tile_rows=TILE_ROWS):
@@ -498,6 +569,11 @@ def render_procedural_field(reference, config, *, original_alpha=None, tile_rows
         raise ValueError('tile_rows must be 1..256')
     if field_work_units(reference.size, config) > MAX_WORK_UNITS:
         raise ValueError('procedural_field exceeds its deterministic work budget')
+    ca = None
+    if config.get('field_type') in AUTOMATA:
+        ca = ca_surface(config)
+        if 'field_scale' not in config:
+            config = {**config, 'field_scale': reference.size}
     mode = config.get('field_output', 'grayscale')
     alpha_source = config.get('field_alpha_source', 'opaque')
     coverage = (None if alpha_source == 'opaque' else
@@ -515,12 +591,12 @@ def render_procedural_field(reference, config, *, original_alpha=None, tile_rows
         alpha = (np.ones_like(u) if coverage is None else
                  np.asarray(coverage.crop((0, top, reference.width, bottom)), dtype=np.float64) / 255)
         if mode == 'vector':
-            a, b = _vector(u, v, config)
+            a, b = _vector(u, v, config, ca)
             def encode(q):
                 return (128 + q * np.where(q >= 0, 127, 128)) / 255
             rgb = np.stack([encode(a), encode(b), np.full_like(a, 128 / 255)], axis=-1)
         else:
-            value = _scalar(u, v, config)
+            value = _scalar(u, v, config, ca)
             if mode == 'color':
                 rgb, paint_alpha = _gradient_paint(value, np.zeros_like(value), (0, 0, 1, 1), paint_config, lut)
                 alpha *= paint_alpha
