@@ -3,6 +3,11 @@
 **Version:** 1.1 · **24 October 2026** · **Status:** active; CPU graph and initial integration merged, full CI gates pending.
 **Companion:** [effect-graph-design.md](effect-graph-design.md); see the [consolidated effects/transitions/rendering roadmap](unified-effects-transitions-rendering-roadmap.md) for newer milestones and integration dependencies.
 
+The next whole-scene performance programme is [M16 — GPU-resident compositor](gpu-compositor-plan.md).
+It extends composition before this graph: layer transforms, blending, cached
+text, particles and temporal samples. It is a development plan, not a claim that
+selecting the existing graph GPU backend accelerates legacy scene construction.
+
 **Milestone numbering:** this original granular plan retains its M10 GPU / M11
 editor numbering. Current implementation increments use the consolidated
 roadmap, where [M10.2 is connection authoring](authoring-graph-m10-2.md) and

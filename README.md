@@ -1,5 +1,10 @@
 # FrameRudiments
 
+[Channel-only colour grading](docs/channel-grade-performance.md) uses native
+lookup tables for brightness, contrast, gamma and posterization, preserving the
+scalar path's exact pixels and transparency. The guide includes a reproducible
+synthetic UHD benchmark and explains the remaining CPU/GPU boundaries.
+
 [Backlit rain](docs/water-and-rain.md#backlit-droplets) adds wind gusts, soft highlights and a short bounce at impact. [Watch the synthetic 60 fps study](docs/media/droplets.mp4).
 
 [Rigged sprites](docs/rigged-sprites.md) render separate body-part PNGs on a hierarchical joint rig, with source-clocked poses and costume swaps. Version **1.4.0** adds [mirrored profiles and direction cuts](docs/rigged-sprites.md#march-in-both-directions). [Watch the 60 fps example](docs/media/profile-turn.mp4).

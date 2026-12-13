@@ -1,0 +1,26 @@
+{
+  "dimensions": [
+    3840,
+    2160
+  ],
+  "repeats": 3,
+  "seconds": {
+    "scalar": [
+      4.550912000006065,
+      4.0499745000270195,
+      4.347973599971738
+    ],
+    "native_lut": [
+      0.06632659997558221,
+      0.06777790002524853,
+      0.058986200019717216
+    ]
+  },
+  "median_speedup": 65.55399495183563,
+  "pixel_sha256": {
+    "scalar": "e496d6a67e37cb0c98602b4108dbad3300edbb77ce3d08db889c0d6a56c1b409",
+    "native_lut": "e496d6a67e37cb0c98602b4108dbad3300edbb77ce3d08db889c0d6a56c1b409"
+  },
+  "byte_equal": true,
+  "scope": "synthetic colour grade; excludes transforms, composition and encoding"
+}
