@@ -125,3 +125,73 @@ void main(){
     colour=vec4(.65,.79,.9,clamp(across*along*intensity,0,.88));
 }
 """
+
+# Each instance traverses one falling arc followed by a short rebound.
+# Compute the gust displacement analytically so seeks need no simulation history.
+DROPLET_VERTEX = """#version 330
+out vec2 uv;
+flat out float strength, focus;
+uniform float seconds, aspect, density, shutter_seconds, fall_speed, wind, drive;
+uniform vec2 resolution, light_position, seed;
+float rnd(uint n){
+    n ^= floatBitsToUint(seed.x) + 65537u * uint(seed.y);
+    n ^= n >> 16; n *= 0x7feb352du;
+    n ^= n >> 15; n *= 0x846ca68bu;
+    return float(n ^ (n >> 16)) / 4294967296.;
+}
+void main(){
+    vec2 corners[6]=vec2[6](vec2(-1,-1),vec2(1,-1),vec2(-1,1),
+                            vec2(-1,1),vec2(1,-1),vec2(1,1));
+    uv=corners[gl_VertexID];
+    uint i=uint(gl_InstanceID)*7u;
+    float depth=rnd(i), mass=rnd(i+1u);
+    float speed=fall_speed/18.*(.55+mass*.75)*(.55+depth*1.35);
+    float floorY=.35*rnd(i+2u);
+    float flight=(1.04-floorY)/speed;
+    float cycle=flight+.115;
+    float phase=seconds/cycle+rnd(i+3u);
+    float age=fract(phase)*cycle;
+    float base=fract(rnd(i+4u)+floor(phase)*.618034);
+    float phi=seconds*2.1+base*4.+depth;
+    float drift=wind*.025*(.55+depth*.7);
+    float vx=drift*(1.+.42*cos(phi))+.016*sin(phase*9.);
+    float x=base+drift*(min(age,flight)+.2*sin(phi))-.016*cycle/9.*cos(phase*9.);
+    float y=1.04-speed*age;
+    float vy=-speed;
+    float fade=1.;
+    if(age>=flight){
+        float u=(age-flight)/.115;
+        float h=.008+.028*mass;
+        vx=(rnd(i+5u)-.5)*.19;
+        x+=vx*(age-flight);
+        y=floorY+4.*h*u*(1.-u);
+        vy=4.*h*(1.-2.*u)/.115;
+        fade=1.-u;
+    }
+    vec2 center=vec2(fract(x),y);
+    vec2 v=vec2(vx,vy)*resolution;
+    vec2 axis=v/max(.001,length(v));
+    float radius=max(.46,resolution.y/720.*(.37+mass*.7+2.*pow(depth,16.)));
+    focus=smoothstep(.87,1.,depth);
+    float lengthY=radius+min(radius*4.,length(v)*shutter_seconds*.42);
+    vec2 offset=vec2(-axis.y,axis.x)*uv.x*radius+axis*uv.y*lengthY;
+    float light=exp(-length((center-light_position)*vec2(aspect,1.))*2.);
+    float visible=clamp((density*drive-rnd(i+6u))*32.,0.,1.);
+    strength=visible*fade*(.2+.8*light)*(.38+.6*mass)*(1.-focus*.65);
+    gl_Position=vec4(2.*(center+offset*1.65/resolution)-1.,0.,1.);
+}
+"""
+DROPLET_FRAGMENT = """#version 330
+in vec2 uv;
+flat in float strength, focus;
+out vec4 colour;
+void main(){
+    vec2 q=uv*1.65;
+    float r=length(q);
+    float bead=1.-smoothstep(.28,1.1,r);
+    float rim=exp(-24.*(r-.72)*(r-.72));
+    float glint=exp(-9.*dot(q-vec2(-.24,.41),q-vec2(-.24,.41)));
+    float alpha=mix(.45*bead+.33*rim+.58*glint,exp(-1.6*r*r),focus);
+    colour=vec4(1.,.83+.16*glint,.56+.39*glint,min(.92,alpha*strength));
+}
+"""
