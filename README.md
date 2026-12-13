@@ -1,6 +1,6 @@
 # FrameRudiments
 
-[Rigged sprites](docs/rigged-sprites.md) render separate body-part PNGs on a hierarchical joint rig, with source-clocked poses and costume swaps. Version **1.4.0** adds [mirrored profiles and timed turns](docs/rigged-sprites.md#march-in-both-directions). [Watch the 60 fps example](docs/media/profile-turn.mp4).
+[Rigged sprites](docs/rigged-sprites.md) render separate body-part PNGs on a hierarchical joint rig, with source-clocked poses and costume swaps. Version **1.4.0** adds [mirrored profiles and direction cuts](docs/rigged-sprites.md#march-in-both-directions). [Watch the 60 fps example](docs/media/profile-turn.mp4).
 
 Version **1.3.0** adds [finite H.264 RTP/TCP capture](docs/rtp-tcp-m15.md), which receives
 an explicitly consented local stream and records its real timestamps without
