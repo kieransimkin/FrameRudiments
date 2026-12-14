@@ -10,10 +10,12 @@ from .particle_timing import EPSILON, MAX_SIGNAL_SAMPLES, BeatCells, SignalSched
 
 MAX_TRACKS = 32
 MAX_INPUTS = 16
+MAX_RULE_CHANGES = 24
 MAX_CELLS = 4096
 MAX_SCHEDULED_CELLS = 131_072
 MAX_RESTARTS = 4096
 MAX_TRIGGER_EVENTS = 131_072
+MAX_RULE_WRITES = 32_768
 
 
 def _beat(value):
@@ -112,13 +114,34 @@ class Lattice:
 class Input:
     kind: str
     source: object
-    cells: tuple
+    values: tuple
     offset: float
+    rule: bool = False
+
+
+def _trigger(row, payload):
+    allowed = {"beats", "signal", "grid", "cue_labels"}
+    fields(row, allowed | {payload, "offset_beats"}, "field automaton input")
+    kinds = allowed & row.keys()
+    if len(kinds) != 1:
+        raise ValueError("field input needs exactly one of beats, signal, grid or cue_labels")
+    kind = kinds.pop()
+    source = row[kind]
+    offset = number(row.get("offset_beats", 0), "field input offset", minimum=-32, maximum=32)
+    if kind == "beats":
+        source = _beats(source)
+    elif kind == "cue_labels":
+        source = _labels(source)
+    elif kind == "grid":
+        source = BeatCells(source)
+    elif not isinstance(source, dict):
+        raise ValueError("field input signal must be an object")
+    return kind, source, offset
 
 
 def parse_choreography(config):
     # Imports are lazy; the field contract owns validation and scalar ranges.
-    from .cellular_automata import AUTOMATA, authored_cells
+    from .cellular_automata import AUTOMATA, authored_cells, timed_rule_fields
     from .effect_graph_fields import FIELD_ENUMS, field_control_apply
 
     raw = config["field_choreography"]
@@ -179,7 +202,7 @@ def parse_choreography(config):
         if config.get("field_type") not in AUTOMATA:
             raise ValueError("field automaton choreography requires a cellular automaton")
         ca = raw["automaton"]
-        fields(ca, {"origin_beat", "step_beats", "steps", "mode", "inputs", "swing"}, "field automaton choreography")
+        fields(ca, {"origin_beat", "step_beats", "steps", "mode", "inputs", "swing", "rule_changes"}, "field automaton choreography")
         mode = ca.get("mode", "loop")
         if mode not in ("loop", "hold"):
             raise ValueError("field automaton mode must be loop or hold")
@@ -195,29 +218,29 @@ def parse_choreography(config):
             raise ValueError("field automaton supports at most 16 input bindings")
         count = 0
         for row in rows:
-            allowed = {"beats", "signal", "grid", "cue_labels"}
-            fields(row, allowed | {"cells", "offset_beats"}, "field automaton input")
-            kinds = allowed & row.keys()
-            if len(kinds) != 1:
-                raise ValueError("field input needs exactly one of beats, signal, grid or cue_labels")
+            kind, source, offset = _trigger(row, "cells")
             if not isinstance(row.get("cells"), list) or not row["cells"]:
                 raise ValueError("field input needs nonempty cells")
             cells = authored_cells({**config, "field_ca_initial": row["cells"]})
             count += len(cells)
             if count > MAX_CELLS:
                 raise ValueError("field input stamps exceed 4096 authored cells")
-            kind = kinds.pop()
-            source = row[kind]
-            offset = number(row.get("offset_beats", 0), "field input offset", minimum=-32, maximum=32)
-            if kind == "beats":
-                source = _beats(source)
-            elif kind == "cue_labels":
-                source = _labels(source)
-            elif kind == "grid":
-                source = BeatCells(source)
-            elif not isinstance(source, dict):
-                raise ValueError("field input signal must be an object")
             inputs.append(Input(kind, source, cells, offset))
+
+        rows = ca.get("rule_changes", [])
+        if not isinstance(rows, list) or len(rows) > MAX_RULE_CHANGES:
+            raise ValueError("field automaton supports at most 24 rule changes")
+        allowed = timed_rule_fields(config["field_type"])
+        for row in rows:
+            kind, source, offset = _trigger(row, "values")
+            values = row.get("values")
+            if not isinstance(values, dict) or not values or set(values) - allowed:
+                raise ValueError("field rule change needs supported transition properties for the selected automaton")
+            # Preserve field validators and integer rounding. Null releases this
+            # property back to its authored or independently modulated base.
+            canonical = tuple((name, None if value is None else field_control_apply(config, name, value)[name])
+                              for name, value in sorted(values.items()))
+            inputs.append(Input(kind, source, canonical, offset, rule=True))
 
     sections = parse_sections(raw.get("sections", []), config, owns_generation=lattice is not None)
     if not tracks and lattice is None and not sections:
@@ -236,11 +259,12 @@ class FieldChoreography:
         self.requires_cues = bool(self.restart_cues or any(row.kind == "cue_labels" for row in self.inputs)
                                   or any(section.cues for section in self.sections))
         self.cycles = {}
+        self.rule_cycles = {}
         self.restarts = ()
         self.bound_project = False
 
     def bind(self, project=None, budget=None, *, schedule=True):
-        cycles, files = {}, []
+        cycles, rule_cycles, files = {}, {}, []
         budget = {"samples": 0, "cells": 0} if budget is None else budget
         if project is not None:
             start = project.start_sample / project.sample_rate
@@ -327,10 +351,16 @@ class FieldChoreography:
                 due = anchor + self.lattice.boundary(cycle, tick)
                 if section < len(restarts) and due >= restarts[section] - EPSILON:
                     continue  # A hit in the outgoing section cannot seed the incoming one.
-                budget["cells"] += len(row.cells)
-                if budget["cells"] > MAX_SCHEDULED_CELLS:
-                    raise ValueError("field inputs exceed 131,072 scheduled cell writes")
-                cycles.setdefault((section, cycle), []).append((tick, hit, ordinal, row.cells))
+                if row.rule:
+                    budget["rule_writes"] = budget.get("rule_writes", 0) + len(row.values)
+                    if budget["rule_writes"] > MAX_RULE_WRITES:
+                        raise ValueError("field inputs exceed 32,768 scheduled rule writes")
+                    rule_cycles.setdefault((section, cycle), []).append((tick, hit, ordinal, row.values))
+                else:
+                    budget["cells"] += len(row.values)
+                    if budget["cells"] > MAX_SCHEDULED_CELLS:
+                        raise ValueError("field inputs exceed 131,072 scheduled cell writes")
+                    cycles.setdefault((section, cycle), []).append((tick, hit, ordinal, row.values))
         lanes = compile_sections(self.sections, cue_positions,
                                  (lo, hi, repeats) if project is not None else None, budget)
         if schedule:
@@ -339,6 +369,8 @@ class FieldChoreography:
             # Chronological last write wins at shared ticks; ties use authored order.
             self.cycles = {cycle: tuple((tick, cells) for tick, _, _, cells in sorted(rows))
                            for cycle, rows in cycles.items()}
+            self.rule_cycles = {cycle: tuple((tick, changes) for tick, _, _, changes in sorted(rows))
+                                for cycle, rows in rule_cycles.items()}
             self.bound_project = project is not None
         return files
 
@@ -386,10 +418,12 @@ class FieldChoreography:
     def values(self, context):
         section, beat = position = self.local_position(context)
         values = self.property_values(context, position=position)
-        events = ()
+        events, edits = (), ()
         if self.lattice is not None:
             cycle, tick = self.lattice.position(beat)
             values["field_ca_generation"] = tick
             if beat >= self.lattice.origin - EPSILON:
                 events = tuple((step, cells) for step, cells in self.cycles.get((section, cycle), ()) if step <= tick)
-        return values, events
+                edits = tuple((step, updates) for step, updates in self.rule_cycles.get((section, cycle), ())
+                              if step <= tick)
+        return values, events, edits

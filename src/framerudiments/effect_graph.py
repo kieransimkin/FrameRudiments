@@ -533,7 +533,7 @@ class EffectGraph:
             for key, program in self.field_choreography.items():
                 config = dict(self.nodes[key].config)
                 config.pop('field_choreography')
-                values, inputs = program.values(context)
+                values, inputs, edits = program.values(context)
                 for prop, value in values.items():
                     if prop == 'opacity':
                         config[prop] = value
@@ -541,6 +541,8 @@ class EffectGraph:
                         config = field_control_apply(config, prop, value)
                 if inputs:
                     config['_field_ca_injections'] = inputs
+                if edits:
+                    config['_field_ca_rule_changes'] = edits
                 configs[key] = config
         for target, value in parameter_values.items():
             if not isinstance(target, tuple) or len(target) != 2:

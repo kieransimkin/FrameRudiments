@@ -9,6 +9,8 @@ authored seeds, root basins, rotating voxel fractals and reaction–diffusion.
 cycles to the song and lets saved peaks and native motions inject cells.
 Use swing and accent patterns, or give each song section its own look with
 [cue-triggered cuts and fades](docs/procedural-imagery.md#give-each-song-section-its-own-look).
+[Timed rule changes](docs/procedural-imagery.md#change-the-rules-without-clearing-the-simulation)
+change how existing cells evolve without clearing the lattice.
 
 [Channel-only colour grading](docs/channel-grade-performance.md) uses native
 lookup tables for brightness, contrast, gamma and posterization, preserving the

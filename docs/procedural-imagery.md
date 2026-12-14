@@ -557,3 +557,63 @@ features, section values can be resolved directly for a seek, without
 running the preceding video frames. The gallery's **Section changes** clip
 uses a deeper click to mark the cue while a Julia palette fades, a root
 basin cuts to another formula, and a crystal switches from surface to slice.
+
+### Change the rules without clearing the simulation
+
+Use `field_choreography.automaton.rule_changes` when a cue should change
+**how existing cells evolve**, rather than select a newly replayed preset.
+For instance, let Life evolve normally, hold whatever pattern actually
+exists at the chorus, then resume Conway's rules at the bridge:
+
+```json
+{
+  "automaton": {
+    "step_beats": 0.25, "steps": 64, "mode": "hold",
+    "rule_changes": [
+      {"cue_labels": ["chorus*"],
+       "values": {"field_ca_birth_mask": 0, "field_ca_survival_mask": 511}},
+      {"cue_labels": ["bridge*"],
+       "values": {"field_ca_birth_mask": null, "field_ca_survival_mask": null}}
+    ]
+  }
+}
+```
+
+This example assumes a 2D Moore neighborhood. The survival mask allows
+any of its nine possible counts; the birth mask disallows all births.
+`null` releases an override back to the node's ordinary rule value, not
+back to its starting cells. The same facility can change a Wolfram rule
+number, spawn or burn probabilities, or Gray–Scott feed and diffusion rates
+while the simulation is in progress.
+
+- A rule change uses the same triggers as cell inputs: explicit `beats`,
+  `cue_labels`, a beat `grid`, or a native `signal` from saved peaks,
+  spectral analysis or DanceRudiments. `offset_beats` schedules a lead or
+  delay. Triggers snap to the next generation boundary, including swing.
+- The cells already visible at generation *n* are kept. The new rule
+  governs *n* → *n+1*, after any cell stamps at generation *n*. Later
+  hits take precedence for a property on the same generation; exact
+  ties follow authoring order. Each rule edit holds until another edit
+  changes it or the lattice resets.
+- Cue restarts and lattice loops reset both the seed and rule overrides.
+  A held sequence retains its last snapshot. Dropping an edit into the
+  last held generation cannot change that snapshot, because there is no
+  next generation.
+- The field manifest lists `timed_rule_settings` for each automaton.
+  Supported controls cover elementary, reversible, totalistic and
+  radius-two rules; Life-like masks and Larger-than-Life ranges;
+  excitable/cyclic thresholds; forest growth and lightning; traffic
+  braking; and Gray–Scott rates. Boundary and neighborhood changes are
+  available where the algorithm supports them. Dimensions, seed, number
+  of states and the algorithm family are not rule edits; they would
+  change the interpretation of existing cells.
+- The renderer replays the same seed, randomness, cell stamps and rule
+  schedule when you seek. Direct motion or section changes to a *base*
+  rule still choose the base for that frame's simulation; use timed edits
+  when the prior generations must retain their prior rules. Up to 24 rule
+  bindings per field and 32,768 expanded rule writes per graph are allowed.
+
+The gallery shows a Rule 90 history taking on Rule 110, a Life pattern
+holding and resuming, and a 3D reaction field changing its kinetics, all
+on the same audible cue. It uses synthetic audio and does not modify the
+song clock or time-stretch the soundtrack.

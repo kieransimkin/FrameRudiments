@@ -13,7 +13,7 @@ from PIL import Image
 
 from .cellular_automata import (
     AUTOMATA, CYCLIC, EXCITABLE, FOREST_FIRE, LIFE_LIKE, RADIUS_TWO_PARITY, REACTION, TERNARY, VARIABLE_STATES,
-    authored_cells, ca_surface, ca_work_units, sample_ca, validate_ca,
+    authored_cells, ca_surface, ca_work_units, sample_ca, timed_rule_fields, validate_ca,
 )
 from .drawn_fractals import DRAWN_DEPTH_LIMITS, DRAWN_FAMILIES, ORBIT_FAMILIES, STROKED_FAMILIES
 from .effect_graph_spatial import _noise
@@ -196,7 +196,7 @@ def field_control_valid(config, name):
 
 def validate_field(config, input_count=None):
     """Validate the complete resolved table before allocating image buffers."""
-    if not isinstance(config, dict) or set(config) - FIELD_FIELDS - _GRAPH_FIELDS - {'_field_ca_injections'}:
+    if not isinstance(config, dict) or set(config) - FIELD_FIELDS - _GRAPH_FIELDS - {'_field_ca_injections', '_field_ca_rule_changes'}:
         raise ValueError('unknown procedural_field property')
     if input_count is not None and (type(input_count) is not int or input_count != 1):
         raise ValueError('procedural_field needs one canvas/coverage reference input')
@@ -225,7 +225,7 @@ def validate_field(config, input_count=None):
         validate_ca(config)
         for _, cells in config.get('_field_ca_injections', ()):
             authored_cells({**config, 'field_ca_initial': cells})
-    elif '_field_ca_injections' in config:
+    elif {'_field_ca_injections', '_field_ca_rule_changes'} & config.keys():
         raise ValueError('a field automaton clock requires a cellular automaton')
     elif 'field_ca_initial' in config:
         raise ValueError('field_ca_initial requires a cellular automaton')
@@ -500,6 +500,8 @@ def field_capabilities(config=None, *, input_count=None):
             'available_families': dict(sorted(AUTOMATA.items())),
             'generation_control': 'field_ca_generation', 'stateless_seek': True,
             'initial_cells': 'field_ca_initial', 'initial_cells_are_static': True,
+            'timed_rule_settings': sorted(timed_rule_fields(family)),
+            'timed_rule_property': 'field_choreography.automaton.rule_changes',
         }
     return result
 

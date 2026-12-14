@@ -72,6 +72,35 @@ RADIUS_TWO_PARITY = sum((n.bit_count() & 1) << n for n in range(32))
 VARIABLE_STATES = EXCITABLE | CYCLIC | {"ca_generations_3d"}
 
 
+def timed_rule_fields(kind):
+    """Controls that alter a transition without changing its state representation."""
+    if kind not in AUTOMATA or kind == "ca_langton_ant":
+        return frozenset()
+    names = {"boundary"}
+    if kind in (LIFE_LIKE | BRAINS | FOREST_FIRE | EXCITABLE | CYCLIC
+                | {"ca_majority_3d", "ca_parity_3d", "ca_wireworld"}):
+        names.add("neighborhood")
+    if kind in LIFE_LIKE:
+        names.update({"birth_mask", "survival_mask"})
+    if kind in EXCITABLE | CYCLIC:
+        names.add("threshold")
+    if kind in FOREST_FIRE:
+        names.update({"fire_growth", "fire_lightning"})
+    if kind in REACTION:
+        names.update({"feed", "kill", "diffusion_u", "diffusion_v"})
+    if kind == "ca_larger_than_life":
+        names.update({"radius", "birth_min", "birth_max", "survive_min", "survive_max"})
+    if kind in {"ca_elementary", "ca_reversible"}:
+        names.add("elementary_rule")
+    if kind in TERNARY:
+        names.add("totalistic_rule")
+    if kind == "ca_radius_two":
+        names.add("radius_two_rule")
+    if kind == "ca_traffic":
+        names.add("traffic_braking")
+    return frozenset("field_ca_" + name for name in names)
+
+
 def _offsets(ndim, neighborhood="moore"):
     return tuple(offset for offset in product((-1, 0, 1), repeat=ndim)
                  if any(offset) and (neighborhood == "moore" or sum(map(abs, offset)) == 1))
@@ -453,12 +482,16 @@ def _inject(grid, cells, v=None):
 def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, wrap,
               rule, neighborhood, states, threshold, birth_mask, survival_mask, totalistic_rule,
               radius_two_rule, ant_speed, traffic_limit, braking, fire_growth, fire_lightning,
-              radius, b_min, b_max, s_min, s_max, feed, kill, diffusion_u, diffusion_v, spots, cells, injections=()):
+              radius, b_min, b_max, s_min, s_max, feed, kill, diffusion_u, diffusion_v, spots, cells,
+              injections=(), rule_schedule=()):
     import numpy as np
 
     inputs = {}
     for tick, stamp in injections:
         inputs.setdefault(tick, []).extend(stamp)
+    edits = {tick: dict(values) for tick, values in rule_schedule}
+    active = {}
+    base_wrap, base_neighborhood = wrap, neighborhood
     dimension = AUTOMATA[kind]
     shape = (width,) if dimension == 1 else (height, width) if dimension == 2 else (depth, height, width)
     stochastic_phases = EXCITABLE | CYCLIC
@@ -491,8 +524,11 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
             if history is not None and tick >= first:
                 history[height - 1 - (generation - tick)] = np.clip(3 * v, 0, 1)
             if tick < generation:
-                u, v = reaction_step(u, v, feed=feed, kill=kill, diffusion_u=diffusion_u,
-                                     diffusion_v=diffusion_v, wrap=wrap)
+                active = edits.get(tick, active)
+                u, v = reaction_step(u, v, feed=active.get("feed", feed), kill=active.get("kill", kill),
+                                     diffusion_u=active.get("diffusion_u", diffusion_u),
+                                     diffusion_v=active.get("diffusion_v", diffusion_v),
+                                     wrap=active.get("boundary", "wrap" if base_wrap else "fixed") == "wrap")
         result = history if history is not None else np.clip(3 * v, 0, 1)
         result.setflags(write=False)
         return result
@@ -507,38 +543,53 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
             if tick >= start:
                 history[height - 1 - (generation - tick)] = grid
             if tick < generation:
+                active = edits.get(tick, active)
+                wrap = active.get("boundary", "wrap" if base_wrap else "fixed") == "wrap"
                 if kind == "ca_totalistic":
-                    grid = totalistic_step(grid, totalistic_rule, wrap)
+                    grid = totalistic_step(grid, active.get("totalistic_rule", totalistic_rule), wrap)
                 elif kind == "ca_traffic":
-                    grid = traffic_step(grid, traffic_limit, braking, rng, wrap)
+                    grid = traffic_step(grid, traffic_limit, active.get("traffic_braking", braking), rng, wrap)
                 elif kind == "ca_radius_two":
-                    grid = radius_two_step(grid, radius_two_rule, wrap)
+                    grid = radius_two_step(grid, active.get("radius_two_rule", radius_two_rule), wrap)
                 elif kind == "ca_reversible_ternary":
-                    previous, grid = grid, reversible_ternary_step(previous, grid, totalistic_rule, wrap)
+                    previous, grid = grid, reversible_ternary_step(
+                        previous, grid, active.get("totalistic_rule", totalistic_rule), wrap)
                 elif kind == "ca_reversible":
-                    previous, grid = grid, reversible_step(previous, grid, rule, wrap)
+                    previous, grid = grid, reversible_step(previous, grid, active.get("elementary_rule", rule), wrap)
                 else:
-                    grid = elementary_step(grid, rule, wrap)
+                    grid = elementary_step(grid, active.get("elementary_rule", rule), wrap)
         grid = history
     else:
-        if kind in LIFE_LIKE:
-            birth, survive = _DEFAULT_RULES[kind]
-            birth_mask = _rule_mask(birth) if birth_mask == -1 else birth_mask
-            default_survival = (range(len(_offsets(dimension, neighborhood)) + 1)
-                                if kind in GROWTH else survive)
-            survival_mask = _rule_mask(default_survival) if survival_mask == -1 else survival_mask
-        offsets = _offsets(dimension, neighborhood)
+        def transition_rules(active):
+            hood = active.get("neighborhood", base_neighborhood)
+            offsets = _offsets(dimension, hood)
+            birth, survive = active.get("birth_mask", birth_mask), active.get("survival_mask", survival_mask)
+            if kind in LIFE_LIKE:
+                default_birth, default_survive = _DEFAULT_RULES[kind]
+                if kind in GROWTH:
+                    default_survive = range(len(offsets) + 1)
+                birth = _rule_mask(default_birth) if birth == -1 else birth
+                survive = _rule_mask(default_survive) if survive == -1 else survive
+            return hood, offsets, birth, survive
+
+        neighborhood, offsets, birth, survive = transition_rules(active)
         for tick in range(generation + 1):
             if tick in inputs:
                 _inject(grid, inputs[tick])
             if tick == generation:
                 break
+            if tick in edits:
+                active = edits[tick]
+                wrap = active.get("boundary", "wrap" if base_wrap else "fixed") == "wrap"
+                neighborhood, offsets, birth, survive = transition_rules(active)
             if kind == "ca_margolus":
                 grid = margolus_step(grid, tick, wrap)
             elif kind == "ca_margolus_3d":
                 grid = margolus_volume_step(grid, tick, wrap)
             elif kind in FOREST_FIRE:
-                grid = forest_step(grid, fire_growth, fire_lightning, rng, wrap=wrap, neighborhood=neighborhood)
+                grid = forest_step(grid, active.get("fire_growth", fire_growth),
+                                   active.get("fire_lightning", fire_lightning), rng,
+                                   wrap=wrap, neighborhood=neighborhood)
             elif kind == "ca_toom":
                 grid = toom_step(grid, wrap)
             elif kind == "ca_majority_3d":
@@ -546,25 +597,29 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
             elif kind == "ca_parity_3d":
                 grid = _neighbor_count(grid, offsets, wrap) & 1
             elif kind in IMMIGRATION:
-                grid = immigration_step(grid, birth_mask, survival_mask, wrap=wrap, neighborhood=neighborhood)
+                grid = immigration_step(grid, birth, survive, wrap=wrap, neighborhood=neighborhood)
             elif kind == "ca_larger_than_life":
-                grid = larger_life_step(grid, radius, (b_min, b_max), (s_min, s_max), wrap)
+                grid = larger_life_step(
+                    grid, active.get("radius", radius),
+                    (active.get("birth_min", b_min), active.get("birth_max", b_max)),
+                    (active.get("survive_min", s_min), active.get("survive_max", s_max)), wrap)
             elif kind in BRAINS:
                 count = _neighbor_count((grid == 1).astype(np.uint8), offsets, wrap)
                 grid = np.where(grid == 1, 2, (grid == 0) & (count == 2)).astype(np.uint8)
             elif kind == "ca_wireworld":
                 grid = wireworld_step(grid, wrap, neighborhood)
             elif kind in EXCITABLE:
-                grid = excitable_step(grid, states, threshold, wrap=wrap, neighborhood=neighborhood)
+                grid = excitable_step(grid, states, active.get("threshold", threshold),
+                                      wrap=wrap, neighborhood=neighborhood)
             elif kind == "ca_generations_3d":
-                grid = generations_step(grid, states, birth_mask, survival_mask,
+                grid = generations_step(grid, states, birth, survive,
                                         wrap=wrap, neighborhood=neighborhood)
             elif kind in CYCLIC:
                 target = (grid + 1) % states
                 count = _neighbor_count(grid, offsets, wrap, target)
-                grid = np.where(count >= threshold, target, grid)
+                grid = np.where(count >= active.get("threshold", threshold), target, grid)
             else:
-                grid = life_step(grid, birth_mask, survival_mask, wrap=wrap, neighborhood=neighborhood)
+                grid = life_step(grid, birth, survive, wrap=wrap, neighborhood=neighborhood)
     grid.setflags(write=False)
     return grid
 
@@ -602,23 +657,60 @@ def ca_settings(config):
 
 def validate_ca(config):
     settings = ca_settings(config)
-    kind, width, height, depth, _, _, _, _, _, _, neighborhood, _, threshold, birth, survive, *_ = settings
+    kind, width, height, depth, *_ = settings
     dimension = AUTOMATA[kind]
     if kind in {"ca_margolus", "ca_margolus_3d"} and (width % 2 or height % 2 or (dimension == 3 and depth % 2)):
         raise ValueError("Margolus block automata require even width and height, and even depth in 3D")
     if width * height * depth > 524_288:
         raise ValueError("procedural cellular automaton exceeds its 524288 cell budget")
+    _validate_rule_parameters(config)
+    if "_field_ca_rule_changes" in config:
+        compile_rule_schedule(config)
+
+
+def _validate_rule_parameters(config):
+    kind = config["field_type"]
+    dimension = AUTOMATA[kind]
+    neighborhood = config.get("field_ca_neighborhood", "moore")
     if kind == "ca_larger_than_life":
-        radius, b0, b1, s0, s1, *_ = settings[-11:]
+        radius = config.get("field_ca_radius", 2)
+        b0, b1 = config.get("field_ca_birth_min", 7), config.get("field_ca_birth_max", 8)
+        s0, s1 = config.get("field_ca_survive_min", 5), config.get("field_ca_survive_max", 9)
         maximum = (2 * radius + 1)**2 - 1
         if not (0 <= b0 <= b1 <= maximum and 0 <= s0 <= s1 <= maximum):
             raise ValueError("Larger-than-Life intervals must be ordered and fit their neighborhood")
     if kind in LIFE_LIKE:
+        birth, survive = config.get("field_ca_birth_mask", -1), config.get("field_ca_survival_mask", -1)
+        if birth == survive == -1:
+            return
         maximum = len(_offsets(dimension, neighborhood))
         if birth >= 1 << (maximum + 1) or survive >= 1 << (maximum + 1):
             raise ValueError("cellular automaton rule mask includes impossible neighbor counts")
-    if kind in (EXCITABLE | CYCLIC) and threshold > len(_offsets(dimension, neighborhood)):
+    if kind in (EXCITABLE | CYCLIC) and config.get("field_ca_threshold", 2) > len(_offsets(dimension, neighborhood)):
         raise ValueError("cellular automaton threshold exceeds the neighborhood size")
+
+
+def compile_rule_schedule(config):
+    """Collapse same-tick writes and validate each full transition state."""
+    from .effect_graph_fields import field_control_apply
+
+    kind = config["field_type"]
+    allowed = timed_rule_fields(kind)
+    by_tick = {}
+    for tick, writes in config.get("_field_ca_rule_changes", ()):
+        by_tick.setdefault(tick, {}).update(writes)
+    active, compiled = {}, []
+    for tick, writes in sorted(by_tick.items()):
+        if writes.keys() - allowed:
+            raise ValueError("rule changes require transition properties compatible with the resolved automaton")
+        for name, value in writes.items():
+            if value is None:
+                active.pop(name, None)
+            else:
+                active[name] = field_control_apply(config, name, value)[name]
+        _validate_rule_parameters({**config, **active})
+        compiled.append((tick, tuple((name.removeprefix("field_ca_"), value) for name, value in sorted(active.items()))))
+    return tuple(compiled)
 
 
 def ca_work_units(config):
@@ -633,6 +725,9 @@ def ca_work_units(config):
         return input_work + w * h + 8 * generation * config.get("field_ca_ant_speed", 32)
     if kind in REACTION or kind == "ca_larger_than_life":
         return input_work + w * h * d * (8 + generation * 36 + 4 * config.get("field_ca_reaction_spots", 0))
+    if any(name == "field_ca_neighborhood" and value == "moore"
+           for _, row in config.get("_field_ca_rule_changes", ()) for name, value in row):
+        neighborhood = "moore"  # Admit work against the largest scheduled stencil.
     multiplier = 3 if kind in (IMMIGRATION | FOREST_FIRE) else 1
     return input_work + w * h * d * (2 + generation * (1 + multiplier * len(_offsets(dimension, neighborhood))))
 
@@ -640,7 +735,10 @@ def ca_work_units(config):
 def ca_surface(config):
     import numpy as np
 
-    grid = _simulate(*ca_settings(config), config.get("_field_ca_injections", ()))
+    cfg = ca_settings(config)
+    schedule = compile_rule_schedule(config) if config.get("_field_ca_rule_changes") else ()
+    grid = _simulate(*cfg, config.get("_field_ca_injections", ()),
+                     tuple((tick, params) for tick, params in schedule if tick < cfg[4]))
     kind = config["field_type"]
     if kind in BRAINS:
         grid = np.array([0., 1., .36])[grid]
