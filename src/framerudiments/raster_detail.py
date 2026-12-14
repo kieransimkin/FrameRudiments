@@ -20,6 +20,7 @@ from .raster_lod_fade import (
     blend_depth_views, depth_for_zoom, frame_depth_weights,
 )
 from .raster_detail_controls import MAX_SEED, META, detail_profile, validate_detail_motion
+from .raster_detail_composite import add_detail, detail_plane, overlay_colour
 
 DETAIL_KEY = "rastermoves_zoom"
 SESSION = frozenset(
@@ -106,6 +107,10 @@ TOP = frozenset(
         "lod_region_pixels",
         "depth_step",
         "lod_feedback_mode",
+        "lod_composite",
+        "lod_detail_gain",
+        "lod_overlay_opacity",
+        "lod_overlay_detail",
         "residency",
         "model_sha256",
         "mask_sha256",
@@ -189,6 +194,20 @@ def _validate_effective(config):
             _path(path)
     step = number(config.get("depth_step", DEFAULT_DEPTH_STEP), "RasterMoves depth_step",
                   minimum=MIN_DEPTH_STEP, maximum=MAX_DEPTH_STEP)
+    composite = config.get("lod_composite", "replace")
+    if composite not in ("replace", "detail_only", "overlay"):
+        raise ValueError("RasterMoves lod_composite must be replace, detail_only or overlay")
+    if composite != "replace" and config.get("lod_feedback_mode") != "full":
+        raise ValueError(f"RasterMoves {composite} requires lod_feedback_mode: full")
+    number(config.get("lod_detail_gain", 1.65), "RasterMoves lod_detail_gain", minimum=0, maximum=4)
+    overlay_detail = config.get("lod_overlay_detail", False)
+    if type(overlay_detail) is not bool or ("lod_overlay_detail" in config and composite != "overlay"):
+        raise ValueError("RasterMoves lod_overlay_detail must be boolean and requires lod_composite: overlay")
+    if "lod_detail_gain" in config and composite != "detail_only" and not overlay_detail:
+        raise ValueError("RasterMoves lod_detail_gain requires detail_only or a detail-only Overlay source")
+    number(config.get("lod_overlay_opacity", 1), "RasterMoves lod_overlay_opacity", minimum=0, maximum=1)
+    if "lod_overlay_opacity" in config and composite != "overlay":
+        raise ValueError("RasterMoves lod_overlay_opacity requires lod_composite: overlay")
     if config.get("lod_feedback_mode", "visible") not in ("visible", "full"):
         raise ValueError("RasterMoves lod_feedback_mode must be visible or full")
     t = integer(config.get("tile_size", 256), "raster detail tile size", minimum=32, maximum=4096)
@@ -443,6 +462,12 @@ class DetailPyramid(DeepZoomBitmap):
         self.fade = config.get("lod_blend", 0.4)
         self.depth_step = config.get("depth_step", DEFAULT_DEPTH_STEP)
         self.full_feedback = config.get("lod_feedback_mode", "visible") == "full"
+        self.composite = config.get("lod_composite", "replace")
+        self.detail_only = self.composite == "detail_only"
+        self.overlay_detail = config.get("lod_overlay_detail", False)
+        self.detail_source = self.detail_only or self.overlay_detail
+        self.detail_gain = config.get("lod_detail_gain", 1.65)
+        self.overlay_opacity = config.get("lod_overlay_opacity", 1)
         self.feedback = {} if self.full_feedback else (feedback or {})
         self.region = config.get("lod_region_pixels")
         self.anchor = tuple(anchor)
@@ -521,7 +546,18 @@ class DetailPyramid(DeepZoomBitmap):
         z = np.clip(((c1 - c0) - x + b) / (2 * b), 0, 1) if c1 < length else 1
         return np.broadcast_to(a * z, (end - start,))
 
-    def region_view(self, level, size, left, top, step, opacity=1.0):
+    def _detail_window(self, size, window):
+        """Apply the detail filter in layer pixels, before camera sampling."""
+        w, h = self.level_size(window.level)
+        left, top, right, bottom = window.roi
+        halo = 6
+        extended = replace(window, roi=(max(0, left-halo), max(0, top-halo),
+                                        min(w, right+halo), min(h, bottom+halo)))
+        return self._render_window(
+            size, extended, prepare=lambda image: detail_plane(image, gain=self.detail_gain if self.overlay_detail else 1)
+        )
+
+    def region_view(self, level, size, left, top, step, opacity=1.0, *, detail=False):
         """Project only this layer's available footprint, with feathered edges."""
         import numpy as np
 
@@ -536,7 +572,7 @@ class DetailPyramid(DeepZoomBitmap):
         roi = (max(0, floor(left+x0*step)-2), max(0, floor(top+y0*step)-2),
                min(w, ceil(left+x1*step)+2), min(h, ceil(top+y1*step)+2))
         window = TileWindow(level, (x0, y0, x1, y1), left, top, step, roi)
-        rgba = self._render_window(size, window)
+        rgba = self._detail_window(size, window) if detail else self._render_window(size, window)
         if level:
             xs = left + (np.arange(x0, x1) + .5) * step
             ys = top + (np.arange(y0, y1) + .5) * step
@@ -653,10 +689,51 @@ class DetailPyramid(DeepZoomBitmap):
             self.shared_cache.popitem(last=False)
         return tile
 
+    def _composite_depths(self, size, camera, original_render, opacities):
+        result = original_render()
+        if self.detail_source and self.detail_gain == 0:
+            return result
+        for level, opacity in sorted(opacities.items()):
+            if self.composite == "overlay":
+                opacity *= self.overlay_opacity
+            if opacity <= 0:
+                continue
+            self._check_precision(level)
+            window = self.plan(size, camera, level=level)
+            if window is None:
+                continue
+            if self.region:
+                patch = self.region_view(level, size, window.left, window.top, window.step, opacity, detail=self.detail_source)
+            else:
+                patch = (self._detail_window(size, window) if self.detail_source
+                         else self._render_window(size, window))
+                if opacity < 1:
+                    patch.putalpha(patch.getchannel("A").point(lambda v: round(v * opacity)))
+            if self.detail_only:
+                result = add_detail(result, patch, self.detail_gain)
+            else:
+                result = overlay_colour(result, patch)
+        return result
+
     def generate(self, size, camera, original_render, *, depth_weights=None, regional_opacity=None):
         ratio = camera.get("field_camera_zoom", 1) / self.native_zoom(size)
         if ratio <= 1:
             return original_render()
+        if self.composite != "replace":
+            if self.region:
+                opacities = regional_opacity or {}
+            elif depth_weights is not None:
+                # A conventional fade blends complete views. Detail-only is
+                # cumulative: a deeper requested view also carries forward the earlier layers.
+                opacities = {i: sum(w for level, w in depth_weights.items() if level >= i)
+                             for i in range(1, max(depth_weights) + 1)}
+            else:
+                level = depth_for_zoom(ratio, 1, self.depth_step)
+                phase = log2(ratio / self.depth_step ** (level - 1)) / log2(self.depth_step)
+                t = min(1, max(0, phase / self.fade))
+                opacities = dict.fromkeys(range(1, level), 1.)
+                opacities[level] = t*t*(3-2*t)
+            return self._composite_depths(size, camera, original_render, opacities)
         if self.region:
             result = original_render()
             for level, opacity in sorted((regional_opacity or {}).items()):
@@ -819,6 +896,7 @@ class RasterDetail:
             stack_sha256=stack,
             depth_step=pipeline.depth_step,
             lod_feedback_mode=config.get("lod_feedback_mode", "visible"),
+            lod_composite=config.get("lod_composite", "replace"),
             new_tiles=pipeline.built,
             model_calls=self.engine.generated_tiles - before,
             new_tiles_by_depth=dict(sorted(pipeline.built_by_depth.items())),

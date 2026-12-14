@@ -528,3 +528,36 @@ before applying the pixel-by-pixel feather.
 This mode needs at least two fade frames, a fixed in-image anchor and no
 pan or drift. It never starts generation at or below native 1:1. Leaving
 `lod_region_pixels` unset retains the full-frame blend.
+
+
+### Add detail without replacing the underlying view
+
+Set `"lod_composite": "detail_only"` and `"lod_feedback_mode": "full"`
+in `rastermoves_zoom` to retain the existing frame and add only fine
+luminance variations from each depth. This works with regional reveals,
+frame-timed fades and the zoom-distance fade. `lod_detail_gain` sets
+the amount (0–4, default 1.65); 0 returns the original view. The default
+`"lod_composite": "replace"` is the existing colour/alpha crossfade.
+
+Detail is extracted in the generated layer's own pixel grid before
+projection, with preserved underlying coverage and reduced contribution
+where a new edge would cancel a strong existing edge. The mode does not
+carry the new layer's broad colour, change the fade clock, or change any
+model inputs. It leaves native pixels untouched until the native cutoff.
+Depending on the source, preserving the older texture and colour can
+look quite different from a replacement fade.
+
+Set `"lod_composite": "overlay"` (also with full feedback) for the
+standard RGB Overlay blend. It multiplies where the underlying channel
+is dark and screens where it is light; incoming mid-grey is effectively
+neutral. The incoming layer's footprint and fade control where and how
+strongly it applies. Set `lod_overlay_opacity` (0–1, default 1) to cap
+each depth’s Overlay opacity; lower values reduce colour buildup across
+many levels. Unlike detail-only, this can change the underlying
+colour and contrast and is not guaranteed to preserve every fine edge.
+
+
+For Overlay without most of the colour drift, also set
+`"lod_overlay_detail": true`. That keeps the same Overlay blend math but
+feeds it a neutral-grey luminance band instead of the full colour tile.
+`lod_detail_gain` controls the input texture contrast for this variant.

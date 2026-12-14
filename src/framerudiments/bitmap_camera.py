@@ -200,11 +200,13 @@ class DeepZoomBitmap:
                 roi.paste(tile.crop((lx-tx, ly-ty, rx-tx, ry-ty)), (lx-left, ly-top))
         return roi
 
-    def _render_window(self, size, plan):
+    def _render_window(self, size, plan, *, prepare=None):
         result = Image.new("RGBA", size)
         x0, y0, x1, y1 = plan.destination
         left, top = plan.roi[:2]
         roi = self.read_region(plan.level, plan.roi)
+        if prepare is not None:
+            roi = prepare(roi)
         delta_x, delta_y = plan.left + x0*plan.step - left, plan.top + y0*plan.step - top
         if plan.step == 1 and delta_x.is_integer() and delta_y.is_integer():
             ox, oy = int(delta_x), int(delta_y)
