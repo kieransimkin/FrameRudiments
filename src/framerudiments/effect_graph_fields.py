@@ -1,7 +1,7 @@
 """M7.5 deterministic procedural RGBA textures, mattes and vector fields.
 
 One reference input supplies canvas dimensions and optional coverage, never RGB.
-Resolved DanceRudiment values are the sole animation input. Reuse M7.3 value
+Animation comes from resolved beat tracks and DanceRudiment values. Reuse M7.3 value
 noise and M6.4 palette interpolation; do not introduce a second clock or RNG.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from PIL import Image
 
 from .cellular_automata import (
     AUTOMATA, CYCLIC, EXCITABLE, FOREST_FIRE, LIFE_LIKE, RADIUS_TWO_PARITY, REACTION, TERNARY, VARIABLE_STATES,
-    ca_surface, ca_work_units, sample_ca, validate_ca,
+    authored_cells, ca_surface, ca_work_units, sample_ca, validate_ca,
 )
 from .drawn_fractals import DRAWN_DEPTH_LIMITS, DRAWN_FAMILIES, ORBIT_FAMILIES, STROKED_FAMILIES
 from .effect_graph_spatial import _noise
@@ -137,7 +137,7 @@ FIELD_DEFAULTS = {
     'field_ca_slice': .5, 'field_ca_view': 'oblique',
     'field_ca_boundary': 'fixed', 'field_ca_neighborhood': 'moore', 'field_ca_seed_mode': 'auto',
 }
-FIELD_FIELDS = frozenset(FIELD_DEFAULTS) | {'field_palette', 'field_ca_initial'}
+FIELD_FIELDS = frozenset(FIELD_DEFAULTS) | {'field_palette', 'field_ca_initial', 'field_choreography'}
 FIELD_CONTROLS = frozenset(FIELD_ENUMS) | frozenset(FIELD_RANGES)
 _VECTORS = {
     'field_scale', 'field_center', 'field_offset', 'field_julia_c',
@@ -196,7 +196,7 @@ def field_control_valid(config, name):
 
 def validate_field(config, input_count=None):
     """Validate the complete resolved table before allocating image buffers."""
-    if not isinstance(config, dict) or set(config) - FIELD_FIELDS - _GRAPH_FIELDS:
+    if not isinstance(config, dict) or set(config) - FIELD_FIELDS - _GRAPH_FIELDS - {'_field_ca_injections'}:
         raise ValueError('unknown procedural_field property')
     if input_count is not None and (type(input_count) is not int or input_count != 1):
         raise ValueError('procedural_field needs one canvas/coverage reference input')
@@ -217,8 +217,16 @@ def validate_field(config, input_count=None):
     _number(config.get('opacity', 1), 'opacity', (0, 1))
     validate_overlay(_palette_config(config))
     family = config.get('field_type')
+    if 'field_choreography' in config:
+        from .field_choreography import parse_choreography
+
+        parse_choreography(config)
     if family in AUTOMATA:
         validate_ca(config)
+        for _, cells in config.get('_field_ca_injections', ()):
+            authored_cells({**config, 'field_ca_initial': cells})
+    elif '_field_ca_injections' in config:
+        raise ValueError('a field automaton clock requires a cellular automaton')
     elif 'field_ca_initial' in config:
         raise ValueError('field_ca_initial requires a cellular automaton')
     if family == 'mandelbox' and abs(config.get('field_volume_box_scale', -1.7)) < 1.1:
@@ -396,7 +404,10 @@ def field_parameter_descriptors(config=None, *, input_count=None):
         base = name.split('.')[0]
         value = config.get('opacity', 1) if name == 'opacity' else field_control_base(config, name)
         default = 1 if name == 'opacity' else field_control_base({}, name)
-        item = dict(value=value, default=default, animatable=True, active=base in active)
+        clock_owned = name == 'field_ca_generation' and 'automaton' in config.get('field_choreography', {})
+        item = dict(value=value, default=default, animatable=not clock_owned, active=base in active)
+        if clock_owned:
+            item['driver'] = 'field_choreography.automaton'
         if name in FIELD_ENUMS:
             item.update(type='boolean' if name == 'field_invert' else 'enum',
                         choices=sorted(FIELD_ENUMS[name]), interpolation='discrete')
@@ -452,6 +463,12 @@ def field_capabilities(config=None, *, input_count=None):
         'max_pixels': MAX_PIXELS, 'max_dimension': MAX_DIMENSION,
         'max_tile_pixels': MAX_TILE_PIXELS, 'max_work_units': MAX_WORK_UNITS,
         'controls': field_parameter_descriptors(config, input_count=input_count),
+    }
+    result['choreography'] = {
+        'property': 'field_choreography', 'clock_choices': ['continuous', 'source'],
+        'trigger_choices': ['beats', 'signal'], 'injection_snap': 'next_generation',
+        'tracks': 'numeric field controls', 'max_tracks': 32, 'max_input_bindings': 16,
+        'configured': deepcopy(config.get('field_choreography')),
     }
     family = config.get('field_type', 'noise')
     if family in FRACTAL_FAMILIES:

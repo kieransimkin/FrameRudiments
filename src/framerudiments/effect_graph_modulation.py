@@ -57,6 +57,12 @@ class EffectGraphControls:
         self.files = []
         self.range_evidence = []
         self._style_ranges = {}
+        budget = {"samples": 0, "cells": 0}
+        for program in getattr(graph, "field_choreography", {}).values():
+            self.files.extend(program.bind(project, budget, schedule=context_at is not None))
+        if self.files and context_at is not None:
+            # Keep event recordings in the project's canonical input checks.
+            project.inputs.extend(self.files)
         for index, (row, node, prop, choices, interval) in enumerate(validated):
             proxy = {k: v for k, v in row.items() if k not in {"node", "property", "choices"}}
             proxy["target"] = "style.value"
@@ -86,7 +92,10 @@ class EffectGraphControls:
                 index = max(0, min(len(choices) - 1, round(value)))
                 result[key] = choices[index]
             else:
-                start = result.get(key, graph.base_control_value(node, prop))
+                program = getattr(graph, "field_choreography", {}).get(node)
+                track = program.tracks.get(prop) if program else None
+                base = track.sample(program.beat(ctx)) if track else graph.base_control_value(node, prop)
+                start = result.get(key, base)
                 result[key] = _combine(start, value, driver.combine, driver.weight)
         # The graph validates the final numeric range at evaluation time.
         return result

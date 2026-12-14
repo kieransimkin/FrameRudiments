@@ -5,6 +5,8 @@ fractal palette and adds deterministic 1D, 2D and 3D cellular automata. The
 [gallery](https://kieransimkin.github.io/FrameRudiments/procedural-imagery/)
 compares twenty-nine fractals and forty-one cellular treatments, including
 authored seeds, root basins, rotating voxel fractals and reaction–diffusion.
+[Beat choreography](docs/procedural-imagery.md#beat-choreography) locks repeat
+cycles to the song and lets saved peaks and native motions inject cells.
 
 [Channel-only colour grading](docs/channel-grade-performance.md) uses native
 lookup tables for brightness, contrast, gamma and posterization, preserving the

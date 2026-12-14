@@ -5,11 +5,17 @@ import argparse
 from contextlib import ExitStack
 from copy import deepcopy
 import hashlib
+import json
+import math
+from array import array
 from html import escape
 from pathlib import Path
 import subprocess
+import sys
+import wave
 from tempfile import TemporaryDirectory
 
+from dancerudiments_authoring.recording import Recording, RecordingClock, write_recording
 from PIL import Image, ImageDraw, ImageFont
 
 from framerudiments import CELLULAR_AUTOMATA, GEOMETRIC_FRACTAL_FAMILIES, Project
@@ -133,6 +139,31 @@ AUTHORED_LATTICES = (
     ("3D Growth Lattice", "ca_growth_3d", {"field_ca_neighborhood": "orthogonal",
                                          "field_ca_density": .55, "field_ca_birth_mask": 1 << 2}),
 )
+CHOREOGRAPHED = (
+    ("Julia / four-beat orbit", "julia", dict(
+        field_scale=[56, 56], field_julia_iterations=48, field_julia_orbit_radius=.24,
+        field_choreography=dict(tracks=[
+            dict(property="field_julia_phase", period_beats=4, keyframes=[[0, -1], [1, 1]]),
+            dict(property="field_julia_zoom", period_beats=1, keyframes=[[0, 1.22], [.72, .94], [1, 1.22]]),
+        ]))),
+    ("Life / bass-hit gliders", "ca_life", dict(
+        field_ca_width=24, field_ca_height=16, field_ca_initial=[],
+        field_choreography=dict(automaton=dict(step_beats=.125, steps=32, inputs=[
+            dict(signal=dict(motion=dict(kind="analysis", axes=["bass_peak"], interpolate=False),
+                             axis="level", threshold=.6, release=-.4, fire_at_start=True, cooldown_beats=.25),
+                 cells=[[10, 4, 1], [11, 5, 1], [9, 6, 1], [10, 6, 1], [11, 6, 1]]),
+        ])))),
+    ("3D reaction / native motion", "ca_reaction_diffusion_3d", dict(
+        field_ca_width=25, field_ca_height=25, field_ca_depth=23, field_ca_view="density",
+        field_ca_initial=[], field_gamma=.45, field_contrast=2.3,
+        field_choreography=dict(automaton=dict(step_beats=1/64, steps=256, inputs=[
+            dict(signal=dict(motion=dict(kind="named", pattern="circle", rate=.5),
+                             axis="x", fire_at_start=True, threshold=.65, release=-.55),
+                 cells=[[10 + x, 10 + y, 9 + z, 1] for x in range(5) for y in range(5) for z in range(5)]),
+            dict(beats=[1, 3], cells=[[15 + x, 14 + y, 8 + z, 1]
+                                     for x in range(4) for y in range(4) for z in range(5)]),
+        ])))),
+)
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -141,6 +172,11 @@ PALETTE = [
     {"id": "paper", "position": 1, "color": "#fff8db"},
 ]
 WIDTH, HEIGHT, FPS, FRAME_COUNT = 192, 128, 15, 30
+
+
+def control(prop, pattern, span):
+    return {"id": prop, "node": "field", "property": prop, "axis": "x",
+            "motion": {"kind": "named", "pattern": pattern}, "range": span}
 
 
 def config(original, field, settings):
@@ -152,10 +188,6 @@ def config(original, field, settings):
         "id": "field", "type": "procedural_field", "inputs": ["frame"], "field_type": field,
         "field_output": "color", "field_palette": PALETTE,
     }
-
-    def control(prop, pattern, span):
-        return {"id": prop, "node": "field", "property": prop, "axis": "x",
-                "motion": {"kind": "named", "pattern": pattern}, "range": span}
 
     if field.startswith("ca_"):
         is_1d = CELLULAR_AUTOMATA[field] == 1
@@ -204,6 +236,48 @@ def config(original, field, settings):
     return data
 
 
+def choreographed_project(data, directory):
+    """Pin one original click track and a matching, explicitly synthetic peak lane."""
+    wave_path = directory / "choreography.wav"
+    rate = 48000
+    samples = array("h")
+    for i in range(4 * rate):
+        seconds = i / rate
+        beat = int(2 * seconds)
+        age = seconds - beat * .5
+        samples.append(round(24000 * math.exp(-48 * age) * math.sin(2 * math.pi * (92 if beat % 2 == 0 else 184) * age)
+                             * min(1., age * 750)))
+    if sys.byteorder != "little":
+        samples.byteswap()
+    with wave.open(str(wave_path), "wb") as wav:
+        wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        wav.writeframes(samples.tobytes())
+
+    def ref(path):
+        return dict(path=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+    audio = ref(wave_path)
+    data["audio"].update(source=audio, fade_seconds=0)
+    data["clock"]["authority"] = "synthetic click score"
+    peak_path = directory / "choreography-peaks.json"
+    write_recording(peak_path, Recording(
+        "synthetic_bass_peaks", ("bass_peak",),
+        tuple((1. if pip % 128 < 5 else -1.,) for pip in range(512)),
+        RecordingClock(120, "synthetic click score", "confirmed", 0, "supplied", 0),
+        json.dumps({"axes": [{"name": "bass_peak", "source_sha256": audio["sha256"]}]}),
+    ))
+    node = data["effect_graph"]["nodes"][-1]
+    for row in node["field_choreography"].get("automaton", {}).get("inputs", []):
+        motion = row.get("signal", {}).get("motion", {})
+        if motion.get("kind") == "analysis":
+            motion.update(file=ref(peak_path), source_sha256=audio["sha256"])
+    # Existing presets keep their motion bindings. In this demo the deliberate
+    # score owns orbit and generation; separate live properties remain drivable.
+    data["effect_graph_controls"] = ([control("field_contrast", "lfo_breathe", [1.4, 3])]
+                                      if node["field_type"] == "ca_reaction_diffusion_3d" else [])
+    return wave_path, audio["sha256"]
+
+
 def build(output, font, ffmpeg):
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -226,10 +300,12 @@ def build(output, font, ffmpeg):
             ("rotating-lattices", "Reaction histories, reversible blocks and cyclic waves", ROTATING_LATTICE_DEMOS),
             ("gaskets-and-basins", "New gaskets and Halley root basins", GASKET_FRACTALS),
             ("authored-lattices", "Authored seeds and growing lattices", AUTHORED_LATTICES),
+            ("beat-choreography", "Beat-locked choreography and timed inputs (with sound)", CHOREOGRAPHED),
         ):
             frames = scratch / slug
             frames.mkdir()
             hashes = [set() for _ in examples]
+            audio_path, audio_sha = None, None
             columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2, "orbit-fractals": 2,
                        "voxel-fractals": 2, "reaction-automata": 2, "folded-volumes": 2}.get(slug, 3)
             rows = (len(examples) + columns - 1) // columns
@@ -237,7 +313,10 @@ def build(output, font, ffmpeg):
                 compositors = []
                 for i, (_, field, settings) in enumerate(examples):
                     project = create_demo(frames / f"scene-{i}", str(font), width=WIDTH, height=HEIGHT)
-                    write_json(project, config(Project.load(project), field, settings))
+                    data = config(Project.load(project), field, deepcopy(settings))
+                    if slug == "beat-choreography":
+                        audio_path, audio_sha = choreographed_project(data, project.parent)
+                    write_json(project, data)
                     compositor = Compositor(Project.load(project))
                     stack.callback(compositor.close)
                     compositors.append(compositor)
@@ -259,6 +338,7 @@ def build(output, font, ffmpeg):
             video = output / f"{slug}.mp4"
             subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
                             "-framerate", str(FPS), "-i", str(frames / "frame-%03d.png"),
+                            *(["-i", str(audio_path), "-c:a", "aac", "-shortest"] if audio_path else []),
                             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
                             str(video)], check=True)
             subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-xerror",
@@ -266,6 +346,8 @@ def build(output, font, ffmpeg):
             sections.append({
                 "title": title, "video": video.name, "poster": f"{slug}.png",
                 "sha256": hashlib.sha256(video.read_bytes()).hexdigest(), "fps": FPS, "frames": FRAME_COUNT,
+                **({"audio": {"kind": "synthetic click score", "source_sha256": audio_sha,
+                              "bpm": 120, "first_beat_seconds": 0}} if audio_sha else {}),
                 "examples": [{"label": label, "field_type": field, "overrides": overrides,
                               "distinct_frames": len(hashes[i])}
                              for i, (label, field, overrides) in enumerate(examples)],
@@ -281,8 +363,9 @@ def build(output, font, ffmpeg):
         '<style>body{margin:2rem auto;padding:0 1rem;max-width:68rem;background:#071124;'
         'color:#fff8db;font:1rem system-ui}a{color:#2ef1c4}video{width:100%;height:auto}</style>'
         '<a href="../">Visualisation Atlas</a><h1>Procedural imagery</h1>'
-        '<p>Silent synthetic examples rendered by the compositor. Native DanceRudiments motions drive '
-        'the fractal camera and the automata generations.</p>' + blocks +
+        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the final clip with sound '
+        'to hear the beat grid: the Julia orbit closes over four beats, low hits stamp Life gliders, and '
+        'native motion and authored beats seed a 3D reaction field.</p>' + blocks +
         '<a href="evidence.json">Render evidence</a></html>\n', encoding="utf-8")
     write_json(output / "evidence.json", {"schema": "framerudiments.procedural-imagery-gallery.v1",
                                         "sections": sections})

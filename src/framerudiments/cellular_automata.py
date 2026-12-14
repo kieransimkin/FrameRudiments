@@ -160,7 +160,7 @@ def margolus_volume_step(grid, phase, wrap, *, inverse=False):
     return np.roll(work, (p,) * 3, (0, 1, 2)) if wrap else work
 
 
-def langton_grid(shape, steps, seed, wrap, initial=None):
+def langton_grid(shape, steps, seed, wrap, initial=None, *, inputs=None):
     """One ant: turn right on white, left on black, flip, then move."""
     import numpy as np
 
@@ -169,15 +169,24 @@ def langton_grid(shape, steps, seed, wrap, initial=None):
     y, x = h // 2, w // 2
     heading = seed % 4
     offsets = ((-1, 0), (0, 1), (1, 0), (0, -1))
-    for _ in range(steps):
+    alive = True
+    for step in range(steps + 1):
+        if inputs:
+            _inject(grid, inputs.get(step, ()))
+        if not alive or step == steps:
+            continue
         heading = (heading + (1 if grid[y, x] == 0 else -1)) % 4
         grid[y, x] ^= 1
         dy, dx = offsets[heading]
         ny, nx = y + dy, x + dx
         if not wrap and not (0 <= ny < h and 0 <= nx < w):
-            return grid
-        y, x = ny % h, nx % w
-    grid[y, x] = 2  # Presentation-only marker; never fed back into a transition.
+            if not inputs:
+                return grid
+            alive = False
+        else:
+            y, x = ny % h, nx % w
+    if alive:
+        grid[y, x] = 2  # Presentation-only marker; never fed back into a transition.
     return grid
 
 
@@ -431,20 +440,33 @@ def _seed(shape, mode, seed, density, states):
     return grid
 
 
+def _inject(grid, cells, v=None):
+    for *coord, state in cells:
+        index = tuple(reversed(coord))
+        # Gray–Scott takes a concentration stamp rather than discrete cell states.
+        grid[index] = state if v is None else 1 - .5 * state
+        if v is not None:
+            v[index] = .25 * state
+
+
 @lru_cache(maxsize=8)
 def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, wrap,
               rule, neighborhood, states, threshold, birth_mask, survival_mask, totalistic_rule,
               radius_two_rule, ant_speed, traffic_limit, braking, fire_growth, fire_lightning,
-              radius, b_min, b_max, s_min, s_max, feed, kill, diffusion_u, diffusion_v, spots, cells):
+              radius, b_min, b_max, s_min, s_max, feed, kill, diffusion_u, diffusion_v, spots, cells, injections=()):
     import numpy as np
 
+    inputs = {}
+    for tick, stamp in injections:
+        inputs.setdefault(tick, []).extend(stamp)
     dimension = AUTOMATA[kind]
     shape = (width,) if dimension == 1 else (height, width) if dimension == 2 else (depth, height, width)
     stochastic_phases = EXCITABLE | CYCLIC
     seed_states = states if kind in stochastic_phases else 3 if kind in (IMMIGRATION | TERNARY) else 2
     if kind == "ca_langton_ant":
         initial = _authored_grid(shape, cells) if cells is not None else None
-        grid = langton_grid(shape, generation * ant_speed, seed, wrap, initial)
+        grid = langton_grid(shape, generation * ant_speed, seed, wrap, initial,
+                            inputs={tick * ant_speed: stamp for tick, stamp in inputs.items()})
         grid.setflags(write=False)
         return grid
     if cells is not None:
@@ -464,6 +486,8 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
         history = np.zeros((height, width), dtype=np.float64) if dimension == 1 else None
         first = max(0, generation - height + 1)
         for tick in range(generation + 1):
+            if tick in inputs:
+                _inject(u, inputs[tick], v)
             if history is not None and tick >= first:
                 history[height - 1 - (generation - tick)] = np.clip(3 * v, 0, 1)
             if tick < generation:
@@ -478,6 +502,8 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
         start = max(0, generation - height + 1)
         previous = np.zeros_like(grid)
         for tick in range(generation + 1):
+            if tick in inputs:
+                _inject(grid, inputs[tick])
             if tick >= start:
                 history[height - 1 - (generation - tick)] = grid
             if tick < generation:
@@ -502,7 +528,11 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
                                 if kind in GROWTH else survive)
             survival_mask = _rule_mask(default_survival) if survival_mask == -1 else survival_mask
         offsets = _offsets(dimension, neighborhood)
-        for tick in range(generation):
+        for tick in range(generation + 1):
+            if tick in inputs:
+                _inject(grid, inputs[tick])
+            if tick == generation:
+                break
             if kind == "ca_margolus":
                 grid = margolus_step(grid, tick, wrap)
             elif kind == "ca_margolus_3d":
@@ -595,21 +625,22 @@ def ca_work_units(config):
     settings = ca_settings(config)
     kind, w, h, d, generation, _, _, _, _, _, neighborhood, *_ = settings
     dimension = AUTOMATA[kind]
+    input_work = 8 * sum(len(cells) for _, cells in config.get("_field_ca_injections", ()))
     if dimension == 1:
         weight = 36 if kind in REACTION else 12 if kind in {"ca_radius_two", "ca_traffic"} else 4
-        return w * (h + weight * (generation + 1))
+        return input_work + w * (h + weight * (generation + 1))
     if kind == "ca_langton_ant":
-        return w * h + 8 * generation * config.get("field_ca_ant_speed", 32)
+        return input_work + w * h + 8 * generation * config.get("field_ca_ant_speed", 32)
     if kind in REACTION or kind == "ca_larger_than_life":
-        return w * h * d * (8 + generation * 36 + 4 * config.get("field_ca_reaction_spots", 0))
+        return input_work + w * h * d * (8 + generation * 36 + 4 * config.get("field_ca_reaction_spots", 0))
     multiplier = 3 if kind in (IMMIGRATION | FOREST_FIRE) else 1
-    return w * h * d * (2 + generation * (1 + multiplier * len(_offsets(dimension, neighborhood))))
+    return input_work + w * h * d * (2 + generation * (1 + multiplier * len(_offsets(dimension, neighborhood))))
 
 
 def ca_surface(config):
     import numpy as np
 
-    grid = _simulate(*ca_settings(config))
+    grid = _simulate(*ca_settings(config), config.get("_field_ca_injections", ()))
     kind = config["field_type"]
     if kind in BRAINS:
         grid = np.array([0., 1., .36])[grid]

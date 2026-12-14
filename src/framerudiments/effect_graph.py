@@ -14,10 +14,11 @@ from PIL import Image, ImageColor
 from .effect_graph_parameters import GENERIC_DEFAULTS, generic_control_bounds, graph_parameter_descriptors
 
 from .effect_graph_fields import (
-    FIELD_CONTROLS, FIELD_ENUMS, FIELD_FIELDS, field_capabilities,
+    AUTOMATA, FIELD_CONTROLS, FIELD_ENUMS, FIELD_FIELDS, field_capabilities,
     field_control_apply, field_control_base, field_control_valid,
     render_procedural_field, validate_field,
 )
+from .field_choreography import FieldChoreography
 from .effect_graph_raster import (
     RASTER_CONTROLS, RASTER_ENUMS, RASTER_FIELDS, raster_capabilities,
     raster_control_apply, raster_control_base, render_raster_with_alpha, validate_raster,
@@ -268,6 +269,14 @@ class EffectGraph:
             self.order.append(key)
 
         visit(self.output)
+        self.field_choreography = {}
+        budget = {'samples': 0, 'cells': 0}
+        for key in self.order:
+            cfg = self.nodes[key].config
+            if 'field_choreography' in cfg:
+                program = FieldChoreography(cfg)
+                program.bind(budget=budget)
+                self.field_choreography[key] = program
         # Only nodes reachable from the selected output participate in execution.
         # The compositor uses this set to validate provider names at preparation
         # and to supply transparent images for valid but inactive layers.
@@ -298,6 +307,9 @@ class EffectGraph:
                 and node.config.get('transition_style') != 'gl_transition'):
             raise ValueError('GL time controls require gl_transition style')
         if node is not None and node.kind == 'procedural_field':
+            if (property_name == 'field_ca_generation'
+                    and 'automaton' in node.config.get('field_choreography', {})):
+                raise ValueError('the field automaton clock owns field_ca_generation')
             if property_name == 'opacity' or field_control_valid(node.config, property_name):
                 return
             raise ValueError('unknown procedural_field control target')
@@ -517,6 +529,19 @@ class EffectGraph:
         if not isinstance(parameter_values, Mapping):
             raise ValueError('parameter_values must be a mapping')
         configs = {}
+        if context is not None:
+            for key, program in self.field_choreography.items():
+                config = dict(self.nodes[key].config)
+                config.pop('field_choreography')
+                values, inputs = program.values(context)
+                for prop, value in values.items():
+                    if prop == 'opacity':
+                        config[prop] = value
+                    else:
+                        config = field_control_apply(config, prop, value)
+                if inputs:
+                    config['_field_ca_injections'] = inputs
+                configs[key] = config
         for target, value in parameter_values.items():
             if not isinstance(target, tuple) or len(target) != 2:
                 raise ValueError('graph control target must be (node_id, property)')
@@ -627,6 +652,9 @@ class EffectGraph:
             if self.nodes[key].kind == 'filter':
                 validate_filter(config, len(self.nodes[key].inputs))
             if self.nodes[key].kind == 'procedural_field':
+                program = self.field_choreography.get(key)
+                if program and program.lattice and config.get('field_type') not in AUTOMATA:
+                    raise ValueError('a field automaton clock requires a cellular automaton')
                 validate_field(config, len(self.nodes[key].inputs))
             if self.nodes[key].kind == 'raster_effect':
                 validate_raster(config, len(self.nodes[key].inputs))

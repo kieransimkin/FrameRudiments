@@ -315,3 +315,124 @@ modulate `field_ca_generation`, not the cell array.
 The gallery uses exact authored cells for the glider, ternary seed and
 2D growth example. It also shows randomly seeded Day & Night and a
 3D growth example with a named neighbourhood and explicit birth mask.
+
+## Beat choreography
+
+Add `field_choreography` to any `procedural_field` node. It uses the
+project's existing beat grid, including variable-tempo sections and the
+original first-beat offset. Nothing is retimed: the source audio, lyrics,
+cues and frame clock are unchanged. `clock: "continuous"` (default) keeps
+counting across excerpt repeats; `"source"` resets with the repeated audio.
+
+### Animate a fractal orbit and other properties
+
+This fragment completes a Julia orbit every four beats and pushes the camera
+in at the start of every beat. Each track has its own period and origin in
+beats. `keyframes` are strictly increasing `[phase, value]` pairs spanning
+0 to 1. The final key describes the approach to the boundary; the next cycle
+begins at phase 0. Use matching endpoint values for a seamless scalar loop,
+or `[-1, 1]` for a full turn on a normalized periodic phase/rotation control.
+
+```json
+{
+  "id": "orbit",
+  "type": "procedural_field",
+  "inputs": ["frame"],
+  "field_type": "julia",
+  "field_output": "color",
+  "field_julia_orbit_radius": 0.24,
+  "field_choreography": {
+    "clock": "continuous",
+    "tracks": [
+      {"property": "field_julia_phase", "period_beats": 4,
+       "origin_beat": 0, "keyframes": [[0, -1], [1, 1]]},
+      {"property": "field_julia_zoom", "period_beats": 1,
+       "keyframes": [[0, 1.22], [0.7, 0.94], [1, 1.22]]}
+    ]
+  }
+}
+```
+
+Tracks accept up to 32 numeric controls per effect, including opacity, palette
+channels, camera coordinates, render parameters and applicable rule settings.
+Choose `interpolation: "linear"` (default) or `"step"`. Integer properties
+round as with existing graph bindings. Continue to use
+`effect_graph_controls` for any independent named DanceRudiment, recorded
+axis, peak envelope or frequency-band mapping, including categorical controls
+with `choices`. If both target the same property, a motion's `set` replaces
+the tracked value (or blends by `weight`); `add`, `multiply`, `min` and
+`max` operate on the tracked value. Direct explicit overrides take priority.
+All values must still satisfy the field's normal constraints after modulation.
+
+### Advance and inject into an automaton
+
+This Life field starts empty. It takes one generation per eighth-note
+subdivision (half a beat), starts over every four beats and receives an
+authored glider at beat 0. It can also place a second glider when a pinned
+StemLab peak lane crosses a threshold. Replace the example path and checksum
+with the actual recording's pin, and `kick_peak` with an axis it exports.
+
+```json
+{
+  "id": "cells",
+  "type": "procedural_field",
+  "inputs": ["frame"],
+  "field_type": "ca_life",
+  "field_output": "color",
+  "field_ca_initial": [],
+  "field_choreography": {
+    "automaton": {
+      "origin_beat": 0, "step_beats": 0.5, "steps": 8, "mode": "loop",
+      "inputs": [
+        {"beats": [0], "cells": [[9,8,1], [10,9,1], [8,10,1], [9,10,1], [10,10,1]]},
+        {
+          "signal": {
+            "motion": {"kind": "analysis", "axes": ["kick_peak"], "interpolate": false,
+              "file": {"path": "peaks.json",
+                       "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}},
+            "axis": "level", "threshold": 0.65, "release": -0.4, "cooldown_beats": 0.5
+          },
+          "cells": [[21,19,1], [22,20,1], [20,21,1], [21,21,1], [22,21,1]]
+        }
+      ]
+    }
+  }
+}
+```
+
+To trigger from DanceRudiments instead, use a motion such as
+`{"kind":"named","pattern":"circle","rate":0.5}` with axis `"x"`.
+A `beat-envelope` and the `"pulse"` axis are useful for regular subdivisions,
+accents and swing. Signals use the particle system's rising-edge scheduler:
+`threshold` and lower `release` operate on a normalized −1…1 axis,
+`cooldown_beats` suppresses retriggers, `sample_hz` sets scan resolution
+(10–120, default 120), and `fire_at_start` controls an initially high signal.
+Sampling is offline, not a new beat detector or audio analysis pass.
+
+- `loop` displays generations 0 through `steps - 1`, then returns to its
+  original seed. `hold` displays through generation `steps` and stays there.
+  The clock owns generation when enabled. Without it, the existing manual
+  generation or native generation bindings remain unchanged.
+- A hit lands on the first generation boundary at or after the hit; it is
+  visible on that boundary and affects subsequent generations. Each beat is
+  absolute on the selected clock, not an instruction to stamp again on
+  every lattice loop. Use a repeating signal or list more beats for that.
+  Inputs before the origin or after a held lattice's final boundary are
+  ignored. With a loop, an input landing on a reset belongs to the new cycle.
+- `cells` are `[x,state]`, `[x,y,state]` or `[x,y,z,state]`.
+  A state of 0 clears a cell; reaction–diffusion instead sets the corresponding
+  pair of concentrations. If stamps share a cell and a tick, the later hit
+  wins; a tie uses the later listed input. Existing caps still apply, with up
+  to 16 input bindings and 4,096 authored cells per node. Motion scanning and
+  expanded writes are also bounded across the graph.
+- Each frame replays the necessary generations from the seed and its event
+  schedule, so reverse-order seeks and independent render chunks agree.
+  Modulating a rule or seed selects the simulation using that frame's
+  resolved settings; it does not log historical rule edits. Use input stamps
+  when the change must persist through later generations of the same cycle.
+
+The gallery's **Beat-locked choreography and timed inputs** clip has an
+original synthetic click score, a checksum-pinned synthetic bass peak lane
+and a named native motion. The other examples remain silent. This is a
+render and synchronization fixture, not evidence of beat extraction accuracy
+on a song.
