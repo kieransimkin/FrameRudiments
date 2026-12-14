@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 
 from .drawn_fractals import DRAWN_FAMILIES, sample_drawn_fractal
+from .voxel_fields import VOLUME_FRACTALS
 
 
 NORMALIZED_PERIOD = (-1.0, 1.0)
@@ -20,7 +21,7 @@ ESCAPE_FRACTAL_FAMILIES = frozenset({
 GEOMETRIC_FRACTAL_FAMILIES = DRAWN_FAMILIES | {
     "sierpinski_triangle", "sierpinski_carpet", "cantor_dust", "vicsek",
 }
-FRACTAL_FAMILIES = ESCAPE_FRACTAL_FAMILIES | GEOMETRIC_FRACTAL_FAMILIES | {"newton"}
+FRACTAL_FAMILIES = ESCAPE_FRACTAL_FAMILIES | GEOMETRIC_FRACTAL_FAMILIES | VOLUME_FRACTALS | {"newton"}
 
 _FAMILY_CENTERS = {
     "mandelbrot": (-0.5, 0.0),
@@ -87,6 +88,13 @@ def _plane(u, v, *, zoom, rotation, center):
     real = (cosine * u + sine * v) / zoom + center_x
     imag = (-sine * u + cosine * v) / zoom + center_y
     return real.astype(complex) + 1j * imag
+
+
+def projected_volume_coordinates(u, v, *, center, zoom, rotation, orbit_radius, phase):
+    """Apply the planar camera to a projection of a real volume."""
+    shift = julia_constant(center, orbit_radius, phase)
+    plane = _plane(u, v, zoom=zoom, rotation=rotation, center=(shift.real, shift.imag))
+    return plane.real, plane.imag
 
 
 def julia_constant(center, orbit_radius: float, phase: float) -> complex:

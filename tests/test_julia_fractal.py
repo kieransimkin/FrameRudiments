@@ -97,8 +97,9 @@ def test_multi_point_gradient_and_fractal_controls_are_exposed():
     assert fractal["available_families"] == [
         "anti_buddhabrot", "barnsley_fern", "buddhabrot", "buffalo", "burning_ship", "cantor_dust",
         "celtic", "celtic_mandelbar", "dragon_curve", "h_tree", "heart", "hexaflake", "hilbert_curve",
-        "julia", "koch_snowflake", "levy_c", "mandelbrot", "newton", "perpendicular_ship",
-        "pythagoras_tree", "sierpinski_carpet", "sierpinski_pentagon", "sierpinski_triangle", "tricorn", "vicsek",
+        "julia", "koch_snowflake", "levy_c", "mandelbrot", "mandelbulb", "menger_sponge", "newton",
+        "perpendicular_ship", "pythagoras_tree", "quaternion_julia", "sierpinski_carpet", "sierpinski_pentagon",
+        "sierpinski_tetrahedron", "sierpinski_triangle", "tricorn", "vicsek",
     ]
     assert fractal["motion_normalized_range"] == [-1, 1]
     assert fractal["periodic_control_span"] == 2

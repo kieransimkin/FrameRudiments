@@ -16,6 +16,7 @@ from framerudiments import CELLULAR_AUTOMATA, GEOMETRIC_FRACTAL_FAMILIES, Projec
 from framerudiments.compositor import Compositor
 from framerudiments.demo import create_demo
 from framerudiments.io import write_json
+from framerudiments.voxel_fields import VOLUME_FRACTALS
 
 
 FRACTALS = (
@@ -85,6 +86,21 @@ AUTOMATA_TRANSPORT = (
                                            "field_ca_density": .73, "field_ca_fire_lightning": .002}),
     ("3D Voxel Majority", "ca_majority_3d", {"field_ca_density": .71, "field_ca_view": "density"}),
 )
+VOXEL_FRACTAL_DEMOS = (
+    ("Menger Sponge", "menger_sponge", {"field_volume_detail": 2}),
+    ("Sierpiński Tetrahedron", "sierpinski_tetrahedron", {"field_volume_detail": 3}),
+    ("Mandelbulb / section", "mandelbulb", {"field_volume_view": "slice"}),
+    ("Quaternion Julia", "quaternion_julia",
+     {"field_volume_view": "density", "field_julia_c": [-.38, .56], "field_volume_julia_j": .13}),
+)
+REACTION_DEMOS = (
+    ("2D Larger-than-Life", "ca_larger_than_life", {"field_ca_density": .58, "field_ca_seed_mode": "random"}),
+    ("3D Brian's Brain", "ca_brians_brain_3d", {"field_ca_density": .39, "field_ca_neighborhood": "orthogonal"}),
+    ("2D Reaction–Diffusion", "ca_reaction_diffusion",
+     {"field_ca_width": 72, "field_ca_height": 56, "field_ca_boundary": "wrap", "field_ca_reaction_spots": 7}),
+    ("3D Reaction–Diffusion", "ca_reaction_diffusion_3d",
+     {"field_ca_view": "density", "field_ca_boundary": "wrap", "field_ca_reaction_spots": 9, "field_gamma": .68}),
+)
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -116,9 +132,21 @@ def config(original, field, settings):
         generation_span = [56, 136] if is_1d else [0, 16] if field == "ca_generations_3d" else [0, 30]
         generation_span = {"ca_langton_ant": [2, 365], "ca_immigration_3d": [0, 14],
                            "ca_parity_3d": [0, 18]}.get(field, generation_span)
+        if field.startswith("ca_reaction_diffusion"):
+            generation_span = [0, 385]
+        elif field == "ca_brians_brain_3d":
+            generation_span = [0, 12]
         controls = [control("field_ca_generation", "akwf_round_saw", generation_span)]
         if settings.get("field_ca_view") == "slice":
             controls.append(control("field_ca_slice", "lfo_breathe", [.27, .72]))
+    elif field in VOLUME_FRACTALS:
+        node.update(field_scale=[119, 119], field_volume_size=43, field_volume_detail=3)
+        controls = [control("field_fractal_rotation", "sway", [-.16, .16]),
+                    control("field_fractal_zoom", "lfo_breathe", [.94, 1.18])]
+        if settings.get("field_volume_view") == "slice":
+            controls.append(control("field_volume_slice", "lfo_breathe", [.24, .73]))
+        if field == "quaternion_julia":
+            controls.append(control("field_volume_julia_section", "sway", [-.25, .25]))
     else:
         geometric = field in GEOMETRIC_FRACTAL_FAMILIES
         node.update(field_scale=[114, 114] if geometric else [49, 49],
@@ -151,11 +179,14 @@ def build(output, font, ffmpeg):
             ("propagating-automata", "Wider neighborhoods, species and motion", PROPAGATING_AUTOMATA),
             ("orbit-fractals", "Orbit densities and polygon lattices", ORBIT_FRACTALS),
             ("transport-automata", "Traffic, majority rules and regrowing fires", AUTOMATA_TRANSPORT),
+            ("voxel-fractals", "Voxel fractals in projection and section", VOXEL_FRACTAL_DEMOS),
+            ("reaction-automata", "Wide neighborhoods, refractory waves and reaction–diffusion", REACTION_DEMOS),
         ):
             frames = scratch / slug
             frames.mkdir()
             hashes = [set() for _ in examples]
-            columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2, "orbit-fractals": 2}.get(slug, 3)
+            columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2, "orbit-fractals": 2,
+                       "voxel-fractals": 2, "reaction-automata": 2}.get(slug, 3)
             rows = (len(examples) + columns - 1) // columns
             with ExitStack() as stack:
                 compositors = []
@@ -176,7 +207,7 @@ def build(output, font, ffmpeg):
                         sheet.paste(image, (x, y))
                         draw.text((x + 8, y + HEIGHT + 3), label, font=font_face, fill="#fff8db")
                     sheet.save(frames / f"frame-{n:03d}.png")
-                    if n == (7 if slug == "propagating-automata" else 18):
+                    if n == (7 if slug in {"propagating-automata", "reaction-automata"} else 18):
                         sheet.save(output / f"{slug}.png")
             if any(len(values) < 2 for values in hashes):
                 raise RuntimeError(f"Static gallery examples: {[x[0] for x, h in zip(examples, hashes) if len(h) < 2]}")

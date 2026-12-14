@@ -12,7 +12,7 @@ import math
 from PIL import Image
 
 from .cellular_automata import (
-    AUTOMATA, EXCITABLE, FOREST_FIRE, LIFE_LIKE, RADIUS_TWO_PARITY, VARIABLE_STATES,
+    AUTOMATA, EXCITABLE, FOREST_FIRE, LIFE_LIKE, RADIUS_TWO_PARITY, REACTION, VARIABLE_STATES,
     ca_surface, ca_work_units, sample_ca, validate_ca,
 )
 from .drawn_fractals import DRAWN_DEPTH_LIMITS, DRAWN_FAMILIES, ORBIT_FAMILIES, STROKED_FAMILIES
@@ -20,7 +20,9 @@ from .effect_graph_spatial import _noise
 from .fractals import (
     ESCAPE_FRACTAL_FAMILIES, FRACTAL_FAMILIES, escape_time_field,
     GEOMETRIC_FRACTAL_FAMILIES, geometric_fractal_field, julia_escape_field, newton_fractal_field,
+    projected_volume_coordinates,
 )
+from .voxel_fields import VOLUME_FRACTALS, prepared_voxel_field
 from .effect_graph_layer_overlays import (
     DEFAULT_STOPS, _gradient_lut, _gradient_paint, overlay_control_apply,
     overlay_control_base, overlay_parameter_descriptors, stop_control_parts, validate_overlay,
@@ -40,6 +42,7 @@ FIELD_ENUMS = {
     'field_ca_neighborhood': frozenset({'moore', 'orthogonal'}),
     'field_ca_seed_mode': frozenset({'auto', 'single', 'random', 'cluster'}),
     'field_ca_view': frozenset({'slice', 'density', 'oblique'}),
+    'field_volume_view': frozenset({'slice', 'density', 'oblique'}),
     'field_vector': frozenset({'independent', 'gradient', 'curl'}),
     'field_color_space': frozenset({'srgb', 'linear_srgb', 'oklab'}),
     'field_interpolation': frozenset({'linear', 'smoothstep', 'constant'}),
@@ -77,6 +80,13 @@ FIELD_RANGES = {
     'field_ca_ant_speed': (1, 128),
     'field_ca_traffic_limit': (1, 12), 'field_ca_traffic_braking': (0, 1),
     'field_ca_fire_growth': (0, 1), 'field_ca_fire_lightning': (0, 1),
+    'field_volume_size': (16, 96), 'field_volume_slice': (0, 1), 'field_volume_detail': (1, 6),
+    'field_volume_power': (2, 8), 'field_volume_iterations': (4, 64),
+    'field_volume_julia_section': (-1, 1), 'field_volume_julia_j': (-1, 1), 'field_volume_julia_k': (-1, 1),
+    'field_ca_radius': (2, 6), 'field_ca_birth_min': (0, 168), 'field_ca_birth_max': (0, 168),
+    'field_ca_survive_min': (0, 168), 'field_ca_survive_max': (0, 168),
+    'field_ca_feed': (0, .1), 'field_ca_kill': (0, .1),
+    'field_ca_diffusion_u': (0, .2), 'field_ca_diffusion_v': (0, .2), 'field_ca_reaction_spots': (0, 32),
     'field_ca_width': (4, 512), 'field_ca_height': (4, 512), 'field_ca_depth': (2, 64),
     'field_ca_generation': (0, 512), 'field_ca_density': (0, 1),
     'field_ca_elementary_rule': (0, 255), 'field_ca_states': (3, 16),
@@ -110,6 +120,13 @@ FIELD_DEFAULTS = {
     'field_ca_radius_two_rule': RADIUS_TWO_PARITY, 'field_ca_ant_speed': 32,
     'field_ca_traffic_limit': 5, 'field_ca_traffic_braking': .28,
     'field_ca_fire_growth': .016, 'field_ca_fire_lightning': .001,
+    'field_volume_size': 48, 'field_volume_slice': .5, 'field_volume_view': 'oblique', 'field_volume_detail': 3,
+    'field_volume_power': 8, 'field_volume_iterations': 16,
+    'field_volume_julia_section': 0, 'field_volume_julia_j': 0, 'field_volume_julia_k': 0,
+    'field_ca_radius': 2, 'field_ca_birth_min': 7, 'field_ca_birth_max': 8,
+    'field_ca_survive_min': 5, 'field_ca_survive_max': 9,
+    'field_ca_feed': .035, 'field_ca_kill': .059,
+    'field_ca_diffusion_u': .16, 'field_ca_diffusion_v': .08, 'field_ca_reaction_spots': 0,
     'field_ca_width': 64, 'field_ca_height': 64, 'field_ca_depth': 24,
     'field_ca_generation': 48, 'field_ca_density': .34,
     'field_ca_elementary_rule': 30, 'field_ca_states': 6, 'field_ca_threshold': 2,
@@ -132,6 +149,9 @@ _INTEGERS = {
     'field_ca_birth_mask', 'field_ca_survival_mask', 'field_ca_totalistic_rule',
     'field_fractal_raster_size', 'field_fractal_stroke', 'field_ca_radius_two_rule', 'field_ca_ant_speed',
     'field_ca_traffic_limit',
+    'field_volume_size', 'field_volume_detail', 'field_volume_power', 'field_volume_iterations',
+    'field_ca_reaction_spots',
+    'field_ca_radius', 'field_ca_birth_min', 'field_ca_birth_max', 'field_ca_survive_min', 'field_ca_survive_max',
 }
 _GRAPH_FIELDS = {'id', 'type', 'inputs', 'opacity'}
 MAX_PIXELS = 33_177_600
@@ -271,6 +291,21 @@ def _active(config):
             active.add('field_fractal_stroke')
         if kind in (ORBIT_FAMILIES | {'barnsley_fern'}):
             active.add('field_seed')
+    elif kind in VOLUME_FRACTALS:
+        active.update({'field_scale', 'field_center', 'field_offset', 'field_angle',
+                       'field_fractal_center', 'field_fractal_orbit_radius', 'field_fractal_phase',
+                       'field_fractal_zoom', 'field_fractal_rotation', 'field_volume_size', 'field_volume_view'})
+        if config.get('field_volume_view') == 'slice':
+            active.add('field_volume_slice')
+        if kind in {'menger_sponge', 'sierpinski_tetrahedron'}:
+            active.add('field_volume_detail')
+        else:
+            active.add('field_volume_iterations')
+        if kind == 'mandelbulb':
+            active.add('field_volume_power')
+        if kind == 'quaternion_julia':
+            active.update({'field_julia_c', 'field_volume_julia_j',
+                           'field_volume_julia_k', 'field_volume_julia_section'})
     elif kind in AUTOMATA:
         dimension = AUTOMATA[kind]
         active.update({
@@ -287,12 +322,20 @@ def _active(config):
         elif dimension == 1:
             active.add({'ca_totalistic': 'field_ca_totalistic_rule', 'ca_radius_two': 'field_ca_radius_two_rule'}
                        .get(kind, 'field_ca_elementary_rule'))
-        elif kind not in {'ca_langton_ant', 'ca_margolus', 'ca_toom'}:
+        elif kind not in (REACTION | {'ca_langton_ant', 'ca_margolus', 'ca_toom', 'ca_larger_than_life'}):
             active.add('field_ca_neighborhood')
         if dimension == 3:
             active.update({'field_ca_depth', 'field_ca_view'})
             if config.get('field_ca_view') == 'slice':
                 active.add('field_ca_slice')
+        if kind in REACTION:
+            active.update({'field_ca_feed', 'field_ca_kill', 'field_ca_diffusion_u', 'field_ca_diffusion_v',
+                           'field_ca_reaction_spots'})
+            if config.get('field_ca_reaction_spots', 0):
+                active.difference_update({'field_ca_seed_mode', 'field_ca_density'})
+        if kind == 'ca_larger_than_life':
+            active.update({'field_ca_radius', 'field_ca_birth_min', 'field_ca_birth_max',
+                           'field_ca_survive_min', 'field_ca_survive_max'})
         if kind in FOREST_FIRE:
             active.update({'field_ca_fire_growth', 'field_ca_fire_lightning'})
         if kind in LIFE_LIKE:
@@ -406,7 +449,8 @@ def field_capabilities(config=None, *, input_count=None):
             'escape_time': family in ESCAPE_FRACTAL_FAMILIES,
             'newton_basin': family == 'newton',
             'geometric': family in GEOMETRIC_FRACTAL_FAMILIES,
-            'sampled_mask': family in DRAWN_FAMILIES,
+            'sampled_mask': family in (DRAWN_FAMILIES | VOLUME_FRACTALS),
+            'volume': family in VOLUME_FRACTALS,
             'motion_normalized_range': [-1, 1],
             'periodic_control_span': 2,
             'periodic_control_radians': 2 * math.pi,
@@ -489,6 +533,13 @@ def _scalar(u, v, config, ca=None):
             zoom=config.get('field_fractal_zoom', 1),
             rotation=config.get('field_fractal_rotation', 0),
         )
+    elif kind in VOLUME_FRACTALS:
+        x, y = projected_volume_coordinates(
+            u, v, center=config.get('field_fractal_center', [0, 0]),
+            orbit_radius=config.get('field_fractal_orbit_radius', 0), phase=config.get('field_fractal_phase', 0),
+            zoom=config.get('field_fractal_zoom', 1), rotation=config.get('field_fractal_rotation', 0),
+        )
+        value = sample_ca(ca, x, y)
     elif kind in AUTOMATA:
         value = sample_ca(ca, u, v)
     elif kind == 'newton':
@@ -603,6 +654,12 @@ def field_work_units(size, config):
         if kind in ORBIT_FAMILIES:
             work[kind] = 2 * (1 << (depth + 9)) * (16 + 8 * depth)
         simulation += config.get('field_fractal_raster_size', 512)**2 + 8 * work[kind]
+    if kind in VOLUME_FRACTALS:
+        samples = config.get('field_volume_size', 48)**3
+        cost = (12 * config.get('field_volume_detail', 3) if kind in {'menger_sponge', 'sierpinski_tetrahedron'}
+                else 24 * config.get('field_volume_iterations', 16))
+        simulation += samples * (cost + 3)
+        per_sample = 10
     return simulation + size[0] * size[1] * per_sample * evaluations
 
 
@@ -631,6 +688,10 @@ def render_procedural_field(reference, config, *, original_alpha=None, tile_rows
         ca = ca_surface(config)
         if 'field_scale' not in config:
             config = {**config, 'field_scale': reference.size}
+    elif config.get('field_type') in VOLUME_FRACTALS:
+        ca = prepared_voxel_field(config)
+        if 'field_scale' not in config:
+            config = {**config, 'field_scale': [min(reference.size)] * 2}
     mode = config.get('field_output', 'grayscale')
     alpha_source = config.get('field_alpha_source', 'opaque')
     coverage = (None if alpha_source == 'opaque' else

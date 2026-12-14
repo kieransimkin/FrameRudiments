@@ -203,3 +203,37 @@ visual simulation presets, not calibrated models of traffic or wildfires.
 
 Background: [Nagel and Schreckenberg, *A cellular automaton model for freeway traffic*](https://doi.org/10.1051/jp1:1992277);
 [Drossel and Schwabl, *Self-organized critical forest-fire model*](https://doi.org/10.1103/PhysRevLett.69.1629).
+
+## Voxel fractals and reaction fields
+
+These fractal modes evaluate actual 3D volumes. The compositor then
+samples an oblique depth-shaded view, density projection or Z slice
+(`field_volume_view`; `field_volume_slice` selects 0–1).
+
+| Field type | Construction and controls |
+| --- | --- |
+| `menger_sponge` | Recursively remove any subcube with two or three middle ternary coordinates; `field_volume_detail` 1–6. |
+| `sierpinski_tetrahedron` | Recursively keep the four corners of a tetrahedron using barycentric membership; `field_volume_detail` 1–6. |
+| `mandelbulb` | Bounded spherical-power iteration at the 3D sample positions; `field_volume_power` 2–8 and `field_volume_iterations` 4–64. |
+| `quaternion_julia` | Quaternion quadratic escape field, sampled on a 3D section of its 4D domain. Set `field_volume_julia_section` for the fixed real coordinate, `field_julia_c` for the real and i terms of the constant, and `field_volume_julia_j` / `field_volume_julia_k` for its other terms. |
+
+`field_volume_size` sets the cube's logical resolution (16–96 cells per
+axis), not the final render size. Use the existing fractal pan, zoom and
+rotation to position the finished projection in the frame; they do not
+rotate a virtual 3D camera. Changing the Z slice on the same volume is
+cheap. Animating the quaternion section changes the volume itself.
+
+| Field type | Dimensions | Update rule |
+| --- | ---: | --- |
+| `ca_larger_than_life` | 2 | Count a square neighbourhood excluding the cell itself. `field_ca_radius` 2–6 and inclusive birth and survival intervals are configurable. Defaults: radius 2, B7–8/S5–9. |
+| `ca_brians_brain_3d` | 3 | Off, firing and refractory cells. Exactly two firing neighbours activate an off cell, including neighbours on adjacent slices. |
+| `ca_reaction_diffusion` | 2 | Gray–Scott-style continuous concentrations updated on a discrete lattice; palette input comes from the second concentration. |
+| `ca_reaction_diffusion_3d` | 3 | The same reaction with a six-neighbour diffusion stencil that includes adjacent slices. |
+
+Reaction–diffusion is a continuous-state lattice, not a binary automaton.
+Use `field_ca_feed`, `field_ca_kill` and the two diffusion coefficients
+`field_ca_diffusion_u` / `field_ca_diffusion_v`. Set `field_ca_reaction_spots` to seed a repeatable set of discs or spheres instead of the usual lattice seed. Fixed edges use an
+external reservoir of (1,0); wrap tiles across each axis. Simulation
+steps are bounded, repeatable on seek and independent of audio timing.
+The gallery uses synthetic seeds and is not a scientific calibration.
+See [Pearson, *Complex Patterns in a Simple System*](https://doi.org/10.1126/science.261.5118.189).

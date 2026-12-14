@@ -4,6 +4,8 @@ from __future__ import annotations
 from functools import lru_cache
 from itertools import product
 
+from .voxel_fields import project_voxels
+
 
 AUTOMATA = {
     "ca_elementary": 1,
@@ -23,6 +25,8 @@ AUTOMATA = {
     "ca_langton_ant": 2,
     "ca_toom": 2,
     "ca_forest_fire": 2,
+    "ca_larger_than_life": 2,
+    "ca_reaction_diffusion": 2,
     "ca_life_3d": 3,
     "ca_excitable_3d": 3,
     "ca_generations_3d": 3,
@@ -30,6 +34,8 @@ AUTOMATA = {
     "ca_parity_3d": 3,
     "ca_forest_fire_3d": 3,
     "ca_majority_3d": 3,
+    "ca_brians_brain_3d": 3,
+    "ca_reaction_diffusion_3d": 3,
     "ca_crystal_3d": 3,
 }
 _DEFAULT_RULES = {
@@ -46,6 +52,8 @@ LIFE_LIKE = frozenset(_DEFAULT_RULES)
 EXCITABLE = frozenset({"ca_excitable", "ca_excitable_3d"})
 IMMIGRATION = frozenset({"ca_immigration", "ca_immigration_3d"})
 FOREST_FIRE = frozenset({"ca_forest_fire", "ca_forest_fire_3d"})
+REACTION = frozenset({"ca_reaction_diffusion", "ca_reaction_diffusion_3d"})
+BRAINS = frozenset({"ca_brians_brain", "ca_brians_brain_3d"})
 RADIUS_TWO_PARITY = sum((n.bit_count() & 1) << n for n in range(32))
 VARIABLE_STATES = EXCITABLE | {"ca_cyclic", "ca_generations_3d"}
 
@@ -272,6 +280,50 @@ def toom_step(grid, wrap):
     return ((grid + _shift(grid, (-1, 0), wrap) + _shift(grid, (0, 1), wrap)) >= 2).astype(grid.dtype)
 
 
+def larger_life_step(grid, radius, birth, survive, wrap):
+    """Count the square neighborhood (minus center) via an integral image."""
+    import numpy as np
+
+    width = 2 * radius + 1
+    cells = np.pad(grid, radius, mode="wrap" if wrap else "constant")
+    sums = np.pad(cells, ((1, 0), (1, 0))).cumsum(0, dtype=np.int32).cumsum(1, dtype=np.int32)
+    n = sums[width:, width:] - sums[:-width, width:] - sums[width:, :-width] + sums[:-width, :-width] - grid
+    return np.where(grid, (n >= survive[0]) & (n <= survive[1]),
+                    (n >= birth[0]) & (n <= birth[1])).astype(np.uint8)
+
+
+def _laplacian(values, wrap, exterior):
+    offsets = _offsets(values.ndim, "orthogonal")
+    shifted = values - exterior
+    result = -len(offsets) * shifted
+    for offset in offsets:
+        result += _shift(shifted, offset, wrap)
+    return result
+
+
+def reaction_step(u, v, *, feed, kill, diffusion_u, diffusion_v, wrap):
+    """Gray–Scott update; step .6 keeps the diffusion term within its 3D limit."""
+    import numpy as np
+
+    transfer = u * v * v
+    a = u + .6 * (diffusion_u * _laplacian(u, wrap, 1) - transfer + feed * (1 - u))
+    b = v + .6 * (diffusion_v * _laplacian(v, wrap, 0) + transfer - (feed + kill) * v)
+    return np.clip(a, 0, 1), np.clip(b, 0, 1)
+
+
+def reaction_spots(shape, count, seed):
+    import numpy as np
+
+    grid = np.zeros(shape, dtype=bool)
+    radius = max(2, min(shape) // 8)
+    rng = np.random.Generator(np.random.PCG64(seed))
+    coordinates = np.ogrid[tuple(slice(n) for n in shape)]
+    for _ in range(count):
+        center = [rng.integers(n // 5, max(n // 5 + 1, n - n // 5)) for n in shape]
+        grid |= sum((axis - c) ** 2 for axis, c in zip(coordinates, center)) <= radius**2
+    return grid
+
+
 def _seed(shape, mode, seed, density, states):
     import numpy as np
 
@@ -298,7 +350,8 @@ def _seed(shape, mode, seed, density, states):
 @lru_cache(maxsize=8)
 def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, wrap,
               rule, neighborhood, states, threshold, birth_mask, survival_mask, totalistic_rule,
-              radius_two_rule, ant_speed, traffic_limit, braking, fire_growth, fire_lightning):
+              radius_two_rule, ant_speed, traffic_limit, braking, fire_growth, fire_lightning,
+              radius, b_min, b_max, s_min, s_max, feed, kill, diffusion_u, diffusion_v, spots):
     import numpy as np
 
     dimension = AUTOMATA[kind]
@@ -316,6 +369,16 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
         trees = np.flatnonzero(grid)
         if trees.size:
             grid.flat[trees[trees.size // 2]] = 2
+    if kind in REACTION:
+        if spots:
+            grid = reaction_spots(shape, spots, seed)
+        u, v = 1. - .5 * grid, .25 * grid
+        for _ in range(generation):
+            u, v = reaction_step(u, v, feed=feed, kill=kill, diffusion_u=diffusion_u,
+                                 diffusion_v=diffusion_v, wrap=wrap)
+        result = np.clip(3 * v, 0, 1)
+        result.setflags(write=False)
+        return result
     if dimension == 1:
         # A scrolling history. Keep only the requested window, newest row at bottom.
         history = np.zeros((height, width), dtype=np.uint8)
@@ -355,7 +418,9 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
                 grid = _neighbor_count(grid, offsets, wrap) & 1
             elif kind in IMMIGRATION:
                 grid = immigration_step(grid, birth_mask, survival_mask, wrap=wrap, neighborhood=neighborhood)
-            elif kind == "ca_brians_brain":
+            elif kind == "ca_larger_than_life":
+                grid = larger_life_step(grid, radius, (b_min, b_max), (s_min, s_max), wrap)
+            elif kind in BRAINS:
                 count = _neighbor_count((grid == 1).astype(np.uint8), offsets, wrap)
                 grid = np.where(grid == 1, 2, (grid == 0) & (count == 2)).astype(np.uint8)
             elif kind == "ca_wireworld":
@@ -398,6 +463,11 @@ def ca_settings(config):
         config.get("field_ca_radius_two_rule", RADIUS_TWO_PARITY), config.get("field_ca_ant_speed", 32),
         config.get("field_ca_traffic_limit", 5), config.get("field_ca_traffic_braking", .28),
         config.get("field_ca_fire_growth", .016), config.get("field_ca_fire_lightning", .001),
+        config.get("field_ca_radius", 2), config.get("field_ca_birth_min", 7), config.get("field_ca_birth_max", 8),
+        config.get("field_ca_survive_min", 5), config.get("field_ca_survive_max", 9),
+        config.get("field_ca_feed", .035), config.get("field_ca_kill", .059),
+        config.get("field_ca_diffusion_u", .16), config.get("field_ca_diffusion_v", .08),
+        config.get("field_ca_reaction_spots", 0),
     )
 
 
@@ -409,6 +479,11 @@ def validate_ca(config):
         raise ValueError("Margolus block automata require even width and height")
     if width * height * depth > 524_288:
         raise ValueError("procedural cellular automaton exceeds its 524288 cell budget")
+    if kind == "ca_larger_than_life":
+        radius, b0, b1, s0, s1, *_ = settings[-10:]
+        maximum = (2 * radius + 1)**2 - 1
+        if not (0 <= b0 <= b1 <= maximum and 0 <= s0 <= s1 <= maximum):
+            raise ValueError("Larger-than-Life intervals must be ordered and fit their neighborhood")
     if kind in LIFE_LIKE:
         maximum = len(_offsets(dimension, neighborhood))
         if birth >= 1 << (maximum + 1) or survive >= 1 << (maximum + 1):
@@ -425,6 +500,8 @@ def ca_work_units(config):
         return w * (h + (12 if kind in {"ca_radius_two", "ca_traffic"} else 4) * (generation + 1))
     if kind == "ca_langton_ant":
         return w * h + 8 * generation * config.get("field_ca_ant_speed", 32)
+    if kind in REACTION or kind == "ca_larger_than_life":
+        return w * h * d * (8 + generation * 36 + 4 * config.get("field_ca_reaction_spots", 0))
     multiplier = 3 if kind in (IMMIGRATION | FOREST_FIRE) else 1
     return w * h * d * (2 + generation * (1 + multiplier * len(_offsets(dimension, neighborhood))))
 
@@ -434,8 +511,8 @@ def ca_surface(config):
 
     grid = _simulate(*ca_settings(config))
     kind = config["field_type"]
-    if kind == "ca_brians_brain":
-        return np.array([0., 1., .36])[grid]
+    if kind in BRAINS:
+        grid = np.array([0., 1., .36])[grid]
     if kind == "ca_wireworld":
         return np.array([0., 1., .66, .23])[grid]
     if kind == "ca_langton_ant":
@@ -456,20 +533,8 @@ def ca_surface(config):
         grid = levels[grid]
     if grid.ndim == 2:
         return grid
-    view = config.get("field_ca_view", "oblique")
-    if view == "slice":
-        return grid[round(config.get("field_ca_slice", .5) * (grid.shape[0] - 1))]
-    if view == "density":
-        return np.sqrt(grid.mean(axis=0))
-    # Orthographic oblique front-to-back depth cue: no hidden layer pokes through.
-    depth, height, width = grid.shape
-    result = np.zeros((height + (depth - 1) // 3, width + (depth - 1) // 2))
-    for z, layer in enumerate(grid):
-        x, y = z // 2, (depth - 1 - z) // 3
-        window = result[y:y+height, x:x+width]
-        visible = layer != 0
-        window[visible] = layer[visible] * (.42 + .58 * z / (depth - 1))
-    return result
+    return project_voxels(grid, config.get("field_ca_view", "oblique"),
+                          config.get("field_ca_slice", .5))
 
 
 def sample_ca(surface, u, v):
