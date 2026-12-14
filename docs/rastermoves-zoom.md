@@ -113,18 +113,53 @@ absolute or project-relative. Native Python plugin entry points require
 both `external_plugins: true` and an explicit runtime opt-in:
 `FRAMERUDIMENTS_TRUST_RASTERMOVES_PLUGINS=1`.
 
-Sizing is
-per requested crop: the model's result must contain at least 2× each
-input dimension, and is normalized onto the next dyadic grid. Without
-a sizing override, the requested output scale is 2×; a model with a
-higher native scale still runs at its native scale. A 1× model requires
-the optional generation/refinement stage. RasterMoves' GUI controls
-for browsing/downloading and CLI batch, tracing, output format and
-comparison actions are not per-tile inference controls.
+### Depth spacing versus model scale
+
+Set `rastermoves_zoom.depth_step` (1.25–4, default 2) to control the
+geometric spacing of generated depths. A smaller step creates more genuine
+model passes over the same zoom range after the native 1:1 cutoff. For
+example, 64× beyond the cutoff spans three 4× levels, six 2× levels, or
+eleven 1.5× levels. The authored camera path and frame count do not change.
+Denser levels cost more inference and can make more of the fades overlap.
+
+These settings are independent:
+
+| Setting | What it controls |
+| --- | --- |
+| `session.model` | Choose the model, including its actual native factor. `session.native_scale` describes custom weights; do not use it to relabel a 4× checkpoint as 2×. |
+| `depth_step` | How much each generated level increases pixel density. Static per camera so seeks and caches all use the same grid. |
+| `upscale.scale` | RasterMoves output factor per crop. Defaults to `depth_step`. RasterMoves runs its native model first, then uses Lanczos if its output needs resizing. |
+
+For a 4× model running at native scale but supplying 2× intermediate levels:
+
+```json
+{
+  "depth_step": 2,
+  "session": {"model":"4x-SPANkendata", "backend":"onnx"},
+  "upscale": {"scale":2},
+  "lod_blend_frames":15,
+  "lod_feedback_mode":"full"
+}
+```
+
+For a native 2× model use the same 2× depth and output settings, and select
+an installed 2× model, or point `session.model_file` to 2× ONNX weights
+with `session.native_scale: 2`. Set both step and output scale to 1.5 for
+even more intermediate levels. A different sizing control
+(`width`, `height`, `long_edge`) must still return at least the requested
+step on both axes (rounded to whole pixels); a larger output is normalized
+onto the depth grid after refinement. A model weaker than the requested
+step requires a refiner, as does a 1× model.
+
+`lod_feedback_mode: "full"` uses the previous generated level at full
+strength as model input without changing its on-screen fade. The default
+`"visible"` still feeds back the visible composite during overlapping
+fades. RasterMoves' GUI catalogue controls and CLI batch, tracing, output
+format and comparison actions are not per-tile inference controls.
 
 `tile_size` is the graph's even tile size, `context_pad` is parent-pixel
 inference context, `seam_blend` is child-pixel overlap, and `lod_blend`
-is the fraction of an octave to crossfade. These differ from native
+is the fraction of a depth interval to crossfade (an octave at the default 2× step). These differ from native
 RasterMoves internal tiling controls. `cache_tiles` is retained in RAM;
 there is no additional limit on the size of the source image.
 `residency: "sequential"` (default with a refiner) avoids keeping the
@@ -458,21 +493,26 @@ Standalone graph callers using a multi-frame fade supply
 newest first, excluding the current sample. Use zoom 0 for frames before
 the project begins. The compositor supplies this automatically.
 
-Each newly reached depth starts its **own** reveal. If another depth
-becomes available before the first reveal finishes, the next upscaling pass
-uses the previous output frame's **visible blend**, sampled in the new
+Each newly reached depth starts its **own** reveal. In the default
+`lod_feedback_mode: "visible"`, if another depth becomes available before
+the first reveal finishes, the next upscaling pass uses the previous
+output frame's **visible blend**, sampled in the new
 tile's world coordinates. It does not jump to the still-hidden fully
 generated tile. For example, if the parent was showing 35% of depth 2 and
 65% of depth 1 just before depth 3 appeared, those are the weights in the
 pixels supplied to the model for depth 3. This is an internal tile
-composite, not a screenshot, a separate generated image, or an overlay.
+composite, not a screenshot, a separate generated image, or an overlay. Use `lod_feedback_mode: "full"`
+to keep those same fades for display but feed the full preceding level
+back into RasterMoves.
 
 The compositor resolves first-entry weights from the camera timeline and
 uses them again when seeking. Returning to a generated depth does not
 reroll its imagery. `lod_feedback_depth_weights` in the report shows the
 parent blend recorded for each depth. Standalone callers using a frame
-fade must provide history back to output frame zero (or a precomputed
-`lod_feedback` provider) so the first-entry blends can be reconstructed.
+fade with visible feedback or regional reveal must provide history back
+to output frame zero (or a precomputed `lod_feedback` provider accepting
+the keyword `depth_step` when it differs from 2). A full-frame fade with
+full feedback only needs the recent frames for display.
 
 ### Let new detail appear inside the frame first
 
@@ -481,9 +521,8 @@ alongside the project-level 15-frame fade. New detail then begins in a
 feathered region around the fixed anchor as soon as that region spans at
 least 42% of the larger view dimension, rather than waiting for it to fill
 the frame. The rest of the frame keeps the coarser image. Each region has
-its own fade clock and expands on screen as the camera zooms. Overlapping
-regions feed exactly their visible opacity and footprint into the next
-depth's parent crop. `visible_depth_opacity` reports the regional strengths
+its own fade clock and expands on screen as the camera zooms. With visible feedback, overlapping regions feed exactly their visible
+opacity and footprint into the next depth's parent crop. `visible_depth_opacity` reports the regional strengths
 before applying the pixel-by-pixel feather.
 
 This mode needs at least two fade frames, a fixed in-image anchor and no

@@ -9,6 +9,7 @@ from math import isfinite
 
 from .fractal_camera import CAMERA_CLOCKS, CAMERA_EASINGS, CAMERA_MODES, _eased
 from .io import fields, number
+from .raster_lod_fade import DEFAULT_DEPTH_STEP, MIN_DEPTH_STEP
 
 PREFIX = "rastermoves_zoom."
 PROFILE = PREFIX + "profile"
@@ -28,7 +29,7 @@ NUMERIC = {
     "structure_lock": (0.0, 0, 1, 0),
     "structure_radius": (3.0, 0.25, 64, 0),
     "upscale.seed": (0, 0, MAX_SEED, 1),
-    "upscale.scale": (2.0, 2, 64, 0),
+    "upscale.scale": (DEFAULT_DEPTH_STEP, MIN_DEPTH_STEP, 64, 0),
     "upscale.width": (512, 1, 32768, 1),
     "upscale.height": (512, 1, 32768, 1),
     "upscale.long_edge": (512, 1, 32768, 1),
@@ -169,6 +170,8 @@ def _default(path, profile):
         return ratio if path.endswith(".prompt_to_strength") else 1 - ratio
     if path == "refinement.options.tile" and _lookup(profile, "refinement.refiner") == "sdxl-tile":
         return 1024
+    if path == "upscale.scale":
+        return profile.get("depth_step", DEFAULT_DEPTH_STEP)
     if path in NUMERIC:
         return NUMERIC[path][0]
     return CATEGORICAL[path][0]
@@ -195,6 +198,8 @@ def detail_descriptors(config):
             continue
         if path in NUMERIC:
             default, lo, hi, inc = NUMERIC[path]
+            if path == "upscale.scale":
+                lo = active.get("depth_step", DEFAULT_DEPTH_STEP)
             row = dict(
                 type="integer" if inc else "number",
                 default=_default(path, active),
@@ -233,6 +238,8 @@ def _control_value(config, prop, value, *, quantize=True, round_integer=True):
             raise ValueError(f"invalid RasterMoves choice: {prop}")
         return value
     _, lo, hi, inc = NUMERIC[path]
+    if path == "upscale.scale":
+        lo = config.get("depth_step", DEFAULT_DEPTH_STEP)
     step = config.get("quantize", {}).get(path) if quantize else None
     if path in SEED_PATHS:
         if type(value) not in (int, float) or not lo <= value <= hi or not isfinite(value):

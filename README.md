@@ -20,7 +20,7 @@ add folded bulbs, quaternion parameters and periodic lattices, with smoothly swe
 [Camera flights](docs/fractal-library.md#camera-flights-pan-and-zoom)
 keyframe pan and zoom, with beat and peak modulation for fractals and any rendered node.
 [Deep bitmap zoom](docs/project-format.md#deep-zoom-on-large-bitmap-images) reads source-detail tiles instead of enlarging a preview, even for gigapixel mosaics.
-[RasterMoves deep raster zoom](docs/rastermoves-zoom.md) can generate detail only after the camera exhausts its native source pixels, with settings driven by keyframes, recorded peaks and rudiment motions.
+[RasterMoves deep raster zoom](docs/rastermoves-zoom.md) can generate detail only after the camera exhausts its native source pixels, with controllable depth spacing, independent native model and output scales, and settings driven by keyframes, recorded peaks and rudiment motions.
   The [prompt choreography guide](docs/rastermoves-zoom.md#prompt-and-embedding-choreography) covers keyed text and model-encoded prompt blends.
 Seed-aware models and refiners have independent seeds, and structure lock can limit broad colour drift.
 [Survey space flights](docs/space-flythrough.md) fly past parallax stars and

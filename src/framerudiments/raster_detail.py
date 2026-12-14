@@ -15,7 +15,10 @@ from PIL import Image, ImageFilter
 
 from .bitmap_camera import DeepZoomBitmap, TileWindow
 from .io import fields, integer, number, sha256
-from .raster_lod_fade import MAX_LOD_BLEND_FRAMES, blend_depth_views, frame_depth_weights
+from .raster_lod_fade import (
+    DEFAULT_DEPTH_STEP, MAX_DEPTH_STEP, MAX_LOD_BLEND_FRAMES, MIN_DEPTH_STEP,
+    blend_depth_views, depth_for_zoom, frame_depth_weights,
+)
 from .raster_detail_controls import MAX_SEED, META, detail_profile, validate_detail_motion
 
 DETAIL_KEY = "rastermoves_zoom"
@@ -101,6 +104,8 @@ TOP = frozenset(
         "lod_blend",
         "lod_blend_frames",
         "lod_region_pixels",
+        "depth_step",
+        "lod_feedback_mode",
         "residency",
         "model_sha256",
         "mask_sha256",
@@ -182,6 +187,10 @@ def _validate_effective(config):
             raise ValueError("RasterMoves model_dirs must be a list of paths")
         for path in opts["model_dirs"]:
             _path(path)
+    step = number(config.get("depth_step", DEFAULT_DEPTH_STEP), "RasterMoves depth_step",
+                  minimum=MIN_DEPTH_STEP, maximum=MAX_DEPTH_STEP)
+    if config.get("lod_feedback_mode", "visible") not in ("visible", "full"):
+        raise ValueError("RasterMoves lod_feedback_mode must be visible or full")
     t = integer(config.get("tile_size", 256), "raster detail tile size", minimum=32, maximum=4096)
     if t % 2:
         raise ValueError("raster detail tile size must be even")
@@ -199,7 +208,7 @@ def _validate_effective(config):
         raise ValueError("choose one RasterMoves output sizing control")
     for key in keys:
         if key == "scale":
-            number(image[key], key, minimum=2)
+            number(image[key], key, minimum=step)
         else:
             integer(image[key], key, minimum=1)
     for key in image.keys() & {"force_tiling", "record_report"}:
@@ -234,7 +243,7 @@ class RasterMovesSession:
             k: v
             for k, v in config.items()
             if k
-            in {"session", "upscale", "refinement", "residency", "model_sha256", "mask_sha256", "seed_scope"}
+            in {"session", "upscale", "refinement", "residency", "model_sha256", "mask_sha256", "seed_scope", "depth_step"}
         }
         if self.config != config:
             self.config = deepcopy(config)
@@ -255,9 +264,10 @@ class RasterMovesSession:
         self.session = dict(self.config.get("session", {}))
         self.session.setdefault("offline", True)
         self.refinement = dict(self.config.get("refinement") or {})
+        self.depth_step = self.config.get("depth_step", DEFAULT_DEPTH_STEP)
         self.options = dict(self.config.get("upscale", {}))
         if not self.options.keys() & {"scale", "width", "height", "long_edge"}:
-            self.options["scale"] = 2
+            self.options["scale"] = self.depth_step
         # Saved projects cannot activate third-party Python entry points on
         # their own. The owner of the renderer explicitly trusts its plugins.
         if (self.session.get("external_plugins") or self.refinement.get("external_plugins")) and (
@@ -330,6 +340,8 @@ class RasterMovesSession:
                 raise ValueError(
                     "a 1× RasterMoves model needs diffusion refinement to create a scale-changing level"
                 )
+            if loaded.scale < self.depth_step and self.refiner is None:
+                raise ValueError("RasterMoves depth_step exceeds the model's native scale; choose a smaller step or a refiner")
             options = dict(self.options)
             options.setdefault("record_report", "upscale" not in self.last_report)
             if "seed" in options:
@@ -346,8 +358,9 @@ class RasterMovesSession:
             if sequential:
                 self.up.close()
                 self.up = None
-        if image.width < parent.width * 2 or image.height < parent.height * 2:
-            raise ValueError("RasterMoves output sizing must supply at least 2× each crop dimension")
+        target = tuple(round(n * self.depth_step) for n in parent.size)
+        if any(actual < required for actual, required in zip(image.size, target)):
+            raise ValueError(f"RasterMoves output sizing must supply at least {self.depth_step:g}× each crop dimension")
         if self.refiner is not None:
             mask = source_mask(image.size, self.mask) if self.mask is not None else None
             if coordinates is None:
@@ -400,7 +413,7 @@ def lock_structure(generated, baseline, amount, radius):
 
 
 class DetailPyramid(DeepZoomBitmap):
-    """Infinite-by-construction (coordinate precision bounded) virtual dyadic tiles."""
+    """Infinite-by-construction (coordinate precision bounded) virtual tiles with geometric depth spacing."""
 
     def __init__(self, source, config, session, cache, stack, feedback=None, anchor=(0, 0)):
         self.source = source
@@ -428,7 +441,9 @@ class DetailPyramid(DeepZoomBitmap):
         self.blend = config.get("seam_blend", min(8, self.tile_size // 4))
         self.cache_tiles = config.get("cache_tiles", 128)
         self.fade = config.get("lod_blend", 0.4)
-        self.feedback = feedback or {}
+        self.depth_step = config.get("depth_step", DEFAULT_DEPTH_STEP)
+        self.full_feedback = config.get("lod_feedback_mode", "visible") == "full"
+        self.feedback = {} if self.full_feedback else (feedback or {})
         self.region = config.get("lod_region_pixels")
         self.anchor = tuple(anchor)
 
@@ -440,8 +455,19 @@ class DetailPyramid(DeepZoomBitmap):
             change = () if not self.region and weights == {level - 1: 1.0} else ((level, tuple(sorted(weights.items()))),)
             self.lineage[level] = previous + change
 
+    def _level_divisor(self, level):
+        return 1 / self.depth_step ** level
+
     def level_size(self, level):
-        return self.width << level, self.height << level
+        if isinstance(self.depth_step, int) or self.depth_step.is_integer():
+            factor = int(self.depth_step) ** level
+            return self.width * factor, self.height * factor
+        factor = self.depth_step ** level
+        return ceil(self.width * factor), ceil(self.height * factor)
+
+    def _check_precision(self, level):
+        if max(self.level_size(level)).bit_length() > 53:
+            raise ValueError("raster detail exceeded addressable pixel precision; rebase on a deeper crop")
 
     def read_region(self, level, box):
         left, top, right, bottom = box
@@ -525,13 +551,15 @@ class DetailPyramid(DeepZoomBitmap):
 
     def visible_parent(self, level, box):
         previous = level - 1
+        if self.full_feedback:
+            return self.read_region(previous, box)
         if self.region:
             left, top, right, bottom = box
             size = right-left, bottom-top
             parts = {0: 1.0, **self.feedback.get(level, {})}
             result = Image.new("RGBA", size)
             for depth, opacity in sorted(parts.items()):
-                step = 2.0 ** (depth - previous)
+                step = self.depth_step ** (depth - previous)
                 result.alpha_composite(self.region_view(depth, size, left*step, top*step, step, opacity))
             return result
         weights = self.feedback.get(level, {previous: 1.0})
@@ -543,7 +571,7 @@ class DetailPyramid(DeepZoomBitmap):
         def source_at(depth):
             if depth == previous:
                 return self.read_region(depth, box).convert("RGBa")
-            step = 1 / (1 << (previous - depth))
+            step = self.depth_step ** (depth - previous)
             w, h = self.level_size(depth)
             x0, y0 = max(0, int(left * step) - 2), max(0, int(top * step) - 2)
             x1, y1 = min(w, ceil(right * step) + 2), min(h, ceil(bottom * step) + 2)
@@ -567,14 +595,15 @@ class DetailPyramid(DeepZoomBitmap):
         pw, ph = self.level_size(level - 1)
         # The structure filter sees cropped-core pixels with a real Gaussian halo.
         pad = max(self.halo, ceil(2 * self.structure_radius)) if self.structure else self.halo
-        left, top = max(0, x0 // 2 - pad), max(0, y0 // 2 - pad)
-        right, bottom = min(pw, (x1 + 1) // 2 + pad), min(ph, (y1 + 1) // 2 + pad)
+        step = self.depth_step
+        left, top = max(0, floor(x0 / step) - pad), max(0, floor(y0 / step) - pad)
+        right, bottom = min(pw, ceil(x1 / step) + pad), min(ph, ceil(y1 / step) + pad)
         parent = self.visible_parent(level, (left, top, right, bottom))
 
         def source_mask(size, mask):
             if mask.size != (self.width, self.height):
                 raise ValueError("RasterMoves protection mask must match the original source dimensions")
-            div = 2 ** (level - 1)
+            div = step ** (level - 1)
             return mask.transform(
                 size,
                 Image.Transform.AFFINE,
@@ -582,7 +611,7 @@ class DetailPyramid(DeepZoomBitmap):
                 Image.Resampling.BILINEAR,
             )
 
-        expected = ((right - left) * 2, (bottom - top) * 2)
+        expected = tuple(round(n * step) for n in parent.size)
         baseline = (
             parent.resize(expected, Image.Resampling.BICUBIC) if self.mix < 1 or self.structure else None
         )
@@ -600,7 +629,25 @@ class DetailPyramid(DeepZoomBitmap):
                 baseline.convert("RGBa"), gen.convert("RGBA").convert("RGBa"), self.mix
             ).convert("RGBA")
         self.built += 1
-        tile = gen.convert("RGBA").crop((x0 - 2 * left, y0 - 2 * top, x1 - 2 * left, y1 - 2 * top)), (x0, y0)
+        # Align every padded inference result to the same global child
+        # grid. Fractional steps can place a parent edge between child pixels.
+        ox, oy = x0 - step * left, y0 - step * top
+        if float(step).is_integer():
+            tile_image = gen.convert("RGBA").crop((int(ox), int(oy), int(ox) + x1-x0, int(oy) + y1-y0))
+        else:
+            import numpy as np
+
+            sx, sy = (out / (n * step) for out, n in zip(gen.size, parent.size))
+            # An odd source size can leave a partial pixel on a child edge.
+            # Extend the edge samples for filtering; plan() still clips the
+            # rendered image to the true, unrounded source extent.
+            pixels = np.pad(np.asarray(gen.convert("RGBa")), ((2, 2), (2, 2), (0, 0)), mode="edge")
+            grid = Image.fromarray(pixels, "RGBa")
+            tile_image = grid.transform(
+                (x1-x0, y1-y0), Image.Transform.AFFINE, (sx, 0, 2 + ox*sx, 0, sy, 2 + oy*sy),
+                Image.Resampling.BICUBIC,
+            ).convert("RGBA")
+        tile = tile_image, (x0, y0)
         self.shared_cache[key] = tile
         while len(self.shared_cache) > self.cache_tiles:
             self.shared_cache.popitem(last=False)
@@ -613,18 +660,16 @@ class DetailPyramid(DeepZoomBitmap):
         if self.region:
             result = original_render()
             for level, opacity in sorted((regional_opacity or {}).items()):
-                if max(self.width, self.height).bit_length() + level > 53:
-                    raise ValueError("RasterMoves regional detail exceeded addressable precision")
+                self._check_precision(level)
                 window = self.plan(size, camera, level=level)
                 if window is not None:
                     result.alpha_composite(self.region_view(level, size, window.left, window.top, window.step, opacity))
             return result
-        octave = log2(ratio)
-        level = max(1, ceil(octave))
-        if max(self.width, self.height).bit_length() + level > 53:
-            raise ValueError("raster detail exceeded addressable pixel precision; rebase on a deeper crop")
+        level = depth_for_zoom(ratio, 1, self.depth_step)
+        self._check_precision(level)
         if depth_weights is not None:
             def source_at(depth):
+                self._check_precision(depth)
                 if depth == 0:
                     return original_render()
                 window = self.plan(size, camera, level=depth)
@@ -633,7 +678,8 @@ class DetailPyramid(DeepZoomBitmap):
         fin = self.plan(size, camera, level=level)
         if fin is None:
             return Image.new("RGBA", size)
-        phase = min(1, (octave - (level - 1)) / self.fade)
+        progress = log2(ratio / self.depth_step ** (level - 1)) / log2(self.depth_step)
+        phase = min(1, max(0, progress / self.fade))
         weight = phase * phase * (3 - 2 * phase)
         high = self._render_window(size, fin)
         if weight >= 1:
@@ -675,7 +721,7 @@ def _stack_identity(config):
         # opting into the seed API, but not two equivalent requested values.
         upscale["seed"] = "not-applicable"
     if not upscale.keys() & {"scale", "width", "height", "long_edge"}:
-        upscale["scale"] = 2
+        upscale["scale"] = config.get("depth_step", DEFAULT_DEPTH_STEP)
     refinement = deepcopy(config.get("refinement"))
     if refinement:
         options = dict(
@@ -715,6 +761,8 @@ def _stack_identity(config):
         refinement=refinement,
         mix=config.get("mix", 1),
         geometry=geometry,
+        depth_step=config.get("depth_step", DEFAULT_DEPTH_STEP),
+        lod_feedback_mode=config.get("lod_feedback_mode", "visible"),
         model_sha256=config.get("model_sha256"),
         mask_sha256=config.get("mask_sha256"),
         seed_scope=config.get("seed_scope", "shared"),
@@ -757,7 +805,8 @@ class RasterDetail:
                                  anchor=camera.get("field_camera_anchor", (0, 0)))
         before = self.engine.generated_tiles
         weights = frame_depth_weights(
-            camera.get("field_camera_zoom", 1), pipeline.native_zoom(size), blend_frames, past_zooms
+            camera.get("field_camera_zoom", 1), pipeline.native_zoom(size), blend_frames, past_zooms,
+            depth_step=pipeline.depth_step,
         ) if blend_frames else None
         out = pipeline.generate(size, camera, original_render, depth_weights=weights, regional_opacity=regional_opacity)
         self.refined_by_depth.update(pipeline.refined_by_depth)
@@ -768,6 +817,8 @@ class RasterDetail:
             self.stack_reports.popitem(last=False)
         self.sample = dict(
             stack_sha256=stack,
+            depth_step=pipeline.depth_step,
+            lod_feedback_mode=config.get("lod_feedback_mode", "visible"),
             new_tiles=pipeline.built,
             model_calls=self.engine.generated_tiles - before,
             new_tiles_by_depth=dict(sorted(pipeline.built_by_depth.items())),
@@ -780,7 +831,7 @@ class RasterDetail:
             structure_lock=config.get("structure_lock", 0),
         )
         if weights is not None:
-            self.sample.update(lod_blend_frames=blend_frames, lod_feedback_depth_weights=dict(feedback or {}))
+            self.sample.update(lod_blend_frames=blend_frames, lod_feedback_depth_weights=dict(pipeline.feedback))
             if config.get("lod_region_pixels"):
                 self.sample.update(lod_region_pixels=config["lod_region_pixels"],
                                    visible_depth_opacity=dict(regional_opacity or {}))

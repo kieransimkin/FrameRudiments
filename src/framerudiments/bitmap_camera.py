@@ -98,6 +98,9 @@ class DeepZoomBitmap:
         scale = 1 << (self.max_level - level)
         return ((self.width + scale - 1) // scale, (self.height + scale - 1) // scale)
 
+    def _level_divisor(self, level):
+        return ldexp(1.0, self.max_level - level)
+
     def plan(self, size, config, *, level=None):
         w, h = size
         zoom = config.get("field_camera_zoom", 1)
@@ -107,7 +110,7 @@ class DeepZoomBitmap:
         spp = self.native_zoom(size) / zoom
         if level is None:
             level = max(0, min(self.max_level, self.max_level - floor(log2(spp))))
-        div = ldexp(1.0, self.max_level - level)
+        div = self._level_divisor(level)
         step = spp / div
         left = (self.width * (.5 + px + ax + (dx-ax)/zoom) - w*.5*spp) / div
         top = (self.height * (.5 + py + ay + (dy-ay)/zoom) - h*.5*spp) / div

@@ -10,7 +10,7 @@ from collections.abc import Mapping
 
 from PIL import Image
 
-from .raster_lod_fade import RegionalDepthHistory, VisibleDepthHistory
+from .raster_lod_fade import DEFAULT_DEPTH_STEP, RegionalDepthHistory, VisibleDepthHistory
 
 
 def validate_graph_sources(graph, available_elements, *, extra_sources=()):
@@ -119,13 +119,13 @@ def evaluate_effect_graph(graph, controls, context, frame, surfaces: Mapping[str
         for offset in range(1, count + 1):
             yield earlier_zoom(node_id, context.frame - offset * encoded_frame_stride, retain=True)
 
-    def lod_feedback(node_id, native, frames, current_zoom, view_extent=None, region=None):
+    def lod_feedback(node_id, native, frames, current_zoom, view_extent=None, region=None, *, depth_step=DEFAULT_DEPTH_STEP):
         frame, phase = divmod(context.frame, encoded_frame_stride)
-        key = node_id, native, frames, encoded_frame_stride, phase, view_extent, region
+        key = node_id, native, frames, encoded_frame_stride, phase, view_extent, region, depth_step
         trace = graph.raster_lod_lineages.get(key)
         if trace is None:
-            trace = (RegionalDepthHistory(native, frames, view_extent, region) if region
-                     else VisibleDepthHistory(native, frames))
+            trace = (RegionalDepthHistory(native, frames, view_extent, region, depth_step=depth_step) if region
+                     else VisibleDepthHistory(native, frames, depth_step=depth_step))
             graph.raster_lod_lineages[key] = trace
         # Keep only the trace's small rolling window when seeking cold.
         def zoom_at(i):

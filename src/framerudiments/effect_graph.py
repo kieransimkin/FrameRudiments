@@ -23,7 +23,7 @@ from .field_choreography import FieldChoreography
 from .bitmap_camera import BITMAP_FIELDS, DeepZoomBitmap, validate_bitmap_camera
 from .raster_detail import DETAIL_KEY, RasterDetail
 from .io import integer
-from .raster_lod_fade import MAX_LOD_BLEND_FRAMES, RegionalDepthHistory, VisibleDepthHistory
+from .raster_lod_fade import DEFAULT_DEPTH_STEP, MAX_LOD_BLEND_FRAMES, RegionalDepthHistory, VisibleDepthHistory
 from .raster_detail_controls import (
     PREFIX as DETAIL_PREFIX, RasterDetailTimeline,
     detail_apply, detail_base_value, detail_choices, detail_target,
@@ -476,18 +476,21 @@ class EffectGraph:
                     or tuple(config.get("field_camera_anchor", (0, 0))) !=
                     tuple(self.nodes[key].config.get("field_camera_anchor", (0, 0)))):
                 raise ValueError("RasterMoves regional reveal requires a locked, in-image anchor")
+        step = config[DETAIL_KEY].get("depth_step", DEFAULT_DEPTH_STEP)
+        full = config[DETAIL_KEY].get("lod_feedback_mode", "visible") == "full"
         if frames > 1:
             if lod_history is None:
                 raise ValueError("RasterMoves lod_blend_frames requires a frame history provider")
             previous = tuple(lod_history(key, frames - 1))
             native = source.native_zoom(size) if isinstance(source, DeepZoomBitmap) else 1.0
             zoom = config.get("field_camera_zoom", 1)
-            if lod_feedback is not None:
+            if lod_feedback is not None and (region or not full):
+                kwargs = {"depth_step": step} if step != DEFAULT_DEPTH_STEP else {}
                 if region:
-                    feedback, regional_opacity = lod_feedback(key, native, frames, zoom, max(size), region)
+                    feedback, regional_opacity = lod_feedback(key, native, frames, zoom, max(size), region, **kwargs)
                 else:
-                    feedback = lod_feedback(key, native, frames, zoom)
-            else:
+                    feedback = lod_feedback(key, native, frames, zoom, **kwargs)
+            elif region or not full:
                 index = getattr(context, "frame", None)
                 if type(index) is not int or index < 0:
                     raise ValueError("RasterMoves visible feedback requires a nonnegative frame index")
@@ -497,10 +500,10 @@ class EffectGraph:
                 def zoom_at(n):
                     return zoom if n == index else prior[index - n - 1]
                 if region:
-                    trace = RegionalDepthHistory(native, frames, max(size), region)
+                    trace = RegionalDepthHistory(native, frames, max(size), region, depth_step=step)
                     feedback, regional_opacity = trace.advance(index, zoom_at, zoom)
                 else:
-                    trace = VisibleDepthHistory(native, frames)
+                    trace = VisibleDepthHistory(native, frames, depth_step=step)
                     feedback = trace.advance(index, zoom_at)
         return self._raster_detail(key, config).render(
             source, size, config, original, blend_frames=frames, past_zooms=previous,
