@@ -4,7 +4,10 @@ from __future__ import annotations
 from functools import lru_cache
 import math
 
-RECURSIVE_VOLUMES = frozenset({"menger_sponge", "sierpinski_tetrahedron", "cantor_dust_3d", "vicsek_sponge"})
+RECURSIVE_VOLUMES = frozenset({
+    "menger_sponge", "sierpinski_tetrahedron", "cantor_dust_3d", "vicsek_sponge",
+    "cross_sponge", "sierpinski_octahedron",
+})
 ESCAPE_VOLUMES = frozenset({"mandelbulb", "quaternion_julia", "mandelbox", "julia_bulb"})
 VOLUME_FRACTALS = RECURSIVE_VOLUMES | ESCAPE_VOLUMES
 MAX_ROTATED_VOXELS = 4_194_304
@@ -85,6 +88,8 @@ def menger_voxels(size, depth, family="menger_sponge"):
         count = middle[:, None, None] + middle[None, :, None] + middle[None, None, :]
         if family == "cantor_dust_3d":
             live &= count == 0
+        elif family == "cross_sponge":
+            live &= count >= 2
         elif family == "vicsek_sponge":
             live &= (count == 0) | (count == 3)
         else:
@@ -106,6 +111,22 @@ def tetrahedron_voxels(size, depth):
         weights *= 2
         for index, w in enumerate(weights):
             w -= corner == index
+    return live
+
+
+def octahedron_voxels(size, depth):
+    """Keep the six half-scale corner octahedra at every recursion."""
+    import numpy as np
+
+    axis = (np.arange(size) + .5) * (2 / size) - 1
+    coordinates = np.stack(np.meshgrid(axis, axis, axis, indexing="ij"))
+    live = np.abs(coordinates).sum(axis=0) <= 1
+    for _ in range(depth):
+        best = np.abs(coordinates).argmax(axis=0)
+        coordinates *= 2
+        for i, component in enumerate(coordinates):
+            component -= np.where(best == i, np.sign(component), 0)
+        live &= np.abs(coordinates).sum(axis=0) <= 1
     return live
 
 
@@ -168,10 +189,12 @@ def fractal_voxels(family, size, depth, power, iterations, section, constant, bo
         raise ValueError("quaternion section and constant must be finite")
     if family == "mandelbox" and (not math.isfinite(box_scale) or not 1.1 <= abs(box_scale) <= 3.5):
         raise ValueError("Mandelbox scale magnitude must be in [1.1,3.5]")
-    if family in {"menger_sponge", "cantor_dust_3d", "vicsek_sponge"}:
+    if family in {"menger_sponge", "cantor_dust_3d", "vicsek_sponge", "cross_sponge"}:
         grid = menger_voxels(size, depth, family)
     elif family == "sierpinski_tetrahedron":
         grid = tetrahedron_voxels(size, depth)
+    elif family == "sierpinski_octahedron":
+        grid = octahedron_voxels(size, depth)
     else:
         grid = _escape_voxels(size, power, iterations, family, section, constant, box_scale)
     grid.setflags(write=False)

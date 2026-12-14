@@ -41,10 +41,10 @@ def config(family, **overrides):
     if family == "julia":
         value.update(field_julia_c=[-.745, .113], field_julia_orbit_radius=.14,
                      field_julia_iterations=72)
-    elif family == "newton":
+    elif family in {"newton", "halley"}:
         value.update(field_newton_iterations=40, field_newton_degree=3)
     elif family in {"menger_sponge", "sierpinski_tetrahedron", "mandelbulb", "quaternion_julia",
-                    "mandelbox", "julia_bulb", "cantor_dust_3d", "vicsek_sponge"}:
+                    "mandelbox", "julia_bulb", "cantor_dust_3d", "vicsek_sponge", "cross_sponge", "sierpinski_octahedron"}:
         value.update(field_scale=[52, 52], field_volume_detail=2, field_volume_size=32)
     elif family in {"barnsley_fern", "dragon_curve", "koch_snowflake", "vicsek",
                     "h_tree", "hilbert_curve", "levy_c", "pythagoras_tree",
@@ -113,7 +113,7 @@ def test_newton_period_endpoints_are_byte_identical(control):
 def test_each_family_exposes_native_motion_and_shared_gradient(family):
     authored = config(family)
     descriptors = field_parameter_descriptors(authored)
-    prefix = "field_julia" if family == "julia" else "field_newton" if family == "newton" else "field_fractal"
+    prefix = "field_julia" if family == "julia" else "field_newton" if family in {"newton", "halley"} else "field_fractal"
     for name in (f"{prefix}_phase", f"{prefix}_rotation"):
         assert descriptors[name]["active"] and descriptors[name]["animatable"]
         assert descriptors[name]["range"] == [-1, 1]

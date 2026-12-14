@@ -12,13 +12,13 @@ import math
 from PIL import Image
 
 from .cellular_automata import (
-    AUTOMATA, CYCLIC, EXCITABLE, FOREST_FIRE, LIFE_LIKE, RADIUS_TWO_PARITY, REACTION, VARIABLE_STATES,
+    AUTOMATA, CYCLIC, EXCITABLE, FOREST_FIRE, LIFE_LIKE, RADIUS_TWO_PARITY, REACTION, TERNARY, VARIABLE_STATES,
     ca_surface, ca_work_units, sample_ca, validate_ca,
 )
 from .drawn_fractals import DRAWN_DEPTH_LIMITS, DRAWN_FAMILIES, ORBIT_FAMILIES, STROKED_FAMILIES
 from .effect_graph_spatial import _noise
 from .fractals import (
-    ESCAPE_FRACTAL_FAMILIES, FRACTAL_FAMILIES, escape_time_field,
+    ESCAPE_FRACTAL_FAMILIES, FRACTAL_FAMILIES, ROOT_BASIN_FAMILIES, escape_time_field,
     GEOMETRIC_FRACTAL_FAMILIES, geometric_fractal_field, julia_escape_field, newton_fractal_field,
     projected_volume_coordinates,
 )
@@ -137,7 +137,7 @@ FIELD_DEFAULTS = {
     'field_ca_slice': .5, 'field_ca_view': 'oblique',
     'field_ca_boundary': 'fixed', 'field_ca_neighborhood': 'moore', 'field_ca_seed_mode': 'auto',
 }
-FIELD_FIELDS = frozenset(FIELD_DEFAULTS) | {'field_palette'}
+FIELD_FIELDS = frozenset(FIELD_DEFAULTS) | {'field_palette', 'field_ca_initial'}
 FIELD_CONTROLS = frozenset(FIELD_ENUMS) | frozenset(FIELD_RANGES)
 _VECTORS = {
     'field_scale', 'field_center', 'field_offset', 'field_julia_c',
@@ -219,6 +219,8 @@ def validate_field(config, input_count=None):
     family = config.get('field_type')
     if family in AUTOMATA:
         validate_ca(config)
+    elif 'field_ca_initial' in config:
+        raise ValueError('field_ca_initial requires a cellular automaton')
     if family == 'mandelbox' and abs(config.get('field_volume_box_scale', -1.7)) < 1.1:
         raise ValueError('field_volume_box_scale requires magnitude at least 1.1')
     if family in DRAWN_DEPTH_LIMITS and config.get('field_fractal_depth', 6) > DRAWN_DEPTH_LIMITS[family]:
@@ -329,8 +331,8 @@ def _active(config):
         if kind == 'ca_traffic':
             active.update({'field_ca_traffic_limit', 'field_ca_traffic_braking'})
         elif dimension == 1 and kind not in REACTION:
-            active.add({'ca_totalistic': 'field_ca_totalistic_rule', 'ca_radius_two': 'field_ca_radius_two_rule'}
-                       .get(kind, 'field_ca_elementary_rule'))
+            active.add('field_ca_totalistic_rule' if kind in TERNARY else
+                       'field_ca_radius_two_rule' if kind == 'ca_radius_two' else 'field_ca_elementary_rule')
         elif kind not in (REACTION | {'ca_langton_ant', 'ca_margolus', 'ca_margolus_3d', 'ca_toom', 'ca_larger_than_life'}):
             active.add('field_ca_neighborhood')
         if dimension == 3:
@@ -353,7 +355,9 @@ def _active(config):
             active.add('field_ca_states')
         if kind in (EXCITABLE | CYCLIC):
             active.add('field_ca_threshold')
-    elif kind == 'newton':
+        if 'field_ca_initial' in config:
+            active.difference_update({'field_ca_seed_mode', 'field_ca_density', 'field_ca_reaction_spots'})
+    elif kind in ROOT_BASIN_FAMILIES:
         active.update({
             'field_scale', 'field_center', 'field_offset', 'field_angle',
             'field_newton_center', 'field_newton_phase', 'field_newton_zoom',
@@ -452,12 +456,13 @@ def field_capabilities(config=None, *, input_count=None):
     family = config.get('field_type', 'noise')
     if family in FRACTAL_FAMILIES:
         prefix = ('field_julia' if family == 'julia' else
-                  'field_newton' if family == 'newton' else 'field_fractal')
+                  'field_newton' if family in ROOT_BASIN_FAMILIES else 'field_fractal')
         result['fractal'] = {
             'family': family,
             'available_families': sorted(FRACTAL_FAMILIES),
             'escape_time': family in ESCAPE_FRACTAL_FAMILIES,
             'newton_basin': family == 'newton',
+            'root_basin_method': family if family in ROOT_BASIN_FAMILIES else None,
             'geometric': family in GEOMETRIC_FRACTAL_FAMILIES,
             'sampled_mask': family in (DRAWN_FAMILIES | VOLUME_FRACTALS),
             'volume': family in VOLUME_FRACTALS,
@@ -472,6 +477,7 @@ def field_capabilities(config=None, *, input_count=None):
             'dimension': AUTOMATA[family], 'family': family,
             'available_families': dict(sorted(AUTOMATA.items())),
             'generation_control': 'field_ca_generation', 'stateless_seek': True,
+            'initial_cells': 'field_ca_initial', 'initial_cells_are_static': True,
         }
     return result
 
@@ -552,7 +558,7 @@ def _scalar(u, v, config, ca=None):
         value = sample_ca(ca, x, y)
     elif kind in AUTOMATA:
         value = sample_ca(ca, u, v)
-    elif kind == 'newton':
+    elif kind in ROOT_BASIN_FAMILIES:
         value = newton_fractal_field(
             u, v,
             center=config.get('field_newton_center', [0, 0]),
@@ -562,7 +568,7 @@ def _scalar(u, v, config, ca=None):
             iterations=config.get('field_newton_iterations', 48),
             degree=config.get('field_newton_degree', 3),
             tolerance=config.get('field_newton_tolerance', 1e-6),
-            relaxation=config.get('field_newton_relaxation', 1),
+            relaxation=config.get('field_newton_relaxation', 1), method=kind,
         )
     elif kind in {'linear', 'radial', 'angular'}:
         coordinate = (u + .5 if kind == 'linear' else np.hypot(u, v) if kind == 'radial'
@@ -644,6 +650,7 @@ def field_work_units(size, config):
     per_sample = (config.get('field_julia_iterations', 96) if kind == 'julia' else
                   config.get('field_fractal_iterations', 96)
                   if kind in ESCAPE_FRACTAL_FAMILIES else
+                  3 * config.get('field_newton_iterations', 48) if kind == 'halley' else
                   2 * config.get('field_newton_iterations', 48) if kind == 'newton' else
                   12 if kind in DRAWN_FAMILIES else
                   3 * config.get('field_fractal_depth', 6) if kind in GEOMETRIC_FRACTAL_FAMILIES else

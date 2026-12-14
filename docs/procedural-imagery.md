@@ -267,3 +267,51 @@ export or a perspective camera.
 
 Rotation and lighting do not participate in any lattice update, change
 the audio clock or require frames to be rendered in order.
+
+## Authored seeds, growth, and additional fractals
+
+Set `field_ca_initial` to a sparse list of exact, zero-based cells. Use
+`[x,state]`, `[x,y,state]`, or `[x,y,z,state]` according to lattice
+dimension. Coordinates start at the left, top and first depth plane.
+Unspecified cells are zero. Omit the property for the original seeded
+patterns; an explicit empty list starts from zero everywhere. Entries
+must be unique, in-bounds integers, with at most 4,096 cells.
+
+For example, this is a Conway glider inside a 48×32 lattice:
+
+```json
+{
+  "id": "glider",
+  "type": "procedural_field",
+  "inputs": ["frame"],
+  "field_type": "ca_life",
+  "field_ca_width": 48,
+  "field_ca_height": 32,
+  "field_ca_generation": 24,
+  "field_ca_initial": [[9,8,1],[10,9,1],[8,10,1],[9,10,1],[10,10,1]]
+}
+```
+
+States follow the selected mode: binary uses 0 or 1; ternary and
+two-species modes use 0–2; Wireworld uses 0–3 (empty, head, tail, wire);
+reaction–diffusion uses binary concentration seeds. The exact initial
+grid overrides generated cells, not future random events, trail motion
+or subsequent generation controls. It is a static authored property:
+modulate `field_ca_generation`, not the cell array.
+
+| New fractal | Construction |
+| --- | --- |
+| `halley` | Root basins for the same polynomial family as Newton, using Halley's second-derivative correction. Shares the `field_newton_*` camera, degree, relaxation and iteration controls. |
+| `cross_sponge` | Recurse into the central cube and six face-middle cubes. It differs from the Vicsek corner sponge, which keeps the corners instead of the face arms. |
+| `sierpinski_octahedron` | Recurse into six half-scale octahedra at the vertices of the parent. The rotating volume camera and slice, surface and density views are available. |
+
+| New automaton | Update |
+| --- | --- |
+| `ca_reversible_ternary` | Apply the 3-state totalistic rule, then subtract the preceding row modulo 3. The row before the authored seed is zero. |
+| `ca_day_night` | Day & Night, B3678/S34678 with the full 2D Moore neighbourhood. |
+| `ca_life_without_death` | Default 2D birth on 3 and no death; custom birth and survival masks are accepted. |
+| `ca_growth_3d` | Default volumetric birth on 4 and no death, in the selected 3D neighbourhood; custom masks are accepted. |
+
+The gallery uses exact authored cells for the glider, ternary seed and
+2D growth example. It also shows randomly seeded Day & Night and a
+3D growth example with a named neighbourhood and explicit birth mask.

@@ -11,11 +11,14 @@ AUTOMATA = {
     "ca_elementary": 1,
     "ca_totalistic": 1,
     "ca_reversible": 1,
+    "ca_reversible_ternary": 1,
     "ca_radius_two": 1,
     "ca_traffic": 1,
     "ca_reaction_diffusion_1d": 1,
     "ca_life": 2,
     "ca_highlife": 2,
+    "ca_day_night": 2,
+    "ca_life_without_death": 2,
     "ca_seeds": 2,
     "ca_brians_brain": 2,
     "ca_cyclic": 2,
@@ -35,6 +38,7 @@ AUTOMATA = {
     "ca_parity_3d": 3,
     "ca_forest_fire_3d": 3,
     "ca_majority_3d": 3,
+    "ca_growth_3d": 3,
     "ca_brians_brain_3d": 3,
     "ca_margolus_3d": 3,
     "ca_cyclic_3d": 3,
@@ -44,6 +48,9 @@ AUTOMATA = {
 _DEFAULT_RULES = {
     "ca_life": ((3,), (2, 3)),
     "ca_highlife": ((3, 6), (2, 3)),
+    "ca_day_night": ((3, 6, 7, 8), (3, 4, 6, 7, 8)),
+    "ca_life_without_death": ((3,), ()),
+    "ca_growth_3d": ((4,), ()),
     "ca_seeds": ((2,), ()),
     "ca_life_3d": ((5,), (4, 5)),
     "ca_generations_3d": ((5,), (4, 5)),
@@ -58,6 +65,9 @@ FOREST_FIRE = frozenset({"ca_forest_fire", "ca_forest_fire_3d"})
 REACTION = frozenset({"ca_reaction_diffusion_1d", "ca_reaction_diffusion", "ca_reaction_diffusion_3d"})
 CYCLIC = frozenset({"ca_cyclic", "ca_cyclic_3d"})
 BRAINS = frozenset({"ca_brians_brain", "ca_brians_brain_3d"})
+GROWTH = frozenset({"ca_life_without_death", "ca_growth_3d"})
+TERNARY = frozenset({"ca_totalistic", "ca_reversible_ternary"})
+MAX_INITIAL_CELLS = 4096
 RADIUS_TWO_PARITY = sum((n.bit_count() & 1) << n for n in range(32))
 VARIABLE_STATES = EXCITABLE | CYCLIC | {"ca_generations_3d"}
 
@@ -150,11 +160,11 @@ def margolus_volume_step(grid, phase, wrap, *, inverse=False):
     return np.roll(work, (p,) * 3, (0, 1, 2)) if wrap else work
 
 
-def langton_grid(shape, steps, seed, wrap):
+def langton_grid(shape, steps, seed, wrap, initial=None):
     """One ant: turn right on white, left on black, flip, then move."""
     import numpy as np
 
-    grid = np.zeros(shape, dtype=np.uint8)
+    grid = np.zeros(shape, dtype=np.uint8) if initial is None else initial.copy()
     h, w = shape
     y, x = h // 2, w // 2
     heading = seed % 4
@@ -169,6 +179,11 @@ def langton_grid(shape, steps, seed, wrap):
         y, x = ny % h, nx % w
     grid[y, x] = 2  # Presentation-only marker; never fed back into a transition.
     return grid
+
+
+def reversible_ternary_step(previous, current, rule, wrap):
+    """Modular second-order variant; the same equation recovers the previous row."""
+    return (totalistic_step(current, rule, wrap) + 3 - previous) % 3
 
 
 def _neighbor_count(grid, offsets, wrap, target=None):
@@ -345,6 +360,54 @@ def reaction_spots(shape, count, seed):
     return grid
 
 
+def authored_cells(config):
+    """Validate cells in author-facing x/y/z order. An empty list is a real seed."""
+    if "field_ca_initial" not in config:
+        return None
+    rows = config["field_ca_initial"]
+    if not isinstance(rows, (list, tuple)) or len(rows) > MAX_INITIAL_CELLS:
+        raise ValueError("field_ca_initial must be a list of at most 4096 cells")
+    kind = config["field_type"]
+    dims = AUTOMATA[kind]
+    extents = (config.get("field_ca_width", 64), config.get("field_ca_height", 64),
+               config.get("field_ca_depth", 24))[:dims]
+    if kind in VARIABLE_STATES:
+        max_state = config.get("field_ca_states", 6) - 1
+    elif kind == "ca_wireworld":
+        max_state = 3
+    elif kind == "ca_traffic":
+        max_state = 1 + config.get("field_ca_traffic_limit", 5)
+    elif kind in (BRAINS | FOREST_FIRE | IMMIGRATION | TERNARY):
+        max_state = 2
+    else:
+        max_state = 1
+    output, visited = [], set()
+    for row in rows:
+        if (not isinstance(row, (list, tuple)) or len(row) != dims + 1 or
+                any(type(value) is not int for value in row)):
+            raise ValueError(f"field_ca_initial cells need {dims} integer coordinates and one integer state")
+        *location, state = row
+        coord = tuple(location)
+        if any(not 0 <= pos < extent for pos, extent in zip(coord, extents)):
+            raise ValueError("field_ca_initial cell is outside the lattice")
+        if not 0 <= state <= max_state:
+            raise ValueError(f"field_ca_initial state must be in [0,{max_state}] for {kind}")
+        if coord in visited:
+            raise ValueError("field_ca_initial contains duplicate coordinates")
+        visited.add(coord)
+        output.append((*coord, state))
+    return tuple(sorted(output))
+
+
+def _authored_grid(shape, cells):
+    import numpy as np
+
+    result = np.zeros(shape, dtype=np.uint8)
+    for *coordinate, state in cells:
+        result[tuple(reversed(coordinate))] = state
+    return result
+
+
 def _seed(shape, mode, seed, density, states):
     import numpy as np
 
@@ -372,26 +435,30 @@ def _seed(shape, mode, seed, density, states):
 def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, wrap,
               rule, neighborhood, states, threshold, birth_mask, survival_mask, totalistic_rule,
               radius_two_rule, ant_speed, traffic_limit, braking, fire_growth, fire_lightning,
-              radius, b_min, b_max, s_min, s_max, feed, kill, diffusion_u, diffusion_v, spots):
+              radius, b_min, b_max, s_min, s_max, feed, kill, diffusion_u, diffusion_v, spots, cells):
     import numpy as np
 
     dimension = AUTOMATA[kind]
     shape = (width,) if dimension == 1 else (height, width) if dimension == 2 else (depth, height, width)
     stochastic_phases = EXCITABLE | CYCLIC
-    seed_states = states if kind in stochastic_phases else 3 if kind in (IMMIGRATION | {"ca_totalistic"}) else 2
+    seed_states = states if kind in stochastic_phases else 3 if kind in (IMMIGRATION | TERNARY) else 2
     if kind == "ca_langton_ant":
-        grid = langton_grid(shape, generation * ant_speed, seed, wrap)
+        initial = _authored_grid(shape, cells) if cells is not None else None
+        grid = langton_grid(shape, generation * ant_speed, seed, wrap, initial)
         grid.setflags(write=False)
         return grid
-    grid = (_wire_seed(shape, seed, neighborhood) if kind == "ca_wireworld"
-            else _seed(shape, seed_mode, seed, density, seed_states))
+    if cells is not None:
+        grid = _authored_grid(shape, cells)
+    else:
+        grid = (_wire_seed(shape, seed, neighborhood) if kind == "ca_wireworld"
+                else _seed(shape, seed_mode, seed, density, seed_states))
     rng = np.random.Generator(np.random.PCG64(seed ^ 0x9E3779B9)) if kind in (FOREST_FIRE | {"ca_traffic"}) else None
-    if kind in FOREST_FIRE:
+    if kind in FOREST_FIRE and cells is None:
         trees = np.flatnonzero(grid)
         if trees.size:
             grid.flat[trees[trees.size // 2]] = 2
     if kind in REACTION:
-        if spots:
+        if spots and cells is None:
             grid = reaction_spots(shape, spots, seed)
         u, v = 1. - .5 * grid, .25 * grid
         history = np.zeros((height, width), dtype=np.float64) if dimension == 1 else None
@@ -420,6 +487,8 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
                     grid = traffic_step(grid, traffic_limit, braking, rng, wrap)
                 elif kind == "ca_radius_two":
                     grid = radius_two_step(grid, radius_two_rule, wrap)
+                elif kind == "ca_reversible_ternary":
+                    previous, grid = grid, reversible_ternary_step(previous, grid, totalistic_rule, wrap)
                 elif kind == "ca_reversible":
                     previous, grid = grid, reversible_step(previous, grid, rule, wrap)
                 else:
@@ -429,7 +498,9 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
         if kind in LIFE_LIKE:
             birth, survive = _DEFAULT_RULES[kind]
             birth_mask = _rule_mask(birth) if birth_mask == -1 else birth_mask
-            survival_mask = _rule_mask(survive) if survival_mask == -1 else survival_mask
+            default_survival = (range(len(_offsets(dimension, neighborhood)) + 1)
+                                if kind in GROWTH else survive)
+            survival_mask = _rule_mask(default_survival) if survival_mask == -1 else survival_mask
         offsets = _offsets(dimension, neighborhood)
         for tick in range(generation):
             if kind == "ca_margolus":
@@ -495,7 +566,7 @@ def ca_settings(config):
         config.get("field_ca_survive_min", 5), config.get("field_ca_survive_max", 9),
         config.get("field_ca_feed", .035), config.get("field_ca_kill", .059),
         config.get("field_ca_diffusion_u", .16), config.get("field_ca_diffusion_v", .08),
-        config.get("field_ca_reaction_spots", 0),
+        config.get("field_ca_reaction_spots", 0), authored_cells(config),
     )
 
 
@@ -508,7 +579,7 @@ def validate_ca(config):
     if width * height * depth > 524_288:
         raise ValueError("procedural cellular automaton exceeds its 524288 cell budget")
     if kind == "ca_larger_than_life":
-        radius, b0, b1, s0, s1, *_ = settings[-10:]
+        radius, b0, b1, s0, s1, *_ = settings[-11:]
         maximum = (2 * radius + 1)**2 - 1
         if not (0 <= b0 <= b1 <= maximum and 0 <= s0 <= s1 <= maximum):
             raise ValueError("Larger-than-Life intervals must be ordered and fit their neighborhood")
@@ -548,7 +619,7 @@ def ca_surface(config):
         return np.array([0., .58, 1.])[grid]
     if kind in IMMIGRATION:
         grid = np.array([0., 1., .48])[grid]
-    if kind == "ca_totalistic":
+    if kind in TERNARY:
         return grid.astype(np.float64) / 2
     if kind == "ca_traffic":
         return np.where(grid > 0, .2 + .8 * grid / (1 + config.get("field_ca_traffic_limit", 5)), 0.)

@@ -21,7 +21,8 @@ ESCAPE_FRACTAL_FAMILIES = frozenset({
 GEOMETRIC_FRACTAL_FAMILIES = DRAWN_FAMILIES | {
     "sierpinski_triangle", "sierpinski_carpet", "cantor_dust", "vicsek",
 }
-FRACTAL_FAMILIES = ESCAPE_FRACTAL_FAMILIES | GEOMETRIC_FRACTAL_FAMILIES | VOLUME_FRACTALS | {"newton"}
+ROOT_BASIN_FAMILIES = frozenset({"newton", "halley"})
+FRACTAL_FAMILIES = ESCAPE_FRACTAL_FAMILIES | GEOMETRIC_FRACTAL_FAMILIES | VOLUME_FRACTALS | ROOT_BASIN_FAMILIES
 
 _FAMILY_CENTERS = {
     "mandelbrot": (-0.5, 0.0),
@@ -227,10 +228,13 @@ def newton_fractal_field(
     degree=3,
     tolerance=1e-6,
     relaxation=1.0,
+    method="newton",
 ):
-    """Return root-basin and convergence detail for ``z**degree = phase``."""
+    """Return basin and convergence detail for a polynomial with roots on a circle."""
     import numpy as np
 
+    if method not in ROOT_BASIN_FAMILIES:
+        raise ValueError("unknown root-basin iteration method")
     u, v = _coordinates(u, v)
     if type(iterations) is not int or not 1 <= iterations <= 256:
         raise ValueError("Newton iterations must be an integer in [1,256]")
@@ -254,9 +258,22 @@ def newton_fractal_field(
             break
         current = z[active]
         derivative = degree * current ** (degree - 1)
-        safe = np.abs(derivative) > 1e-14
         updated = current.copy()
-        updated[safe] -= relaxation * ((current[safe] ** degree - target) / derivative[safe])
+        if method == "halley":
+            residual = current ** degree - target
+            second = degree * (degree - 1) * current ** (degree - 2)
+            denominator = 2 * derivative * derivative - residual * second
+            safe = np.abs(denominator) > 1e-14
+            updated[safe] -= relaxation * (2 * residual[safe] * derivative[safe] / denominator[safe])
+            # A divergent pole is not a root. Drop it before the next power.
+            indices = np.flatnonzero(active)
+            active.flat[indices[np.abs(updated) > 1e6]] = False
+            # Keep correspondence between the current mask and the updated arrays.
+            z.flat[indices] = updated
+            updated = z[active]
+        else:
+            safe = np.abs(derivative) > 1e-14
+            updated[safe] -= relaxation * ((current[safe] ** degree - target) / derivative[safe])
         z[active] = updated
         converged_active = np.abs(updated ** degree - target) <= tolerance
         if not converged_active.any():

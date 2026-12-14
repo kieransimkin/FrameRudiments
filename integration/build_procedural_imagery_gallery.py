@@ -116,6 +116,23 @@ ROTATING_LATTICE_DEMOS = (
     ("3D Cyclic Waves", "ca_cyclic_3d",
      {"field_ca_view": "surface", "field_ca_seed_mode": "random", "field_ca_density": .7}),
 )
+GASKET_FRACTALS = (
+    ("Halley Root Basins", "halley", {"field_newton_degree": 5}),
+    ("Cross Sponge", "cross_sponge", {"field_scale": [144, 144], "field_volume_detail": 3, "field_volume_view": "surface"}),
+    ("Sierpiński Octahedron", "sierpinski_octahedron", {"field_scale": [144, 144], "field_volume_detail": 2}),
+)
+AUTHORED_LATTICES = (
+    ("Authored Life Glider", "ca_life", {"field_scale": [360, 250], "field_offset": [55, 15],
+                                     "field_ca_initial": [[9, 8, 1], [10, 9, 1],
+                                                          [8, 10, 1], [9, 10, 1], [10, 10, 1]]}),
+    ("Reversible Ternary", "ca_reversible_ternary", {"field_ca_totalistic_rule": 857,
+                                                  "field_ca_initial": [[35, 1], [43, 2], [50, 1]]}),
+    ("2D Day & Night", "ca_day_night", {"field_ca_seed_mode": "random", "field_ca_density": .53}),
+    ("2D Life Without Death", "ca_life_without_death",
+     {"field_ca_initial": [[16, 12, 1], [17, 12, 1], [17, 13, 1], [18, 13, 1], [18, 14, 1]]}),
+    ("3D Growth Lattice", "ca_growth_3d", {"field_ca_neighborhood": "orthogonal",
+                                         "field_ca_density": .55, "field_ca_birth_mask": 1 << 2}),
+)
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -149,13 +166,17 @@ def config(original, field, settings):
                            "ca_parity_3d": [0, 18]}.get(field, generation_span)
         if field.startswith("ca_reaction_diffusion"):
             generation_span = [0, 385]
-        elif field == "ca_brians_brain_3d":
+        elif field in {"ca_brians_brain_3d", "ca_growth_3d"}:
             generation_span = [0, 12]
         controls = [control("field_ca_generation", "akwf_round_saw", generation_span)]
         if field in {"ca_margolus_3d", "ca_cyclic_3d"}:
             controls.append(control("field_volume_azimuth", "sway", [-38, 38]))
         if settings.get("field_ca_view") == "slice":
             controls.append(control("field_ca_slice", "lfo_breathe", [.27, .72]))
+    elif field == "halley":
+        node.update(field_scale=[105, 105], field_newton_iterations=33)
+        controls = [control("field_newton_phase", "akwf_round_saw", [-1, 1]),
+                    control("field_newton_rotation", "sway", [-.13, .13])]
     elif field in VOLUME_FRACTALS:
         node.update(field_scale=[119, 119], field_volume_size=43, field_volume_detail=3)
         controls = [control("field_fractal_rotation", "sway", [-.16, .16]),
@@ -174,7 +195,7 @@ def config(original, field, settings):
                     control("field_fractal_zoom", "lfo_breathe", [.9, 1.32])]
     if field == "pythagoras_tree":
         controls.append(control("field_fractal_branch_angle", "lfo_breathe", [29, 57]))
-    if field in {entry[1] for entry in FOLDED_VOLUME_DEMOS}:
+    if field in ({entry[1] for entry in FOLDED_VOLUME_DEMOS} | {"cross_sponge", "sierpinski_octahedron"}):
         controls.extend([control("field_volume_azimuth", "sway", [-42, 42]),
                          control("field_volume_elevation", "lfo_breathe", [12, 24])])
     node.update(settings)
@@ -203,6 +224,8 @@ def build(output, font, ffmpeg):
             ("reaction-automata", "Wide neighborhoods, refractory waves and reaction–diffusion", REACTION_DEMOS),
             ("folded-volumes", "Rotating voxel fractals and lit surfaces", FOLDED_VOLUME_DEMOS),
             ("rotating-lattices", "Reaction histories, reversible blocks and cyclic waves", ROTATING_LATTICE_DEMOS),
+            ("gaskets-and-basins", "New gaskets and Halley root basins", GASKET_FRACTALS),
+            ("authored-lattices", "Authored seeds and growing lattices", AUTHORED_LATTICES),
         ):
             frames = scratch / slug
             frames.mkdir()
