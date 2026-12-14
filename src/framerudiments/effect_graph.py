@@ -22,6 +22,8 @@ from .effect_graph_fields import (
 from .field_choreography import FieldChoreography
 from .bitmap_camera import BITMAP_FIELDS, DeepZoomBitmap, validate_bitmap_camera
 from .raster_detail import DETAIL_KEY, RasterDetail
+from .io import integer
+from .raster_lod_fade import MAX_LOD_BLEND_FRAMES
 from .raster_detail_controls import (
     PREFIX as DETAIL_PREFIX, RasterDetailTimeline,
     detail_apply, detail_base_value, detail_choices, detail_target,
@@ -155,7 +157,9 @@ class Node:
 class EffectGraph:
     """Validate a bounded DAG and execute using immutable-by-contract RGBA inputs."""
 
-    def __init__(self, spec: dict, *, asset_base=None):
+    def __init__(self, spec: dict, *, asset_base=None, lod_blend_frames=0):
+        self.lod_blend_frames = integer(lod_blend_frames, "RasterMoves depth blend frames",
+                                        maximum=MAX_LOD_BLEND_FRAMES)
         self.asset_base = Path(asset_base).resolve() if asset_base is not None else None
         self.bitmap_assets = {}
         self.raster_detail_assets = {}
@@ -459,6 +463,14 @@ class EffectGraph:
             self.raster_detail_assets[key] = RasterDetail(config[DETAIL_KEY], base=self.asset_base)
         return self.raster_detail_assets[key]
 
+    def _render_raster_detail(self, key, source, size, config, original, lod_history):
+        frames = config[DETAIL_KEY].get("lod_blend_frames", self.lod_blend_frames)
+        if frames > 1 and lod_history is None:
+            raise ValueError("RasterMoves lod_blend_frames requires a frame history provider")
+        previous = tuple(lod_history(key, frames - 1)) if frames > 1 else ()
+        return self._raster_detail(key, config).render(
+            source, size, config, original, blend_frames=frames, past_zooms=previous)
+
     def rastermoves_reports(self):
         """Inspect native provenance and tile counts from opted-in render nodes."""
         return {key: entry.report() for key, entry in self.raster_detail_assets.items()}
@@ -485,7 +497,8 @@ class EffectGraph:
         configs = self._resolved_configs(parameter_values, preserve_detail=True)
         result = EffectGraph({'nodes': [deepcopy(configs.get(key, node.config))
                                        for key, node in self.nodes.items()],
-                              'output': self.output}, asset_base=self.asset_base)
+                              'output': self.output}, asset_base=self.asset_base,
+                             lod_blend_frames=self.lod_blend_frames)
         result.chain_expansions = deepcopy(self.chain_expansions)
         return result
 
@@ -778,7 +791,7 @@ class EffectGraph:
             raise GPUUnsupported('gl_transition requires an active OpenGL 3.3+ effect graph backend')
 
     def render(self, sources: dict[str, Image.Image], *, parameter_values=None,
-               gpu_backend=None, gpu_strict=False, context=None, style_report=None) -> Image.Image:
+               gpu_backend=None, gpu_strict=False, context=None, style_report=None, lod_history=None) -> Image.Image:
         """Render with optional resolved per-frame controls keyed by (node_id, property).
 
         Values are already evaluated by the host modulation engine. Never mutate
@@ -815,7 +828,7 @@ class EffectGraph:
                     # graph, not incur more per-node uploads into the same budget.
                     gpu_backend.last_dispatch['cpu_fallbacks'] = 1
                     return self.render(sources, parameter_values=parameter_values,
-                                       context=context)
+                                       context=context, lod_history=lod_history)
         # Carry each branch's source alpha as immutable metadata. Unary effects,
         # including mattes and colour keys, inherit it through arbitrary forks.
         # A merge/transition starts a new source silhouette at its output.
@@ -847,7 +860,7 @@ class EffectGraph:
                 except GPUUnsupported:
                     gpu_backend.last_dispatch['cpu_fallbacks'] += 1
                     return self.render(sources, parameter_values=parameter_values,
-                                       context=context, style_report=style_report)
+                                       context=context, style_report=style_report, lod_history=lod_history)
                 inputs = [results[name] for name in node.inputs if name in results]
             if kind == 'source':
                 if key not in sources or sources[key].mode != 'RGBA':
@@ -937,7 +950,7 @@ class EffectGraph:
                     if DETAIL_KEY in config and config.get('field_camera_zoom', 1) > bitmap.native_zoom(canvas_size):
                         def original_bitmap():
                             return bitmap.render(canvas_size, config)
-                        result = self._raster_detail(key, config).render(bitmap, canvas_size, config, original_bitmap)
+                        result = self._render_raster_detail(key, bitmap, canvas_size, config, original_bitmap, lod_history)
                     else:
                         if key in self.raster_detail_assets:
                             self.raster_detail_assets[key].native_sample()
@@ -953,8 +966,8 @@ class EffectGraph:
                     if DETAIL_KEY in config and config.get('field_camera_zoom', 1) > 1:
                         if config.get('field_camera_border', 'transparent') != 'transparent':
                             raise ValueError('RasterMoves detail uses a transparent source boundary')
-                        result = self._raster_detail(key, config).render(
-                            inputs[0], inputs[0].size, config, lambda: result)
+                        result = self._render_raster_detail(
+                            key, inputs[0], inputs[0].size, config, lambda: result, lod_history)
                     elif key in self.raster_detail_assets:
                         self.raster_detail_assets[key].native_sample()
                 elif kind == 'spatial_warp':

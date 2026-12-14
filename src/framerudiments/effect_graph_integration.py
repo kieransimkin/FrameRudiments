@@ -53,7 +53,8 @@ def create_gpu_backend(mode='cpu', *, report=None):
 
 
 def evaluate_effect_graph(graph, controls, context, frame, surfaces: Mapping[str, Image.Image],
-                          *, gpu_backend=None, gpu_strict=False, vision_sources=None):
+                          *, gpu_backend=None, gpu_strict=False, vision_sources=None, context_at=None,
+                          encoded_frame_stride=1):
     """Resolve a frame without transferring ownership of any input surface."""
     if graph is None:
         return frame
@@ -92,14 +93,35 @@ def evaluate_effect_graph(graph, controls, context, frame, surfaces: Mapping[str
                    if vision_quality is None else
                    vision_sources.mask_elements(sources, vision_frame, quality=vision_quality))
     values = controls.values(context, graph) if controls is not None else {}
+    # Evaluate only past camera poses, not past frames or model output. All
+    # cameras in the sample share these resolved controls. A temporal
+    # supersampling stride keeps the duration in encoded frames.
+    history_configs = {}
+
+    def lod_history(node_id, count):
+        if type(encoded_frame_stride) is not int or encoded_frame_stride < 1:
+            raise ValueError("Invalid encoded frame stride for RasterMoves LOD fade")
+        for offset in range(1, count + 1):
+            index = context.frame - offset * encoded_frame_stride
+            if index < 0:
+                yield 1.0  # Before project start, no generated depth has been requested.
+                continue
+            if index not in history_configs:
+                earlier_context = context_at(index)
+                earlier_values = controls.values(earlier_context, graph) if controls is not None else {}
+                history_configs[index] = graph._resolved_configs(earlier_values, earlier_context)
+            old = history_configs[index].get(node_id, graph.nodes[node_id].config)
+            yield old.get('field_camera_zoom', 1)
+
+    render_options = {'lod_history': lod_history} if context_at is not None and context is not None else {}
     if getattr(graph, 'layer_style_ids', ()):
         report = {}
         result = graph.render(sources, parameter_values=values, context=context,
-                              gpu_backend=gpu_backend, gpu_strict=gpu_strict, style_report=report)
+                              gpu_backend=gpu_backend, gpu_strict=gpu_strict, style_report=report, **render_options)
         graph._style_render_report = report
         return result
     return graph.render(sources, parameter_values=values, context=context,
-                        gpu_backend=gpu_backend, gpu_strict=gpu_strict)
+                        gpu_backend=gpu_backend, gpu_strict=gpu_strict, **render_options)
 
 
 def compositor_style_report(compositor):

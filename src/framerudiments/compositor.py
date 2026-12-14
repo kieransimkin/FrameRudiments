@@ -479,7 +479,8 @@ class Compositor:
             project, project.data.get("post_effects", {}), self.context, valid_elements=targets
         )
         self.effect_graph = (
-            EffectGraph(project.effect_graph_spec, asset_base=project.base)
+            EffectGraph(project.effect_graph_spec, asset_base=project.base,
+                        lod_blend_frames=project.rastermoves_lod_blend_frames)
             if "effect_graph" in project.data else None
         )
         if self.effect_graph is None and project.data.get("effect_graph_controls"):
@@ -786,6 +787,8 @@ class Compositor:
             gpu_backend=self.effect_graph_gpu,
             gpu_strict=self.effect_graph_backend_mode == "gpu",
             vision_sources=self.vision_graph,
+            context_at=self.context,
+            encoded_frame_stride=getattr(self.project, '_time_sampling_factor', 1),
         )
 
     def _final_output(self, image, context, apply_quality):

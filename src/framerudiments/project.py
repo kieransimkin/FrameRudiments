@@ -49,6 +49,7 @@ class Project:
                 "osc_control_take",
                 "midi_control_take",
                 "effect_graph_backend",
+                "rastermoves_lod_blend_frames",
                 "vision_sources",
                 "stemlab_loop",
                 "notes",
@@ -76,6 +77,11 @@ class Project:
                 raise ValueError("effect_graph_backend must be cpu, gpu or auto")
             if "effect_graph" not in data:
                 raise ValueError("effect_graph_backend requires effect_graph")
+        from .raster_lod_fade import MAX_LOD_BLEND_FRAMES
+        self.rastermoves_lod_blend_frames = integer(data.get("rastermoves_lod_blend_frames", 0),
+                                                   "rastermoves_lod_blend_frames", maximum=MAX_LOD_BLEND_FRAMES)
+        if self.rastermoves_lod_blend_frames and "effect_graph" not in data:
+            raise ValueError("rastermoves_lod_blend_frames requires effect_graph")
         self.width = integer(data.get("width", 1080), "width", minimum=16, maximum=7680)
         self.height = integer(data.get("height", 1920), "height", minimum=16, maximum=7680)
         if self.width % 2 or self.height % 2:
@@ -355,6 +361,8 @@ class Project:
             ),
             **({"post_effects": self.data["post_effects"]} if "post_effects" in self.data else {}),
             **({"effect_graph": self.data["effect_graph"]} if "effect_graph" in self.data else {}),
+            **({"rastermoves_lod_blend_frames": self.rastermoves_lod_blend_frames}
+               if "rastermoves_lod_blend_frames" in self.data else {}),
             **({"vision_sources": self.data["vision_sources"]}
                if "vision_sources" in self.data else {}),
             **(

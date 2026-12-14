@@ -435,3 +435,25 @@ reading any region beyond native 1:1. An uncovered pixel inside the grid is an
 error, not a black sample or a reason to stretch a neighboring tile. This is
 distinct from intentionally transparent pixels and from the transparent border
 outside the original image bounds.
+
+## Fade new depths over output frames
+
+Set `"rastermoves_lod_blend_frames": 12` at the project root for a 12-frame
+reveal of every new generated depth. An individual camera can override it
+with `"lod_blend_frames": 12` inside its `rastermoves_zoom` settings. Both
+allow 0–120. Zero keeps the previous zoom-distance fade (`lod_blend`); one
+selects the requested depth immediately.
+
+The fade uses the encoded project frame clock, not preview speed or the
+temporary motion-blur subframe rate. It resolves past camera requests from
+the project rather than from playback history, so rendering or seeking out
+of order produces the same result. If the camera crosses more than one new
+depth during a fade, their reveals overlap; older and newer levels are all
+aligned to the **current** camera pose. When zooming out it never requests
+extra depth from a previous close-up. At or below native 1:1 this still
+uses only the original source pixels, with no model calls.
+
+Standalone graph callers using a multi-frame fade supply
+`lod_history(node_id, count)`: return the previous `count` absolute zooms,
+newest first, excluding the current sample. Use zoom 1 for frames before
+the project begins. The compositor supplies this automatically.

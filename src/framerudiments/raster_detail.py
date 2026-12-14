@@ -15,6 +15,7 @@ from PIL import Image, ImageFilter
 
 from .bitmap_camera import DeepZoomBitmap
 from .io import fields, integer, number, sha256
+from .raster_lod_fade import MAX_LOD_BLEND_FRAMES, blend_depth_views, frame_depth_weights
 from .raster_detail_controls import MAX_SEED, META, detail_profile, validate_detail_motion
 
 DETAIL_KEY = "rastermoves_zoom"
@@ -98,6 +99,7 @@ TOP = frozenset(
         "seam_blend",
         "cache_tiles",
         "lod_blend",
+        "lod_blend_frames",
         "residency",
         "model_sha256",
         "mask_sha256",
@@ -186,6 +188,7 @@ def _validate_effective(config):
     integer(config.get("seam_blend", min(8, t // 4)), "raster detail seam blend", maximum=t // 4)
     integer(config.get("cache_tiles", 128), "raster detail cached tile count", minimum=1, maximum=65536)
     number(config.get("lod_blend", 0.4), "raster detail level blend octaves", minimum=0.001, maximum=1)
+    integer(config.get("lod_blend_frames", 0), "RasterMoves lod_blend_frames", maximum=MAX_LOD_BLEND_FRAMES)
     if config.get("residency", "sequential") not in ("sequential", "resident"):
         raise ValueError("raster detail residency must be sequential or resident")
     keys = image.keys() & {"scale", "width", "height", "long_edge"}
@@ -530,7 +533,7 @@ class DetailPyramid(DeepZoomBitmap):
             self.shared_cache.popitem(last=False)
         return tile
 
-    def generate(self, size, camera, original_render):
+    def generate(self, size, camera, original_render, *, depth_weights=None):
         ratio = camera.get("field_camera_zoom", 1) / self.native_zoom(size)
         if ratio <= 1:
             return original_render()
@@ -538,6 +541,13 @@ class DetailPyramid(DeepZoomBitmap):
         level = max(1, ceil(octave))
         if max(self.width, self.height).bit_length() + level > 53:
             raise ValueError("raster detail exceeded addressable pixel precision; rebase on a deeper crop")
+        if depth_weights is not None:
+            def source_at(depth):
+                if depth == 0:
+                    return original_render()
+                window = self.plan(size, camera, level=depth)
+                return self._render_window(size, window) if window is not None else Image.new("RGBA", size)
+            return blend_depth_views(depth_weights, source_at)
         fin = self.plan(size, camera, level=level)
         if fin is None:
             return Image.new("RGBA", size)
@@ -654,7 +664,7 @@ class RasterDetail:
         self.engine = RasterMovesSession(config, base)
         self.sample = {}
 
-    def render(self, source, size, camera, original_render):
+    def render(self, source, size, camera, original_render, *, blend_frames=0, past_zooms=()):
         config = detail_profile(camera[DETAIL_KEY])
         # Deterministic settings, not video frame IDs or output timestamps.
         # Pose/LOD controls affect selection, not tile identity.
@@ -662,7 +672,10 @@ class RasterDetail:
         self.engine.configure(config)
         pipeline = DetailPyramid(source, config, self.engine, self.cache, stack)
         before = self.engine.generated_tiles
-        out = pipeline.generate(size, camera, original_render)
+        weights = frame_depth_weights(
+            camera.get("field_camera_zoom", 1), pipeline.native_zoom(size), blend_frames, past_zooms
+        ) if blend_frames else None
+        out = pipeline.generate(size, camera, original_render, depth_weights=weights)
         self.refined_by_depth.update(pipeline.refined_by_depth)
         if self.engine.generated_tiles != before:
             self.stack_reports[stack] = deepcopy(self.engine.last_report)
@@ -682,6 +695,8 @@ class RasterDetail:
             requested_refiner_seed=(config.get("refinement") or {}).get("options", {}).get("seed"),
             structure_lock=config.get("structure_lock", 0),
         )
+        if weights is not None:
+            self.sample.update(lod_blend_frames=blend_frames, visible_depth_weights=weights)
         return out
 
     def native_sample(self):
