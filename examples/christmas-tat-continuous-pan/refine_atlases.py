@@ -22,6 +22,7 @@ CHIP, OVERLAP = 800, 64
 STRIDE = CHIP - OVERLAP
 STRENGTH = 0.50
 VERSION = "anchor-detail-world-grid-v1"
+STRAND_VERSION = "anchor-detail-world-grid-strands-v1"
 
 
 def integer_bounds(bounds, density):
@@ -95,10 +96,12 @@ def stitch(bounds, tile_at):
 
 
 class AlignedDetail:
-    def __init__(self, model, anchors, draft, prompt, cache):
+    def __init__(self, model, anchors, draft, prompt, cache, *, strand_detail=False):
         self.model = model
         self.prompt = prompt
         self.cache = cache
+        self.strand_detail = strand_detail
+        self.version = STRAND_VERSION if strand_detail else VERSION
         self.sources = {}
         self.root = next(layer.image for layer in anchors if layer.zoom == 1)
         for level in {a.zoom for a in draft}:
@@ -134,7 +137,7 @@ class AlignedDetail:
         image = self.base(depth, (u, v, u + CHIP, v + CHIP))
         fingerprint = pixels(image)
         origin = dict(
-            version=VERSION,
+            version=self.version,
             depth=depth,
             x=x,
             y=y,
@@ -143,7 +146,8 @@ class AlignedDetail:
             base_rgb_sha256=fingerprint,
             engine=self.model.identity,
         )
-        p = self.cache / f"{depth}x-{x}-{y}-{fingerprint[:16]}.npy"
+        prefix = "strands-" if self.strand_detail else ""
+        p = self.cache / f"{prefix}{depth}x-{x}-{y}-{fingerprint[:16]}.npy"
         note = p.with_suffix(".json")
         if p.is_file() and note.is_file():
             info = json.loads(note.read_text(encoding="utf-8"))
@@ -153,6 +157,12 @@ class AlignedDetail:
         emb = self.model.embedding("").lerp(self.model.embedding(self.prompt), STRENGTH)
         edited = self.model.edit(image, origin["seed"], 2, STRENGTH, prompt_embeds=emb)
         residual = band_residual(image, edited)
+        if self.strand_detail:
+            from framerudiments.raster_strand_detail import strand_residual
+
+            strand_emb = self.model.embedding("").lerp(self.model.embedding(self.prompt), 0.75)
+            strand_edit = self.model.edit(image, origin["seed"], 4, 0.5, prompt_embeds=strand_emb)
+            residual += strand_residual(image, strand_edit)
         # Float16 checkpoint storage preserves the residual until final PNG
         # quantization. Both fresh and reused chips go through the same cast.
         item = residual.astype(np.float16)
@@ -192,7 +202,7 @@ def refine_all(engine, draft, out):
             "prompt": engine.prompt,
             "pixels_per_normal_tile": SIDE,
             "detail_strength": STRENGTH,
-            "detail_pass": VERSION,
+            "detail_pass": engine.version,
             "atlases": rows,
         },
     )
@@ -279,6 +289,7 @@ def main():
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--preview-joins", action="store_true")
     mode.add_argument("--plan-only", action="store_true")
+    cli.add_argument("--strand-detail", action="store_true", help="Run an extra strand-scale model pass.")
     args = cli.parse_args()
     project = json.loads(args.project.read_text(encoding="utf-8"))
     data = json.loads(args.draft_atlases.read_text(encoding="utf-8"))
@@ -301,7 +312,10 @@ def main():
     draft = load_atlases(args.draft_atlases)
     with ExitStack() as stack:
         recipe = ModelRecipe(stack, args.span_file, args.sd_dir, 6)
-        engine = AlignedDetail(recipe, anchors, draft, data["prompt"], args.output_dir / "detail-cache")
+        engine = AlignedDetail(
+            recipe, anchors, draft, data["prompt"], args.output_dir / "detail-cache",
+            strand_detail=args.strand_detail,
+        )
         if args.preview_joins:
             preview_joins(engine, project, anchors, args.output_dir)
         else:

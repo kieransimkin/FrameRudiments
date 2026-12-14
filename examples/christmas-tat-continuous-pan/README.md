@@ -216,3 +216,12 @@ command, add `--preview-joins` to produce two native-detail seam samples
 instead of a finished atlas set. Choose a separate output folder for the
 preview. The video renderer refuses structure drafts by default. Use
 `--allow-structure-draft` only for an intentional rough review.
+
+### Recovering strand-scale detail on long pans
+
+Pass `--strand-detail` to `build_flight.py` (or `refine_atlases.py`) to enable a second
+prompt-conditioned edit on the same native-resolution world grid. Only its signed
+mid-frequency difference is feathered into the shared atlas, so it does not replace
+the guide or the existing grain pass. Original camera anchors remain separate and
+opacity is unchanged. Model work and refined-atlas caching are separate from the
+original mode; leave the flag off to reproduce previous renders.

@@ -160,7 +160,7 @@ def generate(
 def load_atlases(manifest, *, require_matched_detail=False):
     data = json.loads(manifest.read_text(encoding="utf-8"))
     if require_matched_detail and (
-        data.get("detail_pass") != "anchor-detail-world-grid-v1"
+        data.get("detail_pass") not in {"anchor-detail-world-grid-v1", "anchor-detail-world-grid-strands-v1"}
         or data.get("pixels_per_normal_tile") != 1536
         or data.get("detail_strength") != 0.50
     ):

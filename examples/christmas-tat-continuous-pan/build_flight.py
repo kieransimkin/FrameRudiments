@@ -51,7 +51,7 @@ def model_files(directory, *, offline=False):
     return span, sd
 
 
-def build(source, config, output, work, models, threads, *, offline=False):
+def build(source, config, output, work, models, threads, *, offline=False, strand_detail=False):
     if threads < 1:
         raise ValueError("Use at least one CPU thread.")
     cover = load_rgb(source)
@@ -69,7 +69,8 @@ def build(source, config, output, work, models, threads, *, offline=False):
     if not offline:
         writable_probe(models)
     span, sd = model_files(models, offline=offline)
-    draft_dir, final_dir = work / "structure", work / "matched-detail"
+    draft_dir = work / "structure"
+    final_dir = work / ("matched-strand-detail" if strand_detail else "matched-detail")
     with ExitStack() as stack:
         recipe = ModelRecipe(stack, span, sd, threads)
         assets = build_depths(cover, digest(source), depth_plan(project), prompt, work / "anchors", recipe)
@@ -86,7 +87,9 @@ def build(source, config, output, work, models, threads, *, offline=False):
         )
         anchors = normal_tiles(project, assets)
         draft = load_atlases(draft_dir / "atlases.json")
-        engine = AlignedDetail(recipe, anchors, draft, prompt, final_dir / "detail-cache")
+        engine = AlignedDetail(
+            recipe, anchors, draft, prompt, final_dir / "detail-cache", strand_detail=strand_detail
+        )
         refine_all(engine, draft, final_dir)
     # Release large model and atlas working sets before opening the renderer.
     engine.residual.cache_clear()
@@ -112,6 +115,7 @@ def main():
     cli.add_argument(
         "--plan-only", action="store_true", help="Check the timeline and atlas plan without models"
     )
+    cli.add_argument("--strand-detail", action="store_true", help="Run an extra strand-scale model pass.")
     args = cli.parse_args()
     config = json.loads(args.timeline.read_text(encoding="utf-8"))
     if args.plan_only:
@@ -133,7 +137,10 @@ def main():
     if args.source is None:
         cli.error("--source is required for rendering")
     work = args.work_dir or args.output.with_suffix(".work")
-    build(args.source, config, args.output, work, args.model_dir, args.threads, offline=args.offline)
+    build(
+        args.source, config, args.output, work, args.model_dir, args.threads,
+        offline=args.offline, strand_detail=args.strand_detail,
+    )
 
 
 if __name__ == "__main__":
