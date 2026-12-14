@@ -15,6 +15,8 @@ change how existing cells evolve without clearing the lattice.
 and root-basin fractals, with shapes that can move to the beat.
 [Magnet, Phoenix and Spider maps](docs/fractal-library.md#rational-and-memory-bearing-planar-maps)
 add new parameter and Julia-plane views.
+[3D volume studies](docs/fractal-library.md#folded-bulbs-quaternion-parameters-and-3d-lattices)
+add folded bulbs, quaternion parameters and periodic lattices, with smoothly swept slices and slabs.
 
 [Channel-only colour grading](docs/channel-grade-performance.md) uses native
 lookup tables for brightness, contrast, gamma and posterization, preserving the

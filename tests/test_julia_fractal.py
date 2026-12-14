@@ -95,12 +95,13 @@ def test_multi_point_gradient_and_fractal_controls_are_exposed():
     fractal = capabilities["fractal"]
     assert fractal["family"] == "julia" and fractal["escape_time"]
     assert fractal["available_families"] == [
-        "anti_buddhabrot", "barnsley_fern", "buddhabrot", "buffalo", "burning_ship", "cantor_dust",
-        "cantor_dust_3d", "celtic", "celtic_mandelbar", "cross_sponge", "dragon_curve", "h_tree",
+        "anti_buddhabrot", "barnsley_fern", "buddhabrot", "buffalo", "burning_bulb", "burning_julia_bulb", "burning_ship", "cantor_dust",
+        "cantor_dust_3d", "celtic", "celtic_mandelbar", "cross_sponge", "dragon_curve", "gyroid_lattice", "h_tree",
         "halley", "heart", "hexaflake",
         "hilbert_curve", "julia", "julia_bulb", "koch_snowflake", "levy_c", "magnet_i", "magnet_i_julia", "magnet_ii", "magnet_ii_julia",
         "mandelbox", "mandelbrot",
-        "mandelbulb", "menger_sponge", "newton", "perpendicular_ship", "phoenix", "phoenix_julia", "pythagoras_tree", "quaternion_julia",
+        "mandelbulb", "menger_sponge", "newton", "perpendicular_ship", "phoenix", "phoenix_julia", "pythagoras_tree", "quaternion_julia", "quaternion_mandelbrot",
+        "schwarz_d_lattice", "schwarz_p_lattice",
         "sierpinski_carpet", "sierpinski_octahedron", "sierpinski_pentagon", "sierpinski_tetrahedron", "sierpinski_triangle", "spider", "spider_julia",
         "tricorn", "vicsek", "vicsek_sponge",
     ]

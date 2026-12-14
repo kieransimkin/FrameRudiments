@@ -319,6 +319,46 @@ PLANAR_MAP_STUDIES = (
         field_trap_shape="spiral", field_trap_radius=.48, field_trap_detail="bands",
         field_trap_bands=1.1, field_trap_mix=.42)),
 )
+def volume_study(prop, low, high, **settings):
+    data = dict(field_scale=[118, 118], field_gamma=.68,
+                field_choreography=dict(tracks=[
+                    dict(property=prop, period_beats=2, interpolation="smoothstep",
+                         keyframes=[[0, low], [.5, high], [1, low]])
+                ]))
+    data.update(settings)
+    return data
+
+
+VOLUME_STUDIES = (
+    ("Quaternion Mandelbrot", "quaternion_mandelbrot", volume_study(
+        "field_volume_julia_section", 0, .36, field_volume_view="surface", field_volume_elevation=14,
+        field_volume_azimuth=34, field_volume_iterations=28)),
+    ("Folded bulb / rotation", "burning_bulb", volume_study(
+        "field_volume_azimuth", -36, 44, field_volume_view="surface", field_volume_elevation=18)),
+    ("Folded Julia / swept slice", "burning_julia_bulb", volume_study(
+        "field_volume_slice", .24, .72, field_volume_view="slice", field_volume_section_mode="linear",
+        field_volume_azimuth=31, field_volume_elevation=21, field_julia_c=[-.68, .12])),
+    ("Gyroid / changing phase", "gyroid_lattice", volume_study(
+        "field_volume_lattice_phase", -.8, .85, field_volume_view="density", field_volume_azimuth=38,
+        field_volume_elevation=14, field_volume_lattice_frequency=1.42, field_volume_lattice_octaves=2)),
+    ("Schwarz P / tilted slab", "schwarz_p_lattice", volume_study(
+        "field_volume_slice", .24, .71, field_volume_view="slice", field_volume_section_mode="slab_mean",
+        field_volume_slab_thickness=.18, field_volume_azimuth=32, field_volume_elevation=19,
+        field_volume_section_roll=21, field_volume_lattice_frequency=1.65, field_volume_lattice_thickness=.36)),
+    ("Schwarz D / lit surface", "schwarz_d_lattice", volume_study(
+        "field_volume_azimuth", -36, 42, field_volume_view="surface", field_volume_elevation=27,
+        field_volume_lattice_frequency=1.35, field_volume_lattice_thickness=.24, field_volume_lattice_octaves=2)),
+    ("3D Life / rolling slab", "ca_life_3d", volume_study(
+        "field_volume_section_roll", -54, 54, field_ca_view="slice", field_volume_section_mode="slab_max",
+        field_volume_slab_thickness=.26, field_volume_azimuth=34, field_volume_elevation=17,
+        field_ca_generation=4, field_ca_density=.49)),
+    ("3D reaction / slab sweep", "ca_reaction_diffusion_3d", volume_study(
+        "field_ca_slice", .24, .72, field_ca_view="slice", field_volume_section_mode="slab_max",
+        field_volume_slab_thickness=.19, field_volume_azimuth=31, field_volume_elevation=17,
+        field_ca_initial=[[11+x, 11+y, 8+z, 1] for x in range(-4, 5) for y in range(-4, 5)
+                          for z in range(-4, 5) if x*x+y*y+z*z <= 16],
+        field_ca_generation=105)),
+)
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -471,6 +511,7 @@ def build(output, font, ffmpeg):
             ("rule-choreography", "Automata rules change without a reset (with sound)", RULE_SCORE),
             ("orbit-traps", "Eight musical orbit traps for planar fractals (with sound)", ORBIT_TRAP_STUDIES),
             ("planar-maps", "Eight rational and memory-bearing fractal views (with sound)", PLANAR_MAP_STUDIES),
+            ("voxel-sections", "Six new volumes and two automata section studies (with sound)", VOLUME_STUDIES),
         ):
             frames = scratch / slug
             frames.mkdir()
@@ -478,7 +519,7 @@ def build(output, font, ffmpeg):
             audio_path, audio_sha = None, None
             columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2, "orbit-fractals": 2,
                        "voxel-fractals": 2, "reaction-automata": 2, "folded-volumes": 2,
-                       "orbit-traps": 4, "planar-maps": 4}.get(slug, 3)
+                       "orbit-traps": 4, "planar-maps": 4, "voxel-sections": 4}.get(slug, 3)
             rows = (len(examples) + columns - 1) // columns
             with ExitStack() as stack:
                 compositors = []
@@ -486,7 +527,7 @@ def build(output, font, ffmpeg):
                     project = create_demo(frames / f"scene-{i}", str(font), width=WIDTH, height=HEIGHT)
                     data = config(Project.load(project), field, deepcopy(settings))
                     if slug in {"beat-choreography", "swung-cue-score", "section-changes", "rule-choreography",
-                                "orbit-traps", "planar-maps"}:
+                                "orbit-traps", "planar-maps", "voxel-sections"}:
                         audio_path, audio_sha = choreographed_project(
                             data, project.parent, swung=slug == "swung-cue-score",
                             sections=slug in {"section-changes", "rule-choreography"})
@@ -541,9 +582,9 @@ def build(output, font, ffmpeg):
         '<style>body{margin:2rem auto;padding:0 1rem;max-width:68rem;background:#071124;'
         'color:#fff8db;font:1rem system-ui}a{color:#2ef1c4}video{width:100%;height:auto}</style>'
         '<a href="../">Visualisation Atlas</a><h1>Procedural imagery</h1>'
-        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the last six with '
+        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the last seven with '
         'sound for straight and swung timing, cue resets, section changes, timed rule changes, '
-        'beat-locked orbit traps and animated rational or memory-bearing fractal maps.</p>' + blocks +
+        'beat-locked orbit traps, rational and memory-bearing maps, and smoothly swept 3D sections.</p>' + blocks +
         '<a href="evidence.json">Render evidence</a></html>\n', encoding="utf-8")
     write_json(output / "evidence.json", {"schema": "framerudiments.procedural-imagery-gallery.v1",
                                         "sections": sections})

@@ -4,13 +4,19 @@ from __future__ import annotations
 from functools import lru_cache
 import math
 
+from .voxel_lattices import LATTICE_VOLUMES, lattice_voxels
+from .voxel_sections import reslice_volume
+
 RECURSIVE_VOLUMES = frozenset({
     "menger_sponge", "sierpinski_tetrahedron", "cantor_dust_3d", "vicsek_sponge",
     "cross_sponge", "sierpinski_octahedron",
 })
-ESCAPE_VOLUMES = frozenset({"mandelbulb", "quaternion_julia", "mandelbox", "julia_bulb"})
-VOLUME_FRACTALS = RECURSIVE_VOLUMES | ESCAPE_VOLUMES
+BULB_VOLUMES = frozenset({"mandelbulb", "julia_bulb", "burning_bulb", "burning_julia_bulb"})
+QUATERNION_VOLUMES = frozenset({"quaternion_julia", "quaternion_mandelbrot"})
+ESCAPE_VOLUMES = BULB_VOLUMES | QUATERNION_VOLUMES | {"mandelbox"}
+VOLUME_FRACTALS = RECURSIVE_VOLUMES | ESCAPE_VOLUMES | LATTICE_VOLUMES
 MAX_ROTATED_VOXELS = 4_194_304
+BURNING_JULIA_CONSTANT = (-.68, .12)
 
 
 def rotate_voxels(grid, azimuth, elevation):
@@ -138,8 +144,13 @@ def _escape_voxels(size, power, iterations, family, section, constant, box_scale
     escape2 = 144. if family == "mandelbox" else 4.
     oz, oy, ox = np.meshgrid(axis, axis, axis, indexing="ij")
     origin = (ox.ravel(), oy.ravel(), oz.ravel())
-    x, y, z = (item.copy() for item in origin)
-    real = np.full_like(x, section)
+    quaternion = family in QUATERNION_VOLUMES
+    parameter_quat = family == "quaternion_mandelbrot"
+    if parameter_quat:
+        x, y, z, real = (np.zeros_like(origin[0]) for _ in range(4))
+    else:
+        x, y, z = (item.copy() for item in origin)
+        real = np.full_like(x, section)
     active = np.ones(x.shape, dtype=bool)
     for _ in range(iterations):
         i = np.flatnonzero(active)
@@ -148,31 +159,37 @@ def _escape_voxels(size, power, iterations, family, section, constant, box_scale
         a, b, c = x[i], y[i], z[i]
         # Discard escaped samples before exponentiation, bounding all powers.
         radius2 = a * a + b * b + c * c
-        if family == "quaternion_julia":
+        if quaternion:
             radius2 += real[i] ** 2
         valid = radius2 <= escape2
         active[i[~valid]] = False
         i, a, b, c, radius2 = i[valid], a[valid], b[valid], c[valid], radius2[valid]
-        if family == "quaternion_julia":
+        if quaternion:
             r = real[i]
-            real[i] = r*r - a*a - b*b - c*c + constant[0]
-            x[i], y[i], z[i] = 2*r*a + constant[1], 2*r*b + constant[2], 2*r*c + constant[3]
+            # The parameter view varies real, i and j across the volume
+            # and holds k fixed. A real-constant parameter slice would
+            # discard the real-axis structure and be radially symmetric.
+            tx, ty, tz, tw = (*[axis[i] for axis in origin], section) if parameter_quat else constant
+            real[i] = r*r - a*a - b*b - c*c + tx
+            x[i], y[i], z[i] = 2*r*a + ty, 2*r*b + tz, 2*r*c + tw
         elif family == "mandelbox":
             a, b, c = (2 * np.clip(axis, -1, 1) - axis for axis in (a, b, c))
             folded_radius2 = a*a + b*b + c*c
             scale = box_scale / np.maximum(.25, np.minimum(1., folded_radius2))
             x[i], y[i], z[i] = a*scale + origin[0][i], b*scale + origin[1][i], c*scale + origin[2][i]
         else:
+            if family in {"burning_bulb", "burning_julia_bulb"}:
+                a, b, c = np.abs(a), np.abs(b), np.abs(c)
             radius = np.sqrt(radius2)
             polar = power * np.arccos(np.clip(np.divide(c, radius, out=np.ones_like(c), where=radius > 0), -1, 1))
             azimuth = power * np.arctan2(b, a)
             radial = radius ** power
-            tx, ty, tz = constant[:3] if family == "julia_bulb" else (axis[i] for axis in origin)
+            tx, ty, tz = constant[:3] if family in {"julia_bulb", "burning_julia_bulb"} else (axis[i] for axis in origin)
             x[i] = radial * np.sin(polar) * np.cos(azimuth) + tx
             y[i] = radial * np.sin(polar) * np.sin(azimuth) + ty
             z[i] = radial * np.cos(polar) + tz
     # Include the final escape check after the last iteration.
-    return (active & (x*x + y*y + z*z + (real**2 if family == "quaternion_julia" else 0) <= escape2)
+    return (active & (x*x + y*y + z*z + (real**2 if quaternion else 0) <= escape2)
             ).reshape((size,) * 3)
 
 
@@ -195,6 +212,8 @@ def fractal_voxels(family, size, depth, power, iterations, section, constant, bo
         grid = tetrahedron_voxels(size, depth)
     elif family == "sierpinski_octahedron":
         grid = octahedron_voxels(size, depth)
+    elif family in LATTICE_VOLUMES:
+        grid = lattice_voxels(family, size)
     else:
         grid = _escape_voxels(size, power, iterations, family, section, constant, box_scale)
     grid.setflags(write=False)
@@ -202,20 +221,35 @@ def fractal_voxels(family, size, depth, power, iterations, section, constant, bo
 
 
 def view_volume(grid, config, *, view_key, slice_key):
-    grid = rotate_voxels(grid, config.get("field_volume_azimuth", 0.), config.get("field_volume_elevation", 0.))
-    return project_voxels(grid, config.get(view_key, "oblique"), config.get(slice_key, .5))
+    view, section = config.get(view_key, "oblique"), config.get(slice_key, .5)
+    azimuth, elevation = config.get("field_volume_azimuth", 0.), config.get("field_volume_elevation", 0.)
+    mode = config.get("field_volume_section_mode", "nearest")
+    if view == "slice" and mode != "nearest":
+        return reslice_volume(grid, section=section, mode=mode, azimuth=azimuth, elevation=elevation,
+                              roll=config.get("field_volume_section_roll", 0),
+                              thickness=config.get("field_volume_slab_thickness", .2),
+                              samples=config.get("field_volume_slab_samples", 7))
+    return project_voxels(rotate_voxels(grid, azimuth, elevation), view, section)
 
 
 def prepared_voxel_field(config):
     kind = config["field_type"]
-    a, b = config.get("field_julia_c", [-.8, .156])
+    if kind in LATTICE_VOLUMES:
+        grid = lattice_voxels(kind, config.get("field_volume_size", 48),
+                              config.get("field_volume_lattice_frequency", 1.5),
+                              config.get("field_volume_lattice_thickness", .24),
+                              config.get("field_volume_lattice_octaves", 1),
+                              config.get("field_volume_lattice_gain", .38),
+                              config.get("field_volume_lattice_phase", 0.))
+        return view_volume(grid, config, view_key="field_volume_view", slice_key="field_volume_slice")
+    a, b = config.get("field_julia_c", BURNING_JULIA_CONSTANT if kind == "burning_julia_bulb" else (-.8, .156))
     constant = (a, b, config.get("field_volume_julia_j", 0.), config.get("field_volume_julia_k", 0.))
     # Only the active controls enter the cache key.
     grid = fractal_voxels(kind, config.get("field_volume_size", 48),
                           config.get("field_volume_detail", 3) if kind in RECURSIVE_VOLUMES else 1,
-                          config.get("field_volume_power", 8) if kind in {"mandelbulb", "julia_bulb"} else 2,
+                          config.get("field_volume_power", 8) if kind in BULB_VOLUMES else 2,
                           config.get("field_volume_iterations", 16) if kind in ESCAPE_VOLUMES else 4,
-                          config.get("field_volume_julia_section", 0.) if kind == "quaternion_julia" else 0.,
-                          constant if kind in {"quaternion_julia", "julia_bulb"} else (0., 0., 0., 0.),
+                          config.get("field_volume_julia_section", 0.) if kind in QUATERNION_VOLUMES else 0.,
+                          constant if kind in {"quaternion_julia", "julia_bulb", "burning_julia_bulb"} else (0., 0., 0., 0.),
                           config.get("field_volume_box_scale", -1.7) if kind == "mandelbox" else -1.7)
     return view_volume(grid, config, view_key="field_volume_view", slice_key="field_volume_slice")

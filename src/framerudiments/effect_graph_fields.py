@@ -27,7 +27,12 @@ from .planar_maps import (
     ADVANCED_PLANAR_FAMILIES, MAGNET_FAMILIES, PHOENIX_FAMILIES, SPIDER_FAMILIES, MAGNET_COLORS,
     advanced_planar_field,
 )
-from .voxel_fields import RECURSIVE_VOLUMES, VOLUME_FRACTALS, prepared_voxel_field
+from .voxel_fields import (
+    BULB_VOLUMES, BURNING_JULIA_CONSTANT, QUATERNION_VOLUMES, RECURSIVE_VOLUMES, VOLUME_FRACTALS,
+    prepared_voxel_field,
+)
+from .voxel_lattices import LATTICE_VOLUMES
+from .voxel_sections import SECTION_MODES, section_work_units
 from .effect_graph_layer_overlays import (
     DEFAULT_STOPS, _gradient_lut, _gradient_paint, overlay_control_apply,
     overlay_control_base, overlay_parameter_descriptors, stop_control_parts, validate_overlay,
@@ -51,6 +56,7 @@ FIELD_ENUMS = {
     'field_ca_seed_mode': frozenset({'auto', 'single', 'random', 'cluster'}),
     'field_ca_view': frozenset({'slice', 'density', 'oblique', 'surface'}),
     'field_volume_view': frozenset({'slice', 'density', 'oblique', 'surface'}),
+    'field_volume_section_mode': SECTION_MODES,
     'field_vector': frozenset({'independent', 'gradient', 'curl'}),
     'field_color_space': frozenset({'srgb', 'linear_srgb', 'oklab'}),
     'field_interpolation': frozenset({'linear', 'smoothstep', 'constant'}),
@@ -96,6 +102,11 @@ FIELD_RANGES = {
     'field_volume_power': (2, 8), 'field_volume_iterations': (4, 64),
     'field_volume_box_scale': (-3.5, 3.5),
     'field_volume_azimuth': (-180, 180), 'field_volume_elevation': (-90, 90),
+    'field_volume_section_roll': (-180, 180), 'field_volume_slab_thickness': (0, 1),
+    'field_volume_slab_samples': (1, 17),
+    'field_volume_lattice_frequency': (.5, 8), 'field_volume_lattice_thickness': (.02, 1),
+    'field_volume_lattice_octaves': (1, 4), 'field_volume_lattice_gain': (0, .85),
+    'field_volume_lattice_phase': (-1, 1),
     'field_volume_julia_section': (-1, 1), 'field_volume_julia_j': (-1, 1), 'field_volume_julia_k': (-1, 1),
     'field_ca_radius': (2, 6), 'field_ca_birth_min': (0, 168), 'field_ca_birth_max': (0, 168),
     'field_ca_survive_min': (0, 168), 'field_ca_survive_max': (0, 168),
@@ -140,6 +151,10 @@ FIELD_DEFAULTS = {
     'field_volume_size': 48, 'field_volume_slice': .5, 'field_volume_view': 'oblique', 'field_volume_detail': 3,
     'field_volume_power': 8, 'field_volume_iterations': 16, 'field_volume_box_scale': -1.7,
     'field_volume_azimuth': 0, 'field_volume_elevation': 0,
+    'field_volume_section_mode': 'nearest', 'field_volume_section_roll': 0,
+    'field_volume_slab_thickness': .2, 'field_volume_slab_samples': 7,
+    'field_volume_lattice_frequency': 1.5, 'field_volume_lattice_thickness': .24,
+    'field_volume_lattice_octaves': 1, 'field_volume_lattice_gain': .38, 'field_volume_lattice_phase': 0,
     'field_volume_julia_section': 0, 'field_volume_julia_j': 0, 'field_volume_julia_k': 0,
     'field_ca_radius': 2, 'field_ca_birth_min': 7, 'field_ca_birth_max': 8,
     'field_ca_survive_min': 5, 'field_ca_survive_max': 9,
@@ -168,6 +183,7 @@ _INTEGERS = {
     'field_fractal_raster_size', 'field_fractal_stroke', 'field_ca_radius_two_rule', 'field_ca_ant_speed',
     'field_ca_traffic_limit',
     'field_volume_size', 'field_volume_detail', 'field_volume_power', 'field_volume_iterations',
+    'field_volume_slab_samples', 'field_volume_lattice_octaves',
     'field_ca_reaction_spots',
     'field_ca_radius', 'field_ca_birth_min', 'field_ca_birth_max', 'field_ca_survive_min', 'field_ca_survive_max',
 }
@@ -260,7 +276,9 @@ def field_control_base(config, name):
         return overlay_control_base(_palette_config(config), _palette_path(name))
     if '.' in name:
         base, axis = name.split('.')
-        return config.get(base, FIELD_DEFAULTS[base])['xy'.index(axis)]
+        default = (BURNING_JULIA_CONSTANT if base == 'field_julia_c' and config.get('field_type') == 'burning_julia_bulb'
+                   else FIELD_DEFAULTS[base])
+        return config.get(base, default)['xy'.index(axis)]
     return config.get(name, FIELD_DEFAULTS[name])
 
 
@@ -283,11 +301,21 @@ def field_control_apply(config, name, value):
             value = round(value)
     if '.' in name:
         base, axis = name.split('.')
-        out[base] = list(config.get(base, FIELD_DEFAULTS[base]))
+        out[base] = [field_control_base(config, f'{base}.{v}') for v in 'xy']
         out[base]['xy'.index(axis)] = value
     else:
         out[name] = value
     return out
+
+
+def _section_controls(config):
+    mode = config.get('field_volume_section_mode', 'nearest')
+    fields = {'field_volume_section_mode'}
+    if mode != 'nearest':
+        fields.add('field_volume_section_roll')
+    if mode in {'slab_mean', 'slab_max'}:
+        fields.update({'field_volume_slab_thickness', 'field_volume_slab_samples'})
+    return fields
 
 
 def _active(config):
@@ -346,18 +374,24 @@ def _active(config):
                        'field_volume_azimuth', 'field_volume_elevation'})
         if config.get('field_volume_view') == 'slice':
             active.add('field_volume_slice')
-        if kind in RECURSIVE_VOLUMES:
+            active.update(_section_controls(config))
+        if kind in LATTICE_VOLUMES:
+            active.update({'field_volume_lattice_frequency', 'field_volume_lattice_thickness',
+                           'field_volume_lattice_octaves', 'field_volume_lattice_gain', 'field_volume_lattice_phase'})
+        elif kind in RECURSIVE_VOLUMES:
             active.add('field_volume_detail')
         else:
             active.add('field_volume_iterations')
-        if kind in {'mandelbulb', 'julia_bulb'}:
+        if kind in BULB_VOLUMES:
             active.add('field_volume_power')
         if kind == 'mandelbox':
             active.add('field_volume_box_scale')
-        if kind in {'quaternion_julia', 'julia_bulb'}:
+        if kind in {'quaternion_julia', 'julia_bulb', 'burning_julia_bulb'}:
             active.update({'field_julia_c', 'field_volume_julia_j'})
         if kind == 'quaternion_julia':
-            active.update({'field_volume_julia_k', 'field_volume_julia_section'})
+            active.add('field_volume_julia_k')
+        if kind in QUATERNION_VOLUMES:
+            active.add('field_volume_julia_section')
     elif kind in AUTOMATA:
         dimension = AUTOMATA[kind]
         active.update({
@@ -380,6 +414,7 @@ def _active(config):
             active.update({'field_ca_depth', 'field_ca_view', 'field_volume_azimuth', 'field_volume_elevation'})
             if config.get('field_ca_view') == 'slice':
                 active.add('field_ca_slice')
+                active.update(_section_controls(config))
         if kind in REACTION:
             active.update({'field_ca_feed', 'field_ca_kill', 'field_ca_diffusion_u', 'field_ca_diffusion_v',
                            'field_ca_reaction_spots'})
@@ -448,7 +483,9 @@ def field_parameter_descriptors(config=None, *, input_count=None):
     for name in sorted(FIELD_CONTROLS | {'opacity'}):
         base = name.split('.')[0]
         value = config.get('opacity', 1) if name == 'opacity' else field_control_base(config, name)
-        default = 1 if name == 'opacity' else field_control_base({}, name)
+        default_config = ({'field_type': 'burning_julia_bulb'}
+                          if base == 'field_julia_c' and config.get('field_type') == 'burning_julia_bulb' else {})
+        default = 1 if name == 'opacity' else field_control_base(default_config, name)
         clock_owned = name == 'field_ca_generation' and 'automaton' in config.get('field_choreography', {})
         item = dict(value=value, default=default, animatable=not clock_owned, active=base in active)
         if clock_owned:
@@ -459,11 +496,11 @@ def field_parameter_descriptors(config=None, *, input_count=None):
         else:
             unit = ('pixels' if base in {'field_scale', 'field_offset', 'field_derivative_step'} else
                     'degrees' if name in {'field_angle', 'field_fractal_branch_angle',
-                                          'field_volume_azimuth', 'field_volume_elevation'} else
+                                          'field_volume_azimuth', 'field_volume_elevation', 'field_volume_section_roll'} else
                     'normalized_turn' if name in {
                         'field_julia_phase', 'field_julia_rotation',
                         'field_fractal_phase', 'field_fractal_rotation',
-                        'field_newton_phase', 'field_newton_rotation', 'field_trap_rotation',
+                        'field_newton_phase', 'field_newton_rotation', 'field_trap_rotation', 'field_volume_lattice_phase',
                     } else
                     'iterations' if name in {
                         'field_julia_iterations', 'field_fractal_iterations',
@@ -537,12 +574,19 @@ def field_capabilities(config=None, *, input_count=None):
             'geometric': family in GEOMETRIC_FRACTAL_FAMILIES,
             'sampled_mask': family in (DRAWN_FAMILIES | VOLUME_FRACTALS),
             'volume': family in VOLUME_FRACTALS,
+            'periodic_nodal_volume': family in LATTICE_VOLUMES,
+            'quaternion_parameter_volume': family == 'quaternion_mandelbrot',
             'motion_normalized_range': [-1, 1],
             'periodic_control_span': 2,
             'periodic_control_radians': 2 * math.pi,
             'joined_endpoints': True,
             'orbit_traps': family in TRAP_FAMILIES,
             'periodic_controls': [f'{prefix}_phase', f'{prefix}_rotation'],
+        }
+    if family in VOLUME_FRACTALS or AUTOMATA.get(family) == 3:
+        result['voxel_section'] = {
+            'projection': 'orthographic', 'modes': sorted(SECTION_MODES),
+            'max_slab_samples': 17, 'interpolation': 'trilinear_except_nearest',
         }
     if family in AUTOMATA:
         result['cellular_automaton'] = {
@@ -769,13 +813,21 @@ def field_work_units(size, config):
             work[kind] = 2 * (1 << (depth + 9)) * (16 + 8 * depth)
         simulation += config.get('field_fractal_raster_size', 512)**2 + 8 * work[kind]
     rotation = config.get('field_volume_azimuth', 0) or config.get('field_volume_elevation', 0)
-    if rotation and AUTOMATA.get(kind) == 3:
-        simulation += 40 * config.get('field_ca_width', 64) * config.get('field_ca_height', 64) * config.get('field_ca_depth', 24)
+    if AUTOMATA.get(kind) == 3:
+        shape = config.get('field_ca_depth', 24), config.get('field_ca_height', 64), config.get('field_ca_width', 64)
+        if config.get('field_ca_view') == 'slice':
+            simulation += section_work_units(shape, config)
+        if rotation:
+            simulation += 40 * math.prod(shape)
     if kind in VOLUME_FRACTALS:
-        samples = config.get('field_volume_size', 48)**3
-        cost = (12 * config.get('field_volume_detail', 3) if kind in RECURSIVE_VOLUMES
-                else 24 * config.get('field_volume_iterations', 16))
+        edge = config.get('field_volume_size', 48)
+        samples = edge**3
+        cost = (12 * config.get('field_volume_detail', 3) if kind in RECURSIVE_VOLUMES else
+                24 * config.get('field_volume_lattice_octaves', 1) if kind in LATTICE_VOLUMES else
+                24 * config.get('field_volume_iterations', 16))
         simulation += samples * (cost + (43 if rotation else 3))
+        if config.get('field_volume_view') == 'slice':
+            simulation += section_work_units((edge,) * 3, config)
         per_sample = 10
     return simulation + size[0] * size[1] * per_sample * evaluations
 

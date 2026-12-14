@@ -251,3 +251,75 @@ both planes, driven by a synthetic click score. Reference formulas:
 [Fractint's Magnet and Spider code](https://user.xmission.com/~legalize/fractals/fractint-xref/6864.html)
 and [Ultra Fractal's Phoenix reference](https://www.ultrafractal.com/formulas/reference/Standard/Standard_PhoenixMandel.html).
 FrameRudiments uses its own tiled implementation and colour mapping.
+
+## Folded bulbs, quaternion parameters and 3D lattices
+
+The volume renderer now has six additional fields:
+
+| Field | What it generates |
+| --- | --- |
+| `quaternion_mandelbrot` | A 3D section of the quaternion parameter set for `q ← q² + c`. The sampled axes vary real, *i* and *j*; `field_volume_julia_section` holds the parameter's *k* component fixed. This is distinct from the existing `quaternion_julia`, which slices the starting orbit values. |
+| `burning_bulb` | A folded Mandelbulb. Each iteration takes the absolute value of all three spatial components before the usual spherical power, giving sharper ridges and asymmetric structures. |
+| `burning_julia_bulb` | The same fold with a fixed orbit constant. `field_julia_c` supplies the first two components (the default here is `[-0.68, 0.12]`) and `field_volume_julia_j` supplies the third. |
+| `gyroid_lattice` | A voxel band around the gyroid's periodic nodal approximation, with winding channels. |
+| `schwarz_p_lattice` | A primitive Schwarz surface approximation with square-aligned passages. |
+| `schwarz_d_lattice` | A diamond Schwarz surface approximation, with a distinct network of angled passages. |
+
+The folded bulbs use `field_volume_power` and `field_volume_iterations`.
+The three lattices are **finite bands of periodic nodal surfaces**, not
+escape-time fractals. Set `field_volume_lattice_frequency` to control the
+number of repeats across the cube, `field_volume_lattice_thickness` for the
+width of the band, and `field_volume_lattice_phase` to move it. Optional
+`field_volume_lattice_octaves` (1–4) and `field_volume_lattice_gain` add
+smaller harmonics, departing deliberately from the base minimal-surface
+approximation. The phase is a normalized turn with joining −1 and 1 endpoints.
+
+### Sweep a plane or a thick slab
+
+Use `field_volume_view: "slice"` for a volume, or `field_ca_view: "slice"`
+for a 3D cellular automaton. Set `field_volume_slice` or `field_ca_slice` to
+place the section along the viewing direction (0 to 1). Yaw and pitch use
+`field_volume_azimuth` and `field_volume_elevation`.
+
+- `field_volume_section_mode: "nearest"` is the existing discrete
+  slice and remains the default.
+- `"linear"` samples a trilinear plane. Small depth changes no longer have
+  to jump a full voxel. `field_volume_section_roll` banks the plane.
+- `"slab_mean"` blends several planes for a soft, translucent-looking
+  result. `"slab_max"` keeps the strongest value on each sampled line, so
+  sparse cells remain visible. `field_volume_slab_thickness` gives the
+  fraction of padded view depth to sample; `field_volume_slab_samples`
+  controls the number of samples (1–17). A zero-thickness or one-sample
+  slab reduces to a linear plane. Samples beyond the volume contribute zero.
+
+For a tilted Gyroid section that moves in and out every two beats:
+
+```json
+{
+  "id": "lattice",
+  "type": "procedural_field",
+  "inputs": ["frame"],
+  "field_type": "gyroid_lattice",
+  "field_output": "color",
+  "field_volume_view": "slice",
+  "field_volume_section_mode": "slab_mean",
+  "field_volume_azimuth": 32,
+  "field_volume_elevation": 19,
+  "field_volume_slab_thickness": 0.18,
+  "field_choreography": {
+    "tracks": [
+      {"property": "field_volume_slice", "period_beats": 2,
+       "interpolation": "smoothstep", "keyframes": [[0, 0.24], [0.5, 0.71], [1, 0.24]]}
+    ]
+  }
+}
+```
+
+These remain orthographic scalar renders, not exported meshes or perspective
+shots. Density, oblique and lit-surface modes are unchanged. Animated
+sections, lattice parameters and view angles reuse the ordinary beat, cue and
+DanceRudiments mappings. Section work is admitted before volume allocation.
+
+References: [Daniel White's Mandelbulb account](https://www.skytopia.com/project/fractal/mandelbulb),
+[quaternion parameter and Julia sets](https://www.sciencedirect.com/science/article/pii/S0898122107001447),
+and [Gandy et al. on nodal approximations](https://doi.org/10.1016/S0009-2614(00)01418-4).
