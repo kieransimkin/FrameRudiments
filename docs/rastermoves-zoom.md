@@ -1,8 +1,52 @@
-# Continue a raster zoom after the last source pixel
+# RasterMoves depth zoom
 
 Enable `rastermoves_zoom` on a `viewport_camera` or `bitmap_camera` node.
-The current camera, keyframes and DanceRudiments/peak bindings are unchanged.
-**RasterMoves is not initialized at or below native 1:1.** Frames on this
+The camera, keyframes and DanceRudiments/peak bindings keep their existing
+timing. A fixed, in-image viewport now defaults to the exact parent-preserving
+chain below. The tile-streaming path remains available for pans and existing
+projects with explicit tiled controls.
+
+## Default: exact parent-preserving zoom
+
+On an eligible fixed viewport, `rastermoves_zoom: {}` uses:
+
+- An uncropped, unprompted whole-frame RasterMoves prepass at 2×, so the cover
+  can retain its lettering and framing. It is the one deliberate exception
+  to the old native-pixel cutoff.
+- A 2× depth interval and a new raster **twice the actual output dimensions**.
+  Once the whole-frame layer is exhausted, each stage uses the same anchored
+  field of view and the full-strength parent; the frame’s blend is not model input.
+- The optional refiner runs **after** upscaling, at the true target resolution.
+  A single authored prompt defaults to 50% influence. No specific model or
+  prompt is automatically downloaded or substituted; the configured runtime
+  must support the prompt options and have its weights available.
+- Exact parent pixel sums under integer area reduction. Generated residual lives
+  on the finer grid and is prevented from cancelling inherited high-frequency
+  detail before gamut limiting and quantization. This is a property of the depth
+  raster, not a claim that every filtering or playback mode preserves RGB exactly.
+- Full-screen crossfades, no Overlay or early regional patches. For project
+  playback, each fade spans the encoded-frame interval to the next full-screen
+  depth and brings in 90% halfway through. The final fade uses the preceding
+  interval, capped by the frames actually available. A zoom-out snaps to a
+  covering parent if the outgoing child no longer fills the frame. Direct
+  untimed renders use the corresponding zoom-distance ramp.
+
+Use `"strategy": "exact"` to require this path, including for a manageable,
+same-aspect local Deep Zoom asset. It materializes the source for the whole-frame
+pass: leave large streamed Deep Zoom assets in `"strategy": "tiled"` mode.
+Integer multipliers from 2 to 4 are supported with suitable model weights.
+`lod_first_zoom` can pin the first post-cover handoff; by default this occurs
+at the whole-frame layer’s native sampling scale. `lod_new_detail_gain`
+(default 1.35) adjusts new detail without changing parent recovery.
+
+`"strategy": "tiled"` explicitly keeps the previous behavior. Auto also keeps
+that behavior for moving cameras, fractional steps, explicit tile geometry,
+regional/legacy fade knobs, output sizing overrides and experimental display
+blends. These settings are incompatible with explicitly required exact mode.
+
+## Tiled strategy
+
+**Tiled RasterMoves is not initialized at or below native 1:1.** Frames on this
 side of the cutoff are byte-identical to the ordinary camera. The switch
 is measured at the output pixel sampling scale, not an arbitrary point
 on the timeline.
@@ -52,6 +96,7 @@ weights in the native part of a flight.
     ]
   },
   "rastermoves_zoom": {
+    "strategy": "tiled",
     "session": {
       "model": "4x-SPANkendata",
       "backend": "onnx",

@@ -21,6 +21,8 @@ from .raster_lod_fade import (
 )
 from .raster_detail_controls import MAX_SEED, META, detail_profile, validate_detail_motion
 from .raster_detail_composite import add_detail, detail_plane, overlay_colour
+from .raster_locked_zoom import crop_view, distance_fallback, first_handoff, layer_for_zoom
+from .raster_parent_exact import exact_parent_detail
 
 DETAIL_KEY = "rastermoves_zoom"
 SESSION = frozenset(
@@ -98,6 +100,9 @@ TOP = frozenset(
         "session",
         "upscale",
         "refinement",
+        "strategy",
+        "lod_first_zoom",
+        "lod_new_detail_gain",
         "tile_size",
         "context_pad",
         "seam_blend",
@@ -136,6 +141,12 @@ def validate_detail(config):
 
 def _validate_effective(config):
     fields(config, TOP, DETAIL_KEY)
+    if config.get("strategy", "auto") not in ("auto", "exact", "tiled"):
+        raise ValueError("RasterMoves strategy must be auto, exact or tiled")
+    if "lod_first_zoom" in config:
+        number(config["lod_first_zoom"], "RasterMoves lod_first_zoom", minimum=1)
+    if "lod_new_detail_gain" in config:
+        number(config["lod_new_detail_gain"], "RasterMoves lod_new_detail_gain", minimum=0, maximum=4)
     number(config.get("mix", 1), "RasterMoves contribution", minimum=0, maximum=1)
     number(config.get("structure_lock", 0), "RasterMoves structure lock", minimum=0, maximum=1)
     number(config.get("structure_radius", 3), "RasterMoves structure radius", minimum=0.25, maximum=64)
@@ -346,7 +357,7 @@ class RasterMovesSession:
             self.last_report.pop("refinement", None)
         self.initialized = True
 
-    def tile(self, parent, source_mask=None, *, coordinates=None):
+    def tile(self, parent, source_mask=None, *, coordinates=None, refine=True, exact_gain=None, full_frame=False):
         self._initialize()
         sequential = self.refiner is not None and self.config.get("residency", "sequential") == "sequential"
         if sequential:
@@ -359,9 +370,18 @@ class RasterMovesSession:
                 raise ValueError(
                     "a 1× RasterMoves model needs diffusion refinement to create a scale-changing level"
                 )
-            if loaded.scale < self.depth_step and self.refiner is None:
-                raise ValueError("RasterMoves depth_step exceeds the model's native scale; choose a smaller step or a refiner")
+            if loaded.scale < self.depth_step and (self.refiner is None or full_frame):
+                raise ValueError(
+                    "RasterMoves depth_step exceeds the native model scale for this stage; "
+                    "choose a smaller step or a native upscaler for the whole-frame prepass"
+                )
             options = dict(self.options)
+            if (exact_gain is not None or full_frame) and "max_output_mp" not in options:
+                # Size this job for its actual native pass, honouring any
+                # explicitly authored backend budget instead of a fixed cap.
+                factor = max(float(loaded.scale), self.depth_step)
+                required = round(parent.width*factor)*round(parent.height*factor)
+                options["max_output_mp"] = (required+1)/1_000_000
             options.setdefault("record_report", "upscale" not in self.last_report)
             if "seed" in options:
                 from inspect import signature
@@ -380,7 +400,10 @@ class RasterMovesSession:
         target = tuple(round(n * self.depth_step) for n in parent.size)
         if any(actual < required for actual, required in zip(image.size, target)):
             raise ValueError(f"RasterMoves output sizing must supply at least {self.depth_step:g}× each crop dimension")
-        if self.refiner is not None:
+        if (full_frame or exact_gain is not None) and image.size != target:
+            raise ValueError("RasterMoves exact strategy requires the requested integer output dimensions")
+        baseline = image.copy() if exact_gain is not None else None
+        if self.refiner is not None and refine:
             mask = source_mask(image.size, self.mask) if self.mask is not None else None
             if coordinates is None:
                 image = self.refiner.refine_image(image, protect_mask=mask)
@@ -394,6 +417,8 @@ class RasterMovesSession:
                 finally:
                     self.refiner.options = authored
             self.last_report["refinement"] = self.refiner.last_report
+        if exact_gain is not None:
+            image = exact_parent_detail(parent, baseline, image, gain=exact_gain)
         self.generated_tiles += 1
         return image
 
@@ -916,6 +941,109 @@ class RasterDetail:
             else:
                 self.sample.update(visible_depth_weights=weights)
         return out
+
+    def render_exact(self, source, size, camera, original_render, *, schedule=None):
+        """Preserve each parent pixel while rendering a full-frame, fixed-anchor chain."""
+        config = detail_profile(camera[DETAIL_KEY])
+        zoom = camera.get("field_camera_zoom", 1)
+        if zoom < 1:
+            self.native_sample()
+            return original_render()
+        step = int(config.get("depth_step", DEFAULT_DEPTH_STEP))
+        gain = config.get("lod_new_detail_gain", 1.35)
+        first = first_handoff(source, size, config)
+        anchor = tuple(camera.get("field_camera_anchor", (0, 0)))
+        config["lod_feedback_mode"] = "full"
+        config.setdefault("upscale", {})["scale"] = step
+        if config.get("refinement"):
+            options = config["refinement"].setdefault("options", {})
+            if not options.get("prompt_to"):
+                options.setdefault("prompt_strength", .5)
+        stack = _stack_identity(config)
+        unprompted = _stack_identity({**config, "refinement": None, "mask_sha256": None})
+        self.engine.configure(config)
+        if isinstance(source, Image.Image):
+            source_key = (source.size, digest(source.tobytes()).digest())
+            def get_source():
+                return source
+        else:
+            source_key = (source.manifest, source.width, source.height)
+
+            def get_source():
+                return source.read_region(source.max_level, (0, 0, source.width, source.height))
+
+        def layer_zoom(i):
+            return 1 if i <= 0 else first * step ** (i-1)
+
+        before = self.engine.generated_tiles
+        hits = 0
+        new = Counter()
+
+        def sample(image, output_size, ratio):
+            return crop_view(image, output_size, (image.width/ratio, image.height/ratio), anchor)
+
+        def make_layer(i):
+            nonlocal hits
+            if i < 0:
+                return get_source()
+            key = (("exact-full", source_key, unprompted) if i == 0 else
+                   ("exact-depth", source_key, stack, tuple(size), anchor, first, gain, i))
+            if key in self.cache:
+                hits += 1
+                self.cache.move_to_end(key)
+                return self.cache[key]
+            if i == 0:
+                image = self.engine.tile(get_source(), refine=False, full_frame=True)
+            else:
+                prior = make_layer(i-1)
+                birth = layer_zoom(i)
+                parent = sample(prior, size, birth/layer_zoom(i-1))
+
+                def source_mask(output_size, mask):
+                    if mask.size != (source.width, source.height):
+                        raise ValueError("RasterMoves protection mask must match the original source dimensions")
+                    return sample(mask, output_size, birth)
+
+                seed = (i, 0, 0) if config.get("seed_scope", "shared") == "spatial" else None
+                image = self.engine.tile(parent, source_mask, coordinates=seed, exact_gain=gain)
+                if (self.engine.last_report.get("refinement") or {}).get("generative"):
+                    self.refined_by_depth[i] += 1
+            if image.size != ((source.width*step, source.height*step) if i == 0 else
+                              (size[0]*step, size[1]*step)):
+                raise ValueError("RasterMoves exact depth raster has an unexpected size")
+            new[i] += 1
+            self.cache[key] = image.convert("RGBA")
+            while len(self.cache) > config.get("cache_tiles", 128):
+                self.cache.popitem(last=False)
+            return self.cache[key]
+
+        level = layer_for_zoom(zoom, first, step)
+        if schedule is not None:
+            scheduled, opacity, interval = schedule(first, step, zoom)
+            if scheduled != level:
+                raise ValueError("RasterMoves exact fade clock disagrees with the current zoom")
+        else:
+            opacity, interval = distance_fallback(zoom, first, step, level), None
+        top = sample(make_layer(level), size, zoom/layer_zoom(level))
+        if opacity < 1:
+            lower = (original_render() if level == 0 else
+                     sample(make_layer(level-1), size, zoom/layer_zoom(level-1)))
+            top = (lower if opacity == 0 else
+                   Image.blend(lower.convert("RGBa"), top.convert("RGBa"), opacity).convert("RGBA"))
+        if self.engine.generated_tiles != before:
+            self.stack_reports[stack] = deepcopy(self.engine.last_report)
+            self.stack_reports.move_to_end(stack)
+        while len(self.stack_reports) > config.get("cache_tiles", 128):
+            self.stack_reports.popitem(last=False)
+        self.sample = dict(strategy="exact", stack_sha256=stack, depth_step=step,
+                           lod_feedback_mode="full", lod_composite="replace", lod_first_zoom=first,
+                           lod_blend_frames=interval, visible_depth_opacity={level: opacity},
+                           parent_recovery="exact area", visible_depth=level,
+                           whole_frame_size=[source.width*step, source.height*step],
+                           generated_depth_size=[size[0]*step, size[1]*step],
+                           model_calls=self.engine.generated_tiles-before, new_tiles=sum(new.values()),
+                           new_tiles_by_depth=dict(new), reused_tiles=hits)
+        return top
 
     def native_sample(self):
         self.sample = {"native": True, "new_tiles": 0, "model_calls": 0, "reused_tiles": 0}

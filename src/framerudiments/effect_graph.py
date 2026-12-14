@@ -22,6 +22,7 @@ from .effect_graph_fields import (
 from .field_choreography import FieldChoreography
 from .bitmap_camera import BITMAP_FIELDS, DeepZoomBitmap, validate_bitmap_camera
 from .raster_detail import DETAIL_KEY, RasterDetail
+from .raster_locked_zoom import exact_strategy
 from .io import integer
 from .raster_lod_fade import DEFAULT_DEPTH_STEP, MAX_LOD_BLEND_FRAMES, RegionalDepthHistory, VisibleDepthHistory
 from .raster_detail_controls import (
@@ -464,7 +465,12 @@ class EffectGraph:
             self.raster_detail_assets[key] = RasterDetail(config[DETAIL_KEY], base=self.asset_base)
         return self.raster_detail_assets[key]
 
-    def _render_raster_detail(self, key, source, size, config, original, context, lod_history, lod_feedback):
+    def _render_raster_detail(self, key, source, size, config, original, context, lod_history, lod_feedback,
+                              lod_exact=None):
+        if exact_strategy(source, size, config, self.nodes[key].config,
+                          project_blend_frames=self.lod_blend_frames):
+            schedule = None if lod_exact is None else lambda first, step, zoom: lod_exact(key, first, step, zoom)
+            return self._raster_detail(key, config).render_exact(source, size, config, original, schedule=schedule)
         frames = config[DETAIL_KEY].get("lod_blend_frames", self.lod_blend_frames)
         previous, feedback, regional_opacity = (), None, None
         region = config[DETAIL_KEY].get("lod_region_pixels")
@@ -831,7 +837,7 @@ class EffectGraph:
 
     def render(self, sources: dict[str, Image.Image], *, parameter_values=None,
                gpu_backend=None, gpu_strict=False, context=None, style_report=None,
-               lod_history=None, lod_feedback=None) -> Image.Image:
+               lod_history=None, lod_feedback=None, lod_exact=None) -> Image.Image:
         """Render with optional resolved per-frame controls keyed by (node_id, property).
 
         Values are already evaluated by the host modulation engine. Never mutate
@@ -868,7 +874,7 @@ class EffectGraph:
                     # graph, not incur more per-node uploads into the same budget.
                     gpu_backend.last_dispatch['cpu_fallbacks'] = 1
                     return self.render(sources, parameter_values=parameter_values,
-                                       context=context, lod_history=lod_history, lod_feedback=lod_feedback)
+                                       context=context, lod_history=lod_history, lod_feedback=lod_feedback, lod_exact=lod_exact)
         # Carry each branch's source alpha as immutable metadata. Unary effects,
         # including mattes and colour keys, inherit it through arbitrary forks.
         # A merge/transition starts a new source silhouette at its output.
@@ -901,7 +907,7 @@ class EffectGraph:
                     gpu_backend.last_dispatch['cpu_fallbacks'] += 1
                     return self.render(sources, parameter_values=parameter_values,
                                        context=context, style_report=style_report,
-                                       lod_history=lod_history, lod_feedback=lod_feedback)
+                                       lod_history=lod_history, lod_feedback=lod_feedback, lod_exact=lod_exact)
                 inputs = [results[name] for name in node.inputs if name in results]
             if kind == 'source':
                 if key not in sources or sources[key].mode != 'RGBA':
@@ -988,11 +994,14 @@ class EffectGraph:
                         self.bitmap_assets[key] = DeepZoomBitmap(manifest, digest=config.get('bitmap_manifest_sha256'))
                     bitmap = self.bitmap_assets[key]
                     canvas_size = inputs[0].size
-                    if DETAIL_KEY in config and config.get('field_camera_zoom', 1) > bitmap.native_zoom(canvas_size):
+                    zoom = config.get('field_camera_zoom', 1)
+                    exact = DETAIL_KEY in config and exact_strategy(
+                        bitmap, canvas_size, config, node.config, project_blend_frames=self.lod_blend_frames)
+                    if DETAIL_KEY in config and (zoom > bitmap.native_zoom(canvas_size) or (exact and zoom >= 1)):
                         def original_bitmap():
                             return bitmap.render(canvas_size, config)
                         result = self._render_raster_detail(
-                            key, bitmap, canvas_size, config, original_bitmap, context, lod_history, lod_feedback)
+                            key, bitmap, canvas_size, config, original_bitmap, context, lod_history, lod_feedback, lod_exact)
                     else:
                         if key in self.raster_detail_assets:
                             self.raster_detail_assets[key].native_sample()
@@ -1005,11 +1014,14 @@ class EffectGraph:
                         gpu_backend.last_dispatch['cpu_fallbacks'] += 1
                     result, warped_alpha = render_viewport_camera(
                         inputs[0], config, original_alpha=original_alphas[node.inputs[0]])
-                    if DETAIL_KEY in config and config.get('field_camera_zoom', 1) > 1:
+                    zoom = config.get('field_camera_zoom', 1)
+                    exact = DETAIL_KEY in config and exact_strategy(
+                        inputs[0], inputs[0].size, config, node.config, project_blend_frames=self.lod_blend_frames)
+                    if DETAIL_KEY in config and (zoom > 1 or (exact and zoom >= 1)):
                         if config.get('field_camera_border', 'transparent') != 'transparent':
                             raise ValueError('RasterMoves detail uses a transparent source boundary')
                         result = self._render_raster_detail(
-                            key, inputs[0], inputs[0].size, config, lambda: result, context, lod_history, lod_feedback)
+                            key, inputs[0], inputs[0].size, config, lambda: result, context, lod_history, lod_feedback, lod_exact)
                     elif key in self.raster_detail_assets:
                         self.raster_detail_assets[key].native_sample()
                 elif kind == 'spatial_warp':

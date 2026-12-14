@@ -10,6 +10,7 @@ from collections.abc import Mapping
 
 from PIL import Image
 
+from .raster_locked_zoom import FullScreenCadence
 from .raster_lod_fade import DEFAULT_DEPTH_STEP, RegionalDepthHistory, VisibleDepthHistory
 
 
@@ -56,7 +57,7 @@ def create_gpu_backend(mode='cpu', *, report=None):
 
 def evaluate_effect_graph(graph, controls, context, frame, surfaces: Mapping[str, Image.Image],
                           *, gpu_backend=None, gpu_strict=False, vision_sources=None, context_at=None,
-                          encoded_frame_stride=1):
+                          encoded_frame_stride=1, sampled_frame_count=None):
     """Resolve a frame without transferring ownership of any input surface."""
     if graph is None:
         return frame
@@ -95,7 +96,7 @@ def evaluate_effect_graph(graph, controls, context, frame, surfaces: Mapping[str
                    if vision_quality is None else
                    vision_sources.mask_elements(sources, vision_frame, quality=vision_quality))
     values = controls.values(context, graph) if controls is not None else {}
-    # Evaluate only past camera poses, not past frames or model output. All
+    # Evaluate camera poses, not historical or future pixels. All
     # cameras in the sample share these resolved controls. A temporal
     # supersampling stride keeps the duration in encoded frames.
     history_configs = {}
@@ -133,8 +134,28 @@ def evaluate_effect_graph(graph, controls, context, frame, surfaces: Mapping[str
                 node_id, i * encoded_frame_stride + phase, retain=False)
         return trace.advance(frame, zoom_at, current_zoom) if region else trace.advance(frame, zoom_at)
 
+    def lod_exact(node_id, first, step, current_zoom):
+        if type(encoded_frame_stride) is not int or encoded_frame_stride < 1:
+            raise ValueError("Invalid encoded frame stride for RasterMoves exact zoom")
+        frame, phase = divmod(context.frame, encoded_frame_stride)
+        last = (sampled_frame_count - 1 - phase) // encoded_frame_stride
+        key = "exact", node_id, first, step, encoded_frame_stride, phase, last
+        trace = graph.raster_lod_lineages.get(key)
+        if trace is None:
+            trace = FullScreenCadence(first, step, last)
+            graph.raster_lod_lineages[key] = trace
+
+        def zoom_at(i):
+            return current_zoom if i == frame else earlier_zoom(
+                node_id, i * encoded_frame_stride + phase, retain=False)
+        return trace.sample(frame, zoom_at)
+
     render_options = ({'lod_history': lod_history, 'lod_feedback': lod_feedback}
                       if context_at is not None and context is not None else {})
+    if render_options and sampled_frame_count is not None:
+        if type(sampled_frame_count) is not int or sampled_frame_count < 1:
+            raise ValueError("Invalid sampled frame count for RasterMoves exact zoom")
+        render_options["lod_exact"] = lod_exact
     if getattr(graph, 'layer_style_ids', ()):
         report = {}
         result = graph.render(sources, parameter_values=values, context=context,

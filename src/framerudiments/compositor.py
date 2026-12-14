@@ -789,6 +789,7 @@ class Compositor:
             vision_sources=self.vision_graph,
             context_at=self.context,
             encoded_frame_stride=getattr(self.project, '_time_sampling_factor', 1),
+            sampled_frame_count=self.project.frame_count,
         )
 
     def _final_output(self, image, context, apply_quality):

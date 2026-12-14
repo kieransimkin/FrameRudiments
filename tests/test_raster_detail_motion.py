@@ -26,7 +26,7 @@ def graph(detail, *, zoom=3):
                 type="viewport_camera",
                 inputs=["frame"],
                 field_camera_zoom=zoom,
-                rastermoves_zoom=detail,
+                rastermoves_zoom={"strategy": "tiled", **detail},
             ),
         ],
         output="cam",
@@ -210,7 +210,7 @@ def test_static_edit_preserves_profiles_timeline_and_native_choices():
     resulting = edited.nodes["cam"].config["rastermoves_zoom"]
     assert resulting["timeline"] == opts["timeline"]
     assert resulting["profiles"]["warm"]["refinement"]["options"]["steps"] == 22
-    assert g.nodes["cam"].config["rastermoves_zoom"] == opts
+    assert g.nodes["cam"].config["rastermoves_zoom"] == {"strategy": "tiled", **opts}
 
 
 def test_profile_identity_does_not_leak_stacks_on_native_seek(engine):
