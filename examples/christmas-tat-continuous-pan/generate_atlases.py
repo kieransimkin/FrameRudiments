@@ -27,13 +27,13 @@ def normal_tiles(project, manifest):
     return result
 
 
-def atlas_rows(project, region_limit):
-    flight = SmoothFlight(project)
+def atlas_rows(project, region_limit, flight=None):
+    flight = flight if flight is not None else SmoothFlight(project)
     frames, fps = (project[k] for k in ("frame_count", "fps"))
     # The planner samples the exact same poses as the encoder's shutter.
     poses = tuple(
         flight.at(min((frames - 1) / fps, max(0.0, (i + o) / fps)))[:2]
-        for i in range(frames)
+        for i in range(min(frames, getattr(flight, "forward_last_frame", frames - 1) + 1))
         for o in (-0.3, 0, 0.3)
     )
     return plan_atlases(poses, region_limit=region_limit)
@@ -66,17 +66,28 @@ def shaped_atlas(model, parent, span, depth, seed, prompt):
     return Image.fromarray(np.uint8(np.clip(np.rint(shaped), 0, 255))), float(np.sqrt(np.mean(change**2)))
 
 
-def generate(project, source_manifest, out, span_file, sd_dir, pixels_per_tile, region_limit):
+def generate(
+    project,
+    source_manifest,
+    out,
+    span_file,
+    sd_dir,
+    pixels_per_tile,
+    region_limit,
+    *,
+    flight=None,
+    recipe=None,
+):
     anchors = normal_tiles(project, source_manifest)
     root = next(x.image for x in anchors if x.zoom == 1)
     source_info = json.loads(source_manifest.read_text(encoding="utf-8"))
     prompt = source_info.get("prompt", "snails")
-    plan = atlas_rows(project, region_limit)
+    plan = atlas_rows(project, region_limit, flight)
     rows = []
     atlases = []
     writable_probe(out)
     with ExitStack() as stack:
-        model = ModelRecipe(stack, span_file, sd_dir, 6)
+        model = recipe if recipe is not None else ModelRecipe(stack, span_file, sd_dir, 6)
         for depth, boxes in plan.items():
             for k, bounds in enumerate(boxes, 1):
                 # Extending a depth starts from its actual coarser Knot

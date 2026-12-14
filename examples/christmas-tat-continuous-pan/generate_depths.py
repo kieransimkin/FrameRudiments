@@ -431,7 +431,10 @@ def build_depths(cover, cover_hash, depths, prompt, output, recipe):
     manifest = output / (
         "manifest.json" if depths[-1].level == 6 else f"preview-through-{depths[-1].zoom}x.json"
     )
-    save_json(manifest, {"algorithm": ALGORITHM, "source_cover_sha256": cover_hash, "layers": rows})
+    save_json(
+        manifest,
+        {"algorithm": ALGORITHM, "source_cover_sha256": cover_hash, "prompt": prompt, "layers": rows},
+    )
     return manifest
 
 

@@ -1,29 +1,68 @@
-# Christmas Tat: continuous Snails zoom and pan
+# Christmas Tat: self-contained ping-pong zoom and pan
 
-This example uses the FrameRudiments camera timeline to revisit the Snails
-close-up, pull back while travelling across the cover, and push in on the
-spark at the top of the large T. Unlike the fixed-depth pan example, there
-is no constant-zoom part of the traverse. The camera keeps moving through
-the single instant at which the zoom reverses.
+The full example starts on the cover, zooms to the original close-up at 32×,
+then travels to the spark at the upper-right T and back twice. Both directions
+use the same ease and camera path in reverse. Pan and zoom overlap throughout
+each leg: the zoom pulls back to 8× mid-crossing and pushes in again, with no
+mid-crossing hold. The shipped result is 1080×1080 at 60 fps (1,972 frames).
 
 | Time | Camera |
 | --- | --- |
-| 5.55 s | Original Snails tile, 32× |
-| 8.90 s | Middle of the crossing, 8× |
+| 0 s | Full cover, 1× |
+| 4.933 s | Original close-up, 32× |
+| 8.90 s | First crossing midpoint, 8× |
 | 12.25 s | Upper-right spark, 32× |
+| 18.95 s | Original close-up, 32× |
+| 25.65 s | Upper-right spark, 32× |
+| 32.35 s | Original close-up, 32×, then a half-second hold |
 
-At each 32× endpoint, the view covers 1/32 of the original artwork in each
-dimension (64 × 64 source pixels on the 2048 × 2048 cover). The displayed
-texture there comes from a 1536 × 1536 prompt-conditioned tile, not an
-enlargement of those 64 pixels.
+## Build from the source
 
-## Run
-
-Check all 799 poses without downloading artwork or weights:
+Install FrameRudiments, the model dependencies below and FFmpeg with libx264.
+Then run this single command from the checkout:
 
 ```sh
-python examples/christmas-tat-continuous-pan/render.py --verify-timeline
+python examples/christmas-tat-continuous-pan/build_flight.py --source cover.jpg --timeline examples/christmas-tat-continuous-pan/ping-pong.json
 ```
+
+The only authored inputs are the uncropped square cover and the timeline
+(the shipped timeline is also the default). No depth ZIP, pre-rendered
+transit, tile manifest, external video, or manually stitched image is needed.
+Missing pinned models download to the project-local `models/christmas-tat/`
+cache and are checked against SHA-256 before use. Use `--model-dir` to
+select an existing cache and `--offline` to forbid downloads. Review the
+model licences before redistributing weights or derived assets. An installed
+model runtime and several GB of disk space are needed; the full CPU detail
+pass can take hours.
+
+The program generates the shared full-cover upscale, both 32× depth chains,
+the extra world coverage along the route and the matched-detail atlases.
+The opening whole-cover tile and generated atlases supply the background,
+including during the transit. The encoder uses the native-detail manifests;
+there is no automatic draft-quality fallback. Back-and-forth trips share the
+same generated world tiles. Pass `--plan-only` to inspect the pose and coverage
+plan without the artwork or models. Repeat the command to reuse verified
+checkpoints in `christmas-tat-ping-pong.work/`. Use a new `--work-dir` if you
+change the cover, targets, prompt, or model recipe.
+
+### Edit the timeline
+
+In [ping-pong.json](ping-pong.json), times are in seconds on output frame
+boundaries, and centres are source fractions from the top-left. The six keys
+give the opening view, start and end of the intro zoom, the departure,
+the midpoint of one crossing, and its arrival. Edit the two 32× target
+centres and the middle view (which can specify a separate centre and
+shallower zoom). The generator derives the crop anchors from those targets;
+there are no separately maintained tile coordinates. `ping_pong.legs`
+sets the number of one-way legs and `final_hold` controls the ending hold.
+The same landmarks drive both the planner and the actual camera shutter
+samples. The default is the Knot prompt; set `prompt` in the timeline to
+use Snails or another prompt instead.
+
+## Reference runtime and stage-by-stage debugging
+
+The commands below retain the original one-way Snails example for debugging
+individual stages. They are **not** prerequisites for the one-command build.
 
 ### Generate the lossless Snails layers from the original cover
 

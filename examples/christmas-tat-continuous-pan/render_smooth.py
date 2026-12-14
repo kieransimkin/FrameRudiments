@@ -272,6 +272,8 @@ def render(args, config, flight, layers):
                 p, z, old_t = flight.at(t)
 
                 def background():
+                    if dec is None:
+                        raise ValueError("Camera left the generated cover; no underlay was supplied.")
                     i = min(frames - 1, max(0, round(old_t * fps)))
                     return centred_transform(input_frame(i), flight.before.path_at(i / fps), (p, z))
 
@@ -279,7 +281,7 @@ def render(args, config, flight, layers):
                     return atlas.draw(viewport(p, z), (side, side), z, background)
                 return compose(layers, tex, side, p, z, background)
 
-            marks = {0, round(flight.start * fps), round(flight.end * fps)}
+            marks = getattr(flight, "sharp_frames", {0, round(flight.start * fps), round(flight.end * fps)})
             try:
                 for i in range(frames):
                     t = i / fps

@@ -176,7 +176,7 @@ or `lod_depth_settings`, with an integer depth step and matching model output
 scale. Depth 1 in this strategy is the first tile level above native, not
 the full-frame pre-upscale used by the fixed-stack strategy.
 
-See the [timeline example](../examples/raster-pan/timeline-graph.json). The [continuous Christmas Tat flight](../examples/christmas-tat-continuous-pan/) shows a simultaneous pan and zoom with individually registered, prompt-conditioned endpoint layers.
+See the [timeline example](../examples/raster-pan/timeline-graph.json). The [continuous Christmas Tat flight](../examples/christmas-tat-continuous-pan/) rebuilds a smooth ping-pong camera flight from the cover and camera keys, generating both endpoint depth stacks and the full transit coverage without a pre-rendered underlay.
 
 ## Tiled strategy
 
