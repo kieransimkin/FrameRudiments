@@ -429,3 +429,9 @@ the selected diffusion model receives **those pixels and the prompt**
 together on each pass. There is no separate prompted reference image or
 overlaid video track. If a model rejects a tile, the native path propagates
 the error instead of silently substituting an unprompted tile.
+
+The camera requests all intersecting generated tiles and sampling halos before
+reading any region beyond native 1:1. An uncovered pixel inside the grid is an
+error, not a black sample or a reason to stretch a neighboring tile. This is
+distinct from intentionally transparent pixels and from the transparent border
+outside the original image bounds.

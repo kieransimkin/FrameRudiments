@@ -427,15 +427,17 @@ class DetailPyramid(DeepZoomBitmap):
         return self.width << level, self.height << level
 
     def read_region(self, level, box):
+        left, top, right, bottom = box
+        w, h = self.level_size(level)
+        if not (0 <= left < right <= w and 0 <= top < bottom <= h):
+            raise ValueError(f"RasterMoves region outside the depth-{level} pixel grid: {box!r}")
         if level == 0:
             if isinstance(self.source, Image.Image):
                 return self.source.crop(box)
             return self.source.read_region(self.source.max_level, box)
         import numpy as np
 
-        left, top, right, bottom = box
         t, pad = self.tile_size, self.blend
-        w, h = self.level_size(level)
         span = np.zeros((bottom - top, right - left, 4), dtype=np.float32)
         total = np.zeros(span.shape[:2], dtype=np.float32)
         for y in range(max(0, top - pad) // t, min(h - 1, bottom - 1 + pad) // t + 1):
@@ -458,9 +460,12 @@ class DetailPyramid(DeepZoomBitmap):
                 ys, xs = slice(ly - top, ry - top), slice(lx - left, rx - left)
                 span[ys, xs] += rgba * mask[..., None]
                 total[ys, xs] += mask
-        return Image.fromarray(np.uint8(np.rint(span / np.maximum(total[..., None], 1e-10))), "RGBa").convert(
-            "RGBA"
-        )
+        # Coverage is geometric, not the colour or alpha of the tile. A
+        # transparent generated pixel is valid; an absent in-bounds pixel
+        # may not be sampled as black and fed into a deeper model pass.
+        if not np.all(total > 0):
+            raise ValueError(f"RasterMoves generated pixel coverage incomplete at depth {level}: {box!r}")
+        return Image.fromarray(np.uint8(np.rint(span / total[..., None])), "RGBa").convert("RGBA")
 
     def _weight(self, start, end, c0, c1, length):
         import numpy as np

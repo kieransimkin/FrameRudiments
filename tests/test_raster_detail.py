@@ -294,3 +294,17 @@ def test_real_onnx_detail_when_a_native_model_is_supplied(pixels):
         assert actual.size == pixels.size
         assert g.rastermoves_reports()["cam"]["upscale"]["publisher_verified"]
         assert g.rastermoves_reports()["cam"]["upscale"]["device"] == "cpu"
+
+
+def test_missing_generated_coverage_fails_without_treating_alpha_as_missing(monkeypatch):
+    from framerudiments.raster_detail import DetailPyramid
+
+    source = Image.new("RGBA", (32, 32))
+    stack = DetailPyramid(source, dict(tile_size=64, seam_blend=0), None, {}, "coverage-test")
+    monkeypatch.setattr(stack, "cached", lambda *_: (Image.new("RGBA", (63, 64)), (0, 0)))
+    with pytest.raises(ValueError, match="coverage incomplete at depth 1"):
+        stack.read_region(1, (0, 0, 64, 64))
+    monkeypatch.setattr(stack, "cached", lambda *_: (Image.new("RGBA", (64, 64)), (0, 0)))
+    assert stack.read_region(1, (0, 0, 64, 64)).getbbox() is None
+    with pytest.raises(ValueError, match="outside the depth-1 pixel grid"):
+        stack.read_region(1, (-1, 0, 64, 64))
