@@ -1,6 +1,6 @@
 """Whole-frame RasterMoves prepass, exact nested viewport footprints and cadence."""
 
-from math import log, log2
+from math import isclose, log, log2
 from bisect import bisect_right
 
 from PIL import Image
@@ -71,7 +71,13 @@ def exact_strategy(source, size, camera, authored, *, project_blend_frames=0):
     """Keep existing explicit tiled controls and moving/oversized sources on their prior path."""
     cfg = camera["rastermoves_zoom"]
     mode = cfg.get("strategy", "auto")
-    if mode == "tiled" or (mode == "auto" and project_blend_frames):
+    from .raster_pan import PAN_KEYS
+    planned = bool(PAN_KEYS & cfg.keys())
+    can_pan = "lod_pan_window" in cfg
+    if (can_pan and any(camera.get("field_camera_pan", (0,0)))
+            and not isclose(camera.get("field_camera_zoom", 1), cfg["lod_target_zoom"], rel_tol=1e-12)):
+        raise ValueError("RasterMoves camera may pan only at lod_target_zoom")
+    if mode == "tiled" or (mode == "auto" and project_blend_frames and not planned):
         return False
     bitmap = not isinstance(source, Image.Image)
     w, h = (source.width, source.height)
@@ -82,11 +88,11 @@ def exact_strategy(source, size, camera, authored, *, project_blend_frames=0):
         or any(
             any(p.get(key, (0, 0)))
             for p in (camera, authored)
-            for key in ("field_camera_pan", "field_camera_drift")
+            for key in (("field_camera_drift",) if can_pan else ("field_camera_pan", "field_camera_drift"))
         )
-        or any(
+        or (not can_pan and any(
             any(k.get("pan", (0, 0))) for k in authored.get("field_camera_timeline", {}).get("keyframes", ())
-        )
+        ))
         or tuple(camera.get("field_camera_anchor", (0, 0)))
         != tuple(authored.get("field_camera_anchor", (0, 0)))
         or any(abs(x) > 0.5 for x in camera.get("field_camera_anchor", (0, 0)))
@@ -117,6 +123,9 @@ def exact_strategy(source, size, camera, authored, *, project_blend_frames=0):
         or bool(cfg.get("upscale", {}).keys() & {"width", "height", "long_edge"})
         or cfg.get("upscale", {}).get("scale", step) != step
     )
+    if planned and (invalid or legacy or bitmap):
+        raise ValueError("RasterMoves depth targets and pan windows need an in-memory, same-aspect "
+                         "coverage camera with a fixed anchor and no drift or legacy overrides")
     if mode == "exact" and (invalid or legacy):
         raise ValueError(
             "RasterMoves exact strategy needs an in-image locked camera, matching aspect and integer "

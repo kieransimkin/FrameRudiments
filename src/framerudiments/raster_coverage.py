@@ -83,11 +83,18 @@ class RasterCoverage:
             pixels = mean + (pixels - mean) * (t*t*(3-2*t))
         return pixels
 
-    def render(self, zoom):
+    def render(self, zoom, *, footprints=None, origin=None):
         if not math.isfinite(zoom) or zoom < 1:
             raise ValueError("coverage zoom must be finite and at least one")
         W, H = self.size
-        rects = [projected_rect(self.size, self.anchor, zoom/z) for z in self.births]
+        if footprints is None:
+            rects = [projected_rect(self.size, self.anchor, zoom/z) for z in self.births]
+        else:
+            ox, oy = origin
+            rects = [((r.x-ox)*W*zoom, (r.y-oy)*H*zoom, r.side*W*zoom, r.side*H*zoom)
+                     for r in footprints]
+            # Snap only floating-point roundoff at an exact full-frame fit.
+            rects = [(0. if abs(x)<1e-9 else x, 0. if abs(y)<1e-9 else y, w, h) for x,y,w,h in rects]
         strengths = [1.] + [coverage_opacity(rect, self.size) for rect in rects[1:]]
         base = max(i for i, a in enumerate(strengths) if a == 1.)
         out = self._read(base, rects[base], (0, 0, W, H)).copy()

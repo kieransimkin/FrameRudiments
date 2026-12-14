@@ -20,7 +20,7 @@ add folded bulbs, quaternion parameters and periodic lattices, with smoothly swe
 [Camera flights](docs/fractal-library.md#camera-flights-pan-and-zoom)
 keyframe pan and zoom, with beat and peak modulation for fractals and any rendered node.
 [Deep bitmap zoom](docs/project-format.md#deep-zoom-on-large-bitmap-images) reads source-detail tiles instead of enlarging a preview, even for gigapixel mosaics.
-[RasterMoves deep raster zoom](docs/rastermoves-zoom.md) supports streaming detail beyond the native pixel limit and fixed-camera depth stacks. Locked views default to whole-frame upscaling, structure-and-detail refinement, and opacity driven by how much of the frame each level covers. See the [Christmas Tat zoom project](examples/christmas-tat-zoom/).
+[RasterMoves deep raster zoom](docs/rastermoves-zoom.md) supports streaming detail beyond the native pixel limit and fixed-camera depth stacks. Locked views default to whole-frame upscaling, structure-and-detail refinement, and opacity driven by how much of the frame each level covers. See the [Christmas Tat zoom project](examples/christmas-tat-zoom/). The [fixed-depth pan example](examples/raster-pan/) retargets overlapping crops after a 32× zoom.
   The [prompt choreography guide](docs/rastermoves-zoom.md#prompt-and-embedding-choreography) covers keyed text and model-encoded prompt blends.
 Seed-aware models and refiners have independent seeds, and structure lock can limit broad colour drift.
 [Survey space flights](docs/space-flythrough.md) fly past parallax stars and

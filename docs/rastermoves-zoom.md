@@ -3,7 +3,7 @@
 Enable `rastermoves_zoom` on a `viewport_camera` or `bitmap_camera` node.
 The camera, keyframes and DanceRudiments/peak bindings keep their existing
 timing. A fixed, in-image viewport now defaults to the coverage-composited
-chain below. The tile-streaming path remains available for pans and existing
+chain below. The tile-streaming path remains available for unrestricted pans and existing
 projects with explicit tiled controls.
 
 ## Default: locked, coverage-composited zoom
@@ -67,6 +67,58 @@ chooses it for moving cameras and explicit old tiled or display-blend knobs.
 
 The [Christmas Tat example](../examples/christmas-tat-zoom/) reproduces the
 approved 16-depth zoom from the verified lossless assets, without inference.
+
+## Retarget depths and pan at a fixed zoom
+
+In a same-aspect `viewport_camera` using coverage and structure/detail
+generation, optionally set these properties inside `rastermoves_zoom`:
+
+```json
+{
+  "lod_depth_targets": {"4": [0.36, 0.3], "6": [0.25, 0.40]},
+  "lod_target_zoom": 32,
+  "lod_pan_window": {"bounds": [-1, 0, 0, 0], "overlap": 0.25}
+}
+```
+
+- **Depth targets are relative to the parent.** At each cropped depth, 0
+  places that crop against the left/top edge of its immediate parent, 0.5
+  centres it, and 1 places it against the opposite edge. Omitted depths use
+  the camera anchor as before. Depth 1 always upscales the whole image; its
+  target cannot be changed. The camera passes through each registered crop
+  on the way in, interpolating position in reciprocal zoom so no pan key is
+  needed to reach a different depth target.
+- **Target zoom names the last generated level.** It must be a depth
+  boundary, such as 32× with 2× steps, and replaces `lod_depth_count`.
+  Without a pan window the ordinary nested coverage composite is used.
+- **Pan bounds describe allowed viewport positions** relative to the
+  original target, in target viewport widths/heights. `[-1, 0, 0, 0]`
+  permits one screen left. The camera timeline still uses normalized
+  **source** fractions: at 32× use `pan: [-0.03125, 0]` to go one screen
+  left, holding `zoom: 32`. Stop changing zoom before changing pan.
+- **The generator branches from the closest usable ancestor.** It first
+  builds the original route to the target, then finds the deepest earlier
+  image containing the entire swept viewport, including the viewport
+  footprint at every allowed endpoint. From there it crops and upscales
+  again at each depth, sharing intermediate crops where possible. There is
+  no stretch, blank fill or switch to a shallower raster under the moving
+  camera. Out-of-image requests and pans outside the authored window are
+  reported as errors instead of silently clamped.
+- **Overlaps use smooth, premultiplied weighting** with no second model
+  pass per frame. The minimum requested overlap is 25% by default and can
+  be set from 5% to 75%. This blends seams, but stochastic refinement can
+  still make different structures in neighboring tiles. Spatial seeds are
+  tied to crop position, never render order. The tile set is built ahead
+  for the current input and model settings and reused on seeks. Large walks
+  can be memory- and inference-intensive. Set optional `max_tiles` inside
+  the pan window to reject a map that exceeds your chosen tile budget before
+  inference, or split a large walk into shots.
+
+The [32× left-pan example](../examples/raster-pan/) shows the full camera
+timeline and inspectable generation report. This opt-in path isn't the
+streaming Deep Zoom camera; keep using `tiled` for moving around an
+unbounded or streamed source. Fixed zooms without the new options retain
+their previous framing and display.
 
 ## Tiled strategy
 

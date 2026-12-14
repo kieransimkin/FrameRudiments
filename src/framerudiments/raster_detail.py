@@ -6,7 +6,7 @@ from collections import Counter, OrderedDict
 from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256 as digest
-from math import ceil, floor, log2
+from math import ceil, floor, isclose, log2
 import os
 import json
 from pathlib import Path
@@ -25,6 +25,10 @@ from .raster_locked_zoom import crop_view, distance_fallback, first_handoff, lay
 from .raster_parent_exact import exact_parent_detail
 from .raster_coverage import RasterCoverage
 from .raster_depth_generation import depth_settings, validate_depth_settings, make_zoom_depth
+from .raster_pan import (
+    PAN_KEYS, Footprint, PanCanvas, crop_box, main_footprints, plan_pan, planned_depth,
+    validate_pan_options, view_origin,
+)
 
 DETAIL_KEY = "rastermoves_zoom"
 SESSION = frozenset(
@@ -105,6 +109,9 @@ TOP = frozenset(
         "strategy",
         "lod_first_zoom",
         "lod_reveal",
+        "lod_depth_targets",
+        "lod_target_zoom",
+        "lod_pan_window",
         "lod_depth_count",
         "lod_depth_settings",
         "lod_structure_strength",
@@ -168,6 +175,13 @@ def _validate_effective(config):
         if key in config:
             number(config[key], key, minimum=0, maximum=1)
     validate_depth_settings(config.get("lod_depth_settings", {}), MAX_SEED)
+    validate_pan_options(config)
+    if PAN_KEYS & config.keys() and (
+            config.get("strategy") == "tiled" or config.get("lod_reveal", "coverage") != "coverage"
+            or config.get("lod_generation", "structure_detail") != "structure_detail"):
+        raise ValueError("RasterMoves depth targets and pan windows require structure_detail with coverage")
+    if "lod_target_zoom" in config and "lod_depth_count" in config:
+        raise ValueError("RasterMoves lod_target_zoom replaces lod_depth_count")
     if config.get("strategy") == "tiled" and config.keys() & {
         "lod_reveal", "lod_generation", "lod_depth_count", "lod_generated_size",
         "lod_depth_settings", "lod_structure_strength", "lod_detail_strength",
@@ -943,6 +957,7 @@ class RasterDetail:
         self.sample = {}
         self._coverage_key = None
         self._coverage_textures = {}
+        self._pan_cache = None
 
     def render(self, source, size, camera, original_render, *, blend_frames=0, past_zooms=(),
                feedback=None, regional_opacity=None):
@@ -1052,17 +1067,83 @@ class RasterDetail:
             planned = (layer_for_zoom(max(zoom, max_zoom), first, step)
                        if max_zoom is not None else level + 1)
             last = config.get("lod_depth_count", planned + 1) - 1
-        cache_limit = max(last + 1, config.get("cache_tiles", 128))
+        planned_geometry = bool(PAN_KEYS & config.keys())
+        target_zoom = config.get("lod_target_zoom")
+        if target_zoom is not None:
+            last = planned_depth(target_zoom, first, step)
+            requested_zoom = max(zoom, max_zoom or 1)
+            if requested_zoom > target_zoom and not isclose(requested_zoom, target_zoom, rel_tol=1e-12):
+                raise ValueError("RasterMoves camera exceeds lod_target_zoom")
+        targets = config.get("lod_depth_targets", {})
+        if targets and max(int(k) for k in targets) > last+1:
+            if target_zoom is not None or "lod_depth_count" in config:
+                raise ValueError("RasterMoves depth target lies beyond the configured depth stack")
+            last = max(int(k) for k in targets)-1
+        births = [layer_zoom(i) for i in range(last+1)]
+        # Cadence does not prebuild a list: the modern layout is only used by
+        # coverage or by the new authored geometry mode.
+        layout = main_footprints(births, tuple(.5+a for a in anchor), targets) if planned_geometry else ()
+        window = config.get("lod_pan_window")
+        pan_plan, offset = None, (0.,0.)
+        if window is not None:
+            bounds = window["bounds"]
+            overlap = window.get("overlap", .25)
+            pan_plan = plan_pan(layout, bounds, overlap, max_tiles=window.get("max_tiles"))
+            offset = tuple(a*target_zoom for a in camera.get("field_camera_pan", (0,0)))
+            if any(offset) and not isclose(zoom, target_zoom, rel_tol=1e-12):
+                raise ValueError("RasterMoves camera may pan only at lod_target_zoom")
+            if not (bounds[0]-1e-10 <= offset[0] <= bounds[2]+1e-10
+                    and bounds[1]-1e-10 <= offset[1] <= bounds[3]+1e-10):
+                raise ValueError("RasterMoves camera pan exceeds lod_pan_window")
+        branch_slots = (sum(len(p)-1 for p in pan_plan.paths) if pan_plan else 0)
+        cache_limit = max(last + 1 + branch_slots, config.get("cache_tiles", 128))
 
         def sample(image, output_size, ratio):
             return crop_view(image, output_size, (image.width/ratio, image.height/ratio), anchor)
+
+        def registered_crop(image, image_size, child, parent, *, resample=Image.Resampling.BICUBIC):
+            a, b, c, d = crop_box(child, parent)
+            w, h = image.size
+            return image.transform(image_size, Image.Transform.AFFINE,
+                                   ((c-a)*w/image_size[0], 0, a*w, 0, (d-b)*h/image_size[1], b*h), resample)
+
+        def generate(parent, i, rect=None):
+            def source_mask(output_size, mask):
+                if mask.size != (source.width, source.height):
+                    raise ValueError("RasterMoves protection mask must match the original source dimensions")
+                if rect is not None:
+                    return registered_crop(mask, output_size, rect, Footprint(0.,0.,1.))
+                return sample(mask, output_size, layer_zoom(i))
+
+            settings = depth_settings(config, i)
+            seed = None
+            if config.get("seed_scope", "shared") == "spatial" and "seed" not in settings:
+                if rect is None or rect == layout[i]:
+                    seed = i, 0, 0
+                else:
+                    seed = (i, round((rect.x-layout[i].x)/rect.side * 65536),
+                            round((rect.y-layout[i].y)/rect.side * 65536))
+            image = make_zoom_depth(self.engine, parent, config, settings, source_mask, seed, gain=gain)
+            if config.get("refinement") and (settings["structure_strength"] or settings["detail_strength"]):
+                self.refined_by_depth[i] += 1
+            return image
+
+        def insert(key, image, i, expected):
+            if image.size != expected:
+                raise ValueError("RasterMoves exact depth raster has an unexpected size")
+            new[i] += 1
+            self.cache[key] = image.convert("RGBA")
+            while len(self.cache) > cache_limit:
+                self.cache.popitem(last=False)
+            return self.cache[key]
 
         def make_layer(i):
             nonlocal hits
             if i < 0:
                 return get_source()
+            lineage = layout[:i+1] if targets else ()
             key = (("exact-full", source_key, unprompted) if i == 0 and not modern else
-                   ("exact-depth", source_key, stack, tuple(size), anchor, first, gain, generation_key, i))
+                   ("exact-depth", source_key, stack, tuple(size), anchor, first, gain, generation_key, i, lineage))
             if key in self.cache:
                 hits += 1
                 self.cache.move_to_end(key)
@@ -1072,23 +1153,17 @@ class RasterDetail:
                     parent = get_source().resize(working_size, Image.Resampling.LANCZOS)
                 else:
                     previous = make_layer(i-1)
-                    ratio = layer_zoom(i)/layer_zoom(i-1)
-                    w, h = previous.width/ratio, previous.height/ratio
-                    x, y = (previous.width-w)*(.5+anchor[0]), (previous.height-h)*(.5+anchor[1])
-                    parent = previous.transform(
-                        working_size, Image.Transform.AFFINE, (w/working_size[0], 0, x, 0, h/working_size[1], y),
-                        Image.Resampling.BICUBIC,
-                    )
-                def source_mask(output_size, mask):
-                    if mask.size != (source.width, source.height):
-                        raise ValueError("RasterMoves protection mask must match the original source dimensions")
-                    return sample(mask, output_size, layer_zoom(i))
-
-                settings = depth_settings(config, i)
-                seed = (i, 0, 0) if config.get("seed_scope", "shared") == "spatial" and "seed" not in settings else None
-                image = make_zoom_depth(self.engine, parent, config, settings, source_mask, seed, gain=gain)
-                if config.get("refinement") and (settings["structure_strength"] or settings["detail_strength"]):
-                    self.refined_by_depth[i] += 1
+                    if targets:
+                        parent = registered_crop(previous, working_size, layout[i], layout[i-1])
+                    else:
+                        ratio = layer_zoom(i)/layer_zoom(i-1)
+                        w, h = previous.width/ratio, previous.height/ratio
+                        x, y = (previous.width-w)*(.5+anchor[0]), (previous.height-h)*(.5+anchor[1])
+                        parent = previous.transform(
+                            working_size, Image.Transform.AFFINE, (w/working_size[0], 0, x, 0, h/working_size[1], y),
+                            Image.Resampling.BICUBIC,
+                        )
+                image = generate(parent, i, layout[i] if targets else None)
             elif i == 0:
                 image = self.engine.tile(get_source(), refine=False, full_frame=True)
             else:
@@ -1107,24 +1182,54 @@ class RasterDetail:
                     self.refined_by_depth[i] += 1
             expected = configured_size if modern else ((source.width*step, source.height*step) if i == 0 else
                                                        (size[0]*step, size[1]*step))
-            if image.size != expected:
-                raise ValueError("RasterMoves exact depth raster has an unexpected size")
-            new[i] += 1
-            self.cache[key] = image.convert("RGBA")
-            while len(self.cache) > cache_limit:
-                self.cache.popitem(last=False)
-            return self.cache[key]
+            return insert(key, image, i, expected)
 
         if coverage:
-            # A finite authored flight has the complete stack from its first frame.
+            # Build/read the original route first. Branches cannot mutate it.
             layers = [make_layer(i) for i in range(last+1)]
-            texture_key = source_key, stack, generation_key, size, anchor, first, gain
+            texture_key = source_key, stack, generation_key, tuple(size), anchor, first, gain, layout
+            canvas = None
+            if pan_plan and pan_plan.paths:
+                pan_key = texture_key, pan_plan, overlap
+                if self._pan_cache is None or self._pan_cache[0] != pan_key:
+                    neighbours = []
+                    branch_prefix = texture_key[:-1] + (layout[:pan_plan.ancestor+1],)
+                    for path in pan_plan.paths:
+                        parent = layers[pan_plan.ancestor]
+                        for j, child in enumerate(path[1:], 1):
+                            i = pan_plan.ancestor+j
+                            key = "pan-depth", branch_prefix, path[:j+1]
+                            if path[:j+1] == layout[pan_plan.ancestor:i+1]:
+                                parent = layers[i]
+                            elif key in self.cache:
+                                hits += 1
+                                self.cache.move_to_end(key)
+                                parent = self.cache[key]
+                            else:
+                                crop = registered_crop(parent, working_size, child, path[j-1])
+                                parent = insert(key, generate(crop, i, child), i, configured_size)
+                        neighbours.append(parent)
+                    canvas = PanCanvas([layers[-1], *neighbours], pan_plan.offsets, overlap)
+                    center = canvas.render(configured_size, (0.,0.))
+                    self._pan_cache = pan_key, canvas, center
+                else:
+                    _, canvas, center = self._pan_cache
+                layers[-1] = center
+                texture_key = pan_key
             if texture_key != self._coverage_key:
                 self._coverage_key = texture_key
                 self._coverage_textures.clear()
-            top, strengths = RasterCoverage(layers, [layer_zoom(i) for i in range(last+1)], size,
-                                            tuple(.5+a for a in anchor),
-                                            texture_cache=self._coverage_textures).render(zoom)
+            if canvas is not None and isclose(zoom, target_zoom, rel_tol=1e-12):
+                top = canvas.render(size, offset)
+                strengths = {i:1. for i in range(last+1)}
+            else:
+                projector = RasterCoverage(layers, births, size, tuple(.5+a for a in anchor),
+                                           texture_cache=self._coverage_textures)
+                geom = {}
+                if layout:
+                    origin = view_origin(births, layout, zoom) if targets else tuple((.5+a)*(1-1/zoom) for a in anchor)
+                    geom.update(footprints=layout, origin=origin)
+                top, strengths = projector.render(zoom, **geom)
             level, interval = min(last, level), None
         else:
             if schedule is not None:
@@ -1155,6 +1260,12 @@ class RasterDetail:
                            generated_depth_size=list(configured_size),
                            model_calls=self.engine.generated_tiles-before, new_tiles=sum(new.values()),
                            new_tiles_by_depth=dict(new), reused_tiles=hits)
+        if layout:
+            self.sample["depth_footprints"] = [[r.x,r.y,r.side] for r in layout]
+        if pan_plan is not None:
+            self.sample.update(pan_target_zoom=target_zoom, pan_offset=list(offset),
+                               pan_ancestor_zoom=births[pan_plan.ancestor],
+                               pan_target_tiles=[list(p) for p in pan_plan.offsets])
         return top
 
     def native_sample(self):
@@ -1175,4 +1286,5 @@ class RasterDetail:
         self.stack_reports.clear()
         self.refined_by_depth.clear()
         self._coverage_textures.clear()
+        self._pan_cache = None
         self.engine.close()
