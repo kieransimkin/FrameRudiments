@@ -41,7 +41,7 @@ def artwork():
     return image
 
 
-def build(output, font, options, ffmpeg):
+def build(output, font, options, ffmpeg, *, comparison=None):
     out = Path(output).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="zoom-probe-", dir=out.parent) as td:
@@ -67,7 +67,8 @@ def build(output, font, options, ffmpeg):
         dict(id="frame", type="source"),
         dict(id="cam", type="viewport_camera", inputs=["frame"], field_camera_timeline=timeline),
     ]
-    standard = EffectGraph(dict(nodes=nodes, output="cam"))
+    left = nodes if comparison is None else [nodes[0], dict(nodes[1], rastermoves_zoom=comparison)]
+    standard = EffectGraph(dict(nodes=left, output="cam"), asset_base=Path.cwd())
     enhanced = EffectGraph(
         dict(nodes=[nodes[0], dict(nodes[1], rastermoves_zoom=options)], output="cam"), asset_base=Path.cwd()
     )
@@ -123,8 +124,13 @@ def build(output, font, options, ffmpeg):
                 sheet.paste(a.convert("RGB"), (0, 24), a.getchannel("A"))
                 sheet.paste(b.convert("RGB"), (W, 24), b.getchannel("A"))
                 draw = ImageDraw.Draw(sheet)
-                draw.text((9, 4), "Ordinary raster magnification", font=font_face, fill="#acc8d6")
-                draw.text((W + 9, 4), "RasterMoves detail after 1:1", font=font_face, fill="#77ede5")
+                ltitle, rtitle = (
+                    ("Ordinary raster magnification", "RasterMoves detail after 1:1")
+                    if comparison is None
+                    else ("RasterMoves / structure off", "RasterMoves / structure locked")
+                )
+                draw.text((9, 4), ltitle, font=font_face, fill="#acc8d6")
+                draw.text((W + 9, 4), rtitle, font=font_face, fill="#77ede5")
                 kind = "SOURCE PIXELS ONLY" if z <= 1 else "GENERATED DETAIL / NOT RECOVERED SOURCE"
                 draw.text((9, H + 32), f"{z:.2f}x  •  {kind}", font=caption, fill="#ffe2a6")
                 writer.stdin.write(sheet.tobytes())
@@ -135,6 +141,7 @@ def build(output, font, options, ffmpeg):
                         tiles=enhanced.rastermoves_reports().get("cam", {}).get("generated_tiles", 0),
                     )
             report = enhanced.rastermoves_reports()
+            comparison_report = standard.rastermoves_reports()
     finally:
         writer.stdin.close()
         status = writer.wait()
@@ -145,7 +152,14 @@ def build(output, font, options, ffmpeg):
     )
     out.with_suffix(".json").write_text(
         json.dumps(
-            dict(video_sha256=sha256(out), frames=frames, fps=FPS, checkpoints=checkpoints, engine=report),
+            dict(
+                video_sha256=sha256(out),
+                frames=frames,
+                fps=FPS,
+                checkpoints=checkpoints,
+                engine=report,
+                comparison_engine=comparison_report,
+            ),
             indent=2,
         )
         + "\n",
@@ -159,8 +173,15 @@ def main():
     p.add_argument("--font", required=True, type=Path)
     p.add_argument("--config", required=True, type=Path)
     p.add_argument("--ffmpeg", default="ffmpeg")
+    p.add_argument("--comparison", type=Path, help="RasterMoves JSON profile for the left pan-and-zoom panel")
     a = p.parse_args()
-    build(a.output, a.font, read_json(a.config), a.ffmpeg)
+    build(
+        a.output,
+        a.font,
+        read_json(a.config),
+        a.ffmpeg,
+        comparison=read_json(a.comparison) if a.comparison else None,
+    )
 
 
 if __name__ == "__main__":

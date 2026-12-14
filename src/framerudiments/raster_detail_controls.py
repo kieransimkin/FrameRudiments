@@ -4,12 +4,17 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from copy import deepcopy
+from fractions import Fraction
+from math import isfinite
 
 from .fractal_camera import CAMERA_CLOCKS, CAMERA_EASINGS, CAMERA_MODES, _eased
 from .io import fields, number
 
 PREFIX = "rastermoves_zoom."
 PROFILE = PREFIX + "profile"
+MAX_SEED = 2**63 - 1
+SEED_PATHS = {"upscale.seed", "refinement.options.seed"}
+SEED_PROPERTIES = frozenset(PREFIX + key for key in SEED_PATHS)
 META = {"profiles", "profile", "timeline", "quantize"}
 
 # Defaults mirror the RasterMoves 0.5 single-image API. These are motion
@@ -17,6 +22,9 @@ META = {"profiles", "profile", "timeline", "quantize"}
 # (factory default, minimum, maximum, integer increment or zero)
 NUMERIC = {
     "mix": (1.0, 0, 1, 0),
+    "structure_lock": (0.0, 0, 1, 0),
+    "structure_radius": (3.0, 0.25, 64, 0),
+    "upscale.seed": (0, 0, MAX_SEED, 1),
     "upscale.scale": (2.0, 2, 64, 0),
     "upscale.width": (512, 1, 32768, 1),
     "upscale.height": (512, 1, 32768, 1),
@@ -29,7 +37,7 @@ NUMERIC = {
     "refinement.options.guidance": (5.0, 0, 100, 0),
     "refinement.options.control_scale": (1.0, 0, 100, 0),
     "refinement.options.blend": (1.0, 0, 1, 0),
-    "refinement.options.seed": (0, 0, 2**53 - 1, 1),
+    "refinement.options.seed": (0, 0, MAX_SEED, 1),
     "refinement.options.tile": (512, 64, 8192, 8),
     "refinement.options.overlap": (64, 0, 8192, 1),
     "refinement.options.mask_feather": (0.0, 0, 1024, 0),
@@ -91,7 +99,18 @@ def validate_detail_motion(config, base_validator):
             raise ValueError("invalid RasterMoves profile name")
         fields(
             override,
-            {"session", "upscale", "refinement", "model_sha256", "mask_sha256", "mix", "residency"},
+            {
+                "session",
+                "upscale",
+                "refinement",
+                "model_sha256",
+                "mask_sha256",
+                "mix",
+                "residency",
+                "seed_scope",
+                "structure_lock",
+                "structure_radius",
+            },
             "RasterMoves profile",
         )
         base_validator(_merge(base, override))
@@ -196,8 +215,16 @@ def _control_value(config, prop, value, *, quantize=True, round_integer=True):
             raise ValueError(f"invalid RasterMoves choice: {prop}")
         return value
     _, lo, hi, inc = NUMERIC[path]
-    n = number(value, prop, minimum=lo, maximum=hi)
     step = config.get("quantize", {}).get(path) if quantize else None
+    if path in SEED_PATHS:
+        if type(value) not in (int, float) or not lo <= value <= hi or not isfinite(value):
+            raise ValueError(f"{prop} must be a seed between 0 and {MAX_SEED}")
+        n = Fraction(value)
+        if step:
+            step = Fraction(str(step))
+            n = round(n / step) * step
+        return min(hi, max(lo, round(n)))
+    n = number(value, prop, minimum=lo, maximum=hi)
     if step:
         n = min(hi, max(lo, lo + round((n - lo) / step) * step))
     if inc and round_integer:
@@ -296,6 +323,10 @@ class RasterDetailTimeline:
             a, value, ease = rows[i]
             if i + 1 < len(rows) and prop.removeprefix(PREFIX) not in DISCRETE:
                 b, target, _ = rows[i + 1]
-                value += (target - value) * _eased((t - a) / (b - a), ease)
+                fraction = _eased((t - a) / (b - a), ease)
+                if prop in SEED_PROPERTIES:
+                    value = round(value + (target - value) * Fraction(fraction))
+                else:
+                    value += (target - value) * fraction
             result[prop] = value
         return result

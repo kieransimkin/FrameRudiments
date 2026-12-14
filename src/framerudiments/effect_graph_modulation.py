@@ -3,10 +3,12 @@
 Reuses the existing motion clock, smoothing, curves and source provenance.
 No new oscillator or mutable per-frame state is introduced.
 """
+from fractions import Fraction
+
 from .modulation import _Modulator, _combine
 from .effect_graph_style_contract import remap_style_driver, style_driver_interval
 from .parameter_modulation import driver_interval
-from .raster_detail_controls import PROFILE, PREFIX
+from .raster_detail_controls import MAX_SEED, PROFILE, PREFIX, SEED_PROPERTIES
 
 
 MAX_GRAPH_CONTROLS = 64
@@ -50,6 +52,10 @@ class EffectGraphControls:
             interval = None
             if choices is None and graph.nodes[node].kind == 'layer_style':
                 interval = style_driver_interval(row.get('range', [-1, 1]))
+            elif choices is None and prop in SEED_PROPERTIES:
+                seed_range = row.get('range', [-1, 1])
+                driver_interval(seed_range, limit=MAX_SEED)
+                interval = tuple(seed_range)
             elif choices is None:
                 interval = driver_interval(row.get('range', [-1, 1]))
             validated.append((row, node, prop, choices, interval))
@@ -99,7 +105,12 @@ class EffectGraphControls:
             if sample is None:
                 continue
             value, _ = sample
-            value = remap_style_driver(value, self._style_ranges.get(index))
+            interval = self._style_ranges.get(index)
+            if prop in SEED_PROPERTIES and interval is not None:
+                lo, hi = map(Fraction, interval)
+                value = lo + Fraction(value) * (hi-lo)
+            else:
+                value = remap_style_driver(value, interval)
             key = (node, prop)
             if choices is not None:
                 # Stateless nearest-choice selection. Native motion controls
@@ -113,6 +124,11 @@ class EffectGraphControls:
                     start = graph.base_control_value(node, prop, detail_profile=result.get((node, PROFILE)))
                 else:
                     start = graph.base_control_value(node, prop)
-                result[key] = _combine(start, value, driver.combine, driver.weight)
+                if prop in SEED_PROPERTIES:
+                    # A float combine would erase small motions against a
+                    # large 63-bit integer seed. Round once after all drivers.
+                    result[key] = _combine(Fraction(start),Fraction(value),driver.combine,Fraction(driver.weight))
+                else:
+                    result[key] = _combine(start, value, driver.combine, driver.weight)
         # The graph validates the final numeric range at evaluation time.
-        return result
+        return {k: round(v) if isinstance(v,Fraction) else v for k,v in result.items()}

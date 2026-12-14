@@ -268,3 +268,63 @@ clicks; it does not require diffusion weights.
 python integration/render_rastermoves_motion_study.py --config zoom.json \
   --font /path/to/font.ttf --output reactive-zoom.mp4
 ```
+
+## Independent seeds and structure lock
+
+In each profile, use `upscale.seed` for a stochastic super-resolution
+backend and `refinement.options.seed` for the post-diffusion workflow.
+Both are unsigned 63-bit integers. They are independent: changing one
+does not change the other's root seed. In graph bindings, the paths are
+`rastermoves_zoom.upscale.seed` and
+`rastermoves_zoom.refinement.options.seed`. The settings timeline uses
+the equivalent paths without the prefix. Use `"easing":"step"` on a seed
+key to keep an exact seed until the next key; use continuous keys or
+peak/rudiment bindings intentionally when you want the seed to change
+as the music progresses. The graph retains full integer precision for
+seed offsets, even near the upper limit. Use a JSON editor that preserves
+63-bit integers when authoring those unusually large values.
+
+The companion RasterMoves seed patch adds the native upscaler hook.
+Apply it to RasterMoves and install that checkout before requesting
+an **upscaler** seed in FrameRudiments. Existing projects without the new
+upscaler seed, including projects that only set the diffusion seed,
+still work with the previous RasterMoves runtime. The standard ONNX and
+Spandrel adapters do not consume an external seed. The report says it
+didn't apply; with built-in backends and external plugins off, changing
+that unused seed does not rebuild tiles. A seed-aware external backend
+uses a local generator; FrameRudiments never sets process-global RNG state.
+
+```json
+{
+  "seed_scope": "spatial",
+  "structure_lock": 0.85,
+  "structure_radius": 4,
+  "upscale": {"seed": 407},
+  "refinement": {
+    "refiner": "sd15-tile",
+    "options": {"seed": 823, "strength": 0.15, "steps": 40}
+  }
+}
+```
+
+`seed_scope: "shared"` preserves the previous behaviour. For
+`"spatial"`, each enabled stochastic stage derives its seed from its
+root, octave and integer zoom-tile coordinates, without the frame
+number. The same tile gets the same seeds when panning away and back
+or seeking in reverse. Moving a root seed changes that stage's noise
+pattern. Deterministic rendering can still depend on model, precision,
+device and tile geometry; a seed is not a guarantee across those changes.
+
+**Structure lock** is optional and off by default. It keeps generated
+fine detail but pulls broad colour and shape toward the parent image,
+reducing drift over repeated enlargement. `structure_lock` ranges
+from 0 to 1, and `structure_radius` is in child-tile pixels. It respects
+the alpha selected by RasterMoves and uses an extra filter halo to
+reduce seams. Drive these with the same keyframes or motions if desired.
+This is a constraint on synthesis, not a claim of real recovered detail.
+The original pixels below and at native 1:1 remain untouched.
+
+To compare unlocked and locked generation with the same model, pass
+the unlocked settings as `--comparison` to
+`integration/render_rastermoves_zoom_study.py` and the locked settings
+as `--config`.

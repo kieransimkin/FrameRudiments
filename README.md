@@ -21,6 +21,7 @@ add folded bulbs, quaternion parameters and periodic lattices, with smoothly swe
 keyframe pan and zoom, with beat and peak modulation for fractals and any rendered node.
 [Deep bitmap zoom](docs/project-format.md#deep-zoom-on-large-bitmap-images) reads source-detail tiles instead of enlarging a preview, even for gigapixel mosaics.
 [RasterMoves deep raster zoom](docs/rastermoves-zoom.md) can generate detail only after the camera exhausts its native source pixels, with settings driven by keyframes, recorded peaks and rudiment motions.
+Seed-aware models and refiners have independent seeds, and structure lock can limit broad colour drift.
 [Survey space flights](docs/space-flythrough.md) fly past parallax stars and
 spectroscopic galaxy cutouts registered to a real sky image, with a keyframed
 camera that can respond to music.

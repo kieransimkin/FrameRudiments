@@ -4,17 +4,18 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from copy import deepcopy
+from dataclasses import replace
 from hashlib import sha256 as digest
 from math import ceil, log2
 import os
 import json
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from .bitmap_camera import DeepZoomBitmap
 from .io import fields, integer, number, sha256
-from .raster_detail_controls import META, detail_profile, validate_detail_motion
+from .raster_detail_controls import MAX_SEED, META, detail_profile, validate_detail_motion
 
 DETAIL_KEY = "rastermoves_zoom"
 SESSION = frozenset(
@@ -46,6 +47,7 @@ UPSCALE = frozenset(
         "max_output_mp",
         "force_tiling",
         "record_report",
+        "seed",
     }
 )
 REFINER = frozenset(
@@ -95,6 +97,9 @@ TOP = frozenset(
         "model_sha256",
         "mask_sha256",
         "mix",
+        "seed_scope",
+        "structure_lock",
+        "structure_radius",
     }
 )
 
@@ -114,16 +119,24 @@ def validate_detail(config):
 def _validate_effective(config):
     fields(config, TOP, DETAIL_KEY)
     number(config.get("mix", 1), "RasterMoves contribution", minimum=0, maximum=1)
+    number(config.get("structure_lock", 0), "RasterMoves structure lock", minimum=0, maximum=1)
+    number(config.get("structure_radius", 3), "RasterMoves structure radius", minimum=0.25, maximum=64)
+    if config.get("seed_scope", "shared") not in ("shared", "spatial"):
+        raise ValueError("RasterMoves seed_scope must be shared or spatial")
     opts = config.get("session", {})
     fields(opts, SESSION, "RasterMoves session")
     image = config.get("upscale", {})
     fields(image, UPSCALE, "RasterMoves upscale")
+    if "seed" in image:
+        integer(image["seed"], "RasterMoves upscaler seed", maximum=MAX_SEED)
     refiner = config.get("refinement")
     if refiner is not None:
         fields(refiner, REFINER, "RasterMoves refinement")
         if not refiner.get("refiner"):
             raise ValueError("RasterMoves refinement requires a refiner ID")
         fields(refiner.get("options", {}), REF_OPTIONS, "RasterMoves refinement options")
+        if "seed" in refiner.get("options", {}):
+            integer(refiner["options"]["seed"], "RasterMoves refiner seed", maximum=MAX_SEED)
     for group in (opts, refiner or {}):
         for key in group.keys() & {"model_file", "cache_dir", "protect_mask"}:
             _path(group[key])
@@ -202,7 +215,8 @@ class RasterMovesSession:
         config = {
             k: v
             for k, v in config.items()
-            if k in {"session", "upscale", "refinement", "residency", "model_sha256", "mask_sha256"}
+            if k
+            in {"session", "upscale", "refinement", "residency", "model_sha256", "mask_sha256", "seed_scope"}
         }
         if self.config != config:
             self.config = deepcopy(config)
@@ -285,7 +299,7 @@ class RasterMovesSession:
             self.last_report.pop("refinement", None)
         self.initialized = True
 
-    def tile(self, parent, source_mask=None):
+    def tile(self, parent, source_mask=None, *, coordinates=None):
         self._initialize()
         sequential = self.refiner is not None and self.config.get("residency", "sequential") == "sequential"
         if sequential:
@@ -300,6 +314,13 @@ class RasterMovesSession:
                 )
             options = dict(self.options)
             options.setdefault("record_report", "upscale" not in self.last_report)
+            if "seed" in options:
+                from inspect import signature
+
+                if "seed" not in signature(self.up.upscale_image).parameters:
+                    raise ValueError("Upscaler seed requires the RasterMoves seed-capable update")
+                if coordinates is not None:
+                    options["seed"] = spatial_seed(options["seed"], "upscale", *coordinates)
             image = self.up.upscale_image(parent, **options)
             if self.up.last_report:
                 self.last_report["upscale"] = self.up.last_report
@@ -311,7 +332,17 @@ class RasterMovesSession:
             raise ValueError("RasterMoves output sizing must supply at least 2× each crop dimension")
         if self.refiner is not None:
             mask = source_mask(image.size, self.mask) if self.mask is not None else None
-            image = self.refiner.refine_image(image, protect_mask=mask)
+            if coordinates is None:
+                image = self.refiner.refine_image(image, protect_mask=mask)
+            else:
+                authored = self.refiner.options
+                try:
+                    self.refiner.options = replace(
+                        authored, seed=spatial_seed(authored.seed, "refinement", *coordinates)
+                    )
+                    image = self.refiner.refine_image(image, protect_mask=mask)
+                finally:
+                    self.refiner.options = authored
             self.last_report["refinement"] = self.refiner.last_report
         self.generated_tiles += 1
         return image
@@ -328,6 +359,28 @@ class RasterMovesSession:
             self.initialized = False
 
 
+def spatial_seed(root, stage, level, column, row):
+    key = f"framerudiments-raster-detail-v1:{stage}:{root}:{level}:{column}:{row}".encode("ascii")
+    return int.from_bytes(digest(key).digest()[:8], "big") & MAX_SEED
+
+
+def lock_structure(generated, baseline, amount, radius):
+    """Anchor broad colour and shape, keeping high-frequency generated residuals."""
+    import numpy as np
+
+    current = generated.convert("RGBA").convert("RGBa")
+    anchor = baseline.convert("RGBA").convert("RGBa")
+    blur = ImageFilter.GaussianBlur(radius)
+    corrected = np.asarray(current, dtype=np.float32).copy()
+    for i, (actual, original) in enumerate(zip(current.split()[:3], anchor.split()[:3])):
+        model_low = np.asarray(actual.filter(blur), dtype=np.float32)
+        source_low = np.asarray(original.filter(blur), dtype=np.float32)
+        corrected[..., i] += amount * (source_low - model_low)
+    # Only correct premultiplied colour; RasterMoves still owns alpha.
+    corrected[..., :3] = np.clip(corrected[..., :3], 0, corrected[..., 3:4])
+    return Image.fromarray(np.rint(corrected).astype(np.uint8), "RGBa").convert("RGBA")
+
+
 class DetailPyramid(DeepZoomBitmap):
     """Infinite-by-construction (coordinate precision bounded) virtual dyadic tiles."""
 
@@ -336,6 +389,9 @@ class DetailPyramid(DeepZoomBitmap):
         self.session = session
         self.stack = stack
         self.mix = config.get("mix", 1.0)
+        self.spatial_seeds = config.get("seed_scope", "shared") == "spatial"
+        self.structure = config.get("structure_lock", 0)
+        self.structure_radius = config.get("structure_radius", 3)
         self.hits = self.built = 0
         self.shared_cache = cache
         if isinstance(source, Image.Image):
@@ -414,7 +470,8 @@ class DetailPyramid(DeepZoomBitmap):
         x0, y0 = max(0, x * t - b), max(0, y * t - b)
         x1, y1 = min(width, (x + 1) * t + b), min(height, (y + 1) * t + b)
         pw, ph = self.level_size(level - 1)
-        pad = self.halo
+        # The structure filter sees cropped-core pixels with a real Gaussian halo.
+        pad = max(self.halo, ceil(2 * self.structure_radius)) if self.structure else self.halo
         left, top = max(0, x0 // 2 - pad), max(0, y0 // 2 - pad)
         right, bottom = min(pw, (x1 + 1) // 2 + pad), min(ph, (y1 + 1) // 2 + pad)
         parent = self.read_region(level - 1, (left, top, right, bottom))
@@ -431,10 +488,15 @@ class DetailPyramid(DeepZoomBitmap):
             )
 
         expected = ((right - left) * 2, (bottom - top) * 2)
-        baseline = parent.resize(expected, Image.Resampling.BICUBIC) if self.mix < 1 else None
-        gen = self.session.tile(parent, source_mask) if self.mix > 0 else baseline
+        baseline = (
+            parent.resize(expected, Image.Resampling.BICUBIC) if self.mix < 1 or self.structure else None
+        )
+        coordinates = {"coordinates": (level, x, y)} if self.spatial_seeds else {}
+        gen = self.session.tile(parent, source_mask, **coordinates) if self.mix > 0 else baseline
         if gen.size != expected:
             gen = gen.resize(expected, Image.Resampling.LANCZOS)
+        if self.structure and self.mix > 0:
+            gen = lock_structure(gen, baseline, self.structure, self.structure_radius)
         if 0 < self.mix < 1:
             gen = Image.blend(
                 baseline.convert("RGBa"), gen.convert("RGBA").convert("RGBa"), self.mix
@@ -490,6 +552,14 @@ def _stack_identity(config):
     upscale = dict(tile=256, overlap=32, tile_pad=16, alpha="lanczos", max_output_mp=64, force_tiling=False)
     upscale.update(config.get("upscale", {}))
     upscale.pop("record_report", None)
+    if (
+        "seed" in upscale
+        and not session["external_plugins"]
+        and session["backend"] in {"auto", "onnx", "spandrel"}
+    ):
+        # Built-in transports do not apply a stochastic seed. Distinguish
+        # opting into the seed API, but not two equivalent requested values.
+        upscale["seed"] = "not-applicable"
     if not upscale.keys() & {"scale", "width", "height", "long_edge"}:
         upscale["scale"] = 2
     refinement = deepcopy(config.get("refinement"))
@@ -528,6 +598,9 @@ def _stack_identity(config):
         geometry=geometry,
         model_sha256=config.get("model_sha256"),
         mask_sha256=config.get("mask_sha256"),
+        seed_scope=config.get("seed_scope", "shared"),
+        structure_lock=config.get("structure_lock", 0),
+        structure_radius=config.get("structure_radius", 3) if config.get("structure_lock", 0) else None,
     )
 
     def canonical(value):
@@ -573,6 +646,10 @@ class RasterDetail:
             model_calls=self.engine.generated_tiles - before,
             reused_tiles=pipeline.hits,
             mix=config.get("mix", 1.0),
+            seed_scope=config.get("seed_scope", "shared"),
+            requested_upscale_seed=config.get("upscale", {}).get("seed"),
+            requested_refiner_seed=(config.get("refinement") or {}).get("options", {}).get("seed"),
+            structure_lock=config.get("structure_lock", 0),
         )
         return out
 
