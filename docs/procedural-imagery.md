@@ -237,3 +237,33 @@ external reservoir of (1,0); wrap tiles across each axis. Simulation
 steps are bounded, repeatable on seek and independent of audio timing.
 The gallery uses synthetic seeds and is not a scientific calibration.
 See [Pearson, *Complex Patterns in a Simple System*](https://doi.org/10.1126/science.261.5118.189).
+
+## Folded volumes and a movable voxel camera
+
+| Field type | Construction |
+| --- | --- |
+| `mandelbox` | Reflect coordinates through box walls, apply the spherical fold, scale, and add the initial position. `field_volume_box_scale` accepts positive or negative signed scale with magnitude 1.1–3.5. When animating it, keep the whole binding range on one side of zero. |
+| `julia_bulb` | Use the same spherical-power transform as the bulb with a constant instead of the initial position. The x and y components are `field_julia_c` and the z component is `field_volume_julia_j`. |
+| `cantor_dust_3d` | Keep eight recursive corner cubes, rejecting a sample whenever any ternary coordinate lies in the middle band. |
+| `vicsek_sponge` | Keep eight corner cubes plus the central cube at each subdivision. |
+
+The new `field_volume_azimuth` and `field_volume_elevation` controls rotate
+the actual volume before rendering on **all** 3D fractals and cellular
+modes. That is separate from `field_fractal_rotation`, which turns the
+finished image in its plane. Zero azimuth/elevation use the original
+lattice directly. A nonzero rotation uses inverse nearest-neighbour
+sampling, a padded bounding lattice and a 4,194,304-cell projection cap;
+reduce logical grid resolution if the rotated view exceeds that cap.
+Slice and density now operate in the rotated view, and the new
+`surface` view uses the closest occupied voxel and the local depth
+gradient for lighting. This is orthographic voxel rendering, not a mesh
+export or a perspective camera.
+
+| Field type | Dimensions | Update rule |
+| --- | ---: | --- |
+| `ca_reaction_diffusion_1d` | 1 | Run the two-concentration stencil on a line and retain a scrolling history. The newest state occupies the bottom row. |
+| `ca_margolus_3d` | 3 | Alternate two 2×2×2 block partitions and cycle the plane of rotation. Odd-population blocks are turned 90°. Counts are conserved and reverse-order inverse turns undo the steps. All three lattice dimensions must be even. |
+| `ca_cyclic_3d` | 3 | Each voxel advances to its next state only when its neighbourhood contains enough voxels in that state. Use the existing state count, threshold and neighbourhood controls. |
+
+Rotation and lighting do not participate in any lattice update, change
+the audio clock or require frames to be rendered in order.

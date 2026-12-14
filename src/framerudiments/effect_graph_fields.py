@@ -12,7 +12,7 @@ import math
 from PIL import Image
 
 from .cellular_automata import (
-    AUTOMATA, EXCITABLE, FOREST_FIRE, LIFE_LIKE, RADIUS_TWO_PARITY, REACTION, VARIABLE_STATES,
+    AUTOMATA, CYCLIC, EXCITABLE, FOREST_FIRE, LIFE_LIKE, RADIUS_TWO_PARITY, REACTION, VARIABLE_STATES,
     ca_surface, ca_work_units, sample_ca, validate_ca,
 )
 from .drawn_fractals import DRAWN_DEPTH_LIMITS, DRAWN_FAMILIES, ORBIT_FAMILIES, STROKED_FAMILIES
@@ -22,7 +22,7 @@ from .fractals import (
     GEOMETRIC_FRACTAL_FAMILIES, geometric_fractal_field, julia_escape_field, newton_fractal_field,
     projected_volume_coordinates,
 )
-from .voxel_fields import VOLUME_FRACTALS, prepared_voxel_field
+from .voxel_fields import RECURSIVE_VOLUMES, VOLUME_FRACTALS, prepared_voxel_field
 from .effect_graph_layer_overlays import (
     DEFAULT_STOPS, _gradient_lut, _gradient_paint, overlay_control_apply,
     overlay_control_base, overlay_parameter_descriptors, stop_control_parts, validate_overlay,
@@ -41,8 +41,8 @@ FIELD_ENUMS = {
     'field_ca_boundary': frozenset({'fixed', 'wrap'}),
     'field_ca_neighborhood': frozenset({'moore', 'orthogonal'}),
     'field_ca_seed_mode': frozenset({'auto', 'single', 'random', 'cluster'}),
-    'field_ca_view': frozenset({'slice', 'density', 'oblique'}),
-    'field_volume_view': frozenset({'slice', 'density', 'oblique'}),
+    'field_ca_view': frozenset({'slice', 'density', 'oblique', 'surface'}),
+    'field_volume_view': frozenset({'slice', 'density', 'oblique', 'surface'}),
     'field_vector': frozenset({'independent', 'gradient', 'curl'}),
     'field_color_space': frozenset({'srgb', 'linear_srgb', 'oklab'}),
     'field_interpolation': frozenset({'linear', 'smoothstep', 'constant'}),
@@ -82,6 +82,8 @@ FIELD_RANGES = {
     'field_ca_fire_growth': (0, 1), 'field_ca_fire_lightning': (0, 1),
     'field_volume_size': (16, 96), 'field_volume_slice': (0, 1), 'field_volume_detail': (1, 6),
     'field_volume_power': (2, 8), 'field_volume_iterations': (4, 64),
+    'field_volume_box_scale': (-3.5, 3.5),
+    'field_volume_azimuth': (-180, 180), 'field_volume_elevation': (-90, 90),
     'field_volume_julia_section': (-1, 1), 'field_volume_julia_j': (-1, 1), 'field_volume_julia_k': (-1, 1),
     'field_ca_radius': (2, 6), 'field_ca_birth_min': (0, 168), 'field_ca_birth_max': (0, 168),
     'field_ca_survive_min': (0, 168), 'field_ca_survive_max': (0, 168),
@@ -121,7 +123,8 @@ FIELD_DEFAULTS = {
     'field_ca_traffic_limit': 5, 'field_ca_traffic_braking': .28,
     'field_ca_fire_growth': .016, 'field_ca_fire_lightning': .001,
     'field_volume_size': 48, 'field_volume_slice': .5, 'field_volume_view': 'oblique', 'field_volume_detail': 3,
-    'field_volume_power': 8, 'field_volume_iterations': 16,
+    'field_volume_power': 8, 'field_volume_iterations': 16, 'field_volume_box_scale': -1.7,
+    'field_volume_azimuth': 0, 'field_volume_elevation': 0,
     'field_volume_julia_section': 0, 'field_volume_julia_j': 0, 'field_volume_julia_k': 0,
     'field_ca_radius': 2, 'field_ca_birth_min': 7, 'field_ca_birth_max': 8,
     'field_ca_survive_min': 5, 'field_ca_survive_max': 9,
@@ -216,6 +219,8 @@ def validate_field(config, input_count=None):
     family = config.get('field_type')
     if family in AUTOMATA:
         validate_ca(config)
+    if family == 'mandelbox' and abs(config.get('field_volume_box_scale', -1.7)) < 1.1:
+        raise ValueError('field_volume_box_scale requires magnitude at least 1.1')
     if family in DRAWN_DEPTH_LIMITS and config.get('field_fractal_depth', 6) > DRAWN_DEPTH_LIMITS[family]:
         raise ValueError(f'field_fractal_depth exceeds the {family} limit of {DRAWN_DEPTH_LIMITS[family]}')
 
@@ -294,18 +299,22 @@ def _active(config):
     elif kind in VOLUME_FRACTALS:
         active.update({'field_scale', 'field_center', 'field_offset', 'field_angle',
                        'field_fractal_center', 'field_fractal_orbit_radius', 'field_fractal_phase',
-                       'field_fractal_zoom', 'field_fractal_rotation', 'field_volume_size', 'field_volume_view'})
+                       'field_fractal_zoom', 'field_fractal_rotation', 'field_volume_size', 'field_volume_view',
+                       'field_volume_azimuth', 'field_volume_elevation'})
         if config.get('field_volume_view') == 'slice':
             active.add('field_volume_slice')
-        if kind in {'menger_sponge', 'sierpinski_tetrahedron'}:
+        if kind in RECURSIVE_VOLUMES:
             active.add('field_volume_detail')
         else:
             active.add('field_volume_iterations')
-        if kind == 'mandelbulb':
+        if kind in {'mandelbulb', 'julia_bulb'}:
             active.add('field_volume_power')
+        if kind == 'mandelbox':
+            active.add('field_volume_box_scale')
+        if kind in {'quaternion_julia', 'julia_bulb'}:
+            active.update({'field_julia_c', 'field_volume_julia_j'})
         if kind == 'quaternion_julia':
-            active.update({'field_julia_c', 'field_volume_julia_j',
-                           'field_volume_julia_k', 'field_volume_julia_section'})
+            active.update({'field_volume_julia_k', 'field_volume_julia_section'})
     elif kind in AUTOMATA:
         dimension = AUTOMATA[kind]
         active.update({
@@ -319,13 +328,13 @@ def _active(config):
             active.add('field_ca_ant_speed')
         if kind == 'ca_traffic':
             active.update({'field_ca_traffic_limit', 'field_ca_traffic_braking'})
-        elif dimension == 1:
+        elif dimension == 1 and kind not in REACTION:
             active.add({'ca_totalistic': 'field_ca_totalistic_rule', 'ca_radius_two': 'field_ca_radius_two_rule'}
                        .get(kind, 'field_ca_elementary_rule'))
-        elif kind not in (REACTION | {'ca_langton_ant', 'ca_margolus', 'ca_toom', 'ca_larger_than_life'}):
+        elif kind not in (REACTION | {'ca_langton_ant', 'ca_margolus', 'ca_margolus_3d', 'ca_toom', 'ca_larger_than_life'}):
             active.add('field_ca_neighborhood')
         if dimension == 3:
-            active.update({'field_ca_depth', 'field_ca_view'})
+            active.update({'field_ca_depth', 'field_ca_view', 'field_volume_azimuth', 'field_volume_elevation'})
             if config.get('field_ca_view') == 'slice':
                 active.add('field_ca_slice')
         if kind in REACTION:
@@ -342,7 +351,7 @@ def _active(config):
             active.update({'field_ca_birth_mask', 'field_ca_survival_mask'})
         if kind in VARIABLE_STATES:
             active.add('field_ca_states')
-        if kind in EXCITABLE or kind == 'ca_cyclic':
+        if kind in (EXCITABLE | CYCLIC):
             active.add('field_ca_threshold')
     elif kind == 'newton':
         active.update({
@@ -389,7 +398,8 @@ def field_parameter_descriptors(config=None, *, input_count=None):
                         choices=sorted(FIELD_ENUMS[name]), interpolation='discrete')
         else:
             unit = ('pixels' if base in {'field_scale', 'field_offset', 'field_derivative_step'} else
-                    'degrees' if name in {'field_angle', 'field_fractal_branch_angle'} else
+                    'degrees' if name in {'field_angle', 'field_fractal_branch_angle',
+                                          'field_volume_azimuth', 'field_volume_elevation'} else
                     'normalized_turn' if name in {
                         'field_julia_phase', 'field_julia_rotation',
                         'field_fractal_phase', 'field_fractal_rotation',
@@ -654,11 +664,14 @@ def field_work_units(size, config):
         if kind in ORBIT_FAMILIES:
             work[kind] = 2 * (1 << (depth + 9)) * (16 + 8 * depth)
         simulation += config.get('field_fractal_raster_size', 512)**2 + 8 * work[kind]
+    rotation = config.get('field_volume_azimuth', 0) or config.get('field_volume_elevation', 0)
+    if rotation and AUTOMATA.get(kind) == 3:
+        simulation += 40 * config.get('field_ca_width', 64) * config.get('field_ca_height', 64) * config.get('field_ca_depth', 24)
     if kind in VOLUME_FRACTALS:
         samples = config.get('field_volume_size', 48)**3
-        cost = (12 * config.get('field_volume_detail', 3) if kind in {'menger_sponge', 'sierpinski_tetrahedron'}
+        cost = (12 * config.get('field_volume_detail', 3) if kind in RECURSIVE_VOLUMES
                 else 24 * config.get('field_volume_iterations', 16))
-        simulation += samples * (cost + 3)
+        simulation += samples * (cost + (43 if rotation else 3))
         per_sample = 10
     return simulation + size[0] * size[1] * per_sample * evaluations
 

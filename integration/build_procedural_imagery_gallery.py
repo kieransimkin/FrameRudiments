@@ -101,6 +101,21 @@ REACTION_DEMOS = (
     ("3D Reaction–Diffusion", "ca_reaction_diffusion_3d",
      {"field_ca_view": "density", "field_ca_boundary": "wrap", "field_ca_reaction_spots": 9, "field_gamma": .68}),
 )
+FOLDED_VOLUME_DEMOS = (
+    ("Volume Cantor Dust", "cantor_dust_3d", {"field_volume_detail": 3}),
+    ("Vicsek Corner Sponge", "vicsek_sponge", {"field_volume_detail": 3}),
+    ("Mandelbox / lit surface", "mandelbox", {"field_volume_view": "surface", "field_volume_box_scale": -1.82}),
+    ("Julia Bulb / density", "julia_bulb",
+     {"field_volume_view": "density", "field_julia_c": [-.54, .35], "field_volume_julia_j": .28}),
+)
+ROTATING_LATTICE_DEMOS = (
+    ("1D Reaction History", "ca_reaction_diffusion_1d",
+     {"field_ca_boundary": "wrap", "field_ca_width": 88, "field_ca_reaction_spots": 4}),
+    ("3D Margolus Blocks", "ca_margolus_3d",
+     {"field_ca_view": "surface", "field_ca_density": .56, "field_ca_boundary": "wrap"}),
+    ("3D Cyclic Waves", "ca_cyclic_3d",
+     {"field_ca_view": "surface", "field_ca_seed_mode": "random", "field_ca_density": .7}),
+)
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -137,6 +152,8 @@ def config(original, field, settings):
         elif field == "ca_brians_brain_3d":
             generation_span = [0, 12]
         controls = [control("field_ca_generation", "akwf_round_saw", generation_span)]
+        if field in {"ca_margolus_3d", "ca_cyclic_3d"}:
+            controls.append(control("field_volume_azimuth", "sway", [-38, 38]))
         if settings.get("field_ca_view") == "slice":
             controls.append(control("field_ca_slice", "lfo_breathe", [.27, .72]))
     elif field in VOLUME_FRACTALS:
@@ -157,6 +174,9 @@ def config(original, field, settings):
                     control("field_fractal_zoom", "lfo_breathe", [.9, 1.32])]
     if field == "pythagoras_tree":
         controls.append(control("field_fractal_branch_angle", "lfo_breathe", [29, 57]))
+    if field in {entry[1] for entry in FOLDED_VOLUME_DEMOS}:
+        controls.extend([control("field_volume_azimuth", "sway", [-42, 42]),
+                         control("field_volume_elevation", "lfo_breathe", [12, 24])])
     node.update(settings)
     data["effect_graph"] = {"nodes": [{"id": "frame", "type": "source"}, node], "output": "field"}
     data["effect_graph_controls"] = controls
@@ -181,12 +201,14 @@ def build(output, font, ffmpeg):
             ("transport-automata", "Traffic, majority rules and regrowing fires", AUTOMATA_TRANSPORT),
             ("voxel-fractals", "Voxel fractals in projection and section", VOXEL_FRACTAL_DEMOS),
             ("reaction-automata", "Wide neighborhoods, refractory waves and reaction–diffusion", REACTION_DEMOS),
+            ("folded-volumes", "Rotating voxel fractals and lit surfaces", FOLDED_VOLUME_DEMOS),
+            ("rotating-lattices", "Reaction histories, reversible blocks and cyclic waves", ROTATING_LATTICE_DEMOS),
         ):
             frames = scratch / slug
             frames.mkdir()
             hashes = [set() for _ in examples]
             columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2, "orbit-fractals": 2,
-                       "voxel-fractals": 2, "reaction-automata": 2}.get(slug, 3)
+                       "voxel-fractals": 2, "reaction-automata": 2, "folded-volumes": 2}.get(slug, 3)
             rows = (len(examples) + columns - 1) // columns
             with ExitStack() as stack:
                 compositors = []

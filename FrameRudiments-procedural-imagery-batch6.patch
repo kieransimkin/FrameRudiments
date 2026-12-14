@@ -1,0 +1,738 @@
+diff --git a/.github/workflows/visualisation-gallery.yml b/.github/workflows/visualisation-gallery.yml
+index 61e84e0..2974629 100644
+--- a/.github/workflows/visualisation-gallery.yml
++++ b/.github/workflows/visualisation-gallery.yml
+@@ -107,8 +107,8 @@ jobs:
+         run: python scripts/profile_visualisation_coverage.py --output _site/coverage-profile.json
+       - name: Build and verify the procedural imagery gallery
+         run: |
+-          ruff check src/framerudiments/{fractals,drawn_fractals,cellular_automata,voxel_fields,effect_graph_fields}.py tests/test_procedural_imagery.py tests/test_procedural_imagery_expansion.py tests/test_procedural_imagery_dynamics.py tests/test_procedural_imagery_transport.py tests/test_procedural_imagery_voxels.py integration/build_procedural_imagery_gallery.py
+-          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_procedural_imagery.py tests/test_procedural_imagery_expansion.py tests/test_procedural_imagery_dynamics.py tests/test_procedural_imagery_transport.py tests/test_procedural_imagery_voxels.py tests/test_fractal_library.py tests/test_julia_fractal.py
++          ruff check src/framerudiments/{fractals,drawn_fractals,cellular_automata,voxel_fields,effect_graph_fields}.py tests/test_procedural_imagery.py tests/test_procedural_imagery_expansion.py tests/test_procedural_imagery_dynamics.py tests/test_procedural_imagery_transport.py tests/test_procedural_imagery_voxels.py tests/test_procedural_imagery_camera.py integration/build_procedural_imagery_gallery.py
++          pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_procedural_imagery.py tests/test_procedural_imagery_expansion.py tests/test_procedural_imagery_dynamics.py tests/test_procedural_imagery_transport.py tests/test_procedural_imagery_voxels.py tests/test_procedural_imagery_camera.py tests/test_fractal_library.py tests/test_julia_fractal.py
+           python integration/build_procedural_imagery_gallery.py --output _site/procedural-imagery --font "$FRAMERUDIMENTS_TEST_FONT"
+       - name: Generate isolated element and full-frame effects gallery
+         run: python scripts/generate_post_effect_gallery.py --output _site
+diff --git a/README.md b/README.md
+index c2362eb..22f4278 100644
+--- a/README.md
++++ b/README.md
+@@ -3,8 +3,8 @@
+ [Procedural imagery](docs/procedural-imagery.md) extends the compositor's
+ fractal palette and adds deterministic 1D, 2D and 3D cellular automata. The
+ [gallery](https://kieransimkin.github.io/FrameRudiments/procedural-imagery/)
+-compares twenty-two fractals and thirty-three cellular treatments, including
+-voxel fractals, reaction–diffusion, recursive trees, traffic and volumetric fires.
++compares twenty-six fractals and thirty-six cellular treatments, including
++rotating voxel fractals, reaction–diffusion, recursive trees, traffic and volumetric fires.
+ 
+ [Channel-only colour grading](docs/channel-grade-performance.md) uses native
+ lookup tables for brightness, contrast, gamma and posterization, preserving the
+diff --git a/docs/procedural-imagery.md b/docs/procedural-imagery.md
+index 5db03ef..0e9ca80 100644
+--- a/docs/procedural-imagery.md
++++ b/docs/procedural-imagery.md
+@@ -237,3 +237,33 @@ external reservoir of (1,0); wrap tiles across each axis. Simulation
+ steps are bounded, repeatable on seek and independent of audio timing.
+ The gallery uses synthetic seeds and is not a scientific calibration.
+ See [Pearson, *Complex Patterns in a Simple System*](https://doi.org/10.1126/science.261.5118.189).
++
++## Folded volumes and a movable voxel camera
++
++| Field type | Construction |
++| --- | --- |
++| `mandelbox` | Reflect coordinates through box walls, apply the spherical fold, scale, and add the initial position. `field_volume_box_scale` accepts positive or negative signed scale with magnitude 1.1–3.5. When animating it, keep the whole binding range on one side of zero. |
++| `julia_bulb` | Use the same spherical-power transform as the bulb with a constant instead of the initial position. The x and y components are `field_julia_c` and the z component is `field_volume_julia_j`. |
++| `cantor_dust_3d` | Keep eight recursive corner cubes, rejecting a sample whenever any ternary coordinate lies in the middle band. |
++| `vicsek_sponge` | Keep eight corner cubes plus the central cube at each subdivision. |
++
++The new `field_volume_azimuth` and `field_volume_elevation` controls rotate
++the actual volume before rendering on **all** 3D fractals and cellular
++modes. That is separate from `field_fractal_rotation`, which turns the
++finished image in its plane. Zero azimuth/elevation use the original
++lattice directly. A nonzero rotation uses inverse nearest-neighbour
++sampling, a padded bounding lattice and a 4,194,304-cell projection cap;
++reduce logical grid resolution if the rotated view exceeds that cap.
++Slice and density now operate in the rotated view, and the new
++`surface` view uses the closest occupied voxel and the local depth
++gradient for lighting. This is orthographic voxel rendering, not a mesh
++export or a perspective camera.
++
++| Field type | Dimensions | Update rule |
++| --- | ---: | --- |
++| `ca_reaction_diffusion_1d` | 1 | Run the two-concentration stencil on a line and retain a scrolling history. The newest state occupies the bottom row. |
++| `ca_margolus_3d` | 3 | Alternate two 2×2×2 block partitions and cycle the plane of rotation. Odd-population blocks are turned 90°. Counts are conserved and reverse-order inverse turns undo the steps. All three lattice dimensions must be even. |
++| `ca_cyclic_3d` | 3 | Each voxel advances to its next state only when its neighbourhood contains enough voxels in that state. Use the existing state count, threshold and neighbourhood controls. |
++
++Rotation and lighting do not participate in any lattice update, change
++the audio clock or require frames to be rendered in order.
+diff --git a/integration/build_procedural_imagery_gallery.py b/integration/build_procedural_imagery_gallery.py
+index 45a9f1d..1332207 100644
+--- a/integration/build_procedural_imagery_gallery.py
++++ b/integration/build_procedural_imagery_gallery.py
+@@ -101,6 +101,21 @@ REACTION_DEMOS = (
+     ("3D Reaction–Diffusion", "ca_reaction_diffusion_3d",
+      {"field_ca_view": "density", "field_ca_boundary": "wrap", "field_ca_reaction_spots": 9, "field_gamma": .68}),
+ )
++FOLDED_VOLUME_DEMOS = (
++    ("Volume Cantor Dust", "cantor_dust_3d", {"field_volume_detail": 3}),
++    ("Vicsek Corner Sponge", "vicsek_sponge", {"field_volume_detail": 3}),
++    ("Mandelbox / lit surface", "mandelbox", {"field_volume_view": "surface", "field_volume_box_scale": -1.82}),
++    ("Julia Bulb / density", "julia_bulb",
++     {"field_volume_view": "density", "field_julia_c": [-.54, .35], "field_volume_julia_j": .28}),
++)
++ROTATING_LATTICE_DEMOS = (
++    ("1D Reaction History", "ca_reaction_diffusion_1d",
++     {"field_ca_boundary": "wrap", "field_ca_width": 88, "field_ca_reaction_spots": 4}),
++    ("3D Margolus Blocks", "ca_margolus_3d",
++     {"field_ca_view": "surface", "field_ca_density": .56, "field_ca_boundary": "wrap"}),
++    ("3D Cyclic Waves", "ca_cyclic_3d",
++     {"field_ca_view": "surface", "field_ca_seed_mode": "random", "field_ca_density": .7}),
++)
+ PALETTE = [
+     {"id": "ink", "position": 0, "color": "#071124"},
+     {"id": "violet", "position": .15, "color": "#6d36c3"},
+@@ -137,6 +152,8 @@ def config(original, field, settings):
+         elif field == "ca_brians_brain_3d":
+             generation_span = [0, 12]
+         controls = [control("field_ca_generation", "akwf_round_saw", generation_span)]
++        if field in {"ca_margolus_3d", "ca_cyclic_3d"}:
++            controls.append(control("field_volume_azimuth", "sway", [-38, 38]))
+         if settings.get("field_ca_view") == "slice":
+             controls.append(control("field_ca_slice", "lfo_breathe", [.27, .72]))
+     elif field in VOLUME_FRACTALS:
+@@ -157,6 +174,9 @@ def config(original, field, settings):
+                     control("field_fractal_zoom", "lfo_breathe", [.9, 1.32])]
+     if field == "pythagoras_tree":
+         controls.append(control("field_fractal_branch_angle", "lfo_breathe", [29, 57]))
++    if field in {entry[1] for entry in FOLDED_VOLUME_DEMOS}:
++        controls.extend([control("field_volume_azimuth", "sway", [-42, 42]),
++                         control("field_volume_elevation", "lfo_breathe", [12, 24])])
+     node.update(settings)
+     data["effect_graph"] = {"nodes": [{"id": "frame", "type": "source"}, node], "output": "field"}
+     data["effect_graph_controls"] = controls
+@@ -181,12 +201,14 @@ def build(output, font, ffmpeg):
+             ("transport-automata", "Traffic, majority rules and regrowing fires", AUTOMATA_TRANSPORT),
+             ("voxel-fractals", "Voxel fractals in projection and section", VOXEL_FRACTAL_DEMOS),
+             ("reaction-automata", "Wide neighborhoods, refractory waves and reaction–diffusion", REACTION_DEMOS),
++            ("folded-volumes", "Rotating voxel fractals and lit surfaces", FOLDED_VOLUME_DEMOS),
++            ("rotating-lattices", "Reaction histories, reversible blocks and cyclic waves", ROTATING_LATTICE_DEMOS),
+         ):
+             frames = scratch / slug
+             frames.mkdir()
+             hashes = [set() for _ in examples]
+             columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2, "orbit-fractals": 2,
+-                       "voxel-fractals": 2, "reaction-automata": 2}.get(slug, 3)
++                       "voxel-fractals": 2, "reaction-automata": 2, "folded-volumes": 2}.get(slug, 3)
+             rows = (len(examples) + columns - 1) // columns
+             with ExitStack() as stack:
+                 compositors = []
+diff --git a/src/framerudiments/cellular_automata.py b/src/framerudiments/cellular_automata.py
+index 2aebc55..92ebec8 100644
+--- a/src/framerudiments/cellular_automata.py
++++ b/src/framerudiments/cellular_automata.py
+@@ -4,7 +4,7 @@ from __future__ import annotations
+ from functools import lru_cache
+ from itertools import product
+ 
+-from .voxel_fields import project_voxels
++from .voxel_fields import view_volume
+ 
+ 
+ AUTOMATA = {
+@@ -13,6 +13,7 @@ AUTOMATA = {
+     "ca_reversible": 1,
+     "ca_radius_two": 1,
+     "ca_traffic": 1,
++    "ca_reaction_diffusion_1d": 1,
+     "ca_life": 2,
+     "ca_highlife": 2,
+     "ca_seeds": 2,
+@@ -35,6 +36,8 @@ AUTOMATA = {
+     "ca_forest_fire_3d": 3,
+     "ca_majority_3d": 3,
+     "ca_brians_brain_3d": 3,
++    "ca_margolus_3d": 3,
++    "ca_cyclic_3d": 3,
+     "ca_reaction_diffusion_3d": 3,
+     "ca_crystal_3d": 3,
+ }
+@@ -52,10 +55,11 @@ LIFE_LIKE = frozenset(_DEFAULT_RULES)
+ EXCITABLE = frozenset({"ca_excitable", "ca_excitable_3d"})
+ IMMIGRATION = frozenset({"ca_immigration", "ca_immigration_3d"})
+ FOREST_FIRE = frozenset({"ca_forest_fire", "ca_forest_fire_3d"})
+-REACTION = frozenset({"ca_reaction_diffusion", "ca_reaction_diffusion_3d"})
++REACTION = frozenset({"ca_reaction_diffusion_1d", "ca_reaction_diffusion", "ca_reaction_diffusion_3d"})
++CYCLIC = frozenset({"ca_cyclic", "ca_cyclic_3d"})
+ BRAINS = frozenset({"ca_brians_brain", "ca_brians_brain_3d"})
+ RADIUS_TWO_PARITY = sum((n.bit_count() & 1) << n for n in range(32))
+-VARIABLE_STATES = EXCITABLE | {"ca_cyclic", "ca_generations_3d"}
++VARIABLE_STATES = EXCITABLE | CYCLIC | {"ca_generations_3d"}
+ 
+ 
+ def _offsets(ndim, neighborhood="moore"):
+@@ -129,6 +133,23 @@ def margolus_step(grid, phase, wrap, *, inverse=False):
+     return np.roll(work, (y, x), (0, 1)) if wrap else work
+ 
+ 
++def margolus_volume_step(grid, phase, wrap, *, inverse=False):
++    """Rotate odd-population 2×2×2 blocks in successive coordinate planes."""
++    import numpy as np
++
++    p = phase % 2
++    angles = ((3, 5), (1, 5), (1, 3))
++    work = np.roll(grid, (-p,) * 3, (0, 1, 2)) if wrap else grid.copy()
++    region = work if wrap or not p else work[1:-1, 1:-1, 1:-1]
++    if region.size:
++        d, h, w = region.shape
++        blocks = region.reshape(d // 2, 2, h // 2, 2, w // 2, 2)
++        odd = blocks.sum(axis=(1, 3, 5), keepdims=True) % 2
++        rotated = np.rot90(blocks, k=1 if inverse else -1, axes=angles[phase % 3])
++        region[:] = np.where(odd, rotated, blocks).reshape(d, h, w)
++    return np.roll(work, (p,) * 3, (0, 1, 2)) if wrap else work
++
++
+ def langton_grid(shape, steps, seed, wrap):
+     """One ant: turn right on white, left on black, flip, then move."""
+     import numpy as np
+@@ -356,7 +377,7 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density,
+ 
+     dimension = AUTOMATA[kind]
+     shape = (width,) if dimension == 1 else (height, width) if dimension == 2 else (depth, height, width)
+-    stochastic_phases = EXCITABLE | {"ca_cyclic"}
++    stochastic_phases = EXCITABLE | CYCLIC
+     seed_states = states if kind in stochastic_phases else 3 if kind in (IMMIGRATION | {"ca_totalistic"}) else 2
+     if kind == "ca_langton_ant":
+         grid = langton_grid(shape, generation * ant_speed, seed, wrap)
+@@ -373,10 +394,15 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density,
+         if spots:
+             grid = reaction_spots(shape, spots, seed)
+         u, v = 1. - .5 * grid, .25 * grid
+-        for _ in range(generation):
+-            u, v = reaction_step(u, v, feed=feed, kill=kill, diffusion_u=diffusion_u,
+-                                 diffusion_v=diffusion_v, wrap=wrap)
+-        result = np.clip(3 * v, 0, 1)
++        history = np.zeros((height, width), dtype=np.float64) if dimension == 1 else None
++        first = max(0, generation - height + 1)
++        for tick in range(generation + 1):
++            if history is not None and tick >= first:
++                history[height - 1 - (generation - tick)] = np.clip(3 * v, 0, 1)
++            if tick < generation:
++                u, v = reaction_step(u, v, feed=feed, kill=kill, diffusion_u=diffusion_u,
++                                     diffusion_v=diffusion_v, wrap=wrap)
++        result = history if history is not None else np.clip(3 * v, 0, 1)
+         result.setflags(write=False)
+         return result
+     if dimension == 1:
+@@ -408,6 +434,8 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density,
+         for tick in range(generation):
+             if kind == "ca_margolus":
+                 grid = margolus_step(grid, tick, wrap)
++            elif kind == "ca_margolus_3d":
++                grid = margolus_volume_step(grid, tick, wrap)
+             elif kind in FOREST_FIRE:
+                 grid = forest_step(grid, fire_growth, fire_lightning, rng, wrap=wrap, neighborhood=neighborhood)
+             elif kind == "ca_toom":
+@@ -430,7 +458,7 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density,
+             elif kind == "ca_generations_3d":
+                 grid = generations_step(grid, states, birth_mask, survival_mask,
+                                         wrap=wrap, neighborhood=neighborhood)
+-            elif kind == "ca_cyclic":
++            elif kind in CYCLIC:
+                 target = (grid + 1) % states
+                 count = _neighbor_count(grid, offsets, wrap, target)
+                 grid = np.where(count >= threshold, target, grid)
+@@ -475,8 +503,8 @@ def validate_ca(config):
+     settings = ca_settings(config)
+     kind, width, height, depth, _, _, _, _, _, _, neighborhood, _, threshold, birth, survive, *_ = settings
+     dimension = AUTOMATA[kind]
+-    if kind == "ca_margolus" and (width % 2 or height % 2):
+-        raise ValueError("Margolus block automata require even width and height")
++    if kind in {"ca_margolus", "ca_margolus_3d"} and (width % 2 or height % 2 or (dimension == 3 and depth % 2)):
++        raise ValueError("Margolus block automata require even width and height, and even depth in 3D")
+     if width * height * depth > 524_288:
+         raise ValueError("procedural cellular automaton exceeds its 524288 cell budget")
+     if kind == "ca_larger_than_life":
+@@ -488,7 +516,7 @@ def validate_ca(config):
+         maximum = len(_offsets(dimension, neighborhood))
+         if birth >= 1 << (maximum + 1) or survive >= 1 << (maximum + 1):
+             raise ValueError("cellular automaton rule mask includes impossible neighbor counts")
+-    if kind in (EXCITABLE | {"ca_cyclic"}) and threshold > len(_offsets(dimension, neighborhood)):
++    if kind in (EXCITABLE | CYCLIC) and threshold > len(_offsets(dimension, neighborhood)):
+         raise ValueError("cellular automaton threshold exceeds the neighborhood size")
+ 
+ 
+@@ -497,7 +525,8 @@ def ca_work_units(config):
+     kind, w, h, d, generation, _, _, _, _, _, neighborhood, *_ = settings
+     dimension = AUTOMATA[kind]
+     if dimension == 1:
+-        return w * (h + (12 if kind in {"ca_radius_two", "ca_traffic"} else 4) * (generation + 1))
++        weight = 36 if kind in REACTION else 12 if kind in {"ca_radius_two", "ca_traffic"} else 4
++        return w * (h + weight * (generation + 1))
+     if kind == "ca_langton_ant":
+         return w * h + 8 * generation * config.get("field_ca_ant_speed", 32)
+     if kind in REACTION or kind == "ca_larger_than_life":
+@@ -525,16 +554,15 @@ def ca_surface(config):
+         return np.where(grid > 0, .2 + .8 * grid / (1 + config.get("field_ca_traffic_limit", 5)), 0.)
+     if kind in FOREST_FIRE:
+         grid = np.array([0., .46, 1.])[grid]
+-    if kind == "ca_cyclic":
+-        return grid.astype(np.float64) / (config.get("field_ca_states", 6) - 1)
++    if kind in CYCLIC:
++        grid = grid.astype(np.float64) / (config.get("field_ca_states", 6) - 1)
+     if kind in EXCITABLE or kind == "ca_generations_3d":
+         states = config.get("field_ca_states", 6)
+         levels = np.r_[0., np.linspace(1., .24, states - 1)]
+         grid = levels[grid]
+     if grid.ndim == 2:
+         return grid
+-    return project_voxels(grid, config.get("field_ca_view", "oblique"),
+-                          config.get("field_ca_slice", .5))
++    return view_volume(grid, config, view_key="field_ca_view", slice_key="field_ca_slice")
+ 
+ 
+ def sample_ca(surface, u, v):
+diff --git a/src/framerudiments/effect_graph_fields.py b/src/framerudiments/effect_graph_fields.py
+index 5248631..45968a4 100644
+--- a/src/framerudiments/effect_graph_fields.py
++++ b/src/framerudiments/effect_graph_fields.py
+@@ -12,7 +12,7 @@ import math
+ from PIL import Image
+ 
+ from .cellular_automata import (
+-    AUTOMATA, EXCITABLE, FOREST_FIRE, LIFE_LIKE, RADIUS_TWO_PARITY, REACTION, VARIABLE_STATES,
++    AUTOMATA, CYCLIC, EXCITABLE, FOREST_FIRE, LIFE_LIKE, RADIUS_TWO_PARITY, REACTION, VARIABLE_STATES,
+     ca_surface, ca_work_units, sample_ca, validate_ca,
+ )
+ from .drawn_fractals import DRAWN_DEPTH_LIMITS, DRAWN_FAMILIES, ORBIT_FAMILIES, STROKED_FAMILIES
+@@ -22,7 +22,7 @@ from .fractals import (
+     GEOMETRIC_FRACTAL_FAMILIES, geometric_fractal_field, julia_escape_field, newton_fractal_field,
+     projected_volume_coordinates,
+ )
+-from .voxel_fields import VOLUME_FRACTALS, prepared_voxel_field
++from .voxel_fields import RECURSIVE_VOLUMES, VOLUME_FRACTALS, prepared_voxel_field
+ from .effect_graph_layer_overlays import (
+     DEFAULT_STOPS, _gradient_lut, _gradient_paint, overlay_control_apply,
+     overlay_control_base, overlay_parameter_descriptors, stop_control_parts, validate_overlay,
+@@ -41,8 +41,8 @@ FIELD_ENUMS = {
+     'field_ca_boundary': frozenset({'fixed', 'wrap'}),
+     'field_ca_neighborhood': frozenset({'moore', 'orthogonal'}),
+     'field_ca_seed_mode': frozenset({'auto', 'single', 'random', 'cluster'}),
+-    'field_ca_view': frozenset({'slice', 'density', 'oblique'}),
+-    'field_volume_view': frozenset({'slice', 'density', 'oblique'}),
++    'field_ca_view': frozenset({'slice', 'density', 'oblique', 'surface'}),
++    'field_volume_view': frozenset({'slice', 'density', 'oblique', 'surface'}),
+     'field_vector': frozenset({'independent', 'gradient', 'curl'}),
+     'field_color_space': frozenset({'srgb', 'linear_srgb', 'oklab'}),
+     'field_interpolation': frozenset({'linear', 'smoothstep', 'constant'}),
+@@ -82,6 +82,8 @@ FIELD_RANGES = {
+     'field_ca_fire_growth': (0, 1), 'field_ca_fire_lightning': (0, 1),
+     'field_volume_size': (16, 96), 'field_volume_slice': (0, 1), 'field_volume_detail': (1, 6),
+     'field_volume_power': (2, 8), 'field_volume_iterations': (4, 64),
++    'field_volume_box_scale': (-3.5, 3.5),
++    'field_volume_azimuth': (-180, 180), 'field_volume_elevation': (-90, 90),
+     'field_volume_julia_section': (-1, 1), 'field_volume_julia_j': (-1, 1), 'field_volume_julia_k': (-1, 1),
+     'field_ca_radius': (2, 6), 'field_ca_birth_min': (0, 168), 'field_ca_birth_max': (0, 168),
+     'field_ca_survive_min': (0, 168), 'field_ca_survive_max': (0, 168),
+@@ -121,7 +123,8 @@ FIELD_DEFAULTS = {
+     'field_ca_traffic_limit': 5, 'field_ca_traffic_braking': .28,
+     'field_ca_fire_growth': .016, 'field_ca_fire_lightning': .001,
+     'field_volume_size': 48, 'field_volume_slice': .5, 'field_volume_view': 'oblique', 'field_volume_detail': 3,
+-    'field_volume_power': 8, 'field_volume_iterations': 16,
++    'field_volume_power': 8, 'field_volume_iterations': 16, 'field_volume_box_scale': -1.7,
++    'field_volume_azimuth': 0, 'field_volume_elevation': 0,
+     'field_volume_julia_section': 0, 'field_volume_julia_j': 0, 'field_volume_julia_k': 0,
+     'field_ca_radius': 2, 'field_ca_birth_min': 7, 'field_ca_birth_max': 8,
+     'field_ca_survive_min': 5, 'field_ca_survive_max': 9,
+@@ -216,6 +219,8 @@ def validate_field(config, input_count=None):
+     family = config.get('field_type')
+     if family in AUTOMATA:
+         validate_ca(config)
++    if family == 'mandelbox' and abs(config.get('field_volume_box_scale', -1.7)) < 1.1:
++        raise ValueError('field_volume_box_scale requires magnitude at least 1.1')
+     if family in DRAWN_DEPTH_LIMITS and config.get('field_fractal_depth', 6) > DRAWN_DEPTH_LIMITS[family]:
+         raise ValueError(f'field_fractal_depth exceeds the {family} limit of {DRAWN_DEPTH_LIMITS[family]}')
+ 
+@@ -294,18 +299,22 @@ def _active(config):
+     elif kind in VOLUME_FRACTALS:
+         active.update({'field_scale', 'field_center', 'field_offset', 'field_angle',
+                        'field_fractal_center', 'field_fractal_orbit_radius', 'field_fractal_phase',
+-                       'field_fractal_zoom', 'field_fractal_rotation', 'field_volume_size', 'field_volume_view'})
++                       'field_fractal_zoom', 'field_fractal_rotation', 'field_volume_size', 'field_volume_view',
++                       'field_volume_azimuth', 'field_volume_elevation'})
+         if config.get('field_volume_view') == 'slice':
+             active.add('field_volume_slice')
+-        if kind in {'menger_sponge', 'sierpinski_tetrahedron'}:
++        if kind in RECURSIVE_VOLUMES:
+             active.add('field_volume_detail')
+         else:
+             active.add('field_volume_iterations')
+-        if kind == 'mandelbulb':
++        if kind in {'mandelbulb', 'julia_bulb'}:
+             active.add('field_volume_power')
++        if kind == 'mandelbox':
++            active.add('field_volume_box_scale')
++        if kind in {'quaternion_julia', 'julia_bulb'}:
++            active.update({'field_julia_c', 'field_volume_julia_j'})
+         if kind == 'quaternion_julia':
+-            active.update({'field_julia_c', 'field_volume_julia_j',
+-                           'field_volume_julia_k', 'field_volume_julia_section'})
++            active.update({'field_volume_julia_k', 'field_volume_julia_section'})
+     elif kind in AUTOMATA:
+         dimension = AUTOMATA[kind]
+         active.update({
+@@ -319,13 +328,13 @@ def _active(config):
+             active.add('field_ca_ant_speed')
+         if kind == 'ca_traffic':
+             active.update({'field_ca_traffic_limit', 'field_ca_traffic_braking'})
+-        elif dimension == 1:
++        elif dimension == 1 and kind not in REACTION:
+             active.add({'ca_totalistic': 'field_ca_totalistic_rule', 'ca_radius_two': 'field_ca_radius_two_rule'}
+                        .get(kind, 'field_ca_elementary_rule'))
+-        elif kind not in (REACTION | {'ca_langton_ant', 'ca_margolus', 'ca_toom', 'ca_larger_than_life'}):
++        elif kind not in (REACTION | {'ca_langton_ant', 'ca_margolus', 'ca_margolus_3d', 'ca_toom', 'ca_larger_than_life'}):
+             active.add('field_ca_neighborhood')
+         if dimension == 3:
+-            active.update({'field_ca_depth', 'field_ca_view'})
++            active.update({'field_ca_depth', 'field_ca_view', 'field_volume_azimuth', 'field_volume_elevation'})
+             if config.get('field_ca_view') == 'slice':
+                 active.add('field_ca_slice')
+         if kind in REACTION:
+@@ -342,7 +351,7 @@ def _active(config):
+             active.update({'field_ca_birth_mask', 'field_ca_survival_mask'})
+         if kind in VARIABLE_STATES:
+             active.add('field_ca_states')
+-        if kind in EXCITABLE or kind == 'ca_cyclic':
++        if kind in (EXCITABLE | CYCLIC):
+             active.add('field_ca_threshold')
+     elif kind == 'newton':
+         active.update({
+@@ -389,7 +398,8 @@ def field_parameter_descriptors(config=None, *, input_count=None):
+                         choices=sorted(FIELD_ENUMS[name]), interpolation='discrete')
+         else:
+             unit = ('pixels' if base in {'field_scale', 'field_offset', 'field_derivative_step'} else
+-                    'degrees' if name in {'field_angle', 'field_fractal_branch_angle'} else
++                    'degrees' if name in {'field_angle', 'field_fractal_branch_angle',
++                                          'field_volume_azimuth', 'field_volume_elevation'} else
+                     'normalized_turn' if name in {
+                         'field_julia_phase', 'field_julia_rotation',
+                         'field_fractal_phase', 'field_fractal_rotation',
+@@ -654,11 +664,14 @@ def field_work_units(size, config):
+         if kind in ORBIT_FAMILIES:
+             work[kind] = 2 * (1 << (depth + 9)) * (16 + 8 * depth)
+         simulation += config.get('field_fractal_raster_size', 512)**2 + 8 * work[kind]
++    rotation = config.get('field_volume_azimuth', 0) or config.get('field_volume_elevation', 0)
++    if rotation and AUTOMATA.get(kind) == 3:
++        simulation += 40 * config.get('field_ca_width', 64) * config.get('field_ca_height', 64) * config.get('field_ca_depth', 24)
+     if kind in VOLUME_FRACTALS:
+         samples = config.get('field_volume_size', 48)**3
+-        cost = (12 * config.get('field_volume_detail', 3) if kind in {'menger_sponge', 'sierpinski_tetrahedron'}
++        cost = (12 * config.get('field_volume_detail', 3) if kind in RECURSIVE_VOLUMES
+                 else 24 * config.get('field_volume_iterations', 16))
+-        simulation += samples * (cost + 3)
++        simulation += samples * (cost + (43 if rotation else 3))
+         per_sample = 10
+     return simulation + size[0] * size[1] * per_sample * evaluations
+ 
+diff --git a/src/framerudiments/voxel_fields.py b/src/framerudiments/voxel_fields.py
+index 068a22b..d0f28ab 100644
+--- a/src/framerudiments/voxel_fields.py
++++ b/src/framerudiments/voxel_fields.py
+@@ -4,7 +4,43 @@ from __future__ import annotations
+ from functools import lru_cache
+ import math
+ 
+-VOLUME_FRACTALS = frozenset({"menger_sponge", "sierpinski_tetrahedron", "mandelbulb", "quaternion_julia"})
++RECURSIVE_VOLUMES = frozenset({"menger_sponge", "sierpinski_tetrahedron", "cantor_dust_3d", "vicsek_sponge"})
++ESCAPE_VOLUMES = frozenset({"mandelbulb", "quaternion_julia", "mandelbox", "julia_bulb"})
++VOLUME_FRACTALS = RECURSIVE_VOLUMES | ESCAPE_VOLUMES
++MAX_ROTATED_VOXELS = 4_194_304
++
++
++def rotate_voxels(grid, azimuth, elevation):
++    """Rotate the lattice before projection, with inverse nearest-neighbor sampling."""
++    import numpy as np
++
++    if not azimuth and not elevation:
++        return grid
++    a, e = math.radians(azimuth), math.radians(elevation)
++    ca, sa, ce, se = math.cos(a), math.sin(a), math.cos(e), math.sin(e)
++    yaw = np.array([[ca, 0, sa], [0, 1, 0], [-sa, 0, ca]])
++    pitch = np.array([[1, 0, 0], [0, ce, -se], [0, se, ce]])
++    forward = pitch @ yaw
++    inverse = forward.T
++    xyz = np.array(grid.shape[::-1])
++    center = (xyz - 1) / 2
++    size = np.ceil(np.abs(forward) @ (xyz - 1) - 1e-10).astype(int) + 1
++    if math.prod(size) > MAX_ROTATED_VOXELS:
++        raise ValueError("rotated voxel lattice exceeds its 4194304-cell projection budget")
++    width, height, depth = size
++    result = np.zeros((depth, height, width), dtype=grid.dtype)
++    x = (np.arange(width, dtype=np.float32) - (width - 1) / 2)[None, None, :]
++    y = (np.arange(height, dtype=np.float32) - (height - 1) / 2)[None, :, None]
++    for start in range(0, depth, 8):
++        z = (np.arange(start, min(start + 8, depth), dtype=np.float32) - (depth - 1) / 2)[:, None, None]
++        mapped = [np.floor(i*x + j*y + k*z + c + .5).astype(np.intp)
++                  for (i, j, k), c in zip(inverse, center)]
++        inside = np.ones(mapped[0].shape, dtype=bool)
++        for indices, length in zip(mapped, xyz):
++            inside &= (indices >= 0) & (indices < length)
++            np.clip(indices, 0, length - 1, out=indices)
++        result[start:start + len(z)] = np.where(inside, grid[mapped[2], mapped[1], mapped[0]], 0)
++    return result
+ 
+ 
+ def project_voxels(grid, view, section):
+@@ -14,6 +50,17 @@ def project_voxels(grid, view, section):
+         return grid[round(section * (grid.shape[0] - 1))]
+     if view == "density":
+         return np.sqrt(grid.mean(axis=0))
++    if view == "surface":
++        # The closest occupied voxel supplies the scalar and its local depth gradient.
++        occupied = grid > 0
++        depth = grid.shape[0]
++        nearest = depth - 1 - occupied[::-1].argmax(axis=0)
++        present = occupied.any(axis=0)
++        height = np.where(present, nearest, -1).astype(np.float64)
++        dy, dx = np.gradient(height)
++        light = np.clip((1 - .42 * dx - .56 * dy) / np.sqrt(1 + dx*dx + dy*dy), 0, 1)
++        values = np.take_along_axis(grid, nearest[None, :, :], axis=0)[0]
++        return np.where(present, values * (.3 + .7 * light), 0.)
+     if view != "oblique":
+         raise ValueError("unknown voxel view")
+     # Later slices are closer to the viewer and replace occluded samples.
+@@ -27,7 +74,7 @@ def project_voxels(grid, view, section):
+     return result
+ 
+ 
+-def menger_voxels(size, depth):
++def menger_voxels(size, depth, family="menger_sponge"):
+     import numpy as np
+ 
+     axis = (np.arange(size) + .5) / size
+@@ -35,7 +82,13 @@ def menger_voxels(size, depth):
+     for _ in range(depth):
+         phase = axis * 3
+         middle = ((phase >= 1) & (phase < 2)).astype(np.uint8)
+-        live &= (middle[:, None, None] + middle[None, :, None] + middle[None, None, :]) < 2
++        count = middle[:, None, None] + middle[None, :, None] + middle[None, None, :]
++        if family == "cantor_dust_3d":
++            live &= count == 0
++        elif family == "vicsek_sponge":
++            live &= (count == 0) | (count == 3)
++        else:
++            live &= count < 2
+         axis = phase % 1
+     return live
+ 
+@@ -56,10 +109,12 @@ def tetrahedron_voxels(size, depth):
+     return live
+ 
+ 
+-def _escape_voxels(size, power, iterations, family, section, constant):
++def _escape_voxels(size, power, iterations, family, section, constant, box_scale):
+     import numpy as np
+ 
+-    axis = (np.arange(size) + .5) * (2.9 / size) - 1.45
++    extent = 2.2 if family == "mandelbox" else 1.45
++    axis = (np.arange(size) + .5) * (2 * extent / size) - extent
++    escape2 = 144. if family == "mandelbox" else 4.
+     oz, oy, ox = np.meshgrid(axis, axis, axis, indexing="ij")
+     origin = (ox.ravel(), oy.ravel(), oz.ravel())
+     x, y, z = (item.copy() for item in origin)
+@@ -74,28 +129,34 @@ def _escape_voxels(size, power, iterations, family, section, constant):
+         radius2 = a * a + b * b + c * c
+         if family == "quaternion_julia":
+             radius2 += real[i] ** 2
+-        valid = radius2 <= 4
++        valid = radius2 <= escape2
+         active[i[~valid]] = False
+         i, a, b, c, radius2 = i[valid], a[valid], b[valid], c[valid], radius2[valid]
+         if family == "quaternion_julia":
+             r = real[i]
+             real[i] = r*r - a*a - b*b - c*c + constant[0]
+             x[i], y[i], z[i] = 2*r*a + constant[1], 2*r*b + constant[2], 2*r*c + constant[3]
++        elif family == "mandelbox":
++            a, b, c = (2 * np.clip(axis, -1, 1) - axis for axis in (a, b, c))
++            folded_radius2 = a*a + b*b + c*c
++            scale = box_scale / np.maximum(.25, np.minimum(1., folded_radius2))
++            x[i], y[i], z[i] = a*scale + origin[0][i], b*scale + origin[1][i], c*scale + origin[2][i]
+         else:
+             radius = np.sqrt(radius2)
+             polar = power * np.arccos(np.clip(np.divide(c, radius, out=np.ones_like(c), where=radius > 0), -1, 1))
+             azimuth = power * np.arctan2(b, a)
+             radial = radius ** power
+-            x[i] = radial * np.sin(polar) * np.cos(azimuth) + origin[0][i]
+-            y[i] = radial * np.sin(polar) * np.sin(azimuth) + origin[1][i]
+-            z[i] = radial * np.cos(polar) + origin[2][i]
++            tx, ty, tz = constant[:3] if family == "julia_bulb" else (axis[i] for axis in origin)
++            x[i] = radial * np.sin(polar) * np.cos(azimuth) + tx
++            y[i] = radial * np.sin(polar) * np.sin(azimuth) + ty
++            z[i] = radial * np.cos(polar) + tz
+     # Include the final escape check after the last iteration.
+-    return (active & (x*x + y*y + z*z + (real**2 if family == "quaternion_julia" else 0) <= 4)
++    return (active & (x*x + y*y + z*z + (real**2 if family == "quaternion_julia" else 0) <= escape2)
+             ).reshape((size,) * 3)
+ 
+ 
+ @lru_cache(maxsize=4)
+-def fractal_voxels(family, size, depth, power, iterations, section, constant):
++def fractal_voxels(family, size, depth, power, iterations, section, constant, box_scale=-1.7):
+     """Calculate the immutable cubic volume, without a project clock."""
+     if family not in VOLUME_FRACTALS or type(size) is not int or not 16 <= size <= 96:
+         raise ValueError("voxel fractals require a known family and size 16..96")
+@@ -105,26 +166,33 @@ def fractal_voxels(family, size, depth, power, iterations, section, constant):
+         raise ValueError("voxel escape power or iteration count exceeds its budget")
+     if not (math.isfinite(section) and len(constant) == 4 and all(math.isfinite(x) for x in constant)):
+         raise ValueError("quaternion section and constant must be finite")
+-    if family == "menger_sponge":
+-        grid = menger_voxels(size, depth)
++    if family == "mandelbox" and (not math.isfinite(box_scale) or not 1.1 <= abs(box_scale) <= 3.5):
++        raise ValueError("Mandelbox scale magnitude must be in [1.1,3.5]")
++    if family in {"menger_sponge", "cantor_dust_3d", "vicsek_sponge"}:
++        grid = menger_voxels(size, depth, family)
+     elif family == "sierpinski_tetrahedron":
+         grid = tetrahedron_voxels(size, depth)
+     else:
+-        grid = _escape_voxels(size, power, iterations, family, section, constant)
++        grid = _escape_voxels(size, power, iterations, family, section, constant, box_scale)
+     grid.setflags(write=False)
+     return grid
+ 
+ 
++def view_volume(grid, config, *, view_key, slice_key):
++    grid = rotate_voxels(grid, config.get("field_volume_azimuth", 0.), config.get("field_volume_elevation", 0.))
++    return project_voxels(grid, config.get(view_key, "oblique"), config.get(slice_key, .5))
++
++
+ def prepared_voxel_field(config):
+     kind = config["field_type"]
+     a, b = config.get("field_julia_c", [-.8, .156])
+     constant = (a, b, config.get("field_volume_julia_j", 0.), config.get("field_volume_julia_k", 0.))
+     # Only the active controls enter the cache key.
+     grid = fractal_voxels(kind, config.get("field_volume_size", 48),
+-                          config.get("field_volume_detail", 3) if kind in {"menger_sponge", "sierpinski_tetrahedron"} else 1,
+-                          config.get("field_volume_power", 8) if kind == "mandelbulb" else 2,
+-                          config.get("field_volume_iterations", 16) if kind in {"mandelbulb", "quaternion_julia"} else 4,
++                          config.get("field_volume_detail", 3) if kind in RECURSIVE_VOLUMES else 1,
++                          config.get("field_volume_power", 8) if kind in {"mandelbulb", "julia_bulb"} else 2,
++                          config.get("field_volume_iterations", 16) if kind in ESCAPE_VOLUMES else 4,
+                           config.get("field_volume_julia_section", 0.) if kind == "quaternion_julia" else 0.,
+-                          constant if kind == "quaternion_julia" else (0., 0., 0., 0.))
+-    return project_voxels(grid, config.get("field_volume_view", "oblique"),
+-                          config.get("field_volume_slice", .5))
++                          constant if kind in {"quaternion_julia", "julia_bulb"} else (0., 0., 0., 0.),
++                          config.get("field_volume_box_scale", -1.7) if kind == "mandelbox" else -1.7)
++    return view_volume(grid, config, view_key="field_volume_view", slice_key="field_volume_slice")
+diff --git a/tests/test_fractal_library.py b/tests/test_fractal_library.py
+index db38e08..c7acf1a 100644
+--- a/tests/test_fractal_library.py
++++ b/tests/test_fractal_library.py
+@@ -43,7 +43,8 @@ def config(family, **overrides):
+                      field_julia_iterations=72)
+     elif family == "newton":
+         value.update(field_newton_iterations=40, field_newton_degree=3)
+-    elif family in {"menger_sponge", "sierpinski_tetrahedron", "mandelbulb", "quaternion_julia"}:
++    elif family in {"menger_sponge", "sierpinski_tetrahedron", "mandelbulb", "quaternion_julia",
++                    "mandelbox", "julia_bulb", "cantor_dust_3d", "vicsek_sponge"}:
+         value.update(field_scale=[52, 52], field_volume_detail=2, field_volume_size=32)
+     elif family in {"barnsley_fern", "dragon_curve", "koch_snowflake", "vicsek",
+                     "h_tree", "hilbert_curve", "levy_c", "pythagoras_tree",
+diff --git a/tests/test_julia_fractal.py b/tests/test_julia_fractal.py
+index 2e294ad..244b032 100644
+--- a/tests/test_julia_fractal.py
++++ b/tests/test_julia_fractal.py
+@@ -96,10 +96,11 @@ def test_multi_point_gradient_and_fractal_controls_are_exposed():
+     assert fractal["family"] == "julia" and fractal["escape_time"]
+     assert fractal["available_families"] == [
+         "anti_buddhabrot", "barnsley_fern", "buddhabrot", "buffalo", "burning_ship", "cantor_dust",
+-        "celtic", "celtic_mandelbar", "dragon_curve", "h_tree", "heart", "hexaflake", "hilbert_curve",
+-        "julia", "koch_snowflake", "levy_c", "mandelbrot", "mandelbulb", "menger_sponge", "newton",
+-        "perpendicular_ship", "pythagoras_tree", "quaternion_julia", "sierpinski_carpet", "sierpinski_pentagon",
+-        "sierpinski_tetrahedron", "sierpinski_triangle", "tricorn", "vicsek",
++        "cantor_dust_3d", "celtic", "celtic_mandelbar", "dragon_curve", "h_tree", "heart", "hexaflake",
++        "hilbert_curve", "julia", "julia_bulb", "koch_snowflake", "levy_c", "mandelbox", "mandelbrot",
++        "mandelbulb", "menger_sponge", "newton", "perpendicular_ship", "pythagoras_tree", "quaternion_julia",
++        "sierpinski_carpet", "sierpinski_pentagon", "sierpinski_tetrahedron", "sierpinski_triangle",
++        "tricorn", "vicsek", "vicsek_sponge",
+     ]
+     assert fractal["motion_normalized_range"] == [-1, 1]
+     assert fractal["periodic_control_span"] == 2
+diff --git a/tests/test_procedural_imagery_camera.py b/tests/test_procedural_imagery_camera.py
+new file mode 100644
+index 0000000..4eb369b
+--- /dev/null
++++ b/tests/test_procedural_imagery_camera.py
+@@ -0,0 +1,72 @@
++"""Voxel-camera, fold geometry and new reversible/discrete-history tests."""
++import numpy as np
++from PIL import Image
++import pytest
++
++from framerudiments.cellular_automata import margolus_volume_step
++from framerudiments.effect_graph_fields import field_capabilities, render_procedural_field
++from framerudiments.voxel_fields import fractal_voxels, menger_voxels, project_voxels, rotate_voxels
++
++
++def test_camera_right_angle_rotates_the_volume_not_its_projection():
++    grid = np.arange(4 * 7 * 9, dtype=np.uint16).reshape(4, 7, 9)
++    assert rotate_voxels(grid, 0, 0) is grid
++    rotated = rotate_voxels(grid, 90, 0)
++    np.testing.assert_array_equal(rotated, np.rot90(grid, axes=(0, 2)))
++    assert rotate_voxels(grid, 23, -17).shape != grid.shape
++
++
++def test_surface_mode_conserves_projection_mask():
++    grid = np.zeros((8, 12, 11))
++    grid[3, 2:7, 3:8] = .6
++    grid[5, 5:10, 5:9] = 1.
++    result = project_voxels(grid, "surface", .5)
++    np.testing.assert_array_equal(result > 0, grid.any(axis=0))
++    assert 0 < result.max() <= 1
++
++
++def test_corner_sponge_exact_small_ternary_counts():
++    assert menger_voxels(27, 2, "cantor_dust_3d").sum() == 8**2 * 3**3
++    assert menger_voxels(27, 2, "vicsek_sponge").sum() == 9**2 * 3**3
++    assert menger_voxels(27, 3, "cantor_dust_3d").sum() == 8**3
++    assert menger_voxels(27, 3, "vicsek_sponge").sum() == 9**3
++
++
++@pytest.mark.parametrize("wrap", [False, True])
++def test_six_phase_margolus_cube_reverses_and_conserves_population(wrap):
++    rng = np.random.default_rng(30)
++    seed = rng.integers(0, 2, (6, 8, 10), dtype=np.uint8)
++    box = seed
++    for t in range(18):
++        box = margolus_volume_step(box, t, wrap)
++        assert box.sum() == seed.sum()
++    for t in reversed(range(18)):
++        box = margolus_volume_step(box, t, wrap, inverse=True)
++    np.testing.assert_array_equal(seed, box)
++
++
++def test_escape_volumes_differ_and_are_immutable():
++    box = fractal_voxels("mandelbox", 28, 1, 2, 16, 0, (0., 0., 0., 0.), -1.82)
++    bulb = fractal_voxels("julia_bulb", 28, 1, 8, 16, 0, (-.54, .35, .28, 0.))
++    assert 0 < box.sum() < box.size and 0 < bulb.sum() < bulb.size
++    assert not np.array_equal(box, bulb) and not box.flags.writeable
++
++
++@pytest.mark.parametrize("kind", ["mandelbox", "ca_margolus_3d", "ca_cyclic_3d"])
++def test_camera_controls_render_and_seek_exactly(kind):
++    ref = Image.new("RGBA", (118, 94))
++    config = {"field_type": kind, "field_volume_size": 28, "field_ca_generation": 7}
++    a = render_procedural_field(ref, config, tile_rows=1)
++    b = render_procedural_field(ref, {**config, "field_volume_azimuth": 40,
++                                      "field_volume_elevation": 25}, tile_rows=17)
++    c = render_procedural_field(ref, config)
++    assert a.tobytes() == c.tobytes() != b.tobytes()
++    assert field_capabilities(config)["controls"]["field_volume_azimuth"]["units"] == "degrees"
++
++
++def test_new_constraints_reject_invalid_box_scale_or_odd_voxel_blocks():
++    ref = Image.new("RGBA", (96, 72))
++    with pytest.raises(ValueError, match="box_scale"):
++        render_procedural_field(ref, {"field_type": "mandelbox", "field_volume_box_scale": .5})
++    with pytest.raises(ValueError, match="even depth"):
++        render_procedural_field(ref, {"field_type": "ca_margolus_3d", "field_ca_depth": 17})

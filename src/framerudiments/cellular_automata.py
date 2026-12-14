@@ -4,7 +4,7 @@ from __future__ import annotations
 from functools import lru_cache
 from itertools import product
 
-from .voxel_fields import project_voxels
+from .voxel_fields import view_volume
 
 
 AUTOMATA = {
@@ -13,6 +13,7 @@ AUTOMATA = {
     "ca_reversible": 1,
     "ca_radius_two": 1,
     "ca_traffic": 1,
+    "ca_reaction_diffusion_1d": 1,
     "ca_life": 2,
     "ca_highlife": 2,
     "ca_seeds": 2,
@@ -35,6 +36,8 @@ AUTOMATA = {
     "ca_forest_fire_3d": 3,
     "ca_majority_3d": 3,
     "ca_brians_brain_3d": 3,
+    "ca_margolus_3d": 3,
+    "ca_cyclic_3d": 3,
     "ca_reaction_diffusion_3d": 3,
     "ca_crystal_3d": 3,
 }
@@ -52,10 +55,11 @@ LIFE_LIKE = frozenset(_DEFAULT_RULES)
 EXCITABLE = frozenset({"ca_excitable", "ca_excitable_3d"})
 IMMIGRATION = frozenset({"ca_immigration", "ca_immigration_3d"})
 FOREST_FIRE = frozenset({"ca_forest_fire", "ca_forest_fire_3d"})
-REACTION = frozenset({"ca_reaction_diffusion", "ca_reaction_diffusion_3d"})
+REACTION = frozenset({"ca_reaction_diffusion_1d", "ca_reaction_diffusion", "ca_reaction_diffusion_3d"})
+CYCLIC = frozenset({"ca_cyclic", "ca_cyclic_3d"})
 BRAINS = frozenset({"ca_brians_brain", "ca_brians_brain_3d"})
 RADIUS_TWO_PARITY = sum((n.bit_count() & 1) << n for n in range(32))
-VARIABLE_STATES = EXCITABLE | {"ca_cyclic", "ca_generations_3d"}
+VARIABLE_STATES = EXCITABLE | CYCLIC | {"ca_generations_3d"}
 
 
 def _offsets(ndim, neighborhood="moore"):
@@ -127,6 +131,23 @@ def margolus_step(grid, phase, wrap, *, inverse=False):
     rotated = np.rot90(blocks, k=1 if inverse else -1, axes=(1, 3))
     region[:] = np.where((counts % 2) == 1, rotated, blocks).reshape(rh, rw)
     return np.roll(work, (y, x), (0, 1)) if wrap else work
+
+
+def margolus_volume_step(grid, phase, wrap, *, inverse=False):
+    """Rotate odd-population 2×2×2 blocks in successive coordinate planes."""
+    import numpy as np
+
+    p = phase % 2
+    angles = ((3, 5), (1, 5), (1, 3))
+    work = np.roll(grid, (-p,) * 3, (0, 1, 2)) if wrap else grid.copy()
+    region = work if wrap or not p else work[1:-1, 1:-1, 1:-1]
+    if region.size:
+        d, h, w = region.shape
+        blocks = region.reshape(d // 2, 2, h // 2, 2, w // 2, 2)
+        odd = blocks.sum(axis=(1, 3, 5), keepdims=True) % 2
+        rotated = np.rot90(blocks, k=1 if inverse else -1, axes=angles[phase % 3])
+        region[:] = np.where(odd, rotated, blocks).reshape(d, h, w)
+    return np.roll(work, (p,) * 3, (0, 1, 2)) if wrap else work
 
 
 def langton_grid(shape, steps, seed, wrap):
@@ -356,7 +377,7 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
 
     dimension = AUTOMATA[kind]
     shape = (width,) if dimension == 1 else (height, width) if dimension == 2 else (depth, height, width)
-    stochastic_phases = EXCITABLE | {"ca_cyclic"}
+    stochastic_phases = EXCITABLE | CYCLIC
     seed_states = states if kind in stochastic_phases else 3 if kind in (IMMIGRATION | {"ca_totalistic"}) else 2
     if kind == "ca_langton_ant":
         grid = langton_grid(shape, generation * ant_speed, seed, wrap)
@@ -373,10 +394,15 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
         if spots:
             grid = reaction_spots(shape, spots, seed)
         u, v = 1. - .5 * grid, .25 * grid
-        for _ in range(generation):
-            u, v = reaction_step(u, v, feed=feed, kill=kill, diffusion_u=diffusion_u,
-                                 diffusion_v=diffusion_v, wrap=wrap)
-        result = np.clip(3 * v, 0, 1)
+        history = np.zeros((height, width), dtype=np.float64) if dimension == 1 else None
+        first = max(0, generation - height + 1)
+        for tick in range(generation + 1):
+            if history is not None and tick >= first:
+                history[height - 1 - (generation - tick)] = np.clip(3 * v, 0, 1)
+            if tick < generation:
+                u, v = reaction_step(u, v, feed=feed, kill=kill, diffusion_u=diffusion_u,
+                                     diffusion_v=diffusion_v, wrap=wrap)
+        result = history if history is not None else np.clip(3 * v, 0, 1)
         result.setflags(write=False)
         return result
     if dimension == 1:
@@ -408,6 +434,8 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
         for tick in range(generation):
             if kind == "ca_margolus":
                 grid = margolus_step(grid, tick, wrap)
+            elif kind == "ca_margolus_3d":
+                grid = margolus_volume_step(grid, tick, wrap)
             elif kind in FOREST_FIRE:
                 grid = forest_step(grid, fire_growth, fire_lightning, rng, wrap=wrap, neighborhood=neighborhood)
             elif kind == "ca_toom":
@@ -430,7 +458,7 @@ def _simulate(kind, width, height, depth, generation, seed, seed_mode, density, 
             elif kind == "ca_generations_3d":
                 grid = generations_step(grid, states, birth_mask, survival_mask,
                                         wrap=wrap, neighborhood=neighborhood)
-            elif kind == "ca_cyclic":
+            elif kind in CYCLIC:
                 target = (grid + 1) % states
                 count = _neighbor_count(grid, offsets, wrap, target)
                 grid = np.where(count >= threshold, target, grid)
@@ -475,8 +503,8 @@ def validate_ca(config):
     settings = ca_settings(config)
     kind, width, height, depth, _, _, _, _, _, _, neighborhood, _, threshold, birth, survive, *_ = settings
     dimension = AUTOMATA[kind]
-    if kind == "ca_margolus" and (width % 2 or height % 2):
-        raise ValueError("Margolus block automata require even width and height")
+    if kind in {"ca_margolus", "ca_margolus_3d"} and (width % 2 or height % 2 or (dimension == 3 and depth % 2)):
+        raise ValueError("Margolus block automata require even width and height, and even depth in 3D")
     if width * height * depth > 524_288:
         raise ValueError("procedural cellular automaton exceeds its 524288 cell budget")
     if kind == "ca_larger_than_life":
@@ -488,7 +516,7 @@ def validate_ca(config):
         maximum = len(_offsets(dimension, neighborhood))
         if birth >= 1 << (maximum + 1) or survive >= 1 << (maximum + 1):
             raise ValueError("cellular automaton rule mask includes impossible neighbor counts")
-    if kind in (EXCITABLE | {"ca_cyclic"}) and threshold > len(_offsets(dimension, neighborhood)):
+    if kind in (EXCITABLE | CYCLIC) and threshold > len(_offsets(dimension, neighborhood)):
         raise ValueError("cellular automaton threshold exceeds the neighborhood size")
 
 
@@ -497,7 +525,8 @@ def ca_work_units(config):
     kind, w, h, d, generation, _, _, _, _, _, neighborhood, *_ = settings
     dimension = AUTOMATA[kind]
     if dimension == 1:
-        return w * (h + (12 if kind in {"ca_radius_two", "ca_traffic"} else 4) * (generation + 1))
+        weight = 36 if kind in REACTION else 12 if kind in {"ca_radius_two", "ca_traffic"} else 4
+        return w * (h + weight * (generation + 1))
     if kind == "ca_langton_ant":
         return w * h + 8 * generation * config.get("field_ca_ant_speed", 32)
     if kind in REACTION or kind == "ca_larger_than_life":
@@ -525,16 +554,15 @@ def ca_surface(config):
         return np.where(grid > 0, .2 + .8 * grid / (1 + config.get("field_ca_traffic_limit", 5)), 0.)
     if kind in FOREST_FIRE:
         grid = np.array([0., .46, 1.])[grid]
-    if kind == "ca_cyclic":
-        return grid.astype(np.float64) / (config.get("field_ca_states", 6) - 1)
+    if kind in CYCLIC:
+        grid = grid.astype(np.float64) / (config.get("field_ca_states", 6) - 1)
     if kind in EXCITABLE or kind == "ca_generations_3d":
         states = config.get("field_ca_states", 6)
         levels = np.r_[0., np.linspace(1., .24, states - 1)]
         grid = levels[grid]
     if grid.ndim == 2:
         return grid
-    return project_voxels(grid, config.get("field_ca_view", "oblique"),
-                          config.get("field_ca_slice", .5))
+    return view_volume(grid, config, view_key="field_ca_view", slice_key="field_ca_slice")
 
 
 def sample_ca(surface, u, v):
