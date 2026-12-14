@@ -71,6 +71,9 @@ def exact_strategy(source, size, camera, authored, *, project_blend_frames=0):
     """Keep existing explicit tiled controls and moving/oversized sources on their prior path."""
     cfg = camera["rastermoves_zoom"]
     mode = cfg.get("strategy", "auto")
+    if mode == "timeline" or (mode == "auto" and any(
+            "center" in row for row in authored.get("field_camera_timeline", {}).get("keyframes", ()))):
+        return False
     from .raster_pan import PAN_KEYS
     planned = bool(PAN_KEYS & cfg.keys())
     can_pan = "lod_pan_window" in cfg

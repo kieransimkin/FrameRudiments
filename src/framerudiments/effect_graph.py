@@ -23,6 +23,7 @@ from .field_choreography import FieldChoreography
 from .bitmap_camera import BITMAP_FIELDS, DeepZoomBitmap, validate_bitmap_camera
 from .raster_detail import DETAIL_KEY, RasterDetail
 from .raster_locked_zoom import exact_strategy
+from .raster_pan import PAN_KEYS
 from .io import integer
 from .raster_lod_fade import DEFAULT_DEPTH_STEP, MAX_LOD_BLEND_FRAMES, RegionalDepthHistory, VisibleDepthHistory
 from .raster_detail_controls import (
@@ -321,6 +322,27 @@ class EffectGraph:
                 program = FieldChoreography(cfg)
                 program.bind(budget=budget)
                 self.field_choreography[key] = program
+        self.raster_camera_timelines = {}
+        for key in self.order:
+            node = self.nodes[key]
+            detail = node.config.get(DETAIL_KEY)
+            if detail is None or node.kind not in {'viewport_camera', 'bitmap_camera'}:
+                continue
+            program = self.field_choreography.get(key)
+            camera = None if program is None else program.camera
+            strategy = detail.get('strategy', 'auto')
+            planned = strategy == 'timeline' or (strategy == 'auto' and camera is not None and camera.centered)
+            if not planned:
+                if detail.get('lod_prebuild'):
+                    raise ValueError('RasterMoves lod_prebuild needs a planned camera timeline')
+                continue
+            if camera is None:
+                raise ValueError('RasterMoves timeline strategy needs field_camera_timeline')
+            if detail.keys() & (PAN_KEYS | {
+                    'lod_region_pixels', 'lod_reveal', 'lod_first_zoom',
+                    'lod_depth_count', 'lod_generated_size'}):
+                raise ValueError('RasterMoves planned timeline uses tiled generation; remove fixed-depth stack options')
+            self.raster_camera_timelines[key] = camera
         # Only nodes reachable from the selected output participate in execution.
         # The compositor uses this set to validate provider names at preparation
         # and to supply transparent images for valid but inactive layers.
@@ -467,8 +489,9 @@ class EffectGraph:
 
     def _render_raster_detail(self, key, source, size, config, original, context, lod_history, lod_feedback,
                               lod_exact=None):
-        if exact_strategy(source, size, config, self.nodes[key].config,
-                          project_blend_frames=self.lod_blend_frames):
+        timeline = self.raster_camera_timelines.get(key)
+        if timeline is None and exact_strategy(source, size, config, self.nodes[key].config,
+                                               project_blend_frames=self.lod_blend_frames):
             schedule = None if lod_exact is None else lambda first, step, zoom: lod_exact(key, first, step, zoom)
             authored = self.nodes[key].config
             keys = authored.get("field_camera_timeline", {}).get("keyframes", ())
@@ -487,7 +510,7 @@ class EffectGraph:
                     tuple(self.nodes[key].config.get("field_camera_anchor", (0, 0)))):
                 raise ValueError("RasterMoves regional reveal requires a locked, in-image anchor")
         step = config[DETAIL_KEY].get("depth_step", DEFAULT_DEPTH_STEP)
-        full = config[DETAIL_KEY].get("lod_feedback_mode", "visible") == "full"
+        full = timeline is not None or config[DETAIL_KEY].get("lod_feedback_mode", "visible") == "full"
         if frames > 1:
             if lod_history is None:
                 raise ValueError("RasterMoves lod_blend_frames requires a frame history provider")
@@ -517,7 +540,7 @@ class EffectGraph:
                     feedback = trace.advance(index, zoom_at)
         return self._raster_detail(key, config).render(
             source, size, config, original, blend_frames=frames, past_zooms=previous,
-            feedback=feedback, regional_opacity=regional_opacity)
+            feedback=feedback, regional_opacity=regional_opacity, timeline=timeline)
 
     def rastermoves_reports(self):
         """Inspect native provenance and tile counts from opted-in render nodes."""
@@ -682,6 +705,17 @@ class EffectGraph:
                 config.pop('space_timeline', None)
                 config.update(timeline.values(context))
                 configs[key] = config
+        else:
+            # Standalone renders of new authored centre tracks use the
+            # declared opening pose when no frame context was supplied.
+            for key, program in self.field_choreography.items():
+                if program.camera is None or not (program.camera.centered or key in self.raster_camera_timelines):
+                    continue
+                cfg = dict(self.nodes[key].config)
+                cfg.pop('field_camera_timeline', None)
+                for prop,value in program.camera.values(None).items():
+                    cfg = field_control_apply(cfg,prop,value)
+                configs[key] = cfg
         detail_updates = {}
         if context is not None:
             for (key, prop), value in self.detail_timeline_values(context).items():
@@ -702,6 +736,8 @@ class EffectGraph:
                     value, property_name, minimum=lo, maximum=hi)
                 continue
             if node.kind in {'viewport_camera', 'bitmap_camera'} and property_name in CAMERA_RANGES:
+                if node_id in self.raster_camera_timelines:
+                    raise ValueError('RasterMoves planned camera geometry must come from its authored keyframes')
                 configs[node_id] = field_control_apply(configs.get(node_id, node.config), property_name, value)
                 continue
             if node.kind == 'procedural_field' and property_name != 'opacity':
@@ -1001,7 +1037,8 @@ class EffectGraph:
                     zoom = config.get('field_camera_zoom', 1)
                     exact = DETAIL_KEY in config and exact_strategy(
                         bitmap, canvas_size, config, node.config, project_blend_frames=self.lod_blend_frames)
-                    if DETAIL_KEY in config and (zoom > bitmap.native_zoom(canvas_size) or (exact and zoom >= 1)):
+                    if DETAIL_KEY in config and (key in self.raster_camera_timelines
+                            or zoom > bitmap.native_zoom(canvas_size) or (exact and zoom >= 1)):
                         def original_bitmap():
                             return bitmap.render(canvas_size, config)
                         result = self._render_raster_detail(
@@ -1021,7 +1058,8 @@ class EffectGraph:
                     zoom = config.get('field_camera_zoom', 1)
                     exact = DETAIL_KEY in config and exact_strategy(
                         inputs[0], inputs[0].size, config, node.config, project_blend_frames=self.lod_blend_frames)
-                    if DETAIL_KEY in config and (zoom > 1 or (exact and zoom >= 1)):
+                    if DETAIL_KEY in config and (key in self.raster_camera_timelines
+                            or zoom > 1 or (exact and zoom >= 1)):
                         if config.get('field_camera_border', 'transparent') != 'transparent':
                             raise ValueError('RasterMoves detail uses a transparent source boundary')
                         result = self._render_raster_detail(

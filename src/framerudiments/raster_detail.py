@@ -23,6 +23,7 @@ from .raster_detail_controls import MAX_SEED, META, detail_profile, validate_det
 from .raster_detail_composite import add_detail, detail_plane, overlay_colour
 from .raster_locked_zoom import crop_view, distance_fallback, first_handoff, layer_for_zoom
 from .raster_parent_exact import exact_parent_detail
+from .raster_timeline_plan import compile_timeline_depth_plan
 from .raster_coverage import RasterCoverage
 from .raster_depth_generation import depth_settings, validate_depth_settings, make_zoom_depth
 from .raster_pan import (
@@ -107,6 +108,7 @@ TOP = frozenset(
         "upscale",
         "refinement",
         "strategy",
+        "lod_prebuild",
         "lod_first_zoom",
         "lod_reveal",
         "lod_depth_targets",
@@ -157,8 +159,10 @@ def validate_detail(config):
 
 def _validate_effective(config):
     fields(config, TOP, DETAIL_KEY)
-    if config.get("strategy", "auto") not in ("auto", "exact", "tiled"):
-        raise ValueError("RasterMoves strategy must be auto, exact or tiled")
+    if config.get("strategy", "auto") not in ("auto", "exact", "tiled", "timeline"):
+        raise ValueError("RasterMoves strategy must be auto, exact, tiled or timeline")
+    if "lod_prebuild" in config and type(config["lod_prebuild"]) is not bool:
+        raise ValueError("RasterMoves lod_prebuild must be a boolean")
     if config.get("lod_reveal", "coverage") not in ("coverage", "cadence"):
         raise ValueError("RasterMoves lod_reveal must be coverage or cadence")
     if config.get("lod_generation", "structure_detail") not in ("structure_detail", "exact_parent"):
@@ -518,6 +522,8 @@ class DetailPyramid(DeepZoomBitmap):
     def __init__(self, source, config, session, cache, stack, feedback=None, anchor=(0, 0)):
         self.source = source
         self.session = session
+        self.config = config
+        self.timeline_structure = config.get("_timeline_structure", False)
         self.stack = stack
         self.mix = config.get("mix", 1.0)
         self.spatial_seeds = config.get("seed_scope", "shared") == "spatial"
@@ -575,6 +581,50 @@ class DetailPyramid(DeepZoomBitmap):
         if max(self.level_size(level)).bit_length() > 53:
             raise ValueError("raster detail exceeded addressable pixel precision; rebase on a deeper crop")
 
+    def region_tiles(self, level, box):
+        left, top, right, bottom = box
+        w,h = self.level_size(level)
+        t,pad = self.tile_size,self.blend
+        for y in range(max(0,top-pad)//t,min(h-1,bottom-1+pad)//t+1):
+            for x in range(max(0,left-pad)//t,min(w-1,right-1+pad)//t+1):
+                yield level,x,y
+
+    def parent_box(self, level, x, y):
+        t,b = self.tile_size,self.blend
+        w,h = self.level_size(level)
+        x0,y0 = max(0,x*t-b),max(0,y*t-b)
+        x1,y1 = min(w,(x+1)*t+b),min(h,(y+1)*t+b)
+        pw,ph = self.level_size(level-1)
+        pad = max(self.halo,ceil(2*self.structure_radius)) if self.structure else self.halo
+        step = self.depth_step
+        return (max(0,floor(x0/step)-pad),max(0,floor(y0/step)-pad),
+                min(pw,ceil(x1/step)+pad),min(ph,ceil(y1/step)+pad))
+
+    def prebuild_timeline(self, plan):
+        """Build the planned grid and its parent inputs once in causal order."""
+        keys = set()
+        # Close over padded parent dependencies before inference. Regional
+        # display fades aren't baked into this world-space asset cache.
+        for depth,_ in reversed(plan.boxes_by_depth):
+            self._check_precision(depth)
+            for box in plan.pixel_regions(depth,self.level_size(depth),filter_halo=8 if self.detail_source else 2):
+                keys.update(self.region_tiles(depth,box))
+        pending = list(keys)
+        while pending:
+            level,x,y = pending.pop()
+            if level <= 1:
+                continue
+            for dep in self.region_tiles(level-1,self.parent_box(level,x,y)):
+                if dep not in keys:
+                    keys.add(dep)
+                    pending.append(dep)
+        # Eager generation explicitly keeps the finite shot resident even
+        # when the normal on-demand tile LRU is smaller than the shot.
+        self.cache_tiles = max(self.cache_tiles,len(keys))
+        for level,x,y in sorted(keys):
+            self.cached(level,x,y)
+        return len(keys)
+
     def read_region(self, level, box):
         left, top, right, bottom = box
         w, h = self.level_size(level)
@@ -586,29 +636,28 @@ class DetailPyramid(DeepZoomBitmap):
             return self.source.read_region(self.source.max_level, box)
         import numpy as np
 
-        t, pad = self.tile_size, self.blend
+        t = self.tile_size
         span = np.zeros((bottom - top, right - left, 4), dtype=np.float32)
         total = np.zeros(span.shape[:2], dtype=np.float32)
-        for y in range(max(0, top - pad) // t, min(h - 1, bottom - 1 + pad) // t + 1):
-            for x in range(max(0, left - pad) // t, min(w - 1, right - 1 + pad) // t + 1):
-                tile, (tx, ty) = self.cached(level, x, y)
-                lx, ly, rx, ry = (
-                    max(left, tx),
-                    max(top, ty),
-                    min(right, tx + tile.width),
-                    min(bottom, ty + tile.height),
-                )
-                if rx <= lx or ry <= ly:
-                    continue
-                rgba = np.asarray(
-                    tile.crop((lx - tx, ly - ty, rx - tx, ry - ty)).convert("RGBa"), dtype=np.float32
-                )
-                wx = self._weight(lx, rx, x * t, min((x + 1) * t, w), w)
-                wy = self._weight(ly, ry, y * t, min((y + 1) * t, h), h)
-                mask = wy[:, None] * wx[None, :]
-                ys, xs = slice(ly - top, ry - top), slice(lx - left, rx - left)
-                span[ys, xs] += rgba * mask[..., None]
-                total[ys, xs] += mask
+        for _, x, y in self.region_tiles(level, box):
+            tile, (tx, ty) = self.cached(level, x, y)
+            lx, ly, rx, ry = (
+                max(left, tx),
+                max(top, ty),
+                min(right, tx + tile.width),
+                min(bottom, ty + tile.height),
+            )
+            if rx <= lx or ry <= ly:
+                continue
+            rgba = np.asarray(
+                tile.crop((lx - tx, ly - ty, rx - tx, ry - ty)).convert("RGBa"), dtype=np.float32
+            )
+            wx = self._weight(lx, rx, x * t, min((x + 1) * t, w), w)
+            wy = self._weight(ly, ry, y * t, min((y + 1) * t, h), h)
+            mask = wy[:, None] * wx[None, :]
+            ys, xs = slice(ly - top, ry - top), slice(lx - left, rx - left)
+            span[ys, xs] += rgba * mask[..., None]
+            total[ys, xs] += mask
         # Coverage is geometric, not the colour or alpha of the tile. A
         # transparent generated pixel is valid; an absent in-bounds pixel
         # may not be sampled as black and fed into a deeper model pass.
@@ -709,12 +758,8 @@ class DetailPyramid(DeepZoomBitmap):
         width, height = self.level_size(level)
         x0, y0 = max(0, x * t - b), max(0, y * t - b)
         x1, y1 = min(width, (x + 1) * t + b), min(height, (y + 1) * t + b)
-        pw, ph = self.level_size(level - 1)
-        # The structure filter sees cropped-core pixels with a real Gaussian halo.
-        pad = max(self.halo, ceil(2 * self.structure_radius)) if self.structure else self.halo
         step = self.depth_step
-        left, top = max(0, floor(x0 / step) - pad), max(0, floor(y0 / step) - pad)
-        right, bottom = min(pw, ceil(x1 / step) + pad), min(ph, ceil(y1 / step) + pad)
+        left,top,right,bottom = self.parent_box(level,x,y)
         parent = self.visible_parent(level, (left, top, right, bottom))
 
         def source_mask(size, mask):
@@ -733,9 +778,20 @@ class DetailPyramid(DeepZoomBitmap):
             parent.resize(expected, Image.Resampling.BICUBIC) if self.mix < 1 or self.structure else None
         )
         coordinates = {"coordinates": (level, x, y)} if self.spatial_seeds else {}
-        gen = self.session.tile(parent, source_mask, **coordinates) if self.mix > 0 else baseline
+        if self.timeline_structure and self.mix > 0:
+            settings = depth_settings(self.config,level-1)
+            seed = None if "seed" in settings else coordinates.get("coordinates")
+            gen = make_zoom_depth(self.session,parent,self.config,settings,source_mask,seed,
+                                  gain=self.config.get("lod_new_detail_gain",1.35))
+            refined = bool(self.config.get("refinement") and
+                           (settings["structure_strength"] or settings["detail_strength"]))
+        elif self.mix > 0:
+            gen = self.session.tile(parent,source_mask,**coordinates)
+            refined = bool((self.session.last_report.get("refinement") or {}).get("generative"))
+        else:
+            gen,refined = baseline,False
         self.built_by_depth[level] += 1
-        if self.mix > 0 and (self.session.last_report.get("refinement") or {}).get("generative"):
+        if refined:
             self.refined_by_depth[level] += 1
         if gen.size != expected:
             gen = gen.resize(expected, Image.Resampling.LANCZOS)
@@ -958,10 +1014,27 @@ class RasterDetail:
         self._coverage_key = None
         self._coverage_textures = {}
         self._pan_cache = None
+        self._timeline_plan = None
+        self._timeline_prebuilt = None
 
     def render(self, source, size, camera, original_render, *, blend_frames=0, past_zooms=(),
-               feedback=None, regional_opacity=None):
+               feedback=None, regional_opacity=None, timeline=None):
         config = detail_profile(camera[DETAIL_KEY])
+        if timeline is not None:
+            config["lod_feedback_mode"] = "full"
+            stage_keys = {"lod_depth_settings","lod_structure_strength","lod_detail_strength","lod_new_detail_gain"}
+            mode = config.get("lod_generation","structure_detail" if stage_keys & config.keys() else None)
+            if mode == "exact_parent":
+                raise ValueError("RasterMoves exact_parent belongs to fixed coverage stacks, not timeline tiles")
+            if mode == "structure_detail":
+                step = config.get("depth_step",DEFAULT_DEPTH_STEP)
+                upscale = config.setdefault("upscale",{})
+                if (not float(step).is_integer() or upscale.keys() & {"width","height","long_edge"}
+                        or upscale.get("scale",step) != step):
+                    raise ValueError("RasterMoves timeline structure_detail needs integer depth_step and matching upscale scale")
+                config["lod_generation"] = mode
+                config["_timeline_structure"] = True
+                upscale["scale"] = int(step)
         # Deterministic settings, not video frame IDs or output timestamps.
         # Pose/LOD controls affect selection, not tile identity.
         stack = _stack_identity(config)
@@ -969,6 +1042,25 @@ class RasterDetail:
         pipeline = DetailPyramid(source, config, self.engine, self.cache, stack, feedback=feedback,
                                  anchor=camera.get("field_camera_anchor", (0, 0)))
         before = self.engine.generated_tiles
+        plan = None
+        prebuilt_count = None
+        if timeline is not None:
+            native = pipeline.native_zoom(size)
+            dims = (pipeline.width,pipeline.height)
+            coarser = bool(blend_frames or pipeline.composite != "replace")
+            key = (timeline,dims,tuple(size),native,pipeline.depth_step,coarser)
+            if self._timeline_plan is None or self._timeline_plan[0] != key:
+                self._timeline_plan = key,compile_timeline_depth_plan(
+                    timeline,dims,size,native,pipeline.depth_step,all_coarser=coarser)
+            plan = self._timeline_plan[1]
+            if config.get("lod_prebuild"):
+                prebuild_key = (key,stack,pipeline.source_key)
+                if self._timeline_prebuilt is None or self._timeline_prebuilt[0] != prebuild_key:
+                    prebuilt_count = pipeline.prebuild_timeline(plan)
+                    self._timeline_prebuilt = prebuild_key,prebuilt_count
+                else:
+                    prebuilt_count = self._timeline_prebuilt[1]
+                    pipeline.cache_tiles = max(pipeline.cache_tiles,prebuilt_count)
         weights = frame_depth_weights(
             camera.get("field_camera_zoom", 1), pipeline.native_zoom(size), blend_frames, past_zooms,
             depth_step=pipeline.depth_step,
@@ -996,6 +1088,9 @@ class RasterDetail:
             requested_refiner_seed=(config.get("refinement") or {}).get("options", {}).get("seed"),
             structure_lock=config.get("structure_lock", 0),
         )
+        if plan is not None:
+            self.sample.update(strategy="timeline", timeline_depth_coverage=plan.report(),
+                               timeline_prebuilt_tiles=prebuilt_count)
         if weights is not None:
             self.sample.update(lod_blend_frames=blend_frames, lod_feedback_depth_weights=dict(pipeline.feedback))
             if config.get("lod_region_pixels"):
@@ -1287,4 +1382,6 @@ class RasterDetail:
         self.refined_by_depth.clear()
         self._coverage_textures.clear()
         self._pan_cache = None
+        self._timeline_plan = None
+        self._timeline_prebuilt = None
         self.engine.close()

@@ -326,6 +326,14 @@ and [Gandy et al. on nodal approximations](https://doi.org/10.1016/S0009-2614(00
 
 ## Camera flights: pan and zoom
 
+Camera keys can also use absolute `center: [x, y]` coordinates, measured
+from the source's top left (0–1). Set `center`, `zoom`, or both; in
+absolute-centre mode the two tracks interpolate independently. Use
+`center` instead of, not alongside, legacy relative `pan`. RasterMoves
+can use this path to [plan the required tiles at each
+depth](rastermoves-zoom.md#plan-depth-coverage-from-a-keyframed-camera).
+
+
 A fractal's camera samples new formula coordinates, rather than enlarging a
 previous frame. It works on planar, root-basin, geometric and projected 3D
 fields. Pan does not change the Julia constant, a root-basin formula or where

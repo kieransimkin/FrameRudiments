@@ -1,0 +1,30 @@
+{
+  "nodes": [
+    {"id": "art", "type": "source"},
+    {
+      "id": "camera",
+      "type": "viewport_camera",
+      "inputs": ["art"],
+      "field_camera_timeline": {
+        "clock": "output_seconds",
+        "keyframes": [
+          {"at": 0, "center": [0.376, 0.308], "zoom": 1},
+          {"at": 4.3, "zoom": 32},
+          {"at": 4.9, "center": [0.376, 0.308]},
+          {"at": 7.9, "center": [0.34475, 0.308]},
+          {"at": 8.3, "center": [0.34475, 0.308]},
+          {"at": 11.3, "center": [0.34475, 0.33925], "zoom": 32},
+          {"at": 13.3, "zoom": 16},
+          {"at": 14.3, "center": [0.376, 0.33925]}
+        ]
+      },
+      "rastermoves_zoom": {
+        "strategy": "timeline",
+        "lod_prebuild": true,
+        "depth_step": 2,
+        "session": {"model": "4x-SPANkendata", "backend": "onnx", "offline": true}
+      }
+    }
+  ],
+  "output": "camera"
+}

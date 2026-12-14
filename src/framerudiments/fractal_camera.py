@@ -1,7 +1,7 @@
 """Stateless common viewport and keyframed flights for procedural fractals."""
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 import math
 
@@ -84,65 +84,135 @@ class CameraTimeline:
         rows = authored.get("keyframes")
         if not isinstance(rows, list) or not 2 <= len(rows) <= MAX_CAMERA_KEYS:
             raise ValueError("fractal camera needs 2–256 keyframes")
+        self.centered = any(isinstance(row, dict) and "center" in row for row in rows)
+        if self.centered and (any(config.get("field_camera_pan", (0, 0))) or any(
+                isinstance(row, dict) and "pan" in row for row in rows)):
+            raise ValueError("camera center keyframes cannot be mixed with pan offsets")
+        if self.centered and authored.get("pan_path", "linear") != "linear":
+            raise ValueError("camera center tracks interpolate in source space; use pan_path linear")
+        self.anchor = _pair(config.get("field_camera_anchor", (0, 0)), "field_camera_anchor")
+        self.drift = _pair(config.get("field_camera_drift", (0, 0)), "field_camera_drift")
         keys, channels = [], set()
         pan = _pair(config.get("field_camera_pan", (0, 0)), "field_camera_pan")
         minimum, maximum = camera_zoom_bounds(config)
         zoom = number(config.get("field_camera_zoom", 1), "field_camera_zoom", minimum=minimum, maximum=maximum)
+        default_zoom = zoom
+        center_keys, zoom_keys = [], []
         for row in rows:
-            fields(row, {"at", "pan", "zoom", "easing"}, "fractal camera keyframe")
+            fields(row, {"at", "pan", "center", "zoom", "easing"}, "fractal camera keyframe")
             at = number(row.get("at"), "fractal camera key time", minimum=-1_000_000, maximum=1_000_000)
             if keys and at - keys[-1].at < 1e-6:
                 raise ValueError("fractal camera key times must strictly increase by at least 0.000001")
-            if "pan" in row:
-                pan = _pair(row["pan"], "field_camera_pan")
-                channels.add("pan")
-            if "zoom" in row:
-                zoom = number(row["zoom"], "field_camera_zoom", minimum=minimum, maximum=maximum)
-                channels.add("zoom")
             segment_ease = row.get("easing", ease)
             if segment_ease not in CAMERA_EASINGS:
                 raise ValueError("unknown fractal camera keyframe easing")
+            if "pan" in row:
+                pan = _pair(row["pan"], "field_camera_pan")
+                channels.add("pan")
+            if "center" in row:
+                point = row["center"]
+                if not isinstance(point, (list, tuple)) or len(point) != 2:
+                    raise ValueError("camera center must be [x, y] in source fractions")
+                center = tuple(number(v, "camera center", minimum=0, maximum=1) for v in point)
+                center_keys.append((at, center, segment_ease))
+                channels.add("pan")
+            if "zoom" in row:
+                zoom = number(row["zoom"], "field_camera_zoom", minimum=minimum, maximum=maximum)
+                zoom_keys.append((at, zoom, segment_ease))
+                channels.add("zoom")
             keys.append(CameraKey(at, pan, zoom, segment_ease))
         if not channels:
             raise ValueError("fractal camera timeline needs pan or zoom on a keyframe")
         self.channels = frozenset(channels)
         self.keys = tuple(keys)
         self.times = tuple(key.at for key in keys)
+        if self.centered:
+            initial = self.times[0]
+            def track(rows, default):
+                if not rows or rows[0][0] > initial:
+                    rows.insert(0, (initial, default, keys[0].ease))
+                return tuple(row[0] for row in rows), tuple(rows)
+            self.center_track = track(center_keys, (.5, .5))
+            self.zoom_track = track(zoom_keys, default_zoom)
 
-    def _pose_at(self, when):
-        first, last = self.keys[0], self.keys[-1]
-        if when <= first.at:
-            return first.pan, first.zoom
-        if self.mode != "hold" and when >= last.at:
-            length = last.at - first.at
-            cycle, offset = divmod(when - first.at, length)
-            if self.mode == "ping_pong" and cycle % 2:
-                offset = length - offset
-            when = first.at + offset
-        if when >= last.at:
-            return last.pan, last.zoom
-        i = bisect_right(self.times, when) - 1
-        a, b = self.keys[i:i + 2]
-        t = _eased((when - a.at) / (b.at - a.at), a.ease)
+    @staticmethod
+    def _track_at(track, when, left, logarithmic=False):
+        times, rows = track
+        search = bisect_left if left else bisect_right
+        i = search(times, when)-1
+        if i < 0:
+            return rows[0][1]
+        if i >= len(rows)-1:
+            return rows[-1][1]
+        a, start, ease = rows[i]
+        b, end, _ = rows[i+1]
+        t = _eased((when-a)/(b-a), ease)
+        if t == 0:
+            return start
+        if t == 1:
+            return end
+        if logarithmic:
+            return start * math.exp(t * math.log(end/start))
+        return tuple((1-t)*x+t*y for x,y in zip(start,end))
+
+    def path_at(self, when, *, left=False):
+        """Single cycle, unwrapped; return (centre or pan offset, zoom).
+
+        At a step key the left limit preserves the old pose. The planner must
+        see both sides of the cut without turning it into a continuous sweep.
+        """
+        if self.centered:
+            return (self._track_at(self.center_track, when, left),
+                    self._track_at(self.zoom_track, when, left, logarithmic=True))
+        search = bisect_left if left else bisect_right
+        i = search(self.times, when) - 1
+        if i < 0:
+            return self.keys[0].pan, self.keys[0].zoom
+        if i >= len(self.keys)-1:
+            return self.keys[-1].pan, self.keys[-1].zoom
+        a, b = self.keys[i:i+2]
+        t = _eased((when-a.at)/(b.at-a.at), a.ease)
         if t == 0:
             return a.pan, a.zoom
-        log_ratio = math.log(b.zoom / a.zoom)
-        zoom = a.zoom * math.exp(t * log_ratio)
+        if t == 1:
+            return b.pan, b.zoom
+        log_ratio = math.log(b.zoom/a.zoom)
+        zoom = a.zoom * math.exp(t*log_ratio)
         # Integrating inverse magnification moves more slowly in world units
-        # as the view gets tighter, without altering the playback clock.
-        w = (math.expm1(-t * log_ratio) / math.expm1(-log_ratio)
+        # on the legacy relative pan track without changing playback timing.
+        w = (math.expm1(-t*log_ratio)/math.expm1(-log_ratio)
              if self.pan_path == "zoom_weighted" and abs(log_ratio) > 1e-10 else t)
-        pan = tuple((1-w)*x + w*y for x, y in zip(a.pan, b.pan))
-        return pan, zoom
+        return tuple((1-w)*x+w*y for x,y in zip(a.pan,b.pan)), zoom
+
+    def _pose_at(self, when):
+        first, last = self.times[0], self.times[-1]
+        if self.mode != "hold" and when >= last:
+            length = last-first
+            cycle, offset = divmod(when-first,length)
+            if self.mode == "ping_pong" and cycle % 2:
+                offset = length-offset
+            when = first+offset
+        position, zoom = self.path_at(when)
+        if not self.centered:
+            return position, zoom
+        # Existing viewport and bitmap cameras use the same normalized
+        # source-space offset. Map absolute centres to that representation
+        # rather than adding an independent transform to either renderer.
+        return tuple(p-.5 for p in position), zoom
 
     def values(self, context):
-        when = getattr(context, CAMERA_CLOCKS[self.clock], None)
+        when = self.times[0] if context is None else getattr(context, CAMERA_CLOCKS[self.clock], None)
         if when is None:
             raise ValueError(f"fractal camera requires {self.clock} in the render context")
         pan, zoom = self._pose_at(number(when, "fractal camera time"))
         result = {}
         if "pan" in self.channels:
             result.update({"field_camera_pan.x": pan[0], "field_camera_pan.y": pan[1]})
+        if self.centered:
+            # Absolute centre owns the whole pose; legacy anchor/drift cannot
+            # offset it. Zeroing them also avoids giant compensating offsets.
+            for prop in ("field_camera_anchor", "field_camera_drift"):
+                result[f"{prop}.x"] = result[f"{prop}.y"] = 0.
         if "zoom" in self.channels:
             result["field_camera_zoom"] = zoom
         return result

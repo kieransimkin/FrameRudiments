@@ -474,7 +474,10 @@ controls on the fractal itself, before rasterization.
 
 For a finite generated-depth viewport, [retarget individual depths and pan at
 a fixed magnification](rastermoves-zoom.md#retarget-depths-and-pan-at-a-fixed-zoom).
-This is separate from streaming tiles from a large source image.
+For a changing zoom and pan, [derive depth coverage from camera
+keyframes](rastermoves-zoom.md#plan-depth-coverage-from-a-keyframed-camera)
+instead of declaring a fixed pan window. This is separate from streaming
+tiles from a large source image.
 
 
 Use `bitmap_camera` for a photograph, map or mosaic too big to decode as a

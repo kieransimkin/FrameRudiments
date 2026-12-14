@@ -30,3 +30,13 @@ with Image.open("artwork.png") as art, closing(EffectGraph(spec)) as graph:
 16× parent, itself cropped from the original 8× image. All three 32× images
 have the same pixel density. Overlap is blended only for display; synthesis
 always uses the preceding depth's full, unblended image.
+
+
+## Plan a complete camera path
+
+Use [timeline-graph.json](timeline-graph.json) in the same code above to
+zoom to 32×, pan one viewport left and then down, and pull back to 16×.
+Supply a square image and sample `output_seconds` from 0 to 14.3. Instead
+of `pan_ancestor_zoom`, inspect `timeline_depth_coverage` and
+`timeline_prebuilt_tiles` in the camera report. The project declares no
+pan window; changing its camera keys changes the generated coverage.

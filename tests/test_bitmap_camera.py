@@ -173,3 +173,36 @@ def test_timeline_parameters_are_not_mutated(tmp_path):
     b = g.render(s, context=SimpleNamespace(output_seconds=1))
     assert a.tobytes() != b.tobytes()
     assert g.nodes['cam'].config == spec['nodes'][1]
+
+
+def test_timeline_planner_uses_native_bitmap_not_graph_input(tmp_path, monkeypatch):
+    from framerudiments.raster_detail import RasterMovesSession
+
+    def upscale(self, parent, mask=None, **options):
+        self.generated_tiles += 1
+        return parent.resize((2 * parent.width, 2 * parent.height), Image.Resampling.BICUBIC)
+
+    monkeypatch.setattr(RasterMovesSession, "tile", upscale)
+    _, bitmap, _ = make_pyramid(tmp_path, (80, 60))
+    spec = {"nodes": [
+        {"id": "frame", "type": "source"},
+        {"id": "cam", "type": "bitmap_camera", "inputs": ["frame"], "bitmap_manifest": "mosaic.dzi",
+         "rastermoves_zoom": {"lod_prebuild": True, "tile_size": 64},
+         "field_camera_timeline": {"clock": "output_seconds", "keyframes": [
+             {"at": 0, "center": [0.5, 0.5], "zoom": 2},
+             {"at": 1, "zoom": 8},
+             {"at": 2, "center": [0.5, 0.5]},
+             {"at": 3, "center": [0.3, 0.65]},
+         ]}},
+    ], "output": "cam"}
+    source = Image.new("RGBA", (32, 24), "magenta")
+    with closing(EffectGraph(spec, asset_base=tmp_path)) as graph:
+        def at(seconds):
+            return graph.render({"frame": source}, context=SimpleNamespace(output_seconds=seconds))
+
+        assert at(0).tobytes() == bitmap.render(source.size, {"field_camera_zoom": 2}).tobytes()
+        report = graph.rastermoves_reports()["cam"]
+        assert set(report["timeline_depth_coverage"]) == {1, 2}
+        assert report["timeline_depth_coverage"][2]["available_zoom"] == 10
+        assert at(2).tobytes() != at(3).tobytes()
+        assert graph.rastermoves_reports()["cam"]["model_calls"] == 0

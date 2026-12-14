@@ -120,6 +120,64 @@ streaming Deep Zoom camera; keep using `tiled` for moving around an
 unbounded or streamed source. Fixed zooms without the new options retain
 their previous framing and display.
 
+## Plan depth coverage from a keyframed camera
+
+Use a [camera timeline](fractal-library.md#camera-flights-pan-and-zoom) with
+absolute source coordinates, for example:
+
+```json
+"field_camera_timeline": {
+  "clock": "output_seconds",
+  "keyframes": [
+    {"at": 0, "center": [0.45, 0.40], "zoom": 1},
+    {"at": 4, "zoom": 32},
+    {"at": 5, "center": [0.45, 0.40]},
+    {"at": 8, "center": [0.41875, 0.40], "zoom": 32},
+    {"at": 11, "center": [0.41875, 0.43125]},
+    {"at": 13, "zoom": 16}
+  ]
+}
+```
+
+`center: [x, y]` is measured from the top left of the source in fractions
+(`[0.5, 0.5]` is its midpoint; positive y looks down). A key can set
+the centre, the zoom, or both. The tracks interpolate between their own
+keys and hold their last value. Repeat a value at two times for a hold.
+Here the 32× path moves one viewport left and one viewport down on a square
+viewport. Legacy relative `pan` remains supported, but don't mix it with
+absolute `center` keys in the same timeline.
+
+With `rastermoves_zoom` enabled, `auto` uses the timeline strategy when
+it finds a `center` key. Specify `"strategy": "timeline"` to opt in for
+legacy relative-pan or zoom-only tracks too, without changing fixed-stack
+defaults. Both viewport and bitmap cameras support this strategy.
+
+The planner works out a conservative swept area in each generated zoom band
+from the entire camera curve, including between-key positions and return
+passes. It keeps separate regions for disconnected visits, including hard
+cuts, and adds the parent tiles, model padding and stitching overlap each
+region needs. No manual `lod_pan_window` is needed. Additional live
+overrides of the camera geometry aren't supported in this mode; author
+them as keys. Model controls remain separate. Each new tile uses the
+unblended parent rather than the opacity currently on screen. Native pixels
+are still displayed at or below the 1:1 sampling limit.
+
+By default tiles are generated on demand within the planned path. Use
+`"lod_prebuild": true` to generate the complete finite path for the current
+source and model settings on the first render and keep its tiles resident,
+which can use more memory. Inspect `timeline_depth_coverage` for the zoom
+and normalized source bounds at each depth and `timeline_prebuilt_tiles`
+for the eager tile count. For long or animated sources, prefer on-demand
+generation or split the path into shots.
+
+To use the structure/detail passes on these tiles, set
+`"lod_generation": "structure_detail"` or supply the independent strengths
+or `lod_depth_settings`, with an integer depth step and matching model output
+scale. Depth 1 in this strategy is the first tile level above native, not
+the full-frame pre-upscale used by the fixed-stack strategy.
+
+See the [timeline example](../examples/raster-pan/timeline-graph.json).
+
 ## Tiled strategy
 
 **Tiled RasterMoves is not initialized at or below native 1:1.** Frames on this
