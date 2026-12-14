@@ -6,6 +6,7 @@ No new oscillator or mutable per-frame state is introduced.
 from .modulation import _Modulator, _combine
 from .effect_graph_style_contract import remap_style_driver, style_driver_interval
 from .parameter_modulation import driver_interval
+from .raster_detail_controls import PROFILE, PREFIX
 
 
 MAX_GRAPH_CONTROLS = 64
@@ -84,9 +85,16 @@ class EffectGraphControls:
         result.update({(node, prop): value
                        for node, timeline in getattr(graph, "space_timelines", {}).items()
                        for prop, value in timeline.values(ctx).items()})
+        if hasattr(graph, "detail_timeline_values"):
+            result.update(graph.detail_timeline_values(ctx))
         if base_values:
             result.update(base_values)
-        for index, (node, prop, driver, choices) in enumerate(self.bindings):
+        indexed = list(enumerate(self.bindings))
+        # Profile selectors establish the base for any additive/multiply
+        # control regardless of the authored ordering of binding rows.
+        if any(binding[1] == PROFILE for _, binding in indexed):
+            indexed.sort(key=lambda item: item[1][1] != PROFILE)
+        for index, (node, prop, driver, choices) in indexed:
             sample = driver.output(ctx)
             if sample is None:
                 continue
@@ -99,7 +107,12 @@ class EffectGraphControls:
                 index = max(0, min(len(choices) - 1, round(value)))
                 result[key] = choices[index]
             else:
-                start = result[key] if key in result else graph.base_control_value(node, prop)
+                if key in result:
+                    start = result[key]
+                elif prop.startswith(PREFIX):
+                    start = graph.base_control_value(node, prop, detail_profile=result.get((node, PROFILE)))
+                else:
+                    start = graph.base_control_value(node, prop)
                 result[key] = _combine(start, value, driver.combine, driver.weight)
         # The graph validates the final numeric range at evaluation time.
         return result

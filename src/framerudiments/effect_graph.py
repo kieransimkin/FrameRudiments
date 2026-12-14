@@ -22,6 +22,10 @@ from .effect_graph_fields import (
 from .field_choreography import FieldChoreography
 from .bitmap_camera import BITMAP_FIELDS, DeepZoomBitmap, validate_bitmap_camera
 from .raster_detail import DETAIL_KEY, RasterDetail
+from .raster_detail_controls import (
+    PREFIX as DETAIL_PREFIX, RasterDetailTimeline,
+    detail_apply, detail_base_value, detail_choices, detail_target,
+)
 from .space_flight import SPACE_BOUNDS, SPACE_DEFAULTS, SPACE_FIELDS, SpaceSurvey, SpaceTimeline, validate_space_flight
 from .fractal_camera import CAMERA_RANGES, VIEWPORT_BORDERS, VIEWPORT_FIELDS, render_viewport_camera, validate_viewport_camera
 from .effect_graph_raster import (
@@ -296,6 +300,10 @@ class EffectGraph:
             self.order.append(key)
 
         visit(self.output)
+        self.detail_timelines = {
+            key: RasterDetailTimeline(self.nodes[key].config[DETAIL_KEY])
+            for key in self.order if 'timeline' in self.nodes[key].config.get(DETAIL_KEY, {})
+        }
         self.field_choreography = {}
         self.space_timelines = {key: SpaceTimeline(self.nodes[key].config) for key in self.order
                                 if self.nodes[key].kind == 'space_flight' and
@@ -325,6 +333,8 @@ class EffectGraph:
 
     def validate_control_target(self, node_id, property_name):
         node = self.nodes.get(node_id)
+        if node is not None and detail_target(node.config.get(DETAIL_KEY), property_name):
+            return
         if (node is not None and node.kind == 'transition' and property_name in METEOR_RANGES
                 and node.config.get('transition_style') != 'shooting_star'):
             raise ValueError('star controls require shooting_star transition')
@@ -383,6 +393,8 @@ class EffectGraph:
     def is_categorical_control(self, node_id, property_name):
         self.validate_control_target(node_id, property_name)
         node = self.nodes[node_id]
+        if property_name.startswith(DETAIL_PREFIX):
+            return detail_choices(node.config[DETAIL_KEY], property_name) is not None
         return (node.kind in TRANSITION_KINDS and property_name.startswith('timing.')
                 and property_name.removeprefix('timing.') in TIMING_ENUMS
                 or property_name in ENUM_CONTROLS.get(node.kind, {})
@@ -398,7 +410,8 @@ class EffectGraph:
         if (node.kind == 'transition' and node.config.get('transition_style') == 'shooting_star'
                 and property_name == 'direction' and any(value not in {'left', 'right'} for value in choices)):
             raise ValueError('shooting_star direction choices must be left or right')
-        accepted = ENUM_CONTROLS.get(node.kind, {}).get(property_name)
+        accepted = (detail_choices(node.config[DETAIL_KEY], property_name) if property_name.startswith(DETAIL_PREFIX)
+                    else ENUM_CONTROLS.get(node.kind, {}).get(property_name))
         if node.kind in TRANSITION_KINDS and property_name.startswith('timing.'):
             accepted = TIMING_ENUMS.get(property_name.removeprefix('timing.'))
         if (accepted is None and node.kind == 'spectral_displacement'
@@ -448,9 +461,7 @@ class EffectGraph:
 
     def rastermoves_reports(self):
         """Inspect native provenance and tile counts from opted-in render nodes."""
-        return {key: {'generated_tiles': entry.engine.generated_tiles,
-                      'cached_tiles': len(entry.cache), **deepcopy(entry.engine.last_report)}
-                for key, entry in self.raster_detail_assets.items()}
+        return {key: entry.report() for key, entry in self.raster_detail_assets.items()}
 
     def close(self):
         for entry in self.raster_detail_assets.values():
@@ -471,7 +482,7 @@ class EffectGraph:
         """
         if not isinstance(parameter_values, Mapping):
             raise ValueError('parameter_values must be a mapping')
-        configs = self._resolved_configs(parameter_values)
+        configs = self._resolved_configs(parameter_values, preserve_detail=True)
         result = EffectGraph({'nodes': [deepcopy(configs.get(key, node.config))
                                        for key, node in self.nodes.items()],
                               'output': self.output}, asset_base=self.asset_base)
@@ -525,9 +536,11 @@ class EffectGraph:
         """
         return deepcopy(self._style_render_report)
 
-    def base_control_value(self, node_id, property_name):
+    def base_control_value(self, node_id, property_name, *, detail_profile=None):
         self.validate_control_target(node_id, property_name)
         config = self.nodes[node_id].config
+        if property_name.startswith(DETAIL_PREFIX):
+            return detail_base_value(config[DETAIL_KEY], property_name, detail_profile)
         if self.nodes[node_id].kind == 'space_flight' and property_name in SPACE_DEFAULTS:
             return config.get(property_name, SPACE_DEFAULTS[property_name])
         if self.nodes[node_id].kind in {'viewport_camera', 'bitmap_camera'}:
@@ -576,7 +589,11 @@ class EffectGraph:
         from .effect_graph_backend_contract import plan_effect_graph
         return plan_effect_graph(self, source_surfaces, **kwargs)
 
-    def _resolved_configs(self, parameter_values=None, context=None):
+    def detail_timeline_values(self, context):
+        return {(key, prop): value for key, timeline in self.detail_timelines.items()
+                for prop, value in timeline.values(context).items()}
+
+    def _resolved_configs(self, parameter_values=None, context=None, *, preserve_detail=False):
         """One shared resolver for rendering and preflight; authored data stays immutable."""
         parameter_values = parameter_values or {}
         if not isinstance(parameter_values, Mapping):
@@ -603,12 +620,19 @@ class EffectGraph:
                 config.pop('space_timeline', None)
                 config.update(timeline.values(context))
                 configs[key] = config
+        detail_updates = {}
+        if context is not None:
+            for (key, prop), value in self.detail_timeline_values(context).items():
+                detail_updates.setdefault(key, {})[prop] = value
         for target, value in parameter_values.items():
             if not isinstance(target, tuple) or len(target) != 2:
                 raise ValueError('graph control target must be (node_id, property)')
             node_id, property_name = target
             node = self.nodes.get(node_id)
             self.validate_control_target(node_id, property_name)
+            if property_name.startswith(DETAIL_PREFIX):
+                detail_updates.setdefault(node_id, {})[property_name] = value
+                continue
             if node.kind == 'space_flight' and property_name in SPACE_BOUNDS:
                 from .io import number
                 lo, hi = SPACE_BOUNDS[property_name]
@@ -702,6 +726,9 @@ class EffectGraph:
             else:
                 config[property_name] = (round(value) if property_name in {'segments', 'wash_seed'}
                                          and node.kind == 'transition' else value)
+        for key, updates in detail_updates.items():
+            cfg = configs.setdefault(key, dict(self.nodes[key].config))
+            cfg[DETAIL_KEY] = detail_apply(cfg[DETAIL_KEY], updates, preserve=preserve_detail)
         # The host clock drives timing without accumulating mutable state.
         # An explicit native progress binding takes priority over the timer.
         for key in self.order:
@@ -912,6 +939,8 @@ class EffectGraph:
                             return bitmap.render(canvas_size, config)
                         result = self._raster_detail(key, config).render(bitmap, canvas_size, config, original_bitmap)
                     else:
+                        if key in self.raster_detail_assets:
+                            self.raster_detail_assets[key].native_sample()
                         result = bitmap.render(canvas_size, config)
                 elif kind == 'viewport_camera':
                     if gpu_strict:
@@ -926,6 +955,8 @@ class EffectGraph:
                             raise ValueError('RasterMoves detail uses a transparent source boundary')
                         result = self._raster_detail(key, config).render(
                             inputs[0], inputs[0].size, config, lambda: result)
+                    elif key in self.raster_detail_assets:
+                        self.raster_detail_assets[key].native_sample()
                 elif kind == 'spatial_warp':
                     validate_spatial(config, len(inputs))
                     from .effect_graph_gpu import GPUUnsupported

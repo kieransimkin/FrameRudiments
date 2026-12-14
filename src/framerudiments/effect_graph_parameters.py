@@ -268,6 +268,10 @@ def graph_parameter_descriptors(graph, node_id, *, active_only=False):
         rows = filter_parameter_descriptors(node.config)
     else:
         rows = _generic_descriptors(graph, node)
+    if 'rastermoves_zoom' in node.config:
+        from .raster_detail_controls import detail_descriptors
+
+        rows.update(detail_descriptors(node.config['rastermoves_zoom']))
     for name, row in rows.items():
         row.setdefault('group', '.'.join(name.split('.')[:2]) if name.startswith(
             ('bands.', 'gradient_stops.', 'field_palette.', 'key_colors.')) else name.split('.')[0])

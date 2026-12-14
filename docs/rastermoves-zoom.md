@@ -113,7 +113,7 @@ absolute or project-relative. Native Python plugin entry points require
 both `external_plugins: true` and an explicit runtime opt-in:
 `FRAMERUDIMENTS_TRUST_RASTERMOVES_PLUGINS=1`.
 
-Fixed model selection and options apply through the flight. Sizing is
+Sizing is
 per requested crop: the model's result must contain at least 2× each
 input dimension, and is normalized onto the next dyadic grid. Without
 a sizing override, the requested output scale is 2×; a model with a
@@ -155,3 +155,116 @@ camera at right. Both columns use the same pose and raster. The evidence
 sidecar records matching pixels through 1:1 and native model identity
 for the generated part. The public gallery CI tests this path with a
 deterministic fixture and does not install model weights.
+
+## Keyframe the model settings or drive them with music
+
+The camera timeline still owns zoom, pan, anchor and drift. Add a separate
+`timeline` inside `rastermoves_zoom` for the inference settings:
+
+```json
+{
+  "mix": 0.35,
+  "upscale": {"scale": 2},
+  "refinement": {
+    "refiner": "sd15-tile",
+    "options": {"strength": 0.18, "steps": 36, "seed": 42}
+  },
+  "profiles": {
+    "clean": {"refinement": null},
+    "ink": {
+      "refinement": {"options": {"prompt": "fine engraved lines", "seed": 20}}
+    }
+  },
+  "timeline": {
+    "clock": "source_beat",
+    "mode": "hold",
+    "keyframes": [
+      {"at": 0, "set": {"profile": "clean", "mix": 0.25, "upscale.scale": 2}},
+      {"at": 8, "easing": "smoothstep", "set": {"profile": "ink", "mix": 0.4}},
+      {"at": 16, "set": {"mix": 0.72, "upscale.scale": 4, "refinement.options.strength": 0.35}}
+    ]
+  },
+  "quantize": {"mix": 0.05, "upscale.scale": 0.25}
+}
+```
+
+The four clocks are `beat`, `source_beat`, `source_seconds` and
+`output_seconds`, with hold, loop or ping-pong. Properties form independent
+sparse tracks: before the first key, use the authored setting; between keys,
+interpolate numeric values and hold categorical ones. Model profiles are
+atomic choices, not text interpolations. A profile can override the
+RasterMoves model, local weights and checksum, backend, prompts, all the
+refinement controls, and the alpha behaviour. `base` refers to the authored
+settings outside `profiles`. A profile may remove refinement with
+`"refinement": null`; its refinement tracks are inactive while it is selected.
+If a profile changes a pinned model or mask, supply the matching new
+checksum (or explicitly remove the inherited optional pin with null).
+No parameter or profile change can start inference before native 1:1.
+
+Add ordinary `effect_graph_controls` bindings using the same property paths
+with the `rastermoves_zoom.` prefix. For instance, when the saved peak pulse
+is high, add up to 0.25 to the current keyframed contribution:
+
+```json
+{
+  "node": "zoom",
+  "property": "rastermoves_zoom.mix",
+  "axis": "level",
+  "range": [0, 0.25],
+  "combine": "add",
+  "motion": {
+    "kind": "analysis",
+    "file": {"path": "verified-peaks.json", "sha256": "…"},
+    "axes": ["kick"],
+    "response": "pulse",
+    "threshold": 0.25
+  }
+}
+```
+
+For a named DanceRudiments motion, use e.g.
+`"motion":{"kind":"named","pattern":"sway"}` and `"axis":"x"`.
+Combine rules still mean set, add or multiply. A binding to
+`rastermoves_zoom.profile` takes `choices` such as `["base","ink"]`
+rather than a numeric range. Timeline values are resolved before music
+bindings. A selected profile supplies the base for any parameter not
+specified by the timeline. Combinations must stay within the parameter
+range. In particular, leave room above a keyframed blend before adding a
+peak. Integer options are rounded after combination; diffusion tile
+size rounds to an eight-pixel step.
+
+The discoverable motion paths cover generated contribution, upscaler output
+size (the active sizing mode), tile/overlap/pad and alpha options, plus
+refiner strength, steps, guidance, control scale, seed, tiling, blending,
+colour match, protection-mask feather, scheduler and VAE tiling.
+Use profiles for changing filenames, prompt text or backend/runtime
+settings; these are not numeric tracks. File and plugin checks remain
+unchanged.
+
+### When a new stack is needed
+
+The stack identity is derived from the effective inference settings,
+including model and refinement settings, not the frame number. A tile
+also depends on the source pixels and its coordinates in that stack.
+Changing pan or zoom alone can request different tiles without making
+new copies of ones already generated. Changing an inference setting
+builds tiles on demand in a separate stack; previously visited settings
+can reuse their cached tiles, including after a reverse seek. Optional
+`quantize` steps bucket a continuously varying setting after modulation
+to reduce render work and shimmer. With no quantization, distinct values
+are kept distinct. Real inference can still be expensive, and
+pixel-changing controls on every frame can produce visibly changing
+generated detail. Keep seeds stable or use held settings where needed.
+
+`mix` is how much of the generated tile replaces the corresponding
+plain enlarged parent tile. It is useful even without diffusion. Zero
+bypasses RasterMoves. Intermediate values blend in premultiplied RGBA.
+`EffectGraph.rastermoves_reports()` reports the active stack identity,
+added tiles, model calls and tile cache hits for the current sample.
+The music study uses a pinned ONNX upscaler and audibly timed **synthetic**
+clicks; it does not require diffusion weights.
+
+```sh
+python integration/render_rastermoves_motion_study.py --config zoom.json \
+  --font /path/to/font.ttf --output reactive-zoom.mp4
+```

@@ -7,12 +7,14 @@ from copy import deepcopy
 from hashlib import sha256 as digest
 from math import ceil, log2
 import os
+import json
 from pathlib import Path
 
 from PIL import Image
 
 from .bitmap_camera import DeepZoomBitmap
 from .io import fields, integer, number, sha256
+from .raster_detail_controls import META, detail_profile, validate_detail_motion
 
 DETAIL_KEY = "rastermoves_zoom"
 SESSION = frozenset(
@@ -92,6 +94,7 @@ TOP = frozenset(
         "residency",
         "model_sha256",
         "mask_sha256",
+        "mix",
     }
 )
 
@@ -102,7 +105,15 @@ def _path(value):
 
 
 def validate_detail(config):
+    fields(config, TOP | META, DETAIL_KEY)
+    _validate_effective({k: v for k, v in config.items() if k not in META})
+    if META & config.keys():
+        validate_detail_motion(config, _validate_effective)
+
+
+def _validate_effective(config):
     fields(config, TOP, DETAIL_KEY)
+    number(config.get("mix", 1), "RasterMoves contribution", minimum=0, maximum=1)
     opts = config.get("session", {})
     fields(opts, SESSION, "RasterMoves session")
     image = config.get("upscale", {})
@@ -177,13 +188,25 @@ class RasterMovesSession:
 
     def __init__(self, config, base):
         validate_detail(config)
-        self.config, self.base = deepcopy(config), base
+        self.config, self.base = detail_profile(config), base
         self.up = None
         self.refiner = None
         self.mask = None
         self.initialized = False
         self.generated_tiles = 0
         self.last_report = {}
+        self._session_identity = self._refiner_identity = self._mask_identity = None
+        self._verified = set()
+
+    def configure(self, config):
+        config = {
+            k: v
+            for k, v in config.items()
+            if k in {"session", "upscale", "refinement", "residency", "model_sha256", "mask_sha256"}
+        }
+        if self.config != config:
+            self.config = deepcopy(config)
+            self.initialized = False
 
     def _initialize(self):
         if self.initialized:
@@ -218,14 +241,48 @@ class RasterMovesSession:
             ("model_sha256", self.session.get("model_file")),
             ("mask_sha256", self.refinement.get("protect_mask")),
         ):
-            if key in self.config and sha256(path) != self.config[key]:
-                raise ValueError(f"RasterMoves {key} mismatch")
+            if key in self.config:
+                expected = self.config[key]
+                identity_pin = key, path, expected
+                if identity_pin not in self._verified:
+                    if sha256(path) != expected:
+                        raise ValueError(f"RasterMoves {key} mismatch")
+                    self._verified.add(identity_pin)
+        identity = self.session, self.config.get("model_sha256")
+        if identity != self._session_identity:
+            if self.up is not None:
+                self.up.close()
+                self.up = None
+            self.last_report.pop("upscale", None)
+            self._session_identity = identity
         if self.refinement:
             for key in ("cache_dir", "offline", "strict_checksums", "external_plugins"):
                 if key in self.session:
                     self.refinement.setdefault(key, self.session[key])
-            self.mask = read_mask(self.refinement.pop("protect_mask", None))
-            self.refiner = self.make_refiner(self.refinement)
+            mask_path = self.refinement.pop("protect_mask", None)
+            mask_identity = mask_path, self.config.get("mask_sha256")
+            if mask_identity != self._mask_identity:
+                self.mask = read_mask(mask_path)
+                self._mask_identity = mask_identity
+            refiner_identity = {k: v for k, v in self.refinement.items() if k != "options"}
+            if self.refiner is not None and refiner_identity == self._refiner_identity:
+                # Native options are validated against the chosen spec without
+                # discarding resident weights when only strength/seed etc move.
+                from rastermoves.refinement.specs import RefineOptions
+
+                self.refiner.options = RefineOptions(**self.refinement.get("options", {})).validate(
+                    self.refiner.spec
+                )
+            else:
+                if self.refiner is not None:
+                    self.refiner.close()
+                self.refiner = self.make_refiner(self.refinement)
+                self._refiner_identity = refiner_identity
+        elif self.refiner is not None:
+            self.refiner.close()
+            self.refiner = self.mask = None
+            self._refiner_identity = self._mask_identity = None
+            self.last_report.pop("refinement", None)
         self.initialized = True
 
     def tile(self, parent, source_mask=None):
@@ -242,7 +299,7 @@ class RasterMovesSession:
                     "a 1× RasterMoves model needs diffusion refinement to create a scale-changing level"
                 )
             options = dict(self.options)
-            options.setdefault("record_report", not self.last_report)
+            options.setdefault("record_report", "upscale" not in self.last_report)
             image = self.up.upscale_image(parent, **options)
             if self.up.last_report:
                 self.last_report["upscale"] = self.up.last_report
@@ -274,9 +331,12 @@ class RasterMovesSession:
 class DetailPyramid(DeepZoomBitmap):
     """Infinite-by-construction (coordinate precision bounded) virtual dyadic tiles."""
 
-    def __init__(self, source, config, session, cache):
+    def __init__(self, source, config, session, cache, stack):
         self.source = source
         self.session = session
+        self.stack = stack
+        self.mix = config.get("mix", 1.0)
+        self.hits = self.built = 0
         self.shared_cache = cache
         if isinstance(source, Image.Image):
             self.width, self.height = source.size
@@ -344,8 +404,9 @@ class DetailPyramid(DeepZoomBitmap):
         return np.broadcast_to(a * z, (end - start,))
 
     def cached(self, level, x, y):
-        key = self.source_key, level, x, y
+        key = self.stack, self.source_key, level, x, y
         if key in self.shared_cache:
+            self.hits += 1
             self.shared_cache.move_to_end(key)
             return self.shared_cache[key]
         t, b = self.tile_size, self.blend
@@ -369,10 +430,16 @@ class DetailPyramid(DeepZoomBitmap):
                 Image.Resampling.BILINEAR,
             )
 
-        gen = self.session.tile(parent, source_mask)
         expected = ((right - left) * 2, (bottom - top) * 2)
+        baseline = parent.resize(expected, Image.Resampling.BICUBIC) if self.mix < 1 else None
+        gen = self.session.tile(parent, source_mask) if self.mix > 0 else baseline
         if gen.size != expected:
             gen = gen.resize(expected, Image.Resampling.LANCZOS)
+        if 0 < self.mix < 1:
+            gen = Image.blend(
+                baseline.convert("RGBa"), gen.convert("RGBA").convert("RGBa"), self.mix
+            ).convert("RGBA")
+        self.built += 1
         tile = gen.convert("RGBA").crop((x0 - 2 * left, y0 - 2 * top, x1 - 2 * left, y1 - 2 * top)), (x0, y0)
         self.shared_cache[key] = tile
         while len(self.shared_cache) > self.cache_tiles:
@@ -403,18 +470,125 @@ class DetailPyramid(DeepZoomBitmap):
         return Image.blend(low.convert("RGBa"), high.convert("RGBa"), weight).convert("RGBA")
 
 
+def _stack_identity(config):
+    """Canonical authored inference settings (frame time and diagnostics excluded)."""
+    geometry = {k: config[k] for k in config.keys() & {"tile_size", "context_pad", "seam_blend"}}
+    geometry.setdefault("tile_size", 256)
+    geometry.setdefault("context_pad", 16)
+    geometry.setdefault("seam_blend", min(8, geometry["tile_size"] // 4))
+    session = dict(
+        device="auto",
+        backend="auto",
+        precision="fp32",
+        offline=True,
+        strict_checksums=False,
+        extra_arches=False,
+        model_dirs=[],
+        external_plugins=False,
+    )
+    session.update(config.get("session", {}))
+    upscale = dict(tile=256, overlap=32, tile_pad=16, alpha="lanczos", max_output_mp=64, force_tiling=False)
+    upscale.update(config.get("upscale", {}))
+    upscale.pop("record_report", None)
+    if not upscale.keys() & {"scale", "width", "height", "long_edge"}:
+        upscale["scale"] = 2
+    refinement = deepcopy(config.get("refinement"))
+    if refinement:
+        options = dict(
+            strength=0.22,
+            steps=40,
+            guidance=5,
+            control_scale=1,
+            seed=0,
+            prompt="",
+            negative_prompt="",
+            tile=None,
+            overlap=64,
+            blend=1,
+            color_match=False,
+            mask_feather=0,
+            max_output_mp=64,
+        )
+        options.update(refinement.get("options", {}))
+        if options["tile"] is None and refinement.get("refiner") in {"sd15-tile", "sdxl-tile"}:
+            options["tile"] = 1024 if refinement["refiner"] == "sdxl-tile" else 512
+        refinement["options"] = options
+        for k in ("cache_dir", "offline", "strict_checksums", "external_plugins"):
+            if k in session:
+                refinement.setdefault(k, session[k])
+        for k, v in dict(
+            device="auto", precision="auto", offload="none", vae_tiling=True, scheduler="ddim"
+        ).items():
+            refinement.setdefault(k, v)
+    values = dict(
+        session=session,
+        upscale=upscale,
+        refinement=refinement,
+        mix=config.get("mix", 1),
+        geometry=geometry,
+        model_sha256=config.get("model_sha256"),
+        mask_sha256=config.get("mask_sha256"),
+    )
+
+    def canonical(value):
+        if isinstance(value, dict):
+            return {k: canonical(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [canonical(v) for v in value]
+        if type(value) is float and value.is_integer():
+            return int(value)
+        return value
+
+    return digest(
+        json.dumps(canonical(values), sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    ).hexdigest()
+
+
 class RasterDetail:
     """Own only the optional engine and tile cache; lifecycle follows the graph."""
 
     def __init__(self, config, *, base=None):
-        self.config = deepcopy(config)
         self.cache = OrderedDict()
+        self.stack_reports = OrderedDict()
         self.engine = RasterMovesSession(config, base)
+        self.sample = {}
 
     def render(self, source, size, camera, original_render):
-        pyramid = DetailPyramid(source, self.config, self.engine, self.cache)
-        return pyramid.generate(size, camera, original_render)
+        config = detail_profile(camera[DETAIL_KEY])
+        # Deterministic settings, not video frame IDs or output timestamps.
+        # Pose/LOD controls affect selection, not tile identity.
+        stack = _stack_identity(config)
+        self.engine.configure(config)
+        pipeline = DetailPyramid(source, config, self.engine, self.cache, stack)
+        before = self.engine.generated_tiles
+        out = pipeline.generate(size, camera, original_render)
+        if self.engine.generated_tiles != before:
+            self.stack_reports[stack] = deepcopy(self.engine.last_report)
+            self.stack_reports.move_to_end(stack)
+        while len(self.stack_reports) > config.get("cache_tiles", 128):
+            self.stack_reports.popitem(last=False)
+        self.sample = dict(
+            stack_sha256=stack,
+            new_tiles=pipeline.built,
+            model_calls=self.engine.generated_tiles - before,
+            reused_tiles=pipeline.hits,
+            mix=config.get("mix", 1.0),
+        )
+        return out
+
+    def native_sample(self):
+        self.sample = {"native": True, "new_tiles": 0, "model_calls": 0, "reused_tiles": 0}
+
+    def report(self):
+        stack = self.sample.get("stack_sha256")
+        return {
+            "generated_tiles": self.engine.generated_tiles,
+            "cached_tiles": len(self.cache),
+            **deepcopy(self.stack_reports.get(stack, {})),
+            **self.sample,
+        }
 
     def close(self):
         self.cache.clear()
+        self.stack_reports.clear()
         self.engine.close()
