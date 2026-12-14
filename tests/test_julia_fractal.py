@@ -98,9 +98,10 @@ def test_multi_point_gradient_and_fractal_controls_are_exposed():
         "anti_buddhabrot", "barnsley_fern", "buddhabrot", "buffalo", "burning_ship", "cantor_dust",
         "cantor_dust_3d", "celtic", "celtic_mandelbar", "cross_sponge", "dragon_curve", "h_tree",
         "halley", "heart", "hexaflake",
-        "hilbert_curve", "julia", "julia_bulb", "koch_snowflake", "levy_c", "mandelbox", "mandelbrot",
-        "mandelbulb", "menger_sponge", "newton", "perpendicular_ship", "pythagoras_tree", "quaternion_julia",
-        "sierpinski_carpet", "sierpinski_octahedron", "sierpinski_pentagon", "sierpinski_tetrahedron", "sierpinski_triangle",
+        "hilbert_curve", "julia", "julia_bulb", "koch_snowflake", "levy_c", "magnet_i", "magnet_i_julia", "magnet_ii", "magnet_ii_julia",
+        "mandelbox", "mandelbrot",
+        "mandelbulb", "menger_sponge", "newton", "perpendicular_ship", "phoenix", "phoenix_julia", "pythagoras_tree", "quaternion_julia",
+        "sierpinski_carpet", "sierpinski_octahedron", "sierpinski_pentagon", "sierpinski_tetrahedron", "sierpinski_triangle", "spider", "spider_julia",
         "tricorn", "vicsek", "vicsek_sponge",
     ]
     assert fractal["motion_normalized_range"] == [-1, 1]

@@ -29,6 +29,7 @@ from .fractals import (
 )
 
 from .orbit_traps import OrbitTrap
+from .planar_maps import ADVANCED_PLANAR_FAMILIES, advanced_planar_field
 
 from .rudiment_renderers import (
     RendererRegistry,
@@ -64,6 +65,8 @@ __all__ = [
     "julia_constant",
     "escape_time_field",
     "OrbitTrap",
+    "ADVANCED_PLANAR_FAMILIES",
+    "advanced_planar_field",
     "newton_fractal_field",
     "ESCAPE_FRACTAL_FAMILIES",
     "FRACTAL_FAMILIES",

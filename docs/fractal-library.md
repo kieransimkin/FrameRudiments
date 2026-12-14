@@ -178,3 +178,76 @@ The gallery's *Eight musical orbit traps* example shows all shapes with
 synthetic clicks at 120 BPM. For the general technique, see the
 [Ultra Fractal orbit-trap documentation](https://www.ultrafractal.com/help/coloring/standard/orbittraps.html);
 FrameRudiments uses its own scalar implementation.
+
+## Rational and memory-bearing planar maps
+
+These eight presets extend the planar renderer. Each formula has a
+**parameter plane** (the pixel supplies a parameter) and a **Julia plane**
+(the pixel supplies the initial value of the orbit).
+
+| Formula | Parameter preset | Julia preset | What makes it different |
+|---|---|---|---|
+| Magnet I | `magnet_i` | `magnet_i_julia` | A squared rational map. It distinguishes escape from arrival at the fixed point near 1. |
+| Magnet II | `magnet_ii` | `magnet_ii_julia` | A higher-order rational map with different basin boundaries and poles. |
+| Phoenix | `phoenix` | `phoenix_julia` | Adds a contribution from the previous iterate, `z[n+1] = z[n]^power + c + p*z[n-1]`. |
+| Spider | `spider` | `spider_julia` | Updates the coefficient as well as the orbit: `z' = z^power + c`, then `c' = memory*c + z'`. |
+
+All eight use the shared `field_fractal_*` camera, iteration limit and
+escape radius. For the Julia variants, `field_map_constant` is the constant
+(or Spider's *initial* coefficient) and `field_fractal_center` pans the
+view separately. The phase and orbit radius pan a parameter plane or orbit
+the coefficient in a Julia plane. Each frame resolves these settings on
+the song's existing clock. Orbit traps, palettes, alpha mattes and vector
+output are supported on all eight. A trap's `resolved` region includes
+Magnet escape, a terminating pole, or a detected arrival near 1; a pole
+itself supplies no finite sample for the trap.
+
+- **Magnet:** `field_magnet_color: "split"` uses the lower half of the
+  palette for escapes/poles and the upper half for arrivals near 1. Use
+  `"escape"` or `"convergence"` to isolate either region.
+  `field_magnet_tolerance` controls nearness to 1. The code distinguishes
+  true numerical poles from the removable cancellation at `c=0,z=1`.
+  These are finite-iteration classifications, not mathematical proofs that
+  an orbit must escape or converge. The Magnet maps have fixed exponents.
+- **Phoenix:** `field_phoenix_feedback` is the real/imaginary pair for
+  `p`. Animate `.x` or `.y` separately. A zero pair removes memory;
+  with matching viewport and coefficient the Phoenix Julia recurrence
+  then gives the ordinary Julia result. The stored previous value starts
+  at zero for each pixel and never carries between video frames.
+- **Spider:** `field_spider_memory` controls how much coefficient carries
+  into the next iteration. The classic settings are exponent 2 and memory
+  0.5. In the parameter view, both initial `z` and `c` come from the
+  pixel; in the Julia-style variant only initial `z` does.
+
+For example, use Phoenix memory and a segment trap to keep the fine
+branches visible while the coefficient slowly shifts:
+
+```json
+{
+  "id": "phoenix",
+  "type": "procedural_field",
+  "inputs": ["frame"],
+  "field_type": "phoenix_julia",
+  "field_output": "color",
+  "field_scale": [87, 87],
+  "field_map_constant": [0.56667, 0],
+  "field_phoenix_feedback": [-0.5, 0],
+  "field_fractal_rotation": 0.5,
+  "field_trap_shape": "segment",
+  "field_trap_center": [0.31, -0.21],
+  "field_trap_radius": 0.38,
+  "field_trap_mix": 0.55,
+  "field_choreography": {
+    "tracks": [
+      {"property": "field_map_constant.x", "period_beats": 2,
+       "interpolation": "smoothstep", "keyframes": [[0, 0.505], [0.5, 0.585], [1, 0.505]]}
+    ]
+  }
+}
+```
+
+The *Eight rational and memory-bearing fractal views* gallery clip compares
+both planes, driven by a synthetic click score. Reference formulas:
+[Fractint's Magnet and Spider code](https://user.xmission.com/~legalize/fractals/fractint-xref/6864.html)
+and [Ultra Fractal's Phoenix reference](https://www.ultrafractal.com/formulas/reference/Standard/Standard_PhoenixMandel.html).
+FrameRudiments uses its own tiled implementation and colour mapping.

@@ -13,6 +13,8 @@ Use swing and accent patterns, or give each song section its own look with
 change how existing cells evolve without clearing the lattice.
 [Orbit traps](docs/fractal-library.md#orbit-traps) reveal detail inside escape-time
 and root-basin fractals, with shapes that can move to the beat.
+[Magnet, Phoenix and Spider maps](docs/fractal-library.md#rational-and-memory-bearing-planar-maps)
+add new parameter and Julia-plane views.
 
 [Channel-only colour grading](docs/channel-grade-performance.md) uses native
 lookup tables for brightness, contrast, gamma and posterization, preserving the

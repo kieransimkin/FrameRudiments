@@ -23,6 +23,10 @@ from .fractals import (
     projected_volume_coordinates,
 )
 from .orbit_traps import TRAP_DEFAULTS, TRAP_ENUMS, TRAP_RANGES, configured_trap, orbit_step_cost
+from .planar_maps import (
+    ADVANCED_PLANAR_FAMILIES, MAGNET_FAMILIES, PHOENIX_FAMILIES, SPIDER_FAMILIES, MAGNET_COLORS,
+    advanced_planar_field,
+)
 from .voxel_fields import RECURSIVE_VOLUMES, VOLUME_FRACTALS, prepared_voxel_field
 from .effect_graph_layer_overlays import (
     DEFAULT_STOPS, _gradient_lut, _gradient_paint, overlay_control_apply,
@@ -33,9 +37,10 @@ FIELD_TYPES = frozenset({
     'constant', 'linear', 'radial', 'angular', 'stripes', 'rings', 'checker',
     'noise', 'fbm', 'ridged', 'cellular', *FRACTAL_FAMILIES, *AUTOMATA,
 })
-TRAP_FAMILIES = ESCAPE_FRACTAL_FAMILIES | ROOT_BASIN_FAMILIES
+TRAP_FAMILIES = ESCAPE_FRACTAL_FAMILIES | ROOT_BASIN_FAMILIES | ADVANCED_PLANAR_FAMILIES
 FIELD_ENUMS = {
     **TRAP_ENUMS,
+    "field_magnet_color": MAGNET_COLORS,
     'field_type': FIELD_TYPES,
     'field_output': frozenset({'grayscale', 'alpha', 'color', 'vector'}),
     'field_alpha_source': frozenset({'opaque', 'current', 'original'}),
@@ -52,6 +57,9 @@ FIELD_ENUMS = {
 }
 FIELD_RANGES = {
     **TRAP_RANGES,
+    'field_map_constant.x': (-4, 4), 'field_map_constant.y': (-4, 4),
+    'field_phoenix_feedback.x': (-1.5, 1.5), 'field_phoenix_feedback.y': (-1.5, 1.5),
+    'field_spider_memory': (0, 1), 'field_magnet_tolerance': (1e-10, .01),
     'field_value': (0, 1),
     'field_scale.x': (.25, 8192), 'field_scale.y': (.25, 8192),
     'field_center.x': (0, 1), 'field_center.y': (0, 1),
@@ -102,6 +110,8 @@ FIELD_RANGES = {
 }
 FIELD_DEFAULTS = {
     **TRAP_DEFAULTS,
+    'field_map_constant': [.54, .08], 'field_phoenix_feedback': [-.5, 0.],
+    'field_spider_memory': .5, 'field_magnet_tolerance': 1e-4, 'field_magnet_color': 'split',
     'field_type': 'noise', 'field_output': 'grayscale', 'field_alpha_source': 'opaque',
     'field_value': .5, 'field_scale': [64, 64], 'field_center': [.5, .5],
     'field_offset': [0, 0], 'field_angle': 0, 'field_phase': 0,
@@ -146,7 +156,7 @@ FIELD_FIELDS = frozenset(FIELD_DEFAULTS) | {'field_palette', 'field_ca_initial',
 FIELD_CONTROLS = frozenset(FIELD_ENUMS) | frozenset(FIELD_RANGES)
 _VECTORS = {
     'field_scale', 'field_center', 'field_offset', 'field_julia_c',
-    'field_fractal_center', 'field_newton_center', 'field_trap_center',
+    'field_fractal_center', 'field_newton_center', 'field_trap_center', 'field_map_constant', 'field_phoenix_feedback',
 }
 _INTEGERS = {
     'field_seed', 'field_octaves', 'field_julia_iterations', 'field_julia_power',
@@ -293,6 +303,21 @@ def _active(config):
             'field_julia_zoom', 'field_julia_rotation', 'field_julia_iterations',
             'field_julia_escape_radius', 'field_julia_power',
         })
+    elif kind in ADVANCED_PLANAR_FAMILIES:
+        active.update({'field_scale', 'field_center', 'field_offset', 'field_angle',
+                       'field_fractal_center', 'field_fractal_orbit_radius', 'field_fractal_phase',
+                       'field_fractal_zoom', 'field_fractal_rotation', 'field_fractal_iterations',
+                       'field_fractal_escape_radius'})
+        if kind.endswith('_julia'):
+            active.add('field_map_constant')
+        if kind in MAGNET_FAMILIES:
+            active.update({'field_magnet_color', 'field_magnet_tolerance'})
+        else:
+            active.add('field_fractal_power')
+        if kind in PHOENIX_FAMILIES:
+            active.add('field_phoenix_feedback')
+        if kind in SPIDER_FAMILIES:
+            active.add('field_spider_memory')
     elif kind in ESCAPE_FRACTAL_FAMILIES:
         active.update({
             'field_scale', 'field_center', 'field_offset', 'field_angle',
@@ -502,7 +527,11 @@ def field_capabilities(config=None, *, input_count=None):
         result['fractal'] = {
             'family': family,
             'available_families': sorted(FRACTAL_FAMILIES),
-            'escape_time': family in ESCAPE_FRACTAL_FAMILIES,
+            'escape_time': family in (ESCAPE_FRACTAL_FAMILIES | PHOENIX_FAMILIES | SPIDER_FAMILIES),
+            'rational_map': family in MAGNET_FAMILIES,
+            'orbit_memory': family in (PHOENIX_FAMILIES | SPIDER_FAMILIES),
+            'plane': ('seed' if family == 'julia' or family.endswith('_julia') else 'parameter')
+            if family in (ESCAPE_FRACTAL_FAMILIES | ADVANCED_PLANAR_FAMILIES) else None,
             'newton_basin': family == 'newton',
             'root_basin_method': family if family in ROOT_BASIN_FAMILIES else None,
             'geometric': family in GEOMETRIC_FRACTAL_FAMILIES,
@@ -568,6 +597,19 @@ def _scalar(u, v, config, ca=None):
             escape_radius=config.get('field_julia_escape_radius', 4),
             power=config.get('field_julia_power', 2),
             trap=configured_trap(config),
+        )
+    elif kind in ADVANCED_PLANAR_FAMILIES:
+        value = advanced_planar_field(
+            u, v, family=kind, center=config.get('field_fractal_center', [0, 0]),
+            constant=config.get('field_map_constant', [.54, .08]),
+            orbit_radius=config.get('field_fractal_orbit_radius', 0),
+            phase=config.get('field_fractal_phase', 0), zoom=config.get('field_fractal_zoom', 1),
+            rotation=config.get('field_fractal_rotation', 0), iterations=config.get('field_fractal_iterations', 96),
+            escape_radius=config.get('field_fractal_escape_radius', 4), power=config.get('field_fractal_power', 2),
+            phoenix_feedback=config.get('field_phoenix_feedback', [-.5, 0]),
+            spider_memory=config.get('field_spider_memory', .5),
+            magnet_tolerance=config.get('field_magnet_tolerance', 1e-4),
+            magnet_color=config.get('field_magnet_color', 'split'), trap=configured_trap(config),
         )
     elif kind in ESCAPE_FRACTAL_FAMILIES:
         value = escape_time_field(
@@ -696,8 +738,9 @@ def field_work_units(size, config):
     """Conservative weighted scalar samples, not a promised time/RAM estimate."""
     kind = config.get('field_type', 'noise')
     per_sample = (config.get('field_julia_iterations', 96) if kind == 'julia' else
-                  config.get('field_fractal_iterations', 96)
-                  if kind in ESCAPE_FRACTAL_FAMILIES else
+                  6 * config.get('field_fractal_iterations', 96) if kind in MAGNET_FAMILIES else
+                  2 * config.get('field_fractal_iterations', 96) if kind in (PHOENIX_FAMILIES | SPIDER_FAMILIES) else
+                  config.get('field_fractal_iterations', 96) if kind in ESCAPE_FRACTAL_FAMILIES else
                   3 * config.get('field_newton_iterations', 48) if kind == 'halley' else
                   2 * config.get('field_newton_iterations', 48) if kind == 'newton' else
                   12 if kind in DRAWN_FAMILIES else

@@ -12,6 +12,7 @@ import math
 from .drawn_fractals import DRAWN_FAMILIES, sample_drawn_fractal
 from .voxel_fields import VOLUME_FRACTALS
 from .orbit_traps import OrbitMeasure, OrbitTrap
+from .planar_maps import ADVANCED_PLANAR_FAMILIES
 
 
 NORMALIZED_PERIOD = (-1.0, 1.0)
@@ -23,7 +24,8 @@ GEOMETRIC_FRACTAL_FAMILIES = DRAWN_FAMILIES | {
     "sierpinski_triangle", "sierpinski_carpet", "cantor_dust", "vicsek",
 }
 ROOT_BASIN_FAMILIES = frozenset({"newton", "halley"})
-FRACTAL_FAMILIES = ESCAPE_FRACTAL_FAMILIES | GEOMETRIC_FRACTAL_FAMILIES | VOLUME_FRACTALS | ROOT_BASIN_FAMILIES
+FRACTAL_FAMILIES = (ESCAPE_FRACTAL_FAMILIES | GEOMETRIC_FRACTAL_FAMILIES | VOLUME_FRACTALS
+                    | ROOT_BASIN_FAMILIES | ADVANCED_PLANAR_FAMILIES)
 
 _FAMILY_CENTERS = {
     "mandelbrot": (-0.5, 0.0),

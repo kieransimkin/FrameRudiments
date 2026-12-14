@@ -282,6 +282,43 @@ ORBIT_TRAP_STUDIES = (
         "spiral", "field_trap_rotation", -.35, .38, field_scale=[56, 56], field_trap_center=[.19, .22],
         field_trap_radius=.48, field_trap_detail="bands", field_trap_bands=2.6)),
 )
+def planar_study(prop, low, high, **settings):
+    data = dict(field_scale=[71, 71], field_fractal_iterations=64, field_gamma=.6,
+                field_choreography=dict(tracks=[
+                    dict(property=prop, period_beats=2, interpolation="smoothstep",
+                         keyframes=[[0, low], [.5, high], [1, low]])
+                ]))
+    data.update(settings)
+    return data
+
+
+PLANAR_MAP_STUDIES = (
+    ("Magnet I / parameter", "magnet_i", planar_study(
+        "field_fractal_zoom", .8, 1.32, field_fractal_escape_radius=24, field_fractal_center=[-.12, 0])),
+    ("Magnet I / Julia", "magnet_i_julia", planar_study(
+        "field_map_constant.y", -.21, .19, field_map_constant=[1.36, 0],
+        field_trap_shape="circle", field_trap_radius=.61, field_trap_center=[.2, .1],
+        field_trap_combine="max", field_trap_mix=.7, field_fractal_escape_radius=24)),
+    ("Magnet II / parameter", "magnet_ii", planar_study(
+        "field_fractal_rotation", -.11, .11, field_fractal_escape_radius=24, field_fractal_center=[.45, .32])),
+    ("Magnet II / Julia", "magnet_ii_julia", planar_study(
+        "field_map_constant.x", 1.56, 1.9, field_map_constant=[1.73, .2], field_fractal_escape_radius=24,
+        field_trap_shape="cross", field_trap_center=[.32, .23], field_trap_detail="bands",
+        field_trap_bands=1.6, field_trap_mix=.62)),
+    ("Phoenix / parameter", "phoenix", planar_study(
+        "field_phoenix_feedback.x", -.69, -.24, field_fractal_center=[-.07, .15],
+        field_phoenix_feedback=[-.5, .14], field_scale=[75, 75])),
+    ("Phoenix / Julia", "phoenix_julia", planar_study(
+        "field_map_constant.x", .505, .585, field_map_constant=[.56667, 0], field_scale=[87, 87],
+        field_fractal_rotation=.5, field_phoenix_feedback=[-.5, 0], field_trap_shape="segment",
+        field_trap_center=[.31, -.21], field_trap_radius=.38, field_trap_mix=.55)),
+    ("Spider / parameter", "spider", planar_study(
+        "field_spider_memory", .33, .7, field_scale=[80, 80], field_fractal_center=[.08, .03])),
+    ("Spider / Julia", "spider_julia", planar_study(
+        "field_map_constant.y", -.15, .24, field_map_constant=[-.32, .11], field_scale=[67, 67],
+        field_trap_shape="spiral", field_trap_radius=.48, field_trap_detail="bands",
+        field_trap_bands=1.1, field_trap_mix=.42)),
+)
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -433,6 +470,7 @@ def build(output, font, ffmpeg):
             ("section-changes", "Section changes: fade, cut and restore (with sound)", SECTION_SCORE),
             ("rule-choreography", "Automata rules change without a reset (with sound)", RULE_SCORE),
             ("orbit-traps", "Eight musical orbit traps for planar fractals (with sound)", ORBIT_TRAP_STUDIES),
+            ("planar-maps", "Eight rational and memory-bearing fractal views (with sound)", PLANAR_MAP_STUDIES),
         ):
             frames = scratch / slug
             frames.mkdir()
@@ -440,7 +478,7 @@ def build(output, font, ffmpeg):
             audio_path, audio_sha = None, None
             columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2, "orbit-fractals": 2,
                        "voxel-fractals": 2, "reaction-automata": 2, "folded-volumes": 2,
-                       "orbit-traps": 4}.get(slug, 3)
+                       "orbit-traps": 4, "planar-maps": 4}.get(slug, 3)
             rows = (len(examples) + columns - 1) // columns
             with ExitStack() as stack:
                 compositors = []
@@ -448,7 +486,7 @@ def build(output, font, ffmpeg):
                     project = create_demo(frames / f"scene-{i}", str(font), width=WIDTH, height=HEIGHT)
                     data = config(Project.load(project), field, deepcopy(settings))
                     if slug in {"beat-choreography", "swung-cue-score", "section-changes", "rule-choreography",
-                                "orbit-traps"}:
+                                "orbit-traps", "planar-maps"}:
                         audio_path, audio_sha = choreographed_project(
                             data, project.parent, swung=slug == "swung-cue-score",
                             sections=slug in {"section-changes", "rule-choreography"})
@@ -503,9 +541,9 @@ def build(output, font, ffmpeg):
         '<style>body{margin:2rem auto;padding:0 1rem;max-width:68rem;background:#071124;'
         'color:#fff8db;font:1rem system-ui}a{color:#2ef1c4}video{width:100%;height:auto}</style>'
         '<a href="../">Visualisation Atlas</a><h1>Procedural imagery</h1>'
-        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the last five with '
-        'sound for straight and swung timing, cue resets, section changes, timed rule changes and '
-        'beat-locked orbit traps. In the final clip, each trap repeats its change every two beats.</p>' + blocks +
+        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the last six with '
+        'sound for straight and swung timing, cue resets, section changes, timed rule changes, '
+        'beat-locked orbit traps and animated rational or memory-bearing fractal maps.</p>' + blocks +
         '<a href="evidence.json">Render evidence</a></html>\n', encoding="utf-8")
     write_json(output / "evidence.json", {"schema": "framerudiments.procedural-imagery-gallery.v1",
                                         "sections": sections})
