@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
-from math import ceil, floor, isclose, log2
+from math import ceil, floor, isclose, ldexp, log2
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -107,7 +107,7 @@ class DeepZoomBitmap:
         spp = self.native_zoom(size) / zoom
         if level is None:
             level = max(0, min(self.max_level, self.max_level - floor(log2(spp))))
-        div = 1 << (self.max_level - level)
+        div = ldexp(1.0, self.max_level - level)
         step = spp / div
         left = (self.width * (.5 + px + ax + (dx-ax)/zoom) - w*.5*spp) / div
         top = (self.height * (.5 + py + ay + (dy-ay)/zoom) - h*.5*spp) / div
@@ -185,17 +185,23 @@ class DeepZoomBitmap:
         weight = windows[1][1]
         return Image.blend(a.convert("RGBa"), b.convert("RGBa"), weight).convert("RGBA")
 
+    def read_region(self, level, box):
+        left, top, right, bottom = box
+        roi = Image.new("RGBA", (right-left, bottom-top))
+        ts = self.tile_size
+        for y in range(top//ts, (bottom-1)//ts + 1):
+            for x in range(left//ts, (right-1)//ts + 1):
+                tile, (tx, ty) = self._cached_tile(level, x, y)
+                lx, ly = max(left, x*ts), max(top, y*ts)
+                rx, ry = min(right, (x+1)*ts), min(bottom, (y+1)*ts)
+                roi.paste(tile.crop((lx-tx, ly-ty, rx-tx, ry-ty)), (lx-left, ly-top))
+        return roi
+
     def _render_window(self, size, plan):
         result = Image.new("RGBA", size)
         x0, y0, x1, y1 = plan.destination
-        left, top, right, bottom = plan.roi
-        roi = Image.new("RGBA", (right-left, bottom-top))
-        ts = self.tile_size
-        for level, x, y in self.tiles(plan):
-            tile, (tx, ty) = self._cached_tile(level, x, y)
-            lx, ly = max(left, x*ts), max(top, y*ts)
-            rx, ry = min(right, (x+1)*ts), min(bottom, (y+1)*ts)
-            roi.paste(tile.crop((lx-tx, ly-ty, rx-tx, ry-ty)), (lx-left, ly-top))
+        left, top = plan.roi[:2]
+        roi = self.read_region(plan.level, plan.roi)
         delta_x, delta_y = plan.left + x0*plan.step - left, plan.top + y0*plan.step - top
         if plan.step == 1 and delta_x.is_integer() and delta_y.is_integer():
             ox, oy = int(delta_x), int(delta_y)

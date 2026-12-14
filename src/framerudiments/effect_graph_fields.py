@@ -24,7 +24,7 @@ from .fractals import (
 )
 from .orbit_traps import TRAP_DEFAULTS, TRAP_ENUMS, TRAP_RANGES, configured_trap, orbit_step_cost
 from .fractal_camera import (
-    CAMERA_CLOCKS, CAMERA_DEFAULTS, CAMERA_EASINGS, CAMERA_MODES, CAMERA_PAN_PATHS, CAMERA_RANGES,
+    camera_zoom_bounds, CAMERA_CLOCKS, CAMERA_DEFAULTS, CAMERA_EASINGS, CAMERA_MODES, CAMERA_PAN_PATHS, CAMERA_RANGES,
     MAX_CAMERA_KEYS, CameraTimeline, camera_coordinates, camera_enabled,
 )
 from .planar_maps import (
@@ -307,7 +307,8 @@ def field_control_apply(config, name, value):
         if not correct_type or value not in FIELD_ENUMS[name]:
             raise ValueError(f'invalid {name}')
     else:
-        _number(value, name, FIELD_RANGES[name])
+        bounds = camera_zoom_bounds(config) if name == "field_camera_zoom" else FIELD_RANGES[name]
+        _number(value, name, bounds)
         if name in _INTEGERS:
             value = round(value)
     if '.' in name:

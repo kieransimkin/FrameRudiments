@@ -20,6 +20,7 @@ add folded bulbs, quaternion parameters and periodic lattices, with smoothly swe
 [Camera flights](docs/fractal-library.md#camera-flights-pan-and-zoom)
 keyframe pan and zoom, with beat and peak modulation for fractals and any rendered node.
 [Deep bitmap zoom](docs/project-format.md#deep-zoom-on-large-bitmap-images) reads source-detail tiles instead of enlarging a preview, even for gigapixel mosaics.
+[RasterMoves deep raster zoom](docs/rastermoves-zoom.md) can generate detail only after the camera exhausts its native source pixels.
 [Survey space flights](docs/space-flythrough.md) fly past parallax stars and
 spectroscopic galaxy cutouts registered to a real sky image, with a keyframed
 camera that can respond to music.

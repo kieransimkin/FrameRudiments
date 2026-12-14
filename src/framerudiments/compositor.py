@@ -993,6 +993,8 @@ class Compositor:
                     or self.post_pipeline.temporal_fx is not None) else {})
 
     def close(self):
+        if self.effect_graph is not None:
+            self.effect_graph.close()
         feedback = getattr(self, '_feedback_session', None)
         if feedback is not None:
             feedback.close()

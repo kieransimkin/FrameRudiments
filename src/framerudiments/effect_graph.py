@@ -21,6 +21,7 @@ from .effect_graph_fields import (
 )
 from .field_choreography import FieldChoreography
 from .bitmap_camera import BITMAP_FIELDS, DeepZoomBitmap, validate_bitmap_camera
+from .raster_detail import DETAIL_KEY, RasterDetail
 from .space_flight import SPACE_BOUNDS, SPACE_DEFAULTS, SPACE_FIELDS, SpaceSurvey, SpaceTimeline, validate_space_flight
 from .fractal_camera import CAMERA_RANGES, VIEWPORT_BORDERS, VIEWPORT_FIELDS, render_viewport_camera, validate_viewport_camera
 from .effect_graph_raster import (
@@ -153,6 +154,7 @@ class EffectGraph:
     def __init__(self, spec: dict, *, asset_base=None):
         self.asset_base = Path(asset_base).resolve() if asset_base is not None else None
         self.bitmap_assets = {}
+        self.raster_detail_assets = {}
         self.space_assets = {}
         spec, self.chain_expansions = expand_transition_chains(spec, max_nodes=MAX_NODES)
         if not isinstance(spec, dict) or set(spec) != {'nodes', 'output'}:
@@ -190,6 +192,8 @@ class EffectGraph:
                 raise ValueError('field properties require a procedural_field or viewport_camera node')
             if SPACE_FIELDS & entry.keys() and kind != 'space_flight':
                 raise ValueError('space properties require a space_flight node')
+            if DETAIL_KEY in entry and kind not in {'viewport_camera', 'bitmap_camera'}:
+                raise ValueError('RasterMoves detail requires a bitmap or viewport camera')
             if BITMAP_FIELDS & entry.keys() and kind != 'bitmap_camera':
                 raise ValueError('bitmap properties require a bitmap_camera node')
             if 'field_camera_border' in entry and kind != 'viewport_camera':
@@ -436,6 +440,22 @@ class EffectGraph:
                     raise ValueError('geometric transition settings require geometric style')
             if 'wash_variant' in node.config and any(style != 'wash' for style in choices):
                 raise ValueError('wash transition settings require wash style')
+
+    def _raster_detail(self, key, config):
+        if key not in self.raster_detail_assets:
+            self.raster_detail_assets[key] = RasterDetail(config[DETAIL_KEY], base=self.asset_base)
+        return self.raster_detail_assets[key]
+
+    def rastermoves_reports(self):
+        """Inspect native provenance and tile counts from opted-in render nodes."""
+        return {key: {'generated_tiles': entry.engine.generated_tiles,
+                      'cached_tiles': len(entry.cache), **deepcopy(entry.engine.last_report)}
+                for key, entry in self.raster_detail_assets.items()}
+
+    def close(self):
+        for entry in self.raster_detail_assets.values():
+            entry.close()
+        self.raster_detail_assets.clear()
 
     def control_descriptors(self, node_id, *, active_only=False):
         """Detached native parameter metadata for every supported node kind."""
@@ -885,7 +905,14 @@ class EffectGraph:
                                 raise ValueError('relative bitmap_manifest requires the project asset directory')
                             manifest = self.asset_base / manifest
                         self.bitmap_assets[key] = DeepZoomBitmap(manifest, digest=config.get('bitmap_manifest_sha256'))
-                    result = self.bitmap_assets[key].render(inputs[0].size, config)
+                    bitmap = self.bitmap_assets[key]
+                    canvas_size = inputs[0].size
+                    if DETAIL_KEY in config and config.get('field_camera_zoom', 1) > bitmap.native_zoom(canvas_size):
+                        def original_bitmap():
+                            return bitmap.render(canvas_size, config)
+                        result = self._raster_detail(key, config).render(bitmap, canvas_size, config, original_bitmap)
+                    else:
+                        result = bitmap.render(canvas_size, config)
                 elif kind == 'viewport_camera':
                     if gpu_strict:
                         from .effect_graph_gpu import GPUUnsupported
@@ -894,6 +921,11 @@ class EffectGraph:
                         gpu_backend.last_dispatch['cpu_fallbacks'] += 1
                     result, warped_alpha = render_viewport_camera(
                         inputs[0], config, original_alpha=original_alphas[node.inputs[0]])
+                    if DETAIL_KEY in config and config.get('field_camera_zoom', 1) > 1:
+                        if config.get('field_camera_border', 'transparent') != 'transparent':
+                            raise ValueError('RasterMoves detail uses a transparent source boundary')
+                        result = self._raster_detail(key, config).render(
+                            inputs[0], inputs[0].size, config, lambda: result)
                 elif kind == 'spatial_warp':
                     validate_spatial(config, len(inputs))
                     from .effect_graph_gpu import GPUUnsupported

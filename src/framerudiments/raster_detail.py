@@ -1,0 +1,420 @@
+"""Opt-in RasterMoves detail beyond the last source pixel of an RGBA camera."""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from copy import deepcopy
+from hashlib import sha256 as digest
+from math import ceil, log2
+import os
+from pathlib import Path
+
+from PIL import Image
+
+from .bitmap_camera import DeepZoomBitmap
+from .io import fields, integer, number, sha256
+
+DETAIL_KEY = "rastermoves_zoom"
+SESSION = frozenset(
+    {
+        "model",
+        "model_file",
+        "native_scale",
+        "cache_dir",
+        "device",
+        "backend",
+        "precision",
+        "offline",
+        "strict_checksums",
+        "extra_arches",
+        "model_dirs",
+        "external_plugins",
+    }
+)
+UPSCALE = frozenset(
+    {
+        "tile",
+        "overlap",
+        "tile_pad",
+        "scale",
+        "width",
+        "height",
+        "long_edge",
+        "alpha",
+        "max_output_mp",
+        "force_tiling",
+        "record_report",
+    }
+)
+REFINER = frozenset(
+    {
+        "refiner",
+        "cache_dir",
+        "offline",
+        "device",
+        "precision",
+        "offload",
+        "vae_tiling",
+        "scheduler",
+        "strict_checksums",
+        "external_plugins",
+        "protect_mask",
+        "options",
+    }
+)
+REF_OPTIONS = frozenset(
+    {
+        "strength",
+        "steps",
+        "guidance",
+        "control_scale",
+        "seed",
+        "prompt",
+        "negative_prompt",
+        "tile",
+        "overlap",
+        "blend",
+        "color_match",
+        "mask_feather",
+        "max_output_mp",
+    }
+)
+TOP = frozenset(
+    {
+        "session",
+        "upscale",
+        "refinement",
+        "tile_size",
+        "context_pad",
+        "seam_blend",
+        "cache_tiles",
+        "lod_blend",
+        "residency",
+        "model_sha256",
+        "mask_sha256",
+    }
+)
+
+
+def _path(value):
+    if not isinstance(value, str) or not value or "\0" in value or "://" in value:
+        raise ValueError("RasterMoves paths must be nonempty local paths")
+
+
+def validate_detail(config):
+    fields(config, TOP, DETAIL_KEY)
+    opts = config.get("session", {})
+    fields(opts, SESSION, "RasterMoves session")
+    image = config.get("upscale", {})
+    fields(image, UPSCALE, "RasterMoves upscale")
+    refiner = config.get("refinement")
+    if refiner is not None:
+        fields(refiner, REFINER, "RasterMoves refinement")
+        if not refiner.get("refiner"):
+            raise ValueError("RasterMoves refinement requires a refiner ID")
+        fields(refiner.get("options", {}), REF_OPTIONS, "RasterMoves refinement options")
+    for group in (opts, refiner or {}):
+        for key in group.keys() & {"model_file", "cache_dir", "protect_mask"}:
+            _path(group[key])
+        for key in group.keys() & {
+            "offline",
+            "strict_checksums",
+            "extra_arches",
+            "external_plugins",
+            "vae_tiling",
+        }:
+            if type(group[key]) is not bool:
+                raise ValueError(f"RasterMoves {key} must be boolean")
+    for name in ("model_sha256", "mask_sha256"):
+        if name in config:
+            value = config[name]
+            if (
+                not isinstance(value, str)
+                or len(value) != 64
+                or any(c not in "abcdef0123456789" for c in value)
+            ):
+                raise ValueError(f"{name} must be a lowercase SHA-256 digest")
+    if "model_sha256" in config and "model_file" not in opts:
+        raise ValueError("model_sha256 requires session.model_file")
+    if "mask_sha256" in config and "protect_mask" not in (refiner or {}):
+        raise ValueError("mask_sha256 requires refinement.protect_mask")
+    if "model_dirs" in opts:
+        if not isinstance(opts["model_dirs"], list):
+            raise ValueError("RasterMoves model_dirs must be a list of paths")
+        for path in opts["model_dirs"]:
+            _path(path)
+    t = integer(config.get("tile_size", 256), "raster detail tile size", minimum=32, maximum=4096)
+    if t % 2:
+        raise ValueError("raster detail tile size must be even")
+    integer(config.get("context_pad", 16), "raster detail parent halo", maximum=t)
+    integer(config.get("seam_blend", min(8, t // 4)), "raster detail seam blend", maximum=t // 4)
+    integer(config.get("cache_tiles", 128), "raster detail cached tile count", minimum=1, maximum=65536)
+    number(config.get("lod_blend", 0.4), "raster detail level blend octaves", minimum=0.001, maximum=1)
+    if config.get("residency", "sequential") not in ("sequential", "resident"):
+        raise ValueError("raster detail residency must be sequential or resident")
+    keys = image.keys() & {"scale", "width", "height", "long_edge"}
+    if len(keys) > 1:
+        raise ValueError("choose one RasterMoves output sizing control")
+    for key in keys:
+        if key == "scale":
+            number(image[key], key, minimum=2)
+        else:
+            integer(image[key], key, minimum=1)
+    for key in image.keys() & {"force_tiling", "record_report"}:
+        if type(image[key]) is not bool:
+            raise ValueError(f"RasterMoves {key} must be boolean")
+
+
+def _resolve(value, base):
+    p = Path(value).expanduser()
+    if not p.is_absolute() and base is None:
+        raise ValueError("relative RasterMoves paths require the project directory")
+    return str(p.resolve() if p.is_absolute() else (base / p).resolve())
+
+
+class RasterMovesSession:
+    """Lazily delegate native options to the installed RasterMoves API."""
+
+    def __init__(self, config, base):
+        validate_detail(config)
+        self.config, self.base = deepcopy(config), base
+        self.up = None
+        self.refiner = None
+        self.mask = None
+        self.initialized = False
+        self.generated_tiles = 0
+        self.last_report = {}
+
+    def _initialize(self):
+        if self.initialized:
+            return
+        try:
+            from rastermoves.pipeline import Upscaler
+            from rastermoves.refinement.api import config_refiner, read_mask
+        except ImportError as exc:
+            raise ValueError(
+                "Deep raster zoom requires RasterMoves and its selected backend in this runtime"
+            ) from exc
+        self.make_up = Upscaler
+        self.make_refiner = config_refiner
+        self.session = dict(self.config.get("session", {}))
+        self.session.setdefault("offline", True)
+        self.refinement = dict(self.config.get("refinement") or {})
+        self.options = dict(self.config.get("upscale", {}))
+        if not self.options.keys() & {"scale", "width", "height", "long_edge"}:
+            self.options["scale"] = 2
+        # Saved projects cannot activate third-party Python entry points on
+        # their own. The owner of the renderer explicitly trusts its plugins.
+        if (self.session.get("external_plugins") or self.refinement.get("external_plugins")) and (
+            os.environ.get("FRAMERUDIMENTS_TRUST_RASTERMOVES_PLUGINS") != "1"
+        ):
+            raise ValueError("RasterMoves Python plugins require FRAMERUDIMENTS_TRUST_RASTERMOVES_PLUGINS=1")
+        for group in (self.session, self.refinement):
+            for name in group.keys() & {"model_file", "cache_dir", "protect_mask"}:
+                group[name] = _resolve(group[name], self.base)
+        if "model_dirs" in self.session:
+            self.session["model_dirs"] = [_resolve(p, self.base) for p in self.session["model_dirs"]]
+        for key, path in (
+            ("model_sha256", self.session.get("model_file")),
+            ("mask_sha256", self.refinement.get("protect_mask")),
+        ):
+            if key in self.config and sha256(path) != self.config[key]:
+                raise ValueError(f"RasterMoves {key} mismatch")
+        if self.refinement:
+            for key in ("cache_dir", "offline", "strict_checksums", "external_plugins"):
+                if key in self.session:
+                    self.refinement.setdefault(key, self.session[key])
+            self.mask = read_mask(self.refinement.pop("protect_mask", None))
+            self.refiner = self.make_refiner(self.refinement)
+        self.initialized = True
+
+    def tile(self, parent, source_mask=None):
+        self._initialize()
+        sequential = self.refiner is not None and self.config.get("residency", "sequential") == "sequential"
+        if sequential:
+            self.refiner.close()
+        if self.up is None:
+            self.up = self.make_up(**self.session)
+        try:
+            loaded = self.up.load()
+            if loaded.scale < 2 and self.refiner is None:
+                raise ValueError(
+                    "a 1× RasterMoves model needs diffusion refinement to create a scale-changing level"
+                )
+            options = dict(self.options)
+            options.setdefault("record_report", not self.last_report)
+            image = self.up.upscale_image(parent, **options)
+            if self.up.last_report:
+                self.last_report["upscale"] = self.up.last_report
+        finally:
+            if sequential:
+                self.up.close()
+                self.up = None
+        if image.width < parent.width * 2 or image.height < parent.height * 2:
+            raise ValueError("RasterMoves output sizing must supply at least 2× each crop dimension")
+        if self.refiner is not None:
+            mask = source_mask(image.size, self.mask) if self.mask is not None else None
+            image = self.refiner.refine_image(image, protect_mask=mask)
+            self.last_report["refinement"] = self.refiner.last_report
+        self.generated_tiles += 1
+        return image
+
+    def close(self):
+        try:
+            if self.up is not None:
+                self.up.close()
+        finally:
+            self.up = None
+            if self.refiner is not None:
+                self.refiner.close()
+                self.refiner = None
+            self.initialized = False
+
+
+class DetailPyramid(DeepZoomBitmap):
+    """Infinite-by-construction (coordinate precision bounded) virtual dyadic tiles."""
+
+    def __init__(self, source, config, session, cache):
+        self.source = source
+        self.session = session
+        self.shared_cache = cache
+        if isinstance(source, Image.Image):
+            self.width, self.height = source.size
+            # Hold the actual image while a frame evaluates. Exact pixel hashes
+            # separate changing content in different frames and seek order.
+            self.source_key = (source.size, digest(source.tobytes()).digest())
+        else:
+            self.width, self.height = source.width, source.height
+            self.source_key = (source.manifest, source.width, source.height)
+        self.max_level = 0  # Level zero here is the original bitmap's finest level.
+        self.tile_size = config.get("tile_size", 256)
+        self.halo = config.get("context_pad", 16)
+        self.blend = config.get("seam_blend", min(8, self.tile_size // 4))
+        self.cache_tiles = config.get("cache_tiles", 128)
+        self.fade = config.get("lod_blend", 0.4)
+
+    def level_size(self, level):
+        return self.width << level, self.height << level
+
+    def read_region(self, level, box):
+        if level == 0:
+            if isinstance(self.source, Image.Image):
+                return self.source.crop(box)
+            return self.source.read_region(self.source.max_level, box)
+        import numpy as np
+
+        left, top, right, bottom = box
+        t, pad = self.tile_size, self.blend
+        w, h = self.level_size(level)
+        span = np.zeros((bottom - top, right - left, 4), dtype=np.float32)
+        total = np.zeros(span.shape[:2], dtype=np.float32)
+        for y in range(max(0, top - pad) // t, min(h - 1, bottom - 1 + pad) // t + 1):
+            for x in range(max(0, left - pad) // t, min(w - 1, right - 1 + pad) // t + 1):
+                tile, (tx, ty) = self.cached(level, x, y)
+                lx, ly, rx, ry = (
+                    max(left, tx),
+                    max(top, ty),
+                    min(right, tx + tile.width),
+                    min(bottom, ty + tile.height),
+                )
+                if rx <= lx or ry <= ly:
+                    continue
+                rgba = np.asarray(
+                    tile.crop((lx - tx, ly - ty, rx - tx, ry - ty)).convert("RGBa"), dtype=np.float32
+                )
+                wx = self._weight(lx, rx, x * t, min((x + 1) * t, w), w)
+                wy = self._weight(ly, ry, y * t, min((y + 1) * t, h), h)
+                mask = wy[:, None] * wx[None, :]
+                ys, xs = slice(ly - top, ry - top), slice(lx - left, rx - left)
+                span[ys, xs] += rgba * mask[..., None]
+                total[ys, xs] += mask
+        return Image.fromarray(np.uint8(np.rint(span / np.maximum(total[..., None], 1e-10))), "RGBa").convert(
+            "RGBA"
+        )
+
+    def _weight(self, start, end, c0, c1, length):
+        import numpy as np
+
+        if not self.blend:
+            return np.ones(end - start, dtype=np.float32)
+        x = np.arange(start - c0, end - c0, dtype=np.float32) + 0.5
+        b = self.blend
+        a = np.clip((x + b) / (2 * b), 0, 1) if c0 > 0 else 1
+        z = np.clip(((c1 - c0) - x + b) / (2 * b), 0, 1) if c1 < length else 1
+        return np.broadcast_to(a * z, (end - start,))
+
+    def cached(self, level, x, y):
+        key = self.source_key, level, x, y
+        if key in self.shared_cache:
+            self.shared_cache.move_to_end(key)
+            return self.shared_cache[key]
+        t, b = self.tile_size, self.blend
+        width, height = self.level_size(level)
+        x0, y0 = max(0, x * t - b), max(0, y * t - b)
+        x1, y1 = min(width, (x + 1) * t + b), min(height, (y + 1) * t + b)
+        pw, ph = self.level_size(level - 1)
+        pad = self.halo
+        left, top = max(0, x0 // 2 - pad), max(0, y0 // 2 - pad)
+        right, bottom = min(pw, (x1 + 1) // 2 + pad), min(ph, (y1 + 1) // 2 + pad)
+        parent = self.read_region(level - 1, (left, top, right, bottom))
+
+        def source_mask(size, mask):
+            if mask.size != (self.width, self.height):
+                raise ValueError("RasterMoves protection mask must match the original source dimensions")
+            div = 2 ** (level - 1)
+            return mask.transform(
+                size,
+                Image.Transform.AFFINE,
+                ((right - left) / div / size[0], 0, left / div, 0, (bottom - top) / div / size[1], top / div),
+                Image.Resampling.BILINEAR,
+            )
+
+        gen = self.session.tile(parent, source_mask)
+        expected = ((right - left) * 2, (bottom - top) * 2)
+        if gen.size != expected:
+            gen = gen.resize(expected, Image.Resampling.LANCZOS)
+        tile = gen.convert("RGBA").crop((x0 - 2 * left, y0 - 2 * top, x1 - 2 * left, y1 - 2 * top)), (x0, y0)
+        self.shared_cache[key] = tile
+        while len(self.shared_cache) > self.cache_tiles:
+            self.shared_cache.popitem(last=False)
+        return tile
+
+    def generate(self, size, camera, original_render):
+        ratio = camera.get("field_camera_zoom", 1) / self.native_zoom(size)
+        if ratio <= 1:
+            return original_render()
+        octave = log2(ratio)
+        level = max(1, ceil(octave))
+        if max(self.width, self.height).bit_length() + level > 53:
+            raise ValueError("raster detail exceeded addressable pixel precision; rebase on a deeper crop")
+        fin = self.plan(size, camera, level=level)
+        if fin is None:
+            return Image.new("RGBA", size)
+        phase = min(1, (octave - (level - 1)) / self.fade)
+        weight = phase * phase * (3 - 2 * phase)
+        high = self._render_window(size, fin)
+        if weight >= 1:
+            return high
+        if level == 1:
+            low = original_render()
+        else:
+            coarse = self.plan(size, camera, level=level - 1)
+            low = self._render_window(size, coarse) if coarse is not None else Image.new("RGBA", size)
+        return Image.blend(low.convert("RGBa"), high.convert("RGBa"), weight).convert("RGBA")
+
+
+class RasterDetail:
+    """Own only the optional engine and tile cache; lifecycle follows the graph."""
+
+    def __init__(self, config, *, base=None):
+        self.config = deepcopy(config)
+        self.cache = OrderedDict()
+        self.engine = RasterMovesSession(config, base)
+
+    def render(self, source, size, camera, original_render):
+        pyramid = DetailPyramid(source, self.config, self.engine, self.cache)
+        return pyramid.generate(size, camera, original_render)
+
+    def close(self):
+        self.cache.clear()
+        self.engine.close()

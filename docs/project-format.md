@@ -530,3 +530,9 @@ the example. The original tiled asset is linked from the
 
 The [survey flight guide](space-flythrough.md) documents the pinned sky-asset
 format, the COSMOS demo, camera controls and distance conventions.
+
+## RasterMoves detail past native resolution
+
+See [RasterMoves deep zoom](rastermoves-zoom.md) for the optional continuation
+of a bitmap or viewport camera beyond 1:1, including model, runtime and
+diffusion controls.

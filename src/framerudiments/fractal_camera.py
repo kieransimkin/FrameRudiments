@@ -29,7 +29,11 @@ CAMERA_EASINGS = ("linear", "smoothstep", "ease_in", "ease_out", "step")
 CAMERA_PAN_PATHS = ("linear", "zoom_weighted")
 MAX_CAMERA_KEYS = 256
 VIEWPORT_BORDERS = frozenset({"transparent", "clamp", "repeat", "mirror"})
-VIEWPORT_FIELDS = frozenset(CAMERA_DEFAULTS) | {"field_camera_timeline", "field_camera_border"}
+VIEWPORT_FIELDS = frozenset(CAMERA_DEFAULTS) | {"field_camera_timeline", "field_camera_border", "rastermoves_zoom"}
+
+
+def camera_zoom_bounds(config):
+    return (1/64, 2**40) if "rastermoves_zoom" in config else CAMERA_RANGES["field_camera_zoom"]
 
 
 def _pair(value, field):
@@ -82,7 +86,7 @@ class CameraTimeline:
             raise ValueError("fractal camera needs 2–256 keyframes")
         keys, channels = [], set()
         pan = _pair(config.get("field_camera_pan", (0, 0)), "field_camera_pan")
-        minimum, maximum = CAMERA_RANGES["field_camera_zoom"]
+        minimum, maximum = camera_zoom_bounds(config)
         zoom = number(config.get("field_camera_zoom", 1), "field_camera_zoom", minimum=minimum, maximum=maximum)
         for row in rows:
             fields(row, {"at", "pan", "zoom", "easing"}, "fractal camera keyframe")
@@ -174,12 +178,15 @@ def validate_viewport_camera(config, input_count=1):
         raise ValueError("viewport_camera needs one rendered image")
     for key in ("field_camera_pan", "field_camera_anchor", "field_camera_drift"):
         _pair(config.get(key, CAMERA_DEFAULTS[key]), key)
-    lo, hi = CAMERA_RANGES["field_camera_zoom"]
+    lo, hi = camera_zoom_bounds(config)
     number(config.get("field_camera_zoom", 1), "field_camera_zoom", minimum=lo, maximum=hi)
     number(config.get("opacity", 1), "viewport_camera opacity", minimum=0, maximum=1)
     border = config.get("field_camera_border", "transparent")
     if not isinstance(border, str) or border not in VIEWPORT_BORDERS:
         raise ValueError("unknown viewport_camera border")
+    if "rastermoves_zoom" in config:
+        from .raster_detail import validate_detail
+        validate_detail(config["rastermoves_zoom"])
     if "field_camera_timeline" in config:
         CameraTimeline(config)
 
@@ -188,6 +195,8 @@ def viewport_parameter_descriptors(config, *, input_count=1):
     validate_viewport_camera(config, input_count)
     rows = {}
     for name, bounds in CAMERA_RANGES.items():
+        if name == "field_camera_zoom":
+            bounds = camera_zoom_bounds(config)
         group, dot, axis = name.partition(".")
         default = CAMERA_DEFAULTS[group]
         value = config.get(group, default)
