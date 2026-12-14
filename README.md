@@ -19,6 +19,7 @@ add new parameter and Julia-plane views.
 add folded bulbs, quaternion parameters and periodic lattices, with smoothly swept slices and slabs.
 [Camera flights](docs/fractal-library.md#camera-flights-pan-and-zoom)
 keyframe pan and zoom, with beat and peak modulation for fractals and any rendered node.
+[Deep bitmap zoom](docs/project-format.md#deep-zoom-on-large-bitmap-images) reads source-detail tiles instead of enlarging a preview, even for gigapixel mosaics.
 
 [Channel-only colour grading](docs/channel-grade-performance.md) uses native
 lookup tables for brightness, contrast, gamma and posterization, preserving the

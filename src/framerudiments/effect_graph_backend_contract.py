@@ -16,7 +16,7 @@ from .effect_graph_surface_transport import bridge_contract, transport_capabilit
 
 GPU_KINDS = frozenset({'matte', 'chroma_key', 'spectral_displacement',
                        'transition', 'gl_transition', 'chromatic_displacement', 'filter', 'spatial_warp'})
-CPU_EFFECTS = frozenset({'layer_style', 'raster_effect', 'procedural_field', 'layer_transition', 'viewport_camera'})
+CPU_EFFECTS = frozenset({'layer_style', 'raster_effect', 'procedural_field', 'layer_transition', 'viewport_camera', 'bitmap_camera'})
 HOST_KINDS = frozenset({'source', 'copy', 'opacity', 'composite'})
 KNOWN_KINDS = GPU_KINDS | CPU_EFFECTS | HOST_KINDS
 MAX_GPU_MORPH_RADIUS = 16
@@ -397,7 +397,7 @@ def plan_effect_graph(graph, source_surfaces, *, mode='cpu', gpu_backend=None,
                 raise ValueError(f'{key}: graph input dimensions must match')
         surfaces[key] = surface
         if node.kind in {'source', 'transition', 'gl_transition', 'composite', 'procedural_field',
-                          'spatial_warp', 'raster_effect', 'viewport_camera'}:
+                          'spatial_warp', 'raster_effect', 'viewport_camera', 'bitmap_camera'}:
             owners[key] = key
             alpha_bytes[key] = surface.width * surface.height
         else:

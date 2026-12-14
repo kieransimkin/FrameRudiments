@@ -468,3 +468,60 @@ on this node as on a fractal. A raster camera resamples pixels that are
 already present: it cannot recover detail or reveal scene content outside
 the upstream canvas. For new detail while zooming a fractal, put the camera
 controls on the fractal itself, before rasterization.
+
+## Deep zoom on large bitmap images
+
+Use `bitmap_camera` for a photograph, map or mosaic too big to decode as a
+normal image layer. Unlike [the output camera](#camera-on-any-rendered-output),
+it samples original image detail at render time. The input supplies **only the
+canvas dimensions**. Composite the camera output over any other layer as
+needed; pixels beyond the source boundaries are transparent.
+
+It reads a local [Deep Zoom Image (DZI)](https://openseadragon.github.io/examples/tilesource-dzi/)
+descriptor and sibling `<name>_files/<level>/<column>_<row>.<format>` pyramid,
+with dense JPEG, PNG or WebP tiles. For a regular TIFF, PNG or JPEG, create a
+pyramid once with the separately installed libvips CLI:
+
+```sh
+vips dzsave original.tif atlas --layout dz --tile-size 256 --overlap 1 --suffix .png
+```
+
+Keep `atlas.dzi` and `atlas_files/` together next to the project (or use a
+project-relative path). Normal rendering never downloads tiles. An absent
+or corrupt tile in the requested view is an error, not a lower-quality
+fallback. The optional `bitmap_manifest_sha256` verifies the **descriptor**;
+it does not pin every tile. Keep tile assets immutable for reproducible
+exports, and make them available to each render worker.
+
+```json
+{
+  "nodes": [
+    {"id":"frame","type":"source"},
+    {"id":"photo","type":"bitmap_camera","inputs":["frame"],"bitmap_manifest":"atlas.dzi",
+     "field_camera_timeline":{"clock":"output_seconds","keyframes":[
+       {"at":0,"pan":[0,0],"zoom":1},
+       {"at":12,"pan":[0.069,-0.073],"zoom":53.55925925925926}
+     ]}}
+  ],
+  "output":"photo"
+}
+```
+
+Zoom 1 fits the full image without stretching it. Pan is measured from image
+centre as fractions of its original width and height, with positive Y down.
+Anchor and drift follow the shared camera controls, using the fitted image
+axes rather than the letterbox dimensions. The timeline accepts output seconds,
+source seconds, output beats or source beats; existing named DanceRudiments
+motions and pinned peak recordings can drive the same camera parameters.
+Zoom interpolates geometrically. The loader opens only intersecting tiles at
+the selected detail levels and blends adjacent levels briefly to avoid jumps.
+This is an RGBA8 host effect (`cpu`/`auto`, not strict GPU), not an HDR or FITS
+reader.
+
+For **native maximum detail** without upscaling, use
+`max(source_width / output_width, source_height / output_height)` as the
+end zoom. Higher values are allowed as artistic magnification but cannot
+resolve additional data. For the [Roman Orion mosaic](https://science.nasa.gov/asset/roman/orion-nebula/),
+55,320 × 57,844 source pixels into 1080 × 1080 gives the 53.559× endpoint in
+the example. The original tiled asset is linked from the
+[STScI interactive gallery](https://www.stsci.edu/roman/news-and-events/roman-first-images).

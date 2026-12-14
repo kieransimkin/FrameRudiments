@@ -10,6 +10,7 @@ import math
 from array import array
 from html import escape
 from pathlib import Path
+from random import Random
 import subprocess
 import sys
 import wave
@@ -19,6 +20,7 @@ from dancerudiments_authoring.recording import Recording, RecordingClock, write_
 from PIL import Image, ImageDraw, ImageFont
 
 from framerudiments import CELLULAR_AUTOMATA, GEOMETRIC_FRACTAL_FAMILIES, Project
+from framerudiments.bitmap_camera import DeepZoomBitmap
 from framerudiments.compositor import Compositor
 from framerudiments.demo import create_demo
 from framerudiments.io import write_json
@@ -406,6 +408,55 @@ def install_camera_study(data, field, directory):
         ]
 
 
+BITMAP_STUDIES = (("Native source tiles", "bitmap_camera", {}),
+                  ("Magnified preview", "viewport_camera", {}))
+
+
+def install_bitmap_study(data, kind, directory, font):
+    # Small deterministic fixture: the real Roman mosaic is not a CI download.
+    width, height = WIDTH * 16, HEIGHT * 16
+    plate = Image.new("RGB", (width, height), "#08172a")
+    draw = ImageDraw.Draw(plate)
+    random = Random(72)
+    for _ in range(10500):
+        x = random.randrange(width)
+        y = random.randrange(height)
+        dot = random.randrange(1, 8)
+        color = random.choice(("#255574", "#285854", "#4c3561", "#237268", "#635039"))
+        draw.ellipse((x, y, x+dot, y+dot), fill=color)
+    cx, cy = 3*width//5, 3*height//7
+    for radius in range(46, 390, 17):
+        draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius), outline="#46a6aa", width=2)
+    draw.rectangle((cx-55, cy-36, cx+55, cy+36), fill="#142035", outline="#fac379")
+    draw.text((cx, cy), "ORION  01", font=ImageFont.truetype(str(font), 16),
+              fill="#fff8db", anchor="mm")
+    manifest = directory / "navigation.dzi"
+    manifest.write_text('<Image TileSize="256" Overlap="0" Format="png">'
+                        f'<Size Width="{width}" Height="{height}"/></Image>', encoding="utf-8")
+    bitmap = DeepZoomBitmap(manifest)
+    for level in range(bitmap.max_level+1):
+        w, h = bitmap.level_size(level)
+        small = plate.resize((w, h), Image.Resampling.BOX)
+        for y in range(0, h, 256):
+            for x in range(0, w, 256):
+                tile = bitmap.root / bitmap.tile_name(level, x//256, y//256)
+                tile.parent.mkdir(parents=True, exist_ok=True)
+                small.crop((x, y, min(x+256, w), min(y+256, h))).save(tile)
+    src = dict(id="frame", type="source")
+    base = dict(id="plate", type="bitmap_camera", inputs=["frame"], bitmap_manifest=manifest.name)
+    timeline = dict(clock="output_seconds", keyframes=[
+        dict(at=.15, pan=[0, 0], zoom=1),
+        dict(at=2.55, pan=[cx/width-.5, cy/height-.5], zoom=bitmap.native_zoom((WIDTH, HEIGHT))),
+    ])
+    if kind == "bitmap_camera":
+        base["field_camera_timeline"] = timeline
+        data["effect_graph"] = dict(nodes=[src, base], output="plate")
+    else:
+        view = dict(id="cam", type="viewport_camera", inputs=["plate"], field_camera_timeline=timeline)
+        data["effect_graph"] = dict(nodes=[src, base, view], output="cam")
+    data["effect_graph_controls"] = []
+
+
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -560,15 +611,16 @@ def build(output, font, ffmpeg):
             ("planar-maps", "Eight rational and memory-bearing fractal views (with sound)", PLANAR_MAP_STUDIES),
             ("voxel-sections", "Six new volumes and two automata section studies (with sound)", VOLUME_STUDIES),
             ("camera-flights", "Fractal flights and a reusable raster camera (with sound)", CAMERA_STUDIES),
+            ("bitmap-flights", "Deep zoom: source detail vs magnified output", BITMAP_STUDIES),
         ):
             frames = scratch / slug
             frames.mkdir()
-            frame_count = 60 if slug == "camera-flights" else FRAME_COUNT
+            frame_count = 60 if slug == "camera-flights" else 45 if slug == "bitmap-flights" else FRAME_COUNT
             hashes = [set() for _ in examples]
             audio_path, audio_sha = None, None
             columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2, "orbit-fractals": 2,
                        "voxel-fractals": 2, "reaction-automata": 2, "folded-volumes": 2,
-                       "orbit-traps": 4, "planar-maps": 4, "voxel-sections": 4}.get(slug, 3)
+                       "orbit-traps": 4, "planar-maps": 4, "voxel-sections": 4, "bitmap-flights": 2}.get(slug, 3)
             rows = (len(examples) + columns - 1) // columns
             with ExitStack() as stack:
                 compositors = []
@@ -582,6 +634,8 @@ def build(output, font, ffmpeg):
                             sections=slug in {"section-changes", "rule-choreography"})
                     if slug == "camera-flights":
                         install_camera_study(data, field, project.parent)
+                    if slug == "bitmap-flights":
+                        install_bitmap_study(data, field, project.parent, font)
                     write_json(project, data)
                     compositor = Compositor(Project.load(project))
                     stack.callback(compositor.close)
@@ -598,7 +652,7 @@ def build(output, font, ffmpeg):
                         draw.text((x + 8, y + HEIGHT + 3), label, font=font_face, fill="#fff8db")
                     sheet.save(frames / f"frame-{n:03d}.png")
                     if n == (7 if slug in {"propagating-automata", "reaction-automata"}
-                             else 35 if slug == "camera-flights" else 18):
+                             else 43 if slug == "bitmap-flights" else 35 if slug == "camera-flights" else 18):
                         sheet.save(output / f"{slug}.png")
             if any(len(values) < 2 for values in hashes):
                 raise RuntimeError(f"Static gallery examples: {[x[0] for x, h in zip(examples, hashes) if len(h) < 2]}")
@@ -634,7 +688,7 @@ def build(output, font, ffmpeg):
         '<style>body{margin:2rem auto;padding:0 1rem;max-width:68rem;background:#071124;'
         'color:#fff8db;font:1rem system-ui}a{color:#2ef1c4}video{width:100%;height:auto}</style>'
         '<a href="../">Visualisation Atlas</a><h1>Procedural imagery</h1>'
-        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the last eight with '
+        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the musical studies with '
         'sound for straight and swung timing, cue resets, section changes, timed rule changes, '
         'beat-locked orbit traps, smoothly swept 3D sections, and cameras on both fractals and raster output.</p>' + blocks +
         '<a href="evidence.json">Render evidence</a></html>\n', encoding="utf-8")

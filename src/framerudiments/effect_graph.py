@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from copy import deepcopy
 from collections.abc import Mapping
 from math import isfinite
+from pathlib import Path
 from PIL import Image, ImageColor
 
 from .effect_graph_parameters import GENERIC_DEFAULTS, generic_control_bounds, graph_parameter_descriptors
@@ -19,6 +20,7 @@ from .effect_graph_fields import (
     render_procedural_field, validate_field,
 )
 from .field_choreography import FieldChoreography
+from .bitmap_camera import BITMAP_FIELDS, DeepZoomBitmap, validate_bitmap_camera
 from .fractal_camera import CAMERA_RANGES, VIEWPORT_BORDERS, VIEWPORT_FIELDS, render_viewport_camera, validate_viewport_camera
 from .effect_graph_raster import (
     RASTER_CONTROLS, RASTER_ENUMS, RASTER_FIELDS, raster_capabilities,
@@ -78,13 +80,14 @@ MAX_NODES = 256
 MAX_INPUTS = 32
 TRANSITION_KINDS = {'transition', 'gl_transition', 'layer_transition'}
 KINDS = {'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
-         'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter', 'viewport_camera'}
+         'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter', 'viewport_camera', 'bitmap_camera'}
 TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', *GEOMETRIC_STYLES}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
     'layer_transition': {'progress', *SHARD_CONTROL_RANGES, *TEAR_CONTROL_RANGES},
     'filter': set(FILTER_CONTROLS),
     'procedural_field': set(FIELD_CONTROLS),
+    'bitmap_camera': set(CAMERA_RANGES),
     'viewport_camera': {*CAMERA_RANGES, 'field_camera_border'},
     'raster_effect': set(RASTER_CONTROLS),
     'spatial_warp': set(WARP_CONTROLS),
@@ -145,7 +148,9 @@ class Node:
 class EffectGraph:
     """Validate a bounded DAG and execute using immutable-by-contract RGBA inputs."""
 
-    def __init__(self, spec: dict):
+    def __init__(self, spec: dict, *, asset_base=None):
+        self.asset_base = Path(asset_base).resolve() if asset_base is not None else None
+        self.bitmap_assets = {}
         spec, self.chain_expansions = expand_transition_chains(spec, max_nodes=MAX_NODES)
         if not isinstance(spec, dict) or set(spec) != {'nodes', 'output'}:
             raise ValueError('graph must contain exactly nodes and output')
@@ -159,7 +164,7 @@ class EffectGraph:
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
-                               'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
+                               'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
             if kind != 'transition' and METEOR_FIELDS.intersection(entry):
@@ -178,8 +183,10 @@ class EffectGraph:
                 validate_style(entry)
             if kind != 'spatial_warp' and WARP_FIELDS & entry.keys():
                 raise ValueError('warp properties require a spatial_warp node')
-            if kind not in {'procedural_field', 'viewport_camera'} and FIELD_FIELDS & entry.keys():
+            if kind not in {'procedural_field', 'viewport_camera', 'bitmap_camera'} and FIELD_FIELDS & entry.keys():
                 raise ValueError('field properties require a procedural_field or viewport_camera node')
+            if BITMAP_FIELDS & entry.keys() and kind != 'bitmap_camera':
+                raise ValueError('bitmap properties require a bitmap_camera node')
             if 'field_camera_border' in entry and kind != 'viewport_camera':
                 raise ValueError('camera border requires a viewport_camera node')
             if kind != 'raster_effect' and RASTER_FIELDS & entry.keys():
@@ -211,6 +218,8 @@ class EffectGraph:
                 validate_field(entry, len(inputs))
             if kind == 'viewport_camera':
                 validate_viewport_camera(entry, len(inputs))
+            if kind == 'bitmap_camera':
+                validate_bitmap_camera(entry, len(inputs))
             if kind == 'raster_effect':
                 validate_raster(entry, len(inputs))
             if kind == 'spatial_warp':
@@ -435,7 +444,7 @@ class EffectGraph:
         configs = self._resolved_configs(parameter_values)
         result = EffectGraph({'nodes': [deepcopy(configs.get(key, node.config))
                                        for key, node in self.nodes.items()],
-                              'output': self.output})
+                              'output': self.output}, asset_base=self.asset_base)
         result.chain_expansions = deepcopy(self.chain_expansions)
         return result
 
@@ -489,7 +498,7 @@ class EffectGraph:
     def base_control_value(self, node_id, property_name):
         self.validate_control_target(node_id, property_name)
         config = self.nodes[node_id].config
-        if self.nodes[node_id].kind == 'viewport_camera':
+        if self.nodes[node_id].kind in {'viewport_camera', 'bitmap_camera'}:
             if property_name in CAMERA_RANGES:
                 return field_control_base(config, property_name)
             if property_name == 'field_camera_border':
@@ -563,7 +572,7 @@ class EffectGraph:
             node_id, property_name = target
             node = self.nodes.get(node_id)
             self.validate_control_target(node_id, property_name)
-            if node.kind == 'viewport_camera' and property_name in CAMERA_RANGES:
+            if node.kind in {'viewport_camera', 'bitmap_camera'} and property_name in CAMERA_RANGES:
                 configs[node_id] = field_control_apply(configs.get(node_id, node.config), property_name, value)
                 continue
             if node.kind == 'procedural_field' and property_name != 'opacity':
@@ -669,6 +678,8 @@ class EffectGraph:
                 validate_layer_transition(config)
             if self.nodes[key].kind == 'filter':
                 validate_filter(config, len(self.nodes[key].inputs))
+            if self.nodes[key].kind == 'bitmap_camera':
+                validate_bitmap_camera(config, len(self.nodes[key].inputs))
             if self.nodes[key].kind == 'viewport_camera':
                 validate_viewport_camera(config, len(self.nodes[key].inputs))
             if self.nodes[key].kind == 'procedural_field':
@@ -827,6 +838,20 @@ class EffectGraph:
                     result, raster_alpha = render_raster_with_alpha(
                         inputs[0], config, original_alpha=original_alphas[node.inputs[0]],
                     )
+                elif kind == 'bitmap_camera':
+                    if gpu_strict:
+                        from .effect_graph_gpu import GPUUnsupported
+                        raise GPUUnsupported('bitmap_camera GPU execution is not implemented; use cpu or auto')
+                    if gpu_backend is not None:
+                        gpu_backend.last_dispatch['cpu_fallbacks'] += 1
+                    if key not in self.bitmap_assets:
+                        manifest = Path(config['bitmap_manifest'])
+                        if not manifest.is_absolute():
+                            if self.asset_base is None:
+                                raise ValueError('relative bitmap_manifest requires the project asset directory')
+                            manifest = self.asset_base / manifest
+                        self.bitmap_assets[key] = DeepZoomBitmap(manifest, digest=config.get('bitmap_manifest_sha256'))
+                    result = self.bitmap_assets[key].render(inputs[0].size, config)
                 elif kind == 'viewport_camera':
                     if gpu_strict:
                         from .effect_graph_gpu import GPUUnsupported
@@ -1001,7 +1026,7 @@ class EffectGraph:
                 original_alphas[key] = raster_alpha
             elif kind in {'spatial_warp', 'viewport_camera'}:
                 original_alphas[key] = warped_alpha
-            elif kind in {'source', 'composite', 'procedural_field', 'transition', 'gl_transition'}:
+            elif kind in {'source', 'composite', 'procedural_field', 'bitmap_camera', 'transition', 'gl_transition'}:
                 original_alphas[key] = result.getchannel('A')
             else:
                 original_alphas[key] = original_alphas[node.inputs[0]]
