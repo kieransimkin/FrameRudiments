@@ -17,6 +17,8 @@ and root-basin fractals, with shapes that can move to the beat.
 add new parameter and Julia-plane views.
 [3D volume studies](docs/fractal-library.md#folded-bulbs-quaternion-parameters-and-3d-lattices)
 add folded bulbs, quaternion parameters and periodic lattices, with smoothly swept slices and slabs.
+[Camera flights](docs/fractal-library.md#camera-flights-pan-and-zoom)
+keyframe pan and zoom, with beat and peak modulation for fractals and any rendered node.
 
 [Channel-only colour grading](docs/channel-grade-performance.md) uses native
 lookup tables for brightness, contrast, gamma and posterization, preserving the

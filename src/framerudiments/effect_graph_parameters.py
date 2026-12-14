@@ -249,7 +249,10 @@ def graph_parameter_descriptors(graph, node_id, *, active_only=False):
     node = graph.nodes.get(node_id)
     if node is None:
         raise ValueError('unknown graph node for parameter discovery')
+    from .fractal_camera import viewport_parameter_descriptors
+
     functions = {
+        'viewport_camera': viewport_parameter_descriptors,
         'procedural_field': field_parameter_descriptors,
         'raster_effect': raster_parameter_descriptors,
         'spatial_warp': spatial_parameter_descriptors,

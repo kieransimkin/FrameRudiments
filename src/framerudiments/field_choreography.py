@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from math import ceil, floor
 
 from .field_sections import compile_sections, parse_sections
+from .fractal_camera import CameraTimeline
 
 from .io import fields, integer, number
 from .particle_timing import EPSILON, MAX_SIGNAL_SAMPLES, BeatCells, SignalSchedule
@@ -144,7 +145,7 @@ def parse_choreography(config):
     from .cellular_automata import AUTOMATA, authored_cells, timed_rule_fields
     from .effect_graph_fields import FIELD_ENUMS, field_control_apply
 
-    raw = config["field_choreography"]
+    raw = config.get("field_choreography", {})
     fields(raw, {"clock", "tracks", "automaton", "restart", "sections"}, "field_choreography")
     restart = raw.get("restart", {})
     fields(restart, {"beats", "cue_labels"}, "field restart")
@@ -243,7 +244,7 @@ def parse_choreography(config):
             inputs.append(Input(kind, source, canonical, offset, rule=True))
 
     sections = parse_sections(raw.get("sections", []), config, owns_generation=lattice is not None)
-    if not tracks and lattice is None and not sections:
+    if not tracks and lattice is None and not sections and "field_choreography" in config:
         raise ValueError("field choreography needs tracks, sections or an automaton clock")
     return clock, tracks, lattice, tuple(inputs), restart_beats, restart_cues, sections
 
@@ -255,6 +256,7 @@ class FieldChoreography:
         (self.clock, self.tracks, self.lattice, self.inputs, self.restart_beats, self.restart_cues,
          self.sections) = parse_choreography(config)
         self.config = config
+        self.camera = CameraTimeline(config) if "field_camera_timeline" in config else None
         self.section_lanes = ()
         self.requires_cues = bool(self.restart_cues or any(row.kind == "cue_labels" for row in self.inputs)
                                   or any(section.cues for section in self.sections))
@@ -392,8 +394,11 @@ class FieldChoreography:
 
         if not self.bound_project and (self.requires_cues or any(row.kind != "beats" for row in self.inputs)):
             raise ValueError("field input, restart and section schedules require a bound project")
+        values = self.camera.values(context) if self.camera else {}
+        if not self.tracks and not self.section_lanes:
+            return values
         _, local = self.local_position(context) if position is None else position
-        values = {name: track.sample(local) for name, track in self.tracks.items()}
+        values.update({name: track.sample(local) for name, track in self.tracks.items()})
         beat = self.beat(context)
         for lane in self.section_lanes:
             weight = lane.weight(beat)
@@ -416,14 +421,15 @@ class FieldChoreography:
         return values
 
     def values(self, context):
+        if self.lattice is None:
+            return self.property_values(context), (), ()
         section, beat = position = self.local_position(context)
         values = self.property_values(context, position=position)
         events, edits = (), ()
-        if self.lattice is not None:
-            cycle, tick = self.lattice.position(beat)
-            values["field_ca_generation"] = tick
-            if beat >= self.lattice.origin - EPSILON:
-                events = tuple((step, cells) for step, cells in self.cycles.get((section, cycle), ()) if step <= tick)
-                edits = tuple((step, updates) for step, updates in self.rule_cycles.get((section, cycle), ())
-                              if step <= tick)
+        cycle, tick = self.lattice.position(beat)
+        values["field_ca_generation"] = tick
+        if beat >= self.lattice.origin - EPSILON:
+            events = tuple((step, cells) for step, cells in self.cycles.get((section, cycle), ()) if step <= tick)
+            edits = tuple((step, updates) for step, updates in self.rule_cycles.get((section, cycle), ())
+                          if step <= tick)
         return values, events, edits

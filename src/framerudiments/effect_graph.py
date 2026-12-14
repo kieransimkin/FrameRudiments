@@ -19,6 +19,7 @@ from .effect_graph_fields import (
     render_procedural_field, validate_field,
 )
 from .field_choreography import FieldChoreography
+from .fractal_camera import CAMERA_RANGES, VIEWPORT_BORDERS, VIEWPORT_FIELDS, render_viewport_camera, validate_viewport_camera
 from .effect_graph_raster import (
     RASTER_CONTROLS, RASTER_ENUMS, RASTER_FIELDS, raster_capabilities,
     raster_control_apply, raster_control_base, render_raster_with_alpha, validate_raster,
@@ -77,13 +78,14 @@ MAX_NODES = 256
 MAX_INPUTS = 32
 TRANSITION_KINDS = {'transition', 'gl_transition', 'layer_transition'}
 KINDS = {'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
-         'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter'}
+         'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter', 'viewport_camera'}
 TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', *GEOMETRIC_STYLES}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
     'layer_transition': {'progress', *SHARD_CONTROL_RANGES, *TEAR_CONTROL_RANGES},
     'filter': set(FILTER_CONTROLS),
     'procedural_field': set(FIELD_CONTROLS),
+    'viewport_camera': {*CAMERA_RANGES, 'field_camera_border'},
     'raster_effect': set(RASTER_CONTROLS),
     'spatial_warp': set(WARP_CONTROLS),
     'layer_style': set(STYLE_CONTROLS),
@@ -109,6 +111,7 @@ CONTROL_TARGETS['composite'] = {'opacity', 'mode'}
 ENUM_CONTROLS = {
     'filter': FILTER_ENUMS,
     'procedural_field': FIELD_ENUMS,
+    'viewport_camera': {'field_camera_border': VIEWPORT_BORDERS},
     'raster_effect': RASTER_ENUMS,
     'spatial_warp': WARP_ENUMS,
     'layer_style': STYLE_ENUMS,
@@ -156,7 +159,7 @@ class EffectGraph:
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
-                               'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
+                               'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
             if kind != 'transition' and METEOR_FIELDS.intersection(entry):
@@ -175,8 +178,10 @@ class EffectGraph:
                 validate_style(entry)
             if kind != 'spatial_warp' and WARP_FIELDS & entry.keys():
                 raise ValueError('warp properties require a spatial_warp node')
-            if kind != 'procedural_field' and FIELD_FIELDS & entry.keys():
-                raise ValueError('field properties require a procedural_field node')
+            if kind not in {'procedural_field', 'viewport_camera'} and FIELD_FIELDS & entry.keys():
+                raise ValueError('field properties require a procedural_field or viewport_camera node')
+            if 'field_camera_border' in entry and kind != 'viewport_camera':
+                raise ValueError('camera border requires a viewport_camera node')
             if kind != 'raster_effect' and RASTER_FIELDS & entry.keys():
                 raise ValueError('raster properties require a raster_effect node')
             if kind != 'filter' and FILTER_FIELDS & entry.keys():
@@ -204,6 +209,8 @@ class EffectGraph:
                 validate_filter(entry, len(inputs))
             if kind == 'procedural_field':
                 validate_field(entry, len(inputs))
+            if kind == 'viewport_camera':
+                validate_viewport_camera(entry, len(inputs))
             if kind == 'raster_effect':
                 validate_raster(entry, len(inputs))
             if kind == 'spatial_warp':
@@ -273,7 +280,7 @@ class EffectGraph:
         budget = {'samples': 0, 'cells': 0}
         for key in self.order:
             cfg = self.nodes[key].config
-            if 'field_choreography' in cfg:
+            if {'field_choreography', 'field_camera_timeline'} & cfg.keys():
                 program = FieldChoreography(cfg)
                 program.bind(budget=budget)
                 self.field_choreography[key] = program
@@ -482,6 +489,11 @@ class EffectGraph:
     def base_control_value(self, node_id, property_name):
         self.validate_control_target(node_id, property_name)
         config = self.nodes[node_id].config
+        if self.nodes[node_id].kind == 'viewport_camera':
+            if property_name in CAMERA_RANGES:
+                return field_control_base(config, property_name)
+            if property_name == 'field_camera_border':
+                return config.get(property_name, 'transparent')
         if self.nodes[node_id].kind == 'procedural_field' and property_name != 'opacity':
             return field_control_base(config, property_name)
         if self.nodes[node_id].kind == 'raster_effect' and property_name != 'opacity':
@@ -532,7 +544,8 @@ class EffectGraph:
         if context is not None:
             for key, program in self.field_choreography.items():
                 config = dict(self.nodes[key].config)
-                config.pop('field_choreography')
+                config.pop('field_choreography', None)
+                config.pop('field_camera_timeline', None)
                 values, inputs, edits = program.values(context)
                 for prop, value in values.items():
                     if prop == 'opacity':
@@ -550,6 +563,9 @@ class EffectGraph:
             node_id, property_name = target
             node = self.nodes.get(node_id)
             self.validate_control_target(node_id, property_name)
+            if node.kind == 'viewport_camera' and property_name in CAMERA_RANGES:
+                configs[node_id] = field_control_apply(configs.get(node_id, node.config), property_name, value)
+                continue
             if node.kind == 'procedural_field' and property_name != 'opacity':
                 configs[node_id] = field_control_apply(configs.get(node_id, node.config), property_name, value)
                 continue
@@ -653,6 +669,8 @@ class EffectGraph:
                 validate_layer_transition(config)
             if self.nodes[key].kind == 'filter':
                 validate_filter(config, len(self.nodes[key].inputs))
+            if self.nodes[key].kind == 'viewport_camera':
+                validate_viewport_camera(config, len(self.nodes[key].inputs))
             if self.nodes[key].kind == 'procedural_field':
                 program = self.field_choreography.get(key)
                 if program and program.lattice and config.get('field_type') not in AUTOMATA:
@@ -809,6 +827,14 @@ class EffectGraph:
                     result, raster_alpha = render_raster_with_alpha(
                         inputs[0], config, original_alpha=original_alphas[node.inputs[0]],
                     )
+                elif kind == 'viewport_camera':
+                    if gpu_strict:
+                        from .effect_graph_gpu import GPUUnsupported
+                        raise GPUUnsupported('viewport_camera GPU execution is not implemented; use cpu or auto')
+                    if gpu_backend is not None:
+                        gpu_backend.last_dispatch['cpu_fallbacks'] += 1
+                    result, warped_alpha = render_viewport_camera(
+                        inputs[0], config, original_alpha=original_alphas[node.inputs[0]])
                 elif kind == 'spatial_warp':
                     validate_spatial(config, len(inputs))
                     from .effect_graph_gpu import GPUUnsupported
@@ -973,7 +999,7 @@ class EffectGraph:
                     original_alphas[key] = result.getchannel('A') if owner == key else original_alphas[owner]
             elif kind == 'raster_effect':
                 original_alphas[key] = raster_alpha
-            elif kind == 'spatial_warp':
+            elif kind in {'spatial_warp', 'viewport_camera'}:
                 original_alphas[key] = warped_alpha
             elif kind in {'source', 'composite', 'procedural_field', 'transition', 'gl_transition'}:
                 original_alphas[key] = result.getchannel('A')

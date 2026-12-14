@@ -23,6 +23,10 @@ from .fractals import (
     projected_volume_coordinates,
 )
 from .orbit_traps import TRAP_DEFAULTS, TRAP_ENUMS, TRAP_RANGES, configured_trap, orbit_step_cost
+from .fractal_camera import (
+    CAMERA_CLOCKS, CAMERA_DEFAULTS, CAMERA_EASINGS, CAMERA_MODES, CAMERA_PAN_PATHS, CAMERA_RANGES,
+    MAX_CAMERA_KEYS, CameraTimeline, camera_coordinates, camera_enabled,
+)
 from .planar_maps import (
     ADVANCED_PLANAR_FAMILIES, MAGNET_FAMILIES, PHOENIX_FAMILIES, SPIDER_FAMILIES, MAGNET_COLORS,
     advanced_planar_field,
@@ -63,6 +67,7 @@ FIELD_ENUMS = {
 }
 FIELD_RANGES = {
     **TRAP_RANGES,
+    **CAMERA_RANGES,
     'field_map_constant.x': (-4, 4), 'field_map_constant.y': (-4, 4),
     'field_phoenix_feedback.x': (-1.5, 1.5), 'field_phoenix_feedback.y': (-1.5, 1.5),
     'field_spider_memory': (0, 1), 'field_magnet_tolerance': (1e-10, .01),
@@ -121,6 +126,7 @@ FIELD_RANGES = {
 }
 FIELD_DEFAULTS = {
     **TRAP_DEFAULTS,
+    **CAMERA_DEFAULTS,
     'field_map_constant': [.54, .08], 'field_phoenix_feedback': [-.5, 0.],
     'field_spider_memory': .5, 'field_magnet_tolerance': 1e-4, 'field_magnet_color': 'split',
     'field_type': 'noise', 'field_output': 'grayscale', 'field_alpha_source': 'opaque',
@@ -167,10 +173,11 @@ FIELD_DEFAULTS = {
     'field_ca_slice': .5, 'field_ca_view': 'oblique',
     'field_ca_boundary': 'fixed', 'field_ca_neighborhood': 'moore', 'field_ca_seed_mode': 'auto',
 }
-FIELD_FIELDS = frozenset(FIELD_DEFAULTS) | {'field_palette', 'field_ca_initial', 'field_choreography'}
+FIELD_FIELDS = frozenset(FIELD_DEFAULTS) | {'field_palette', 'field_ca_initial', 'field_choreography', 'field_camera_timeline'}
 FIELD_CONTROLS = frozenset(FIELD_ENUMS) | frozenset(FIELD_RANGES)
 _VECTORS = {
     'field_scale', 'field_center', 'field_offset', 'field_julia_c',
+    'field_camera_pan', 'field_camera_anchor', 'field_camera_drift',
     'field_fractal_center', 'field_newton_center', 'field_trap_center', 'field_map_constant', 'field_phoenix_feedback',
 }
 _INTEGERS = {
@@ -248,6 +255,10 @@ def validate_field(config, input_count=None):
     _number(config.get('opacity', 1), 'opacity', (0, 1))
     validate_overlay(_palette_config(config))
     family = config.get('field_type')
+    if family not in FRACTAL_FAMILIES and ('field_camera_timeline' in config or camera_enabled(config)):
+        raise ValueError('fractal camera controls require a fractal field')
+    if 'field_camera_timeline' in config:
+        CameraTimeline(config)
     if (config.get('field_trap_shape', 'none') != 'none' and config.get('field_trap_mix', 1)
             and family not in TRAP_FAMILIES):
         raise ValueError('active orbit traps require a planar escape-time or root-basin fractal')
@@ -445,6 +456,8 @@ def _active(config):
         # Rotation does not change radial scalar distance.
         if kind not in {'radial', 'rings'}:
             active.add('field_angle')
+    if kind in FRACTAL_FAMILIES:
+        active.update(CAMERA_DEFAULTS)
     if kind in TRAP_FAMILIES:
         active.add('field_trap_shape')
         shape = config.get('field_trap_shape', 'none')
@@ -506,7 +519,9 @@ def field_parameter_descriptors(config=None, *, input_count=None):
                         'field_julia_iterations', 'field_fractal_iterations',
                         'field_newton_iterations',
                     } else
-                    'field_units' if name == 'field_phase' else
+                    'field_units' if name in {'field_phase', 'field_camera_anchor.x', 'field_camera_anchor.y',
+                                                'field_camera_drift.x', 'field_camera_drift.y'} else
+                    'formula_units' if base == 'field_camera_pan' else
                     'integer' if name in _INTEGERS else 'ratio')
             bounds = (0, 1) if name == 'opacity' else FIELD_RANGES[name]
             family = config.get('field_type')
@@ -561,6 +576,14 @@ def field_capabilities(config=None, *, input_count=None):
     if family in FRACTAL_FAMILIES:
         prefix = ('field_julia' if family == 'julia' else
                   'field_newton' if family in ROOT_BASIN_FAMILIES else 'field_fractal')
+        result['fractal_camera'] = {
+            'timeline': 'field_camera_timeline', 'clocks': list(CAMERA_CLOCKS), 'modes': list(CAMERA_MODES),
+            'easings': list(CAMERA_EASINGS), 'pan_paths': list(CAMERA_PAN_PATHS),
+            'max_keys': MAX_CAMERA_KEYS, 'zoom_interpolation': 'geometric',
+            'zoom_range': list(CAMERA_RANGES['field_camera_zoom']),
+            'viewport': 'projected volume' if family in VOLUME_FRACTALS else 'formula plane',
+            'configured': deepcopy(config.get('field_camera_timeline')),
+        }
         result['fractal'] = {
             'family': family,
             'available_families': sorted(FRACTAL_FAMILIES),
@@ -626,6 +649,10 @@ def _band(coordinate, duty, softness):
 def _scalar(u, v, config, ca=None):
     import numpy as np
     kind, phase = config.get('field_type', 'noise'), config.get('field_phase', 0)
+    if kind in FRACTAL_FAMILIES:
+        prefix = ('field_julia' if kind == 'julia' else
+                  'field_newton' if kind in ROOT_BASIN_FAMILIES else 'field_fractal')
+        u, v = camera_coordinates(u, v, config, prefix)
     seed = config.get('field_seed', 0)
     if kind == 'constant':
         value = np.full_like(u, config.get('field_value', .5))

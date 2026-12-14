@@ -323,3 +323,81 @@ DanceRudiments mappings. Section work is admitted before volume allocation.
 References: [Daniel White's Mandelbulb account](https://www.skytopia.com/project/fractal/mandelbulb),
 [quaternion parameter and Julia sets](https://www.sciencedirect.com/science/article/pii/S0898122107001447),
 and [Gandy et al. on nodal approximations](https://doi.org/10.1016/S0009-2614(00)01418-4).
+
+## Camera flights: pan and zoom
+
+A fractal's camera samples new formula coordinates, rather than enlarging a
+previous frame. It works on planar, root-basin, geometric and projected 3D
+fields. Pan does not change the Julia constant, a root-basin formula or where
+an orbit trap sits in the formula plane. The same camera timeline and native
+bindings also work **after any rendered effect** using a
+[`viewport_camera` graph node](project-format.md#camera-on-any-rendered-output).
+
+```json
+{
+  "id": "flight",
+  "type": "procedural_field",
+  "inputs": ["frame"],
+  "field_type": "mandelbrot",
+  "field_scale": [65, 65],
+  "field_fractal_iterations": 132,
+  "field_camera_timeline": {
+    "clock": "beat",
+    "mode": "hold",
+    "keyframes": [
+      {"at": 0, "pan": [0, 0], "zoom": 1, "easing": "ease_in"},
+      {"at": 2, "pan": [-0.08, 0.12], "zoom": 2.6},
+      {"at": 5, "pan": [-0.242, 0.135], "zoom": 24},
+      {"at": 8, "pan": [-0.243644, 0.131826], "zoom": 150}
+    ]
+  }
+}
+```
+
+- **Time:** `beat` follows the continuous song grid across repeats;
+  `source_beat` and `source_seconds` follow the repeating source;
+  `output_seconds` uses elapsed output time. No resampling or audio offset
+  is introduced. `hold` stops on the final key, `loop` starts the path
+  again, and `ping_pong` retraces it. Before the first key the pose holds.
+- **Paths:** zoom interpolates geometrically, so 1× to 100× is 10× at the
+  linear midpoint. `pan_path: "zoom_weighted"` (default) slows movement
+  through formula coordinates as the view magnifies; `"linear"` moves
+  in straight coordinate time. Easing can be set globally or per outgoing
+  segment: `linear`, `smoothstep`, `ease_in`, `ease_out`, or `step`.
+  Between 2 and 256 keys are supported. A missing channel inherits its
+  previous value; a channel absent from every key is not driven.
+- **Static or musical control:** `field_camera_pan.x/y` are world offsets
+  from the existing family centre. `field_camera_zoom` multiplies the
+  family zoom. `field_camera_anchor.x/y` chooses the on-screen point in
+  field units that zoom holds still; 0 is the field centre.
+  `field_camera_drift.x/y` adds a visible nudge of the same size at any
+  magnification. All are ordinary graph control targets. Use
+  `combine: "multiply"` for a peak-driven zoom accent, or `"add"`
+  for native drift. Beat tracks, cue sections, Performance Score and
+  finite takes can also control the camera.
+- **Limits:** zoom is 1/64× to 1,048,576× at ordinary floating-point
+  precision. This is not arbitrary-precision deep-zoom perturbation.
+  A 3D field uses the camera on its projected image coordinates; its
+  voxel azimuth and elevation remain separate.
+
+Here are two independent graph bindings. Use a real checksum and axis name
+from the project's saved peak recording. The analysis `value` axis below
+carries the shaped transient rather than the raw recording level.
+
+```json
+[
+  {
+    "node": "flight", "property": "field_camera_drift.y", "axis": "x",
+    "motion": {"kind": "named", "pattern": "sway"},
+    "range": [-0.05, 0.05], "combine": "add"
+  },
+  {
+    "node": "flight", "property": "field_camera_zoom", "axis": "value",
+    "motion": {"kind": "analysis", "axes": ["kick_peak"], "response": "pulse",
+               "release_seconds": 0.18,
+               "file": {"path": "peaks.json",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}},
+    "range": [1, 1.25], "combine": "multiply"
+  }
+]
+```

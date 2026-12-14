@@ -381,19 +381,28 @@ def render_spatial_warp_with_alpha(image, config, *, map_image=None, original_al
     row tiles become floating point. Visible colour and original alpha use the
     same inverse map, so downstream original-alpha styles follow deformed ink.
     """
-    import numpy as np
-
     validate_spatial(config, 1 + (map_image is not None))
     validate_spatial_images(image, map_image=map_image, original_alpha=original_alpha)
     if type(tile_rows) is not int or not 1 <= tile_rows <= 256:
         raise ValueError('tile_rows must be 1..256')
     if spatial_is_identity(config) or spatial_map_is_transparent(map_image):
         return image.copy(), original_alpha.copy() if original_alpha is not None else None
+    return render_mapped_with_alpha(
+        image, lambda x, y, field: _coordinates(x, y, image.size, config, field),
+        map_image=map_image, original_alpha=original_alpha,
+        border=config.get('warp_border', 'transparent'), mix=config.get('warp_mix', 1), tile_rows=tile_rows,
+    )
+
+
+def render_mapped_with_alpha(image, inverse, *, map_image=None, original_alpha=None,
+                             border='transparent', mix=1., tile_rows=TILE_ROWS):
+    """Internal bounded premultiplied sampler shared by graph spatial effects."""
+    import numpy as np
+
     source = np.asarray(image, dtype=np.uint8)
     lineage = np.asarray(original_alpha, dtype=np.uint8) if original_alpha is not None else None
     out = Image.new('RGBA', image.size)
     out_alpha = Image.new('L', image.size) if lineage is not None else None
-    border, mix = config.get('warp_border', 'transparent'), config.get('warp_mix', 1)
     tile_rows = min(tile_rows, max(1, MAX_TILE_PIXELS // image.width))
     for top in range(0, image.height, tile_rows):
         bottom = min(image.height, top + tile_rows)
@@ -401,7 +410,7 @@ def render_spatial_warp_with_alpha(image, config, *, map_image=None, original_al
         y += top
         field = (np.asarray(map_image.crop((0, top, image.width, bottom)), dtype=np.float64) / 255
                  if map_image is not None else None)
-        sx, sy = _coordinates(x, y, image.size, config, field)
+        sx, sy = inverse(x, y, field)
         if border == 'transparent':
             premul, alpha = _sample(source, sx, sy)
         else:

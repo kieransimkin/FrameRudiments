@@ -422,3 +422,49 @@ temporal controls, and actual full-frame engine input/palette consumers. Shared
 constructor fields, configuration-specific applicability and fixed source,
 allocation and history identities remain explicit. The guide includes actual
 60 fps demonstrations and the reproduction path.
+
+## Camera on any rendered output
+
+A `viewport_camera` node takes one RGBA input from any effect graph node.
+Put it after a raster effect, a particle or sprite layer, or the completed
+`frame` surface to move the whole composition. A native layer such as
+`layer:particles` can be used directly as the source. This is useful for
+any renderer whose output is already pixels.
+
+```json
+{
+  "effect_graph": {
+    "nodes": [
+      {"id": "frame", "type": "source"},
+      {"id": "crt", "type": "raster_effect", "inputs": ["frame"], "raster_type": "crt"},
+      {
+        "id": "view", "type": "viewport_camera", "inputs": ["crt"],
+        "field_camera_border": "transparent",
+        "field_camera_timeline": {
+          "clock": "source_seconds",
+          "keyframes": [
+            {"at": 0, "pan": [0, 0.16], "zoom": 2.4},
+            {"at": 2, "pan": [-0.1, 0.05], "zoom": 1.6},
+            {"at": 4, "pan": [0, 0], "zoom": 1}
+          ]
+        }
+      }
+    ],
+    "output": "view"
+  }
+}
+```
+
+The camera keeps the output canvas the same size. Pan, anchor and drift are
+fractions of the input width and height, measured from its centre; positive
+pan looks right or down. Border choices are `transparent` (default),
+`clamp`, `repeat` and `mirror`. It uses alpha-correct bilinear sampling
+and transforms original-alpha lineage along with the visible image. An
+identity camera preserves the input bytes. It runs on the CPU, including
+when the graph uses automatic backend selection.
+
+Use the same [timeline and audio-driven bindings](fractal-library.md#camera-flights-pan-and-zoom)
+on this node as on a fractal. A raster camera resamples pixels that are
+already present: it cannot recover detail or reveal scene content outside
+the upstream canvas. For new detail while zooming a fractal, put the camera
+controls on the fractal itself, before rasterization.

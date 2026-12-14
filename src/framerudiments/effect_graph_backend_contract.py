@@ -16,7 +16,7 @@ from .effect_graph_surface_transport import bridge_contract, transport_capabilit
 
 GPU_KINDS = frozenset({'matte', 'chroma_key', 'spectral_displacement',
                        'transition', 'gl_transition', 'chromatic_displacement', 'filter', 'spatial_warp'})
-CPU_EFFECTS = frozenset({'layer_style', 'raster_effect', 'procedural_field', 'layer_transition'})
+CPU_EFFECTS = frozenset({'layer_style', 'raster_effect', 'procedural_field', 'layer_transition', 'viewport_camera'})
 HOST_KINDS = frozenset({'source', 'copy', 'opacity', 'composite'})
 KNOWN_KINDS = GPU_KINDS | CPU_EFFECTS | HOST_KINDS
 MAX_GPU_MORPH_RADIUS = 16
@@ -397,7 +397,7 @@ def plan_effect_graph(graph, source_surfaces, *, mode='cpu', gpu_backend=None,
                 raise ValueError(f'{key}: graph input dimensions must match')
         surfaces[key] = surface
         if node.kind in {'source', 'transition', 'gl_transition', 'composite', 'procedural_field',
-                          'spatial_warp', 'raster_effect'}:
+                          'spatial_warp', 'raster_effect', 'viewport_camera'}:
             owners[key] = key
             alpha_bytes[key] = surface.width * surface.height
         else:
@@ -451,7 +451,7 @@ def plan_effect_graph(graph, source_surfaces, *, mode='cpu', gpu_backend=None,
                                       'GL shader has no CPU fallback for intermediate progress', key))
         if node.kind == 'filter' and surface.width * surface.height > 16_777_216:
             errors.append(_diagnostic('filter_pixel_limit', 'Filter canvas exceeds 16M pixel budget', key))
-        if node.kind in {'spatial_warp', 'raster_effect', 'procedural_field'}:
+        if node.kind in {'spatial_warp', 'raster_effect', 'procedural_field', 'viewport_camera'}:
             # Their public kernels all enforce 8K pixel/16K dimension ceilings.
             if surface.width * surface.height > 33_177_600:
                 errors.append(_diagnostic('effect_pixel_limit', 'Effect canvas exceeds 8K pixel budget', key))

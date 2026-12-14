@@ -359,6 +359,53 @@ VOLUME_STUDIES = (
                           for z in range(-4, 5) if x*x+y*y+z*z <= 16],
         field_ca_generation=105)),
 )
+CAMERA_STUDIES = (
+    ("Mandelbrot / deep flight", "mandelbrot", dict(
+        field_scale=[65, 65], field_fractal_iterations=132, field_gamma=.56, field_fractal_orbit_radius=0,
+        field_camera_timeline=dict(clock="beat", keyframes=[
+            dict(at=0, pan=[0, 0], zoom=1, easing="ease_in"), dict(at=2, pan=[-.244, .133], zoom=3.4),
+            dict(at=5, pan=[-.24364, .1318], zoom=24, easing="linear"),
+            dict(at=8, pan=[-.243644, .131826], zoom=150),
+        ]))),
+    ("Julia / peaks and sway", "julia", dict(
+        field_scale=[60, 60], field_julia_iterations=51, field_julia_c=[-.76, .156],
+        field_trap_shape="circle", field_trap_radius=.5, field_trap_detail="bands", field_trap_mix=.64,
+        field_trap_center=[.18, .15],
+        field_camera_timeline=dict(clock="beat", mode="ping_pong", keyframes=[
+            dict(at=0, pan=[-.22, .06], zoom=1.4), dict(at=2, pan=[.21, -.13], zoom=2.5),
+            dict(at=4, pan=[-.04, .17], zoom=3.3),
+        ]))),
+    ("Raster / CRT pullback", "constant", dict()),
+)
+
+
+def install_camera_study(data, field, directory):
+    if field == "constant":
+        data["effect_graph"] = {"nodes": [
+            {"id": "frame", "type": "source"},
+            {"id": "raster", "type": "raster_effect", "inputs": ["frame"], "raster_type": "crt"},
+            {"id": "cam", "type": "viewport_camera", "inputs": ["raster"], "field_camera_border": "clamp",
+             "field_camera_timeline": {"clock": "beat", "keyframes": [
+                 {"at": 0, "pan": [0, .16], "zoom": 2.4}, {"at": 4, "pan": [-.1, .05], "zoom": 1.6},
+                 {"at": 8, "pan": [0, 0], "zoom": 1},
+             ]}},
+        ], "output": "cam"}
+        data["effect_graph_controls"] = [dict(node="cam", property="field_camera_drift.x", axis="x",
+             range=[-.025, .025], motion=dict(kind="named", pattern="sway"))]
+    elif field == "julia":
+        asset = directory / "choreography-peaks.json"
+        ref = dict(path=asset.name, sha256=hashlib.sha256(asset.read_bytes()).hexdigest())
+        data["effect_graph_controls"] = [
+            dict(node="field", property="field_camera_zoom", motion=dict(
+                kind="analysis", file=ref, axes=["bass_peak"], interpolate=False,
+                source_sha256=data["audio"]["source"]["sha256"],
+                response="pulse", threshold=.25, release_seconds=.18),
+                axis="value", combine="multiply", range=[1, 1.38]),
+            dict(node="field", property="field_camera_drift.y", axis="x", range=[-.06, .06],
+                 motion=dict(kind="named", pattern="sway")),
+        ]
+
+
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -472,7 +519,7 @@ def choreographed_project(data, directory, *, swung=False, sections=False):
         json.dumps({"axes": [{"name": "bass_peak", "source_sha256": audio["sha256"]}]}),
     ))
     node = data["effect_graph"]["nodes"][-1]
-    for row in node["field_choreography"].get("automaton", {}).get("inputs", []):
+    for row in node.get("field_choreography", {}).get("automaton", {}).get("inputs", []):
         motion = row.get("signal", {}).get("motion", {})
         if motion.get("kind") == "analysis":
             motion.update(file=ref(peak_path), source_sha256=audio["sha256"])
@@ -512,9 +559,11 @@ def build(output, font, ffmpeg):
             ("orbit-traps", "Eight musical orbit traps for planar fractals (with sound)", ORBIT_TRAP_STUDIES),
             ("planar-maps", "Eight rational and memory-bearing fractal views (with sound)", PLANAR_MAP_STUDIES),
             ("voxel-sections", "Six new volumes and two automata section studies (with sound)", VOLUME_STUDIES),
+            ("camera-flights", "Fractal flights and a reusable raster camera (with sound)", CAMERA_STUDIES),
         ):
             frames = scratch / slug
             frames.mkdir()
+            frame_count = 60 if slug == "camera-flights" else FRAME_COUNT
             hashes = [set() for _ in examples]
             audio_path, audio_sha = None, None
             columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2, "orbit-fractals": 2,
@@ -527,15 +576,17 @@ def build(output, font, ffmpeg):
                     project = create_demo(frames / f"scene-{i}", str(font), width=WIDTH, height=HEIGHT)
                     data = config(Project.load(project), field, deepcopy(settings))
                     if slug in {"beat-choreography", "swung-cue-score", "section-changes", "rule-choreography",
-                                "orbit-traps", "planar-maps", "voxel-sections"}:
+                                "orbit-traps", "planar-maps", "voxel-sections", "camera-flights"}:
                         audio_path, audio_sha = choreographed_project(
                             data, project.parent, swung=slug == "swung-cue-score",
                             sections=slug in {"section-changes", "rule-choreography"})
+                    if slug == "camera-flights":
+                        install_camera_study(data, field, project.parent)
                     write_json(project, data)
                     compositor = Compositor(Project.load(project))
                     stack.callback(compositor.close)
                     compositors.append(compositor)
-                for n in range(FRAME_COUNT):
+                for n in range(frame_count):
                     cell_height = HEIGHT + 24
                     sheet = Image.new("RGB", (columns * WIDTH, rows * cell_height), "#071124")
                     draw = ImageDraw.Draw(sheet)
@@ -546,7 +597,8 @@ def build(output, font, ffmpeg):
                         sheet.paste(image, (x, y))
                         draw.text((x + 8, y + HEIGHT + 3), label, font=font_face, fill="#fff8db")
                     sheet.save(frames / f"frame-{n:03d}.png")
-                    if n == (7 if slug in {"propagating-automata", "reaction-automata"} else 18):
+                    if n == (7 if slug in {"propagating-automata", "reaction-automata"}
+                             else 35 if slug == "camera-flights" else 18):
                         sheet.save(output / f"{slug}.png")
             if any(len(values) < 2 for values in hashes):
                 raise RuntimeError(f"Static gallery examples: {[x[0] for x, h in zip(examples, hashes) if len(h) < 2]}")
@@ -560,7 +612,7 @@ def build(output, font, ffmpeg):
                             "-i", str(video), "-f", "null", "-"], check=True)
             sections.append({
                 "title": title, "video": video.name, "poster": f"{slug}.png",
-                "sha256": hashlib.sha256(video.read_bytes()).hexdigest(), "fps": FPS, "frames": FRAME_COUNT,
+                "sha256": hashlib.sha256(video.read_bytes()).hexdigest(), "fps": FPS, "frames": frame_count,
                 **({"audio": {"kind": "synthetic click score", "source_sha256": audio_sha,
                               "bpm": 120, "first_beat_seconds": 0,
                               **({"swing": 1/3, "drop_beat": 2} if slug == "swung-cue-score" else {}),
@@ -582,9 +634,9 @@ def build(output, font, ffmpeg):
         '<style>body{margin:2rem auto;padding:0 1rem;max-width:68rem;background:#071124;'
         'color:#fff8db;font:1rem system-ui}a{color:#2ef1c4}video{width:100%;height:auto}</style>'
         '<a href="../">Visualisation Atlas</a><h1>Procedural imagery</h1>'
-        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the last seven with '
+        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the last eight with '
         'sound for straight and swung timing, cue resets, section changes, timed rule changes, '
-        'beat-locked orbit traps, rational and memory-bearing maps, and smoothly swept 3D sections.</p>' + blocks +
+        'beat-locked orbit traps, smoothly swept 3D sections, and cameras on both fractals and raster output.</p>' + blocks +
         '<a href="evidence.json">Render evidence</a></html>\n', encoding="utf-8")
     write_json(output / "evidence.json", {"schema": "framerudiments.procedural-imagery-gallery.v1",
                                         "sections": sections})
