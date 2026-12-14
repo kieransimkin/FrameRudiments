@@ -383,3 +383,49 @@ Example project bindings for the `zoom` node, assuming it has
 Both controls also accept timeline keys and quantization. Keep the seed
 fixed if you want to hear and see how each input affects the prompt, rather
 than introducing a new noise realization every frame.
+
+The refiner runs after the upscaler on **every newly generated child tile**,
+not once on the final camera image. Its result, after optional structure
+preservation and mix, becomes the parent data for deeper levels. This applies
+both to fixed prompts and to prompt strengths resolved for the current frame.
+At or below the native cutoff, neither model is initialized. Cache hits reuse
+previously refined tiles without rerunning the refiner.
+
+For diagnostics, depth `1` is the first 2× generated grid beyond the
+original pixel grid. Reports include `new_tiles_by_depth`,
+`new_refined_tiles_by_depth` (actual non-bypassed generative refinement
+in this sample), and `total_refined_tiles_by_depth` (all rendered samples
+and profiles in this graph, including any regenerated tiles).
+
+For direct text conditioning on the evolving source tiles, configure a native
+refiner in the same `rastermoves_zoom` node as the upscaler. For example:
+
+```json
+{
+  "session": {"model": "4x-SPANkendata", "offline": true},
+  "refinement": {
+    "refiner": "sdxl-tile",
+    "device": "cuda",
+    "precision": "fp16",
+    "offload": "model",
+    "offline": true,
+    "options": {
+      "prompt": "fractal",
+      "prompt_to": "knot",
+      "prompt_strength": 0.5,
+      "prompt_to_strength": 0,
+      "strength": 0.3,
+      "seed": 2027
+    }
+  },
+  "seed_scope": "spatial",
+  "residency": "resident"
+}
+```
+
+Change the two strengths for the opposite variant, or animate them with
+timeline or motion controls. The fixed upscaler supplies the resized pixels;
+the selected diffusion model receives **those pixels and the prompt**
+together on each pass. There is no separate prompted reference image or
+overlaid video track. If a model rejects a tile, the native path propagates
+the error instead of silently substituting an unprompted tile.

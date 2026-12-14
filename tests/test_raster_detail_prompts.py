@@ -94,3 +94,78 @@ def test_two_strengths_follow_independent_rudiment_and_peak_motion(project):
                             parameter_values=c.effect_graph_controls.values(ctx, g)).tobytes()
         assert pixels(0) == pixels(30)
         assert not g.rastermoves_reports()
+
+
+def test_prompt_refinement_runs_on_every_generated_depth_and_feeds_children(monkeypatch):
+    from contextlib import closing
+
+    pytest.importorskip("rastermoves")
+    import rastermoves.pipeline
+    import rastermoves.refinement.api
+    from rastermoves.refinement.specs import RefineOptions
+
+    from framerudiments.raster_detail import RasterMovesSession
+
+    trace = []
+    current = []
+
+    class Upscaler:
+        last_report = None
+
+        def __init__(self, **_):
+            pass
+
+        def load(self):
+            return SimpleNamespace(scale=2)
+
+        def upscale_image(self, img, **_):
+            return img.resize((img.width * 2, img.height * 2))
+
+        def close(self):
+            pass
+
+    class Refiner:
+        def __init__(self, config):
+            self.options = RefineOptions(**config["options"])
+            self.last_report = None
+
+        def refine_image(self, img, **_):
+            c = img.getpixel((img.width // 2, img.height // 2))[0]
+            trace.append((current[-1], c, self.options.prompt, self.options.prompt_to,
+                          self.options.prompt_strength, self.options.prompt_to_strength))
+            self.last_report = {"generative": True}
+            return Image.new("RGBA", img.size, (c + 1, 29, 36, 255))
+
+        def close(self):
+            pass
+
+    original_tile = RasterMovesSession.tile
+
+    def witnessed(self, parent, source_mask=None, *, coordinates=None):
+        current.append(coordinates[0])
+        try:
+            return original_tile(self, parent, source_mask, coordinates=coordinates)
+        finally:
+            current.pop()
+
+    monkeypatch.setattr(rastermoves.pipeline, "Upscaler", Upscaler)
+    monkeypatch.setattr(rastermoves.refinement.api, "config_refiner", Refiner)
+    monkeypatch.setattr(RasterMovesSession, "tile", witnessed)
+    opts = dict(tile_size=64, seed_scope="spatial", residency="resident",
+                refinement=dict(refiner="sd15-tile", options=dict(prompt="fractal", prompt_to="knot",
+                                prompt_strength=.5, prompt_to_strength=.25)))
+    source = {"frame": Image.new("RGBA", (64, 64), (20, 29, 36, 255))}
+    with closing(EffectGraph(graph(opts, zoom=8))) as g:
+        g.render(source, parameter_values={("cam", "field_camera_zoom"): 1})
+        assert not trace and not g.rastermoves_reports()
+        g.render(source)
+        counts = g.rastermoves_reports()["cam"]
+        assert set(counts["new_refined_tiles_by_depth"]) == {1, 2, 3}
+        assert counts["new_refined_tiles_by_depth"] == counts["new_tiles_by_depth"]
+        assert counts["total_refined_tiles_by_depth"] == counts["new_refined_tiles_by_depth"]
+        assert trace and all(row[1] == 19 + row[0] for row in trace)
+        assert all(row[2:] == ("fractal", "knot", .5, .25) for row in trace)
+        c = len(trace)
+        g.render(source)
+        assert len(trace) == c
+        assert g.rastermoves_reports()["cam"]["new_refined_tiles_by_depth"] == {}

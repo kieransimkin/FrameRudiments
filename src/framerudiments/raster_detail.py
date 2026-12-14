@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256 as digest
@@ -405,6 +405,8 @@ class DetailPyramid(DeepZoomBitmap):
         self.structure = config.get("structure_lock", 0)
         self.structure_radius = config.get("structure_radius", 3)
         self.hits = self.built = 0
+        self.built_by_depth = Counter()
+        self.refined_by_depth = Counter()
         self.shared_cache = cache
         if isinstance(source, Image.Image):
             self.width, self.height = source.size
@@ -505,6 +507,9 @@ class DetailPyramid(DeepZoomBitmap):
         )
         coordinates = {"coordinates": (level, x, y)} if self.spatial_seeds else {}
         gen = self.session.tile(parent, source_mask, **coordinates) if self.mix > 0 else baseline
+        self.built_by_depth[level] += 1
+        if self.mix > 0 and (self.session.last_report.get("refinement") or {}).get("generative"):
+            self.refined_by_depth[level] += 1
         if gen.size != expected:
             gen = gen.resize(expected, Image.Resampling.LANCZOS)
         if self.structure and self.mix > 0:
@@ -640,6 +645,7 @@ class RasterDetail:
     def __init__(self, config, *, base=None):
         self.cache = OrderedDict()
         self.stack_reports = OrderedDict()
+        self.refined_by_depth = Counter()
         self.engine = RasterMovesSession(config, base)
         self.sample = {}
 
@@ -652,6 +658,7 @@ class RasterDetail:
         pipeline = DetailPyramid(source, config, self.engine, self.cache, stack)
         before = self.engine.generated_tiles
         out = pipeline.generate(size, camera, original_render)
+        self.refined_by_depth.update(pipeline.refined_by_depth)
         if self.engine.generated_tiles != before:
             self.stack_reports[stack] = deepcopy(self.engine.last_report)
             self.stack_reports.move_to_end(stack)
@@ -661,6 +668,8 @@ class RasterDetail:
             stack_sha256=stack,
             new_tiles=pipeline.built,
             model_calls=self.engine.generated_tiles - before,
+            new_tiles_by_depth=dict(sorted(pipeline.built_by_depth.items())),
+            new_refined_tiles_by_depth=dict(sorted(pipeline.refined_by_depth.items())),
             reused_tiles=pipeline.hits,
             mix=config.get("mix", 1.0),
             seed_scope=config.get("seed_scope", "shared"),
@@ -678,6 +687,7 @@ class RasterDetail:
         return {
             "generated_tiles": self.engine.generated_tiles,
             "cached_tiles": len(self.cache),
+            "total_refined_tiles_by_depth": dict(sorted(self.refined_by_depth.items())),
             **deepcopy(self.stack_reports.get(stack, {})),
             **self.sample,
         }
@@ -685,4 +695,5 @@ class RasterDetail:
     def close(self):
         self.cache.clear()
         self.stack_reports.clear()
+        self.refined_by_depth.clear()
         self.engine.close()
