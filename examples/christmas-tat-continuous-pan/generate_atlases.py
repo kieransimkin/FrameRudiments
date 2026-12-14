@@ -1,0 +1,199 @@
+"""Build extra prompt-conditioned world coverage at each depth of the continuous pan."""
+
+import argparse
+from contextlib import ExitStack
+import json
+from math import log2
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from framerudiments.raster_pan_atlas import AtlasCompositor, Rect, RegisteredTile, plan_atlases
+
+from generate_depths import ModelRecipe, STRUCTURE, atomic_write, digest, pixels, save_json, writable_probe
+from render_smooth import SmoothFlight
+from render import registered_layers
+
+
+ALGORITHM = "world-pan-coverage-v1"
+
+
+def normal_tiles(project, manifest):
+    result = []
+    for layer in registered_layers(project, manifest):
+        x, y, s = layer.bounds
+        result.append(RegisteredTile(Rect(x, y, x + s, y + s), round(1 / s), layer.texture, core=True))
+    return result
+
+
+def atlas_rows(project, region_limit):
+    flight = SmoothFlight(project)
+    frames, fps = (project[k] for k in ("frame_count", "fps"))
+    # The planner samples the exact same poses as the encoder's shutter.
+    poses = tuple(
+        flight.at(min((frames - 1) / fps, max(0.0, (i + o) / fps)))[:2]
+        for i in range(frames)
+        for o in (-0.3, 0, 0.3)
+    )
+    return plan_atlases(poses, region_limit=region_limit)
+
+
+def shaped_atlas(model, parent, span, depth, seed, prompt):
+    """Apply a joint prompt to the whole expanded window and retain native texture.
+
+    An atlas guide is not a replacement for RasterMoves: the 2× SPAN atlas
+    is the high-resolution base. Composite the registered prompt residual
+    from the guide over the model-upscaled parent, rather than magnifying a
+    low-resolution diffusion image to fill the atlas.
+    """
+    fitted = parent.copy()
+    fitted.thumbnail((512, 512), Image.Resampling.LANCZOS)
+    x = (512 - fitted.width) // 2
+    y = (512 - fitted.height) // 2
+    arr = np.asarray(fitted)
+    pad = np.pad(arr, ((y, 512 - y - fitted.height), (x, 512 - x - fitted.width), (0, 0)), mode="edge")
+    guidance = Image.fromarray(pad)
+    strength = STRUCTURE[round(log2(depth))]
+    edited = model.edit(guidance, seed, 5, max(0.2, strength), prompt=prompt)
+    part = edited.crop((x, y, x + fitted.width, y + fitted.height))
+    # Fade very low strength exactly as in the anchor generator.
+    change = (np.asarray(part, np.float32) - arr.astype(np.float32)) * min(1.0, strength / 0.20) * 0.82
+    shaped = np.asarray(span, np.float32).copy()
+    for channel in range(3):
+        delta = Image.fromarray(change[..., channel]).resize(span.size, Image.Resampling.BICUBIC)
+        shaped[..., channel] += np.asarray(delta)
+    return Image.fromarray(np.uint8(np.clip(np.rint(shaped), 0, 255))), float(np.sqrt(np.mean(change**2)))
+
+
+def generate(project, source_manifest, out, span_file, sd_dir, pixels_per_tile, region_limit):
+    anchors = normal_tiles(project, source_manifest)
+    root = next(x.image for x in anchors if x.zoom == 1)
+    source_info = json.loads(source_manifest.read_text(encoding="utf-8"))
+    prompt = source_info.get("prompt", "snails")
+    plan = atlas_rows(project, region_limit)
+    rows = []
+    atlases = []
+    writable_probe(out)
+    with ExitStack() as stack:
+        model = ModelRecipe(stack, span_file, sd_dir, 6)
+        for depth, boxes in plan.items():
+            for k, bounds in enumerate(boxes, 1):
+                # Extending a depth starts from its actual coarser Knot
+                # atlas/anchors. Fall back to the full-cover model pass only
+                # outside coarser coverage, e.g. halo beyond the swept path.
+                src = AtlasCompositor([x for x in [*atlases, *anchors] if x.zoom < depth])
+                dims = tuple(
+                    max(16, round(w * depth * pixels_per_tile / 2)) for w in (bounds.width, bounds.height)
+                )
+                parent = Image.fromarray(
+                    np.uint8(
+                        np.clip(
+                            np.rint(
+                                src.draw(
+                                    bounds, dims, depth, lambda: root.resize(dims, Image.Resampling.LANCZOS)
+                                )
+                            ),
+                            0,
+                            255,
+                        )
+                    )
+                )
+                name = f"pan-atlas-{depth:02d}x-{k:02d}.png"
+                path = out / name
+                receipt = path.with_suffix(".json")
+                seed = 2027 + round(log2(depth)) + 1 + 1009 * (k - 1)
+                settings = dict(
+                    algorithm=ALGORITHM,
+                    depth=depth,
+                    world_xywh=list(bounds.xywh()),
+                    parent_sha256=pixels(parent),
+                    prompt=prompt,
+                    seed=seed,
+                    models=model.identity,
+                )
+                if receipt.exists():
+                    prev = json.loads(receipt.read_text(encoding="utf-8"))
+                    if prev["settings"] != settings or digest(path) != prev["sha256"]:
+                        raise ValueError(f"Atlas checkpoint changed: {path}")
+                    with Image.open(path) as im:
+                        texture = im.convert("RGB")
+                else:
+                    print(
+                        f"Generating {depth}× atlas {k}/{len(boxes)} ({dims[0] * 2}×{dims[1] * 2})",
+                        flush=True,
+                    )
+                    span = model.up.upscale_image(
+                        parent,
+                        scale=2,
+                        tile=192,
+                        overlap=20,
+                        tile_pad=16,
+                        force_tiling=True,
+                        record_report=True,
+                    ).convert("RGB")
+                    texture, change = shaped_atlas(model, parent, span, depth, seed, prompt)
+                    atomic_write(path, lambda p: texture.save(p, format="PNG", compress_level=2))
+                    prev = dict(settings=settings, sha256=digest(path), prompt_residual_rms=change)
+                    save_json(receipt, prev)
+                    print(f"Ready {depth}× atlas {k}/{len(boxes)}; prompt RMS {change:.2f}", flush=True)
+                atlases.append(RegisteredTile(bounds, depth, texture))
+                rows.append(
+                    dict(zoom=depth, file=name, world_xywh=list(bounds.xywh()), sha256=prev["sha256"])
+                )
+    save_json(
+        out / "atlases.json", {"prompt": prompt, "pixels_per_normal_tile": pixels_per_tile, "atlases": rows}
+    )
+
+
+def load_atlases(manifest):
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    layers = []
+    for row in data["atlases"]:
+        filename = Path(row["file"])
+        if filename.name != row["file"]:
+            raise ValueError("Atlas manifest needs local basenames.")
+        path = manifest.parent / filename
+        if digest(path) != row["sha256"]:
+            raise ValueError(f"Atlas checksum mismatch: {path}")
+        x, y, w, h = row["world_xywh"]
+        with Image.open(path) as im:
+            layers.append(RegisteredTile(Rect(x, y, x + w, y + h), row["zoom"], im.convert("RGB")))
+    return layers
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--project", type=Path, default=Path(__file__).with_name("timeline.json"))
+    cli.add_argument("--assets", type=Path)
+    cli.add_argument("--span-file", type=Path)
+    cli.add_argument("--sd-dir", type=Path)
+    cli.add_argument("--output-dir", type=Path)
+    cli.add_argument("--pixels-per-tile", type=int, default=768)
+    cli.add_argument("--region-limit", type=float, default=3.15)
+    cli.add_argument("--plan-only", action="store_true")
+    args = cli.parse_args()
+    project = json.loads(args.project.read_text(encoding="utf-8"))
+    if args.plan_only:
+        print(
+            json.dumps(
+                {k: [r.xywh() for r in v] for k, v in atlas_rows(project, args.region_limit).items()},
+                indent=2,
+            )
+        )
+        return
+    if not all((args.assets, args.span_file, args.sd_dir, args.output_dir)) or args.pixels_per_tile < 128:
+        cli.error("Atlas generation requires prepared anchors, local weights, and an output directory.")
+    generate(
+        project,
+        args.assets,
+        args.output_dir,
+        args.span_file,
+        args.sd_dir,
+        args.pixels_per_tile,
+        args.region_limit,
+    )
+
+
+if __name__ == "__main__":
+    main()

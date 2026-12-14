@@ -1,0 +1,252 @@
+"""World-registered depth atlases with clipping-independent zoom opacity."""
+
+from collections import defaultdict
+from dataclasses import dataclass
+from math import ceil, floor, isfinite
+
+import numpy as np
+from PIL import Image
+
+from .raster_coverage import pixel_coverage
+
+
+def projected_tile_opacity(camera_zoom, tile_zoom):
+    """Weight of an unclipped normal tile, not its visible/intersected area."""
+    if not all(isfinite(v) and v > 0 for v in (camera_zoom, tile_zoom)):
+        raise ValueError("Camera and normal tile zoom must be finite and positive.")
+    ratio = min(1.0, camera_zoom / tile_zoom)
+    return ratio * ratio
+
+
+@dataclass(frozen=True)
+class Rect:
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+    @property
+    def width(self):
+        return self.x1 - self.x0
+
+    @property
+    def height(self):
+        return self.y1 - self.y0
+
+    def union(self, other):
+        return Rect(
+            min(self.x0, other.x0), min(self.y0, other.y0), max(self.x1, other.x1), max(self.y1, other.y1)
+        )
+
+    def contains(self, other, tolerance=1e-10):
+        return (
+            self.x0 <= other.x0 + tolerance
+            and self.y0 <= other.y0 + tolerance
+            and self.x1 >= other.x1 - tolerance
+            and self.y1 >= other.y1 - tolerance
+        )
+
+    def expanded(self, pad):
+        return Rect(
+            max(0.0, self.x0 - pad), max(0.0, self.y0 - pad), min(1.0, self.x1 + pad), min(1.0, self.y1 + pad)
+        )
+
+    def xywh(self):
+        return self.x0, self.y0, self.width, self.height
+
+
+def viewport(center, zoom, *, clip=False):
+    edge = 0.5 / zoom
+    x, y = center
+    return (
+        Rect(max(0.0, x - edge), max(0.0, y - edge), min(1.0, x + edge), min(1.0, y + edge))
+        if clip
+        else Rect(x - edge, y - edge, x + edge, y + edge)
+    )
+
+
+def plan_atlases(poses, depths=(2, 4, 8, 16, 32), *, region_limit=3.15, padding=0.15):
+    """Cover every sampled view at the needed level (and all coarser levels).
+
+    At level d the next finer needed band starts above d/2. A hold exactly
+    on a boundary doesn't require allocation for the next band. Separated
+    visits stay separate. Consecutive rectangles also split at region_limit
+    normal-tile widths to avoid filling the bounding box of an entire pan.
+    """
+    if not 2.0 <= region_limit or padding < 0:
+        raise ValueError("Atlas regions must fit two tiles and use nonnegative padding.")
+    poses = tuple(poses)
+    plan = {}
+    for depth in depths:
+        result = []
+        current = None
+        for center, zoom in poses:
+            if zoom <= depth / 2:
+                if current:
+                    result.append(current)
+                    current = None
+                continue
+            view = viewport(center, zoom, clip=True)
+            if view.width <= 0 or view.height <= 0:
+                continue
+            if current:
+                joined = current.union(view)
+                if max(joined.width, joined.height) * depth > region_limit:
+                    result.append(current)
+                    current = view
+                else:
+                    current = joined
+            else:
+                current = view
+        if current:
+            result.append(current)
+        plan[depth] = tuple(r.expanded(padding / depth) for r in result)
+    return plan
+
+
+def _smoothstep(value):
+    value = np.clip(value, 0, 1)
+    return value * value * (3 - 2 * value)
+
+
+@dataclass
+class RegisteredTile:
+    """A registered texture; an atlas may contain many normal tile widths."""
+
+    bounds: Rect
+    zoom: int
+    image: Image.Image
+    core: bool = False
+
+    def __post_init__(self):
+        self.image = self.image.convert("RGB")
+        if self.bounds.width <= 0 or self.bounds.height <= 0 or self.zoom <= 0:
+            raise ValueError("A registered tile needs a nonempty region and a positive zoom.")
+        self._mips = {}
+
+    def projected(self, view, width, height):
+        sx, sy = width / view.width, height / view.height
+        x, y, w, h = (
+            (self.bounds.x0 - view.x0) * sx,
+            (self.bounds.y0 - view.y0) * sy,
+            self.bounds.width * sx,
+            self.bounds.height * sy,
+        )
+        return (0.0 if abs(x) < 1e-9 else x, 0.0 if abs(y) < 1e-9 else y, w, h)
+
+    def sample(self, rect, roi):
+        x, y, w, h = rect
+        a, b, c, d = roi
+        if abs(x - a) < 1e-9 and abs(y - b) < 1e-9 and abs(w - (c - a)) < 1e-9 and abs(h - (d - b)) < 1e-9:
+            return np.asarray(self.image.resize((c - a, d - b), Image.Resampling.LANCZOS))
+        native_w, native_h = self.image.size
+        scale = 1
+        while native_w // (scale * 2) >= max(w, 1) and native_h // (scale * 2) >= max(h, 1):
+            scale *= 2
+        iw, ih = max(1, native_w // scale), max(1, native_h // scale)
+        if min(w, h) < 1:
+            return np.float32(self.image.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0)))[None, None, :]
+        if scale not in self._mips:
+            img = self.image if scale == 1 else self.image.resize((iw, ih), Image.Resampling.BOX)
+            self._mips[scale] = Image.fromarray(
+                np.pad(np.asarray(img), ((4, 4), (4, 4), (0, 0)), mode="edge")
+            )
+        q, r = iw / w, ih / h
+        box = ((a - x) * q + 4, (b - y) * r + 4, (c - x) * q + 4, (d - y) * r + 4)
+        return np.asarray(self._mips[scale].resize((c - a, d - b), Image.Resampling.LANCZOS, box=box))
+
+
+class AtlasCompositor:
+    def __init__(self, tiles):
+        self.levels = defaultdict(list)
+        for tile in sorted(tiles, key=lambda t: t.core):
+            self.levels[tile.zoom].append(tile)
+
+    def draw(self, view, size, camera_zoom, background):
+        """Blend each depth once. Clip spatially without changing its depth weight."""
+        width, height = size
+        projections = {}
+        baseline = None
+        base_depth = opaque_depth = 0
+        for depth, tiles in sorted(self.levels.items()):
+            if projected_tile_opacity(camera_zoom, depth) == 1:
+                for tile in tiles:
+                    if tile.bounds.contains(view):
+                        opaque_depth = depth
+                        # A fully fitting original tile remains exact. If an
+                        # atlas is the only full coverage, retain its same-depth
+                        # overlaps above a blank base, skipping hidden ancestors.
+                        if tile.core or len(tiles) == 1:
+                            base_depth, baseline = depth, tile
+            projections[depth] = [(tile, tile.projected(view, width, height)) for tile in tiles]
+        if opaque_depth > base_depth:
+            out = np.zeros((height, width, 3), np.float32)
+            start = opaque_depth
+        elif baseline is not None:
+            rect = baseline.projected(view, width, height)
+            out = baseline.sample(rect, (0, 0, width, height)).astype(np.float32)
+            start = base_depth + 1
+        else:
+            out = np.asarray(background(), dtype=np.float32).copy()
+            start = 1
+        for depth, items in sorted(projections.items()):
+            if depth < start:
+                continue
+            opacity = np.float32(projected_tile_opacity(camera_zoom, depth))
+            visible = []
+            for tile, rect in items:
+                x, y, w, h = rect
+                a, b, c, d = (
+                    max(0, floor(x)),
+                    max(0, floor(y)),
+                    min(width, ceil(x + w)),
+                    min(height, ceil(y + h)),
+                )
+                if a < c and b < d:
+                    visible.append((tile, rect, (a, b, c, d)))
+            if not visible:
+                continue
+            left = min(r[0] for _, _, r in visible)
+            top = min(r[1] for _, _, r in visible)
+            right = max(r[2] for _, _, r in visible)
+            bottom = max(r[3] for _, _, r in visible)
+            cov = np.zeros((bottom - top, right - left), np.float32)
+            rgba = np.zeros((bottom - top, right - left, 3), np.float32)
+            for tile, rect, roi in visible:
+                a, b, c, d = roi
+                x, y, w, h = rect
+                wx, wy = pixel_coverage(a, c, x, w), pixel_coverage(b, d, y, h)
+                geometry = wy[:, None] * wx[None, :]
+                ys, xs = slice(b - top, d - top), slice(a - left, c - left)
+                old = cov[ys, xs]
+                if tile.core:
+                    # Match original endpoints; feather only the *join between
+                    # same-depth images*, never the alpha of partly clipped depth.
+                    seam = max(1.0, 0.075 * min(w, h))
+                    px, py = np.arange(a, c, dtype=np.float32) + 0.5, np.arange(b, d, dtype=np.float32) + 0.5
+                    ex = (1 - _smoothstep(x / seam) * (1 - _smoothstep((px - x) / seam))) * (
+                        1 - _smoothstep((width - x - w) / seam) * (1 - _smoothstep((x + w - px) / seam))
+                    )
+                    ey = (1 - _smoothstep(y / seam) * (1 - _smoothstep((py - y) / seam))) * (
+                        1 - _smoothstep((height - y - h) / seam) * (1 - _smoothstep((y + h - py) / seam))
+                    )
+                    weight = geometry * (1 - old * (1 - ey[:, None] * ex[None, :]))
+                else:
+                    # An atlas region has an overlapping neighboring region only
+                    # at a split. Blend those textures without adding a second depth.
+                    weight = geometry
+                    if len(visible) > 1 and np.any(old):
+                        edge_x = np.minimum(np.arange(a, c) + 0.5 - x, x + w - (np.arange(a, c) + 0.5))
+                        edge_y = np.minimum(np.arange(b, d) + 0.5 - y, y + h - (np.arange(b, d) + 0.5))
+                        seam = max(1.0, 0.08 * min(w, h))
+                        feather = _smoothstep(edge_y / seam)[:, None] * _smoothstep(edge_x / seam)[None, :]
+                        weight = geometry * (1 - old * (1 - feather))
+                patch = rgba[ys, xs]
+                sample = tile.sample(rect, roi).astype(np.float32)
+                patch *= 1 - weight[..., None]
+                patch += weight[..., None] * sample
+                old *= 1 - weight
+                old += weight
+            target = out[top:bottom, left:right]
+            target += opacity * (rgba - cov[..., None] * target)
+        return out
