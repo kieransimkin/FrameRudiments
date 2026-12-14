@@ -164,6 +164,33 @@ CHOREOGRAPHED = (
                                      for x in range(4) for y in range(4) for z in range(5)]),
         ])))),
 )
+SWUNG_SCORE = (
+    ("Halley / swung accents", "halley", dict(
+        field_scale=[118, 118], field_newton_degree=4,
+        field_choreography=dict(tracks=[
+            dict(property="field_newton_rotation", period_beats=1, swing=1/3, playback="ping_pong",
+                 keyframes=[[0, -.22], [.5, 0], [1, .22]], interpolation="smoothstep"),
+            dict(property="field_gamma", period_beats=1, swing=1/3, accents=[1, .25, 1, 0],
+                 keyframes=[[0, 1], [.5, .43], [1, 1]], interpolation="smoothstep"),
+        ]))),
+    ("Wireworld / swung pulses", "ca_wireworld", dict(
+        field_ca_width=28, field_ca_height=16,
+        field_ca_initial=[[i, y, 1] for y in (5, 10) for i in range(2, 26)],
+        field_choreography=dict(automaton=dict(step_beats=.5, swing=1/3, steps=12, mode="hold", inputs=[
+            dict(grid=dict(every_beats=1, accents=[1, 0]), cells=[[5, 5, 2], [4, 5, 3]]),
+            dict(grid=dict(every_beats=.5, swing=1/3, accents=[0, 1, 0, .5]), cells=[[7, 10, 2], [6, 10, 3]]),
+        ])))),
+    ("Life / reset on the drop", "ca_life", dict(
+        field_ca_width=24, field_ca_height=16, field_ca_initial=[],
+        field_choreography=dict(restart=dict(cue_labels=["score-drop"]), tracks=[
+            dict(property="field_scale.x", period_beats=4, keyframes=[[0, 140], [.5, 200], [1, 140]]),
+        ], automaton=dict(step_beats=.25, steps=16, inputs=[
+            dict(beats=[0], cells=[[8, 4, 1], [9, 5, 1], [7, 6, 1], [8, 6, 1], [9, 6, 1]]),
+            dict(cue_labels=["score-drop"], cells=[[16, 6, 1], [15, 7, 1], [15, 8, 1], [16, 8, 1], [17, 8, 1]]),
+            dict(cue_labels=["score-drop"], offset_beats=.5,
+                 cells=[[10, 5, 1], [11, 6, 1], [9, 7, 1], [10, 7, 1], [11, 7, 1]]),
+        ])))),
+)
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -236,7 +263,7 @@ def config(original, field, settings):
     return data
 
 
-def choreographed_project(data, directory):
+def choreographed_project(data, directory, *, swung=False):
     """Pin one original click track and a matching, explicitly synthetic peak lane."""
     wave_path = directory / "choreography.wav"
     rate = 48000
@@ -245,8 +272,12 @@ def choreographed_project(data, directory):
         seconds = i / rate
         beat = int(2 * seconds)
         age = seconds - beat * .5
-        samples.append(round(24000 * math.exp(-48 * age) * math.sin(2 * math.pi * (92 if beat % 2 == 0 else 184) * age)
-                             * min(1., age * 750)))
+        value = 24000 * math.exp(-48 * age) * math.sin(2 * math.pi * (92 if beat % 2 == 0 else 184) * age)
+        value *= min(1., age * 750)
+        if swung and age >= 1/3:
+            offbeat = age - 1/3
+            value += 11500 * math.exp(-67 * offbeat) * math.sin(2 * math.pi * 284 * offbeat) * min(1., offbeat * 750)
+        samples.append(round(value))
     if sys.byteorder != "little":
         samples.byteswap()
     with wave.open(str(wave_path), "wb") as wav:
@@ -259,6 +290,10 @@ def choreographed_project(data, directory):
     audio = ref(wave_path)
     data["audio"].update(source=audio, fade_seconds=0)
     data["clock"]["authority"] = "synthetic click score"
+    if swung:
+        cue_path = directory / "score.lrc"
+        cue_path.write_text("[00:01.00]score-drop\n", encoding="utf-8")
+        data["cues"] = ref(cue_path)
     peak_path = directory / "choreography-peaks.json"
     write_recording(peak_path, Recording(
         "synthetic_bass_peaks", ("bass_peak",),
@@ -301,6 +336,7 @@ def build(output, font, ffmpeg):
             ("gaskets-and-basins", "New gaskets and Halley root basins", GASKET_FRACTALS),
             ("authored-lattices", "Authored seeds and growing lattices", AUTHORED_LATTICES),
             ("beat-choreography", "Beat-locked choreography and timed inputs (with sound)", CHOREOGRAPHED),
+            ("swung-cue-score", "Swung subdivisions, accents and cue restarts (with sound)", SWUNG_SCORE),
         ):
             frames = scratch / slug
             frames.mkdir()
@@ -314,8 +350,9 @@ def build(output, font, ffmpeg):
                 for i, (_, field, settings) in enumerate(examples):
                     project = create_demo(frames / f"scene-{i}", str(font), width=WIDTH, height=HEIGHT)
                     data = config(Project.load(project), field, deepcopy(settings))
-                    if slug == "beat-choreography":
-                        audio_path, audio_sha = choreographed_project(data, project.parent)
+                    if slug in {"beat-choreography", "swung-cue-score"}:
+                        audio_path, audio_sha = choreographed_project(
+                            data, project.parent, swung=slug == "swung-cue-score")
                     write_json(project, data)
                     compositor = Compositor(Project.load(project))
                     stack.callback(compositor.close)
@@ -347,7 +384,9 @@ def build(output, font, ffmpeg):
                 "title": title, "video": video.name, "poster": f"{slug}.png",
                 "sha256": hashlib.sha256(video.read_bytes()).hexdigest(), "fps": FPS, "frames": FRAME_COUNT,
                 **({"audio": {"kind": "synthetic click score", "source_sha256": audio_sha,
-                              "bpm": 120, "first_beat_seconds": 0}} if audio_sha else {}),
+                              "bpm": 120, "first_beat_seconds": 0,
+                              **({"swing": 1/3, "drop_beat": 2} if slug == "swung-cue-score" else {})}}
+                   if audio_sha else {}),
                 "examples": [{"label": label, "field_type": field, "overrides": overrides,
                               "distinct_frames": len(hashes[i])}
                              for i, (label, field, overrides) in enumerate(examples)],
@@ -363,9 +402,9 @@ def build(output, font, ffmpeg):
         '<style>body{margin:2rem auto;padding:0 1rem;max-width:68rem;background:#071124;'
         'color:#fff8db;font:1rem system-ui}a{color:#2ef1c4}video{width:100%;height:auto}</style>'
         '<a href="../">Visualisation Atlas</a><h1>Procedural imagery</h1>'
-        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the final clip with sound '
-        'to hear the beat grid: the Julia orbit closes over four beats, low hits stamp Life gliders, and '
-        'native motion and authored beats seed a 3D reaction field.</p>' + blocks +
+        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the last two clips with '
+        'sound to compare straight and swung timing. The high click marks the late offbeat in the final '
+        'clip; at the drop, the first Life pattern clears and a fresh glider enters.</p>' + blocks +
         '<a href="evidence.json">Render evidence</a></html>\n', encoding="utf-8")
     write_json(output / "evidence.json", {"schema": "framerudiments.procedural-imagery-gallery.v1",
                                         "sections": sections})

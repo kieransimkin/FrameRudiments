@@ -466,7 +466,10 @@ def field_capabilities(config=None, *, input_count=None):
     }
     result['choreography'] = {
         'property': 'field_choreography', 'clock_choices': ['continuous', 'source'],
-        'trigger_choices': ['beats', 'signal'], 'injection_snap': 'next_generation',
+        'trigger_choices': ['beats', 'signal', 'grid', 'cue_labels'], 'injection_snap': 'next_generation',
+        'track_playback_choices': ['loop', 'ping_pong'],
+        'track_interpolation_choices': ['linear', 'smoothstep', 'step'],
+        'restart_choices': ['beats', 'cue_labels'], 'swing_range': [0, .49],
         'tracks': 'numeric field controls', 'max_tracks': 32, 'max_input_bindings': 16,
         'configured': deepcopy(config.get('field_choreography')),
     }

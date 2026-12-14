@@ -94,7 +94,7 @@ class EffectGraphControls:
             else:
                 program = getattr(graph, "field_choreography", {}).get(node)
                 track = program.tracks.get(prop) if program else None
-                base = track.sample(program.beat(ctx)) if track else graph.base_control_value(node, prop)
+                base = program.track_value(track, ctx) if track else graph.base_control_value(node, prop)
                 start = result.get(key, base)
                 result[key] = _combine(start, value, driver.combine, driver.weight)
         # The graph validates the final numeric range at evaluation time.

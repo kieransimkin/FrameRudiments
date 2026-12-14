@@ -436,3 +436,60 @@ original synthetic click score, a checksum-pinned synthetic bass peak lane
 and a named native motion. The other examples remain silent. This is a
 render and synchronization fixture, not evidence of beat extraction accuracy
 on a song.
+
+### Swing, recurring accents and section changes
+
+- On a property track, `swing: 0.3333333333` moves the middle keyframe
+  from halfway to two-thirds into the traversal (a 2:1 feel). The start and
+  end stay on the same beat. `interpolation: "smoothstep"` eases between keys;
+  `playback: "ping_pong"` reverses direction every other traversal. In that
+  mode the return trip takes another full `period_beats`.
+- Track `accents: [1, 0.5, 0, 0.75]` applies a different strength to each
+  traversal, measured from the first key's value. A zero accent holds that
+  first value for the whole traversal. Use matching strengths across a
+  ping-pong turn if you want a completely smooth direction change.
+- On an automaton, `swing` delays odd generation boundaries within each
+  loop or held sequence. A value of one third with `step_beats: 0.5` puts
+  odd generations at two-thirds of the beat. Even boundaries and loop starts
+  stay put. Timed inputs quantize to these same swung boundaries.
+- `restart` can list absolute `beats`, patterns under `cue_labels`, or both.
+  Each match rephases every track and resets the automaton to its seed.
+  After a restart, each track or automaton's `origin_beat` is an offset from
+  that cue. An input already waiting for a generation in the old section
+  cannot spill into the new one.
+- Automaton inputs can also use `grid` (the particle beat-grid format:
+  `every_beats`, `subdivision`, `phase_beats`, `swing`, `accents`) or
+  `cue_labels`. Zero grid accents skip a cell stamp; positive accents enable
+  the same authored stamp. Cue label patterns are case-insensitive and accept
+  wildcards, such as `"chorus*"`. Both use the project's pinned cue and beat
+  sources. `offset_beats` shifts a hit by up to 32 beats either way before
+  snapping, for a deliberate pickup or a delayed response.
+
+This score resets at a timed `Drop` cue, starts a fresh seed on that cue,
+then injects another cell at each enabled subdivision. Input grid positions
+remain on the selected song clock even when the local lattice resets.
+
+```json
+{
+  "clock": "source",
+  "restart": {"cue_labels": ["drop*"]},
+  "automaton": {
+    "step_beats": 0.5,
+    "swing": 0.3333333333,
+    "steps": 8,
+    "inputs": [
+      {"cue_labels": ["drop*"], "cells": [[10, 8, 1], [11, 8, 1], [12, 8, 1]]},
+      {"grid": {"every_beats": 1, "subdivision": 2,
+                "swing": 0.3333333333, "accents": [0, 1, 0, 0]},
+       "cells": [[18, 10, 1]]}
+    ]
+  }
+}
+```
+
+Cue decisions use source timestamps before frame rounding. The change is
+visible on the first rendered frame at or after the cue. A source-clocked cue
+repeats with the audio excerpt; on the continuous clock each occurrence gets
+its own position on the unwrapped song grid. The gallery's **Swung
+subdivisions, accents and cue restarts** clip demonstrates these differences
+with a synthetic audible 2:1 swing and a section reset.
