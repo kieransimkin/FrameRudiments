@@ -12,6 +12,9 @@ from .io import fields, number
 
 PREFIX = "rastermoves_zoom."
 PROFILE = PREFIX + "profile"
+PROMPT_MIX = PREFIX + "refinement.options.prompt_mix"
+PROMPT_STRENGTHS = frozenset(PREFIX + "refinement.options." + key for key in
+                             ("prompt_strength", "prompt_to_strength"))
 MAX_SEED = 2**63 - 1
 SEED_PATHS = {"upscale.seed", "refinement.options.seed"}
 SEED_PROPERTIES = frozenset(PREFIX + key for key in SEED_PATHS)
@@ -36,6 +39,8 @@ NUMERIC = {
     "refinement.options.steps": (40, 1, 1000, 1),
     "refinement.options.guidance": (5.0, 0, 100, 0),
     "refinement.options.prompt_mix": (0.0, 0, 1, 0),
+    "refinement.options.prompt_strength": (1.0, 0, 1, 0),
+    "refinement.options.prompt_to_strength": (0.0, 0, 1, 0),
     "refinement.options.control_scale": (1.0, 0, 100, 0),
     "refinement.options.blend": (1.0, 0, 1, 0),
     "refinement.options.seed": (0, 0, MAX_SEED, 1),
@@ -159,6 +164,9 @@ def detail_choices(config, prop):
 
 
 def _default(path, profile):
+    if path in ("refinement.options.prompt_strength", "refinement.options.prompt_to_strength"):
+        ratio = _lookup(profile, "refinement.options.prompt_mix", 0)
+        return ratio if path.endswith(".prompt_to_strength") else 1 - ratio
     if path == "refinement.options.tile" and _lookup(profile, "refinement.refiner") == "sdxl-tile":
         return 1024
     if path in NUMERIC:
@@ -166,12 +174,15 @@ def _default(path, profile):
     return CATEGORICAL[path][0]
 
 
-def detail_base_value(config, prop, choice=None):
+def detail_base_value(config, prop, choice=None, *, prompt_mix=None):
     path = prop.removeprefix(PREFIX)
     if path == "profile":
         return config.get("profile", "base") if choice is None else choice
     active = detail_profile(config, choice)
     value = _lookup(active, path)
+    if value is None and prop in PROMPT_STRENGTHS and prompt_mix is not None:
+        ratio = _control_value(config, PROMPT_MIX, prompt_mix)
+        return ratio if path.endswith(".prompt_to_strength") else 1 - ratio
     return _default(path, active) if value is None else value
 
 

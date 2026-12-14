@@ -78,6 +78,8 @@ REF_OPTIONS = frozenset(
         "prompt_to",
         "negative_prompt_to",
         "prompt_mix",
+        "prompt_strength",
+        "prompt_to_strength",
         "tile",
         "overlap",
         "blend",
@@ -142,8 +144,9 @@ def _validate_effective(config):
         for key in ("prompt", "negative_prompt", "prompt_to", "negative_prompt_to"):
             if key in ref_opts and not isinstance(ref_opts[key], str):
                 raise ValueError(f"RasterMoves {key} must be text")
-        if "prompt_mix" in ref_opts:
-            number(ref_opts["prompt_mix"], "RasterMoves prompt mix", minimum=0, maximum=1)
+        for key in ("prompt_mix", "prompt_strength", "prompt_to_strength"):
+            if key in ref_opts:
+                number(ref_opts[key], f"RasterMoves {key}", minimum=0, maximum=1)
         if "seed" in refiner.get("options", {}):
             integer(refiner["options"]["seed"], "RasterMoves refiner seed", maximum=MAX_SEED)
     for group in (opts, refiner or {}):
@@ -584,6 +587,8 @@ def _stack_identity(config):
             prompt_to=None,
             negative_prompt_to=None,
             prompt_mix=0,
+            prompt_strength=None,
+            prompt_to_strength=None,
             tile=None,
             overlap=64,
             blend=1,

@@ -536,11 +536,11 @@ class EffectGraph:
         """
         return deepcopy(self._style_render_report)
 
-    def base_control_value(self, node_id, property_name, *, detail_profile=None):
+    def base_control_value(self, node_id, property_name, *, detail_profile=None, detail_prompt_mix=None):
         self.validate_control_target(node_id, property_name)
         config = self.nodes[node_id].config
         if property_name.startswith(DETAIL_PREFIX):
-            return detail_base_value(config[DETAIL_KEY], property_name, detail_profile)
+            return detail_base_value(config[DETAIL_KEY], property_name, detail_profile, prompt_mix=detail_prompt_mix)
         if self.nodes[node_id].kind == 'space_flight' and property_name in SPACE_DEFAULTS:
             return config.get(property_name, SPACE_DEFAULTS[property_name])
         if self.nodes[node_id].kind in {'viewport_camera', 'bitmap_camera'}:

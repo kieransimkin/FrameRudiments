@@ -344,3 +344,42 @@ Keep the seed and other settings fixed to isolate a prompt morph. Each
 sample uses the selected model's text conditioning, not a pixel crossfade.
 No external embedding files are loaded. A changed mix may rebuild generated
 tiles; nothing changes the native bitmap before the 1:1 cutoff.
+
+### Drive independent strengths from music
+
+`prompt_strength` drives the starting text; `prompt_to_strength` drives its
+target. An unset strength follows the ordinary crossfade: `1 − prompt_mix`
+for the first and `prompt_mix` for the second. Explicit strengths do not
+renormalize. Both zero use an empty positive prompt; both one apply both
+positive contributions. The separate negative prompt still follows
+`prompt_mix`; neither strength changes sampler denoising or CFG.
+
+Example project bindings for the `zoom` node, assuming it has
+`refinement.options.prompt: "fractal"` and `prompt_to: "knot"`:
+
+```json
+{
+  "effect_graph_controls": [
+    {
+      "node": "zoom",
+      "property": "rastermoves_zoom.refinement.options.prompt_strength",
+      "motion": {"kind": "named", "pattern": "sway"},
+      "axis": "x",
+      "range": [0.3, 0.9],
+      "combine": "replace"
+    },
+    {
+      "node": "zoom",
+      "property": "rastermoves_zoom.refinement.options.prompt_to_strength",
+      "motion": {"kind": "analysis", "file": {"path": "peaks.json", "sha256": "…"}, "axes": ["peak"]},
+      "axis": "level",
+      "range": [0.05, 1.0],
+      "combine": "replace"
+    }
+  ]
+}
+```
+
+Both controls also accept timeline keys and quantization. Keep the seed
+fixed if you want to hear and see how each input affects the prompt, rather
+than introducing a new noise realization every frame.

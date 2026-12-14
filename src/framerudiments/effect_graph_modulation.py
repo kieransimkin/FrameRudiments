@@ -8,7 +8,7 @@ from fractions import Fraction
 from .modulation import _Modulator, _combine
 from .effect_graph_style_contract import remap_style_driver, style_driver_interval
 from .parameter_modulation import driver_interval
-from .raster_detail_controls import MAX_SEED, PROFILE, PREFIX, SEED_PROPERTIES
+from .raster_detail_controls import MAX_SEED, PROFILE, PREFIX, PROMPT_MIX, SEED_PROPERTIES
 
 
 MAX_GRAPH_CONTROLS = 64
@@ -98,8 +98,10 @@ class EffectGraphControls:
         indexed = list(enumerate(self.bindings))
         # Profile selectors establish the base for any additive/multiply
         # control regardless of the authored ordering of binding rows.
-        if any(binding[1] == PROFILE for _, binding in indexed):
-            indexed.sort(key=lambda item: item[1][1] != PROFILE)
+        # Prompt mix establishes the implicit A/B strengths before a
+        # strength-specific binding combines with either one.
+        priority = {PROFILE: 0, PROMPT_MIX: 1}
+        indexed.sort(key=lambda item: priority.get(item[1][1], 2))
         for index, (node, prop, driver, choices) in indexed:
             sample = driver.output(ctx)
             if sample is None:
@@ -121,7 +123,10 @@ class EffectGraphControls:
                 if key in result:
                     start = result[key]
                 elif prop.startswith(PREFIX):
-                    start = graph.base_control_value(node, prop, detail_profile=result.get((node, PROFILE)))
+                    start = graph.base_control_value(
+                        node, prop, detail_profile=result.get((node, PROFILE)),
+                        detail_prompt_mix=result.get((node, PROMPT_MIX)),
+                    )
                 else:
                     start = graph.base_control_value(node, prop)
                 if prop in SEED_PROPERTIES:
