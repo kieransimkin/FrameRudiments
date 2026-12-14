@@ -3,6 +3,8 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from math import ceil, floor
 
+from .field_sections import compile_sections, parse_sections
+
 from .io import fields, integer, number
 from .particle_timing import EPSILON, MAX_SIGNAL_SAMPLES, BeatCells, SignalSchedule
 
@@ -120,7 +122,7 @@ def parse_choreography(config):
     from .effect_graph_fields import FIELD_ENUMS, field_control_apply
 
     raw = config["field_choreography"]
-    fields(raw, {"clock", "tracks", "automaton", "restart"}, "field_choreography")
+    fields(raw, {"clock", "tracks", "automaton", "restart", "sections"}, "field_choreography")
     restart = raw.get("restart", {})
     fields(restart, {"beats", "cue_labels"}, "field restart")
     restart_beats = _beats(restart["beats"]) if "beats" in restart else ()
@@ -217,17 +219,22 @@ def parse_choreography(config):
                 raise ValueError("field input signal must be an object")
             inputs.append(Input(kind, source, cells, offset))
 
-    if not tracks and lattice is None:
-        raise ValueError("field choreography needs tracks or an automaton clock")
-    return clock, tracks, lattice, tuple(inputs), restart_beats, restart_cues
+    sections = parse_sections(raw.get("sections", []), config, owns_generation=lattice is not None)
+    if not tracks and lattice is None and not sections:
+        raise ValueError("field choreography needs tracks, sections or an automaton clock")
+    return clock, tracks, lattice, tuple(inputs), restart_beats, restart_cues, sections
 
 
 class FieldChoreography:
     """Immutable beat schedules selected by context, with deterministic CA replay."""
 
     def __init__(self, config):
-        self.clock, self.tracks, self.lattice, self.inputs, self.restart_beats, self.restart_cues = (
-            parse_choreography(config))
+        (self.clock, self.tracks, self.lattice, self.inputs, self.restart_beats, self.restart_cues,
+         self.sections) = parse_choreography(config)
+        self.config = config
+        self.section_lanes = ()
+        self.requires_cues = bool(self.restart_cues or any(row.kind == "cue_labels" for row in self.inputs)
+                                  or any(section.cues for section in self.sections))
         self.cycles = {}
         self.restarts = ()
         self.bound_project = False
@@ -243,8 +250,7 @@ class FieldChoreography:
             repeats = project.repeats if self.clock == "continuous" else 1
 
         cues = ()
-        needs_cues = self.restart_cues or any(row.kind == "cue_labels" for row in self.inputs)
-        if project is not None and needs_cues:
+        if project is not None and self.requires_cues:
             from .particle_engine import _read_cues
 
             ref = project.data.get("cues")
@@ -255,12 +261,21 @@ class FieldChoreography:
                          for event in _read_cues(pin["path"], source_sha=project.audio_ref["sha256"])
                          if project.start_sample <= event.second * project.sample_rate < project.end_sample)
 
-        def cue_beats(labels):
+        cue_cache = {}
+
+        def cue_positions(labels):
             if not cues:
-                return
+                return ()
             from .particle_engine import _selected
 
-            hits = tuple(sorted({beat for beat, event in cues if _selected(event, labels)}))
+            if labels not in cue_cache:
+                cue_cache[labels] = tuple(sorted({beat for beat, event in cues if _selected(event, labels)}))
+            return cue_cache[labels]
+
+        def cue_beats(labels):
+            hits = cue_positions(labels)
+            if not hits:
+                return
             for repeat in range(repeats):
                 for beat in hits:
                     yield beat + repeat * span
@@ -316,7 +331,10 @@ class FieldChoreography:
                 if budget["cells"] > MAX_SCHEDULED_CELLS:
                     raise ValueError("field inputs exceed 131,072 scheduled cell writes")
                 cycles.setdefault((section, cycle), []).append((tick, hit, ordinal, row.cells))
+        lanes = compile_sections(self.sections, cue_positions,
+                                 (lo, hi, repeats) if project is not None else None, budget)
         if schedule:
+            self.section_lanes = lanes
             self.restarts = restarts
             # Chronological last write wins at shared ticks; ties use authored order.
             self.cycles = {cycle: tuple((tick, cells) for tick, _, _, cells in sorted(rows))
@@ -337,14 +355,37 @@ class FieldChoreography:
         section = bisect_right(self.restarts, beat + EPSILON)
         return section, beat - (self.restarts[section - 1] if section else 0.)
 
-    def track_value(self, track, context):
-        return track.sample(self.local_position(context)[1])
+    def property_values(self, context, *, position=None):
+        from .effect_graph_fields import field_control_base
+
+        if not self.bound_project and (self.requires_cues or any(row.kind != "beats" for row in self.inputs)):
+            raise ValueError("field input, restart and section schedules require a bound project")
+        _, local = self.local_position(context) if position is None else position
+        values = {name: track.sample(local) for name, track in self.tracks.items()}
+        beat = self.beat(context)
+        for lane in self.section_lanes:
+            weight = lane.weight(beat)
+            if weight <= 0:
+                continue
+            for prop, target, discrete in lane.definition.values:
+                if discrete:
+                    if weight >= lane.definition.switch_at:
+                        values[prop] = target
+                elif weight == 1:
+                    values[prop] = target
+                else:
+                    if prop in values:
+                        base = values[prop]
+                    elif prop == "opacity":
+                        base = self.config.get("opacity", 1)
+                    else:
+                        base = field_control_base(self.config, prop)
+                    values[prop] = base + weight * (target - base)
+        return values
 
     def values(self, context):
-        if not self.bound_project and (self.restart_cues or any(row.kind != "beats" for row in self.inputs)):
-            raise ValueError("field input and restart schedules require a bound project")
-        section, beat = self.local_position(context)
-        values = {name: track.sample(beat) for name, track in self.tracks.items()}
+        section, beat = position = self.local_position(context)
+        values = self.property_values(context, position=position)
         events = ()
         if self.lattice is not None:
             cycle, tick = self.lattice.position(beat)

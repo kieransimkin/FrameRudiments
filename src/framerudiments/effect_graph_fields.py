@@ -470,6 +470,8 @@ def field_capabilities(config=None, *, input_count=None):
         'track_playback_choices': ['loop', 'ping_pong'],
         'track_interpolation_choices': ['linear', 'smoothstep', 'step'],
         'restart_choices': ['beats', 'cue_labels'], 'swing_range': [0, .49],
+        'section_choices': ['beats', 'cue_labels'], 'section_easing_choices': ['linear', 'smoothstep'],
+        'max_sections': 24, 'max_section_properties': 32,
         'tracks': 'numeric field controls', 'max_tracks': 32, 'max_input_bindings': 16,
         'configured': deepcopy(config.get('field_choreography')),
     }

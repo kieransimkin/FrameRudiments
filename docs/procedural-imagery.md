@@ -493,3 +493,67 @@ repeats with the audio excerpt; on the continuous clock each occurrence gets
 its own position on the unwrapped song grid. The gallery's **Swung
 subdivisions, accents and cue restarts** clip demonstrates these differences
 with a synthetic audible 2:1 swing and a section reset.
+
+### Give each song section its own look
+
+A field's `sections` can change numeric properties and switch selectors
+such as `field_type`, `field_ca_view` or `field_invert` without replacing the
+node. For example, blend the palette, camera zoom and contrast into a drop,
+switch the fractal formula once the fade is halfway in, then restore the
+underlying verse settings.
+
+```json
+{
+  "field_choreography": {
+    "clock": "source",
+    "sections": [
+      {
+        "cue_labels": ["chorus*", "drop*"],
+        "until_cue_labels": ["verse*", "breakdown*"],
+        "fade_in_beats": 0.5,
+        "fade_out_beats": 1,
+        "switch_at": 0.5,
+        "values": {
+          "field_type": "mandelbrot",
+          "field_fractal_zoom": 1.4,
+          "field_contrast": 1.7
+        }
+      },
+      {
+        "beats": [16, 17], "priority": 2,
+        "values": {"field_invert": true, "opacity": 0.85}
+      }
+    ]
+  }
+}
+```
+
+- Each row is active on `[start, end)`. Write `beats: [start, end]` or
+  select starting cues with `cue_labels` and end with either
+  `duration_beats` or the next `until_cue_labels` match. If no ending cue is
+  present, the cue window ends with the current excerpt. Cue-based windows
+  are clipped to their occurrence's excerpt. Optional `offset_beats` moves
+  their start earlier or later (±32 beats).
+- Fades affect **parameters**, not completed images or the audio. Use
+  `easing: "smoothstep"` (default) or `"linear"`. If fades overlap, the
+  lower of the two fade weights applies. Discrete values switch on while
+  the weight reaches `switch_at`, then switch back below it.
+- Higher-priority windows blend last. For equal priority, later authored
+  rows win. A new hit in the same cue row supersedes its previous window.
+  Named palette channels use addresses such as `field_palette.mint.color.r`
+  and can fade like any other numeric control.
+- Precedence is authored values, beat tracks, section windows, optional
+  Performance Score states, native DanceRudiments bindings, then active
+  recorded controls. Outside a window, beat tracks and other live
+  modulation continue normally.
+- Section changes don't restart an automaton's generation clock. Use
+  `restart` when a fresh seed is intentional. Rule and family changes still
+  replay the selected snapshot with the current settings, not a historical
+  log of rule changes; a clocked lattice cannot change dimensionality.
+
+There can be up to 24 section rows per field, 32 properties per row and
+4,096 expanded windows across the graph. Like the other choreography
+features, section values can be resolved directly for a seek, without
+running the preceding video frames. The gallery's **Section changes** clip
+uses a deeper click to mark the cue while a Julia palette fades, a root
+basin cuts to another formula, and a crystal switches from surface to slice.

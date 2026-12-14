@@ -77,8 +77,12 @@ class EffectGraphControls:
             self.bindings.append((node, prop, driver, choices))
             self.files.extend(driver.motion.files)
 
-    def values(self, ctx, graph):
-        result = {}
+    def values(self, ctx, graph, *, base_values=None):
+        result = {(node, prop): value
+                  for node, program in getattr(graph, "field_choreography", {}).items()
+                  for prop, value in program.property_values(ctx).items()}
+        if base_values:
+            result.update(base_values)
         for index, (node, prop, driver, choices) in enumerate(self.bindings):
             sample = driver.output(ctx)
             if sample is None:
@@ -92,10 +96,7 @@ class EffectGraphControls:
                 index = max(0, min(len(choices) - 1, round(value)))
                 result[key] = choices[index]
             else:
-                program = getattr(graph, "field_choreography", {}).get(node)
-                track = program.tracks.get(prop) if program else None
-                base = program.track_value(track, ctx) if track else graph.base_control_value(node, prop)
-                start = result.get(key, base)
+                start = result[key] if key in result else graph.base_control_value(node, prop)
                 result[key] = _combine(start, value, driver.combine, driver.weight)
         # The graph validates the final numeric range at evaluation time.
         return result

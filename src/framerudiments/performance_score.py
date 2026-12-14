@@ -46,20 +46,6 @@ def score_targets(config):
     return set(default).union(*(state for state, _ in rules.values()))
 
 
-class _ScoredValues:
-    """Expose a per-sample base for native add/multiply/mix controls."""
-
-    def __init__(self, graph, values):
-        self.graph, self.values = graph, values
-
-    def __getattr__(self, name):
-        return getattr(self.graph, name)
-
-    def base_control_value(self, node, prop):
-        key = node, prop
-        return self.values[key] if key in self.values else self.graph.base_control_value(node, prop)
-
-
 class ScoredEffectGraphControls:
     """Reuse cue timing and the ordinary native control evaluator."""
     def __init__(self, project, graph, native):
@@ -133,7 +119,7 @@ class ScoredEffectGraphControls:
     def values(self, context, graph):
         state = self.track.at(context.source_seconds)
         values = self._native_values(state["state"])
-        values.update(self.native.values(context, _ScoredValues(graph, values)))
+        values = self.native.values(context, graph, base_values=values)
         self.last_used = {
             "frame": context.frame,
             "source_seconds": context.source_seconds,
@@ -154,6 +140,6 @@ class ScoredEffectGraphControls:
                 {**row, "target": self._report_values(row["target"])}
                 for row in evidence["cues"]
             ],
-            "precedence": ["authored graph", "source cue state", "native motion", "active finite take"],
+            "precedence": ["authored graph", "field choreography", "source cue state", "native motion", "active finite take"],
             "last_used": deepcopy(self.last_used),
         }
