@@ -328,3 +328,19 @@ To compare unlocked and locked generation with the same model, pass
 the unlocked settings as `--comparison` to
 `integration/render_rastermoves_zoom_study.py` and the locked settings
 as `--config`.
+
+## Prompt and embedding choreography
+
+Use the RasterMoves prompt-morph update with the bundled SD1.5 Tile or SDXL Tile
+refiner. Set `refinement.options.prompt` and `refinement.options.prompt_to`
+(e.g. `"fractal"` and `"knot"`) and animate
+`refinement.options.prompt_mix` from `0` to `1`. Mix is a numeric track:
+it can use the timeline clocks, easing, quantization and ordinary peak or
+DanceRudiments motion bindings. For a hard change, keyframe the prompt text
+directly. Text tracks hold their last value rather than interpolating
+characters. The same applies to `negative_prompt` and `negative_prompt_to`.
+
+Keep the seed and other settings fixed to isolate a prompt morph. Each
+sample uses the selected model's text conditioning, not a pixel crossfade.
+No external embedding files are loaded. A changed mix may rebuild generated
+tiles; nothing changes the native bitmap before the 1:1 cutoff.

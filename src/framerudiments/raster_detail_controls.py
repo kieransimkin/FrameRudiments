@@ -35,6 +35,7 @@ NUMERIC = {
     "refinement.options.strength": (0.22, 0, 1, 0),
     "refinement.options.steps": (40, 1, 1000, 1),
     "refinement.options.guidance": (5.0, 0, 100, 0),
+    "refinement.options.prompt_mix": (0.0, 0, 1, 0),
     "refinement.options.control_scale": (1.0, 0, 100, 0),
     "refinement.options.blend": (1.0, 0, 1, 0),
     "refinement.options.seed": (0, 0, MAX_SEED, 1),
@@ -49,7 +50,9 @@ CATEGORICAL = {
     "refinement.scheduler": ("ddim", ("ddim", "euler")),
     "refinement.options.color_match": (False, (False, True)),
 }
-DISCRETE = frozenset(CATEGORICAL) | {"profile"}
+TEXT = frozenset("refinement.options." + key for key in
+                 ("prompt", "negative_prompt", "prompt_to", "negative_prompt_to"))
+DISCRETE = frozenset(CATEGORICAL) | TEXT | {"profile"}
 SIZES = {"scale", "width", "height", "long_edge"}
 
 
@@ -209,6 +212,10 @@ def detail_descriptors(config):
 
 def _control_value(config, prop, value, *, quantize=True, round_integer=True):
     path = prop.removeprefix(PREFIX)
+    if path in TEXT:
+        if not isinstance(value, str):
+            raise ValueError(f"{prop} must be text")
+        return value
     choices = detail_choices(config, prop)
     if choices is not None:
         if not any(type(v) is type(value) and value == v for v in choices):
@@ -302,7 +309,10 @@ class RasterDetailTimeline:
                 raise ValueError("RasterMoves parameter key needs a set object")
             for path, value in values.items():
                 prop = PREFIX + path
-                if not detail_target(config, prop):
+                text_track = path in TEXT and (
+                    config.get("refinement") or any(p.get("refinement") for p in config.get("profiles", {}).values())
+                )
+                if not text_track and not detail_target(config, prop):
                     raise ValueError(f"unknown or inactive RasterMoves timeline property: {path}")
                 valid = _control_value(config, prop, value, quantize=False)
                 self.tracks.setdefault(prop, []).append((at, valid, ease))
