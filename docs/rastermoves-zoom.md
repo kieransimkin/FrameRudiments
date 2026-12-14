@@ -455,5 +455,37 @@ uses only the original source pixels, with no model calls.
 
 Standalone graph callers using a multi-frame fade supply
 `lod_history(node_id, count)`: return the previous `count` absolute zooms,
-newest first, excluding the current sample. Use zoom 1 for frames before
+newest first, excluding the current sample. Use zoom 0 for frames before
 the project begins. The compositor supplies this automatically.
+
+Each newly reached depth starts its **own** reveal. If another depth
+becomes available before the first reveal finishes, the next upscaling pass
+uses the previous output frame's **visible blend**, sampled in the new
+tile's world coordinates. It does not jump to the still-hidden fully
+generated tile. For example, if the parent was showing 35% of depth 2 and
+65% of depth 1 just before depth 3 appeared, those are the weights in the
+pixels supplied to the model for depth 3. This is an internal tile
+composite, not a screenshot, a separate generated image, or an overlay.
+
+The compositor resolves first-entry weights from the camera timeline and
+uses them again when seeking. Returning to a generated depth does not
+reroll its imagery. `lod_feedback_depth_weights` in the report shows the
+parent blend recorded for each depth. Standalone callers using a frame
+fade must provide history back to output frame zero (or a precomputed
+`lod_feedback` provider) so the first-entry blends can be reconstructed.
+
+### Let new detail appear inside the frame first
+
+On a locked camera, set `"lod_region_pixels": 512` in `rastermoves_zoom`
+alongside the project-level 15-frame fade. New detail then begins in a
+feathered region around the fixed anchor as soon as that region spans at
+least 42% of the larger view dimension, rather than waiting for it to fill
+the frame. The rest of the frame keeps the coarser image. Each region has
+its own fade clock and expands on screen as the camera zooms. Overlapping
+regions feed exactly their visible opacity and footprint into the next
+depth's parent crop. `visible_depth_opacity` reports the regional strengths
+before applying the pixel-by-pixel feather.
+
+This mode needs at least two fade frames, a fixed in-image anchor and no
+pan or drift. It never starts generation at or below native 1:1. Leaving
+`lod_region_pixels` unset retains the full-frame blend.

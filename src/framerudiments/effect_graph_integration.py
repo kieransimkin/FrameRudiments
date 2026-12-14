@@ -10,6 +10,8 @@ from collections.abc import Mapping
 
 from PIL import Image
 
+from .raster_lod_fade import RegionalDepthHistory, VisibleDepthHistory
+
 
 def validate_graph_sources(graph, available_elements, *, extra_sources=()):
     """Fail at compositor construction, before expensive frame evaluation."""
@@ -98,22 +100,41 @@ def evaluate_effect_graph(graph, controls, context, frame, surfaces: Mapping[str
     # supersampling stride keeps the duration in encoded frames.
     history_configs = {}
 
+    def earlier_zoom(node_id, index, *, retain):
+        if index < 0:
+            return 0.0
+        sample = history_configs.get(index)
+        if sample is None:
+            earlier_context = context_at(index)
+            earlier_values = controls.values(earlier_context, graph) if controls is not None else {}
+            sample = graph._resolved_configs(earlier_values, earlier_context)
+            if retain:
+                history_configs[index] = sample
+        old = sample.get(node_id, graph.nodes[node_id].config)
+        return old.get('field_camera_zoom', 1)
+
     def lod_history(node_id, count):
         if type(encoded_frame_stride) is not int or encoded_frame_stride < 1:
             raise ValueError("Invalid encoded frame stride for RasterMoves LOD fade")
         for offset in range(1, count + 1):
-            index = context.frame - offset * encoded_frame_stride
-            if index < 0:
-                yield 1.0  # Before project start, no generated depth has been requested.
-                continue
-            if index not in history_configs:
-                earlier_context = context_at(index)
-                earlier_values = controls.values(earlier_context, graph) if controls is not None else {}
-                history_configs[index] = graph._resolved_configs(earlier_values, earlier_context)
-            old = history_configs[index].get(node_id, graph.nodes[node_id].config)
-            yield old.get('field_camera_zoom', 1)
+            yield earlier_zoom(node_id, context.frame - offset * encoded_frame_stride, retain=True)
 
-    render_options = {'lod_history': lod_history} if context_at is not None and context is not None else {}
+    def lod_feedback(node_id, native, frames, current_zoom, view_extent=None, region=None):
+        frame, phase = divmod(context.frame, encoded_frame_stride)
+        key = node_id, native, frames, encoded_frame_stride, phase, view_extent, region
+        trace = graph.raster_lod_lineages.get(key)
+        if trace is None:
+            trace = (RegionalDepthHistory(native, frames, view_extent, region) if region
+                     else VisibleDepthHistory(native, frames))
+            graph.raster_lod_lineages[key] = trace
+        # Keep only the trace's small rolling window when seeking cold.
+        def zoom_at(i):
+            return current_zoom if i == frame else earlier_zoom(
+                node_id, i * encoded_frame_stride + phase, retain=False)
+        return trace.advance(frame, zoom_at, current_zoom) if region else trace.advance(frame, zoom_at)
+
+    render_options = ({'lod_history': lod_history, 'lod_feedback': lod_feedback}
+                      if context_at is not None and context is not None else {})
     if getattr(graph, 'layer_style_ids', ()):
         report = {}
         result = graph.render(sources, parameter_values=values, context=context,

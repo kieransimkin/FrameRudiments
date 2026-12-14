@@ -23,7 +23,7 @@ from .field_choreography import FieldChoreography
 from .bitmap_camera import BITMAP_FIELDS, DeepZoomBitmap, validate_bitmap_camera
 from .raster_detail import DETAIL_KEY, RasterDetail
 from .io import integer
-from .raster_lod_fade import MAX_LOD_BLEND_FRAMES
+from .raster_lod_fade import MAX_LOD_BLEND_FRAMES, RegionalDepthHistory, VisibleDepthHistory
 from .raster_detail_controls import (
     PREFIX as DETAIL_PREFIX, RasterDetailTimeline,
     detail_apply, detail_base_value, detail_choices, detail_target,
@@ -163,6 +163,7 @@ class EffectGraph:
         self.asset_base = Path(asset_base).resolve() if asset_base is not None else None
         self.bitmap_assets = {}
         self.raster_detail_assets = {}
+        self.raster_lod_lineages = {}
         self.space_assets = {}
         spec, self.chain_expansions = expand_transition_chains(spec, max_nodes=MAX_NODES)
         if not isinstance(spec, dict) or set(spec) != {'nodes', 'output'}:
@@ -463,13 +464,47 @@ class EffectGraph:
             self.raster_detail_assets[key] = RasterDetail(config[DETAIL_KEY], base=self.asset_base)
         return self.raster_detail_assets[key]
 
-    def _render_raster_detail(self, key, source, size, config, original, lod_history):
+    def _render_raster_detail(self, key, source, size, config, original, context, lod_history, lod_feedback):
         frames = config[DETAIL_KEY].get("lod_blend_frames", self.lod_blend_frames)
-        if frames > 1 and lod_history is None:
-            raise ValueError("RasterMoves lod_blend_frames requires a frame history provider")
-        previous = tuple(lod_history(key, frames - 1)) if frames > 1 else ()
+        previous, feedback, regional_opacity = (), None, None
+        region = config[DETAIL_KEY].get("lod_region_pixels")
+        if region:
+            if frames < 2:
+                raise ValueError("RasterMoves lod_region_pixels requires a multi-frame fade")
+            if (any(config.get("field_camera_pan", (0, 0))) or any(config.get("field_camera_drift", (0, 0)))
+                    or any(abs(n) > .5 for n in config.get("field_camera_anchor", (0, 0)))
+                    or tuple(config.get("field_camera_anchor", (0, 0))) !=
+                    tuple(self.nodes[key].config.get("field_camera_anchor", (0, 0)))):
+                raise ValueError("RasterMoves regional reveal requires a locked, in-image anchor")
+        if frames > 1:
+            if lod_history is None:
+                raise ValueError("RasterMoves lod_blend_frames requires a frame history provider")
+            previous = tuple(lod_history(key, frames - 1))
+            native = source.native_zoom(size) if isinstance(source, DeepZoomBitmap) else 1.0
+            zoom = config.get("field_camera_zoom", 1)
+            if lod_feedback is not None:
+                if region:
+                    feedback, regional_opacity = lod_feedback(key, native, frames, zoom, max(size), region)
+                else:
+                    feedback = lod_feedback(key, native, frames, zoom)
+            else:
+                index = getattr(context, "frame", None)
+                if type(index) is not int or index < 0:
+                    raise ValueError("RasterMoves visible feedback requires a nonnegative frame index")
+                prior = tuple(lod_history(key, index))
+                if len(prior) != index:
+                    raise ValueError("RasterMoves visible feedback requires history back to the first frame")
+                def zoom_at(n):
+                    return zoom if n == index else prior[index - n - 1]
+                if region:
+                    trace = RegionalDepthHistory(native, frames, max(size), region)
+                    feedback, regional_opacity = trace.advance(index, zoom_at, zoom)
+                else:
+                    trace = VisibleDepthHistory(native, frames)
+                    feedback = trace.advance(index, zoom_at)
         return self._raster_detail(key, config).render(
-            source, size, config, original, blend_frames=frames, past_zooms=previous)
+            source, size, config, original, blend_frames=frames, past_zooms=previous,
+            feedback=feedback, regional_opacity=regional_opacity)
 
     def rastermoves_reports(self):
         """Inspect native provenance and tile counts from opted-in render nodes."""
@@ -479,6 +514,7 @@ class EffectGraph:
         for entry in self.raster_detail_assets.values():
             entry.close()
         self.raster_detail_assets.clear()
+        self.raster_lod_lineages.clear()
 
     def control_descriptors(self, node_id, *, active_only=False):
         """Detached native parameter metadata for every supported node kind."""
@@ -791,7 +827,8 @@ class EffectGraph:
             raise GPUUnsupported('gl_transition requires an active OpenGL 3.3+ effect graph backend')
 
     def render(self, sources: dict[str, Image.Image], *, parameter_values=None,
-               gpu_backend=None, gpu_strict=False, context=None, style_report=None, lod_history=None) -> Image.Image:
+               gpu_backend=None, gpu_strict=False, context=None, style_report=None,
+               lod_history=None, lod_feedback=None) -> Image.Image:
         """Render with optional resolved per-frame controls keyed by (node_id, property).
 
         Values are already evaluated by the host modulation engine. Never mutate
@@ -828,7 +865,7 @@ class EffectGraph:
                     # graph, not incur more per-node uploads into the same budget.
                     gpu_backend.last_dispatch['cpu_fallbacks'] = 1
                     return self.render(sources, parameter_values=parameter_values,
-                                       context=context, lod_history=lod_history)
+                                       context=context, lod_history=lod_history, lod_feedback=lod_feedback)
         # Carry each branch's source alpha as immutable metadata. Unary effects,
         # including mattes and colour keys, inherit it through arbitrary forks.
         # A merge/transition starts a new source silhouette at its output.
@@ -860,7 +897,8 @@ class EffectGraph:
                 except GPUUnsupported:
                     gpu_backend.last_dispatch['cpu_fallbacks'] += 1
                     return self.render(sources, parameter_values=parameter_values,
-                                       context=context, style_report=style_report, lod_history=lod_history)
+                                       context=context, style_report=style_report,
+                                       lod_history=lod_history, lod_feedback=lod_feedback)
                 inputs = [results[name] for name in node.inputs if name in results]
             if kind == 'source':
                 if key not in sources or sources[key].mode != 'RGBA':
@@ -950,7 +988,8 @@ class EffectGraph:
                     if DETAIL_KEY in config and config.get('field_camera_zoom', 1) > bitmap.native_zoom(canvas_size):
                         def original_bitmap():
                             return bitmap.render(canvas_size, config)
-                        result = self._render_raster_detail(key, bitmap, canvas_size, config, original_bitmap, lod_history)
+                        result = self._render_raster_detail(
+                            key, bitmap, canvas_size, config, original_bitmap, context, lod_history, lod_feedback)
                     else:
                         if key in self.raster_detail_assets:
                             self.raster_detail_assets[key].native_sample()
@@ -967,7 +1006,7 @@ class EffectGraph:
                         if config.get('field_camera_border', 'transparent') != 'transparent':
                             raise ValueError('RasterMoves detail uses a transparent source boundary')
                         result = self._render_raster_detail(
-                            key, inputs[0], inputs[0].size, config, lambda: result, lod_history)
+                            key, inputs[0], inputs[0].size, config, lambda: result, context, lod_history, lod_feedback)
                     elif key in self.raster_detail_assets:
                         self.raster_detail_assets[key].native_sample()
                 elif kind == 'spatial_warp':
