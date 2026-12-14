@@ -81,6 +81,9 @@ class EffectGraphControls:
         result = {(node, prop): value
                   for node, program in getattr(graph, "field_choreography", {}).items()
                   for prop, value in program.property_values(ctx).items()}
+        result.update({(node, prop): value
+                       for node, timeline in getattr(graph, "space_timelines", {}).items()
+                       for prop, value in timeline.values(ctx).items()})
         if base_values:
             result.update(base_values)
         for index, (node, prop, driver, choices) in enumerate(self.bindings):

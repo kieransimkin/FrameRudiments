@@ -90,7 +90,10 @@ class Project:
         self.effect_graph_spec = None
         if 'effect_graph' in data:
             from .gl_transitions import prepare_project_gl_transitions
+            from .space_flight import register_space_assets
+
             self.effect_graph_spec = prepare_project_gl_transitions(self)
+            register_space_assets(self, self.effect_graph_spec)
         # Set by the optional working-cache staging pass. Summaries retain the
         # canonical source identities while render consumers use cached paths.
         self.canonical_inputs = None

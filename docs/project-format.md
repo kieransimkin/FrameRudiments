@@ -525,3 +525,8 @@ resolve additional data. For the [Roman Orion mosaic](https://science.nasa.gov/a
 55,320 × 57,844 source pixels into 1080 × 1080 gives the 53.559× endpoint in
 the example. The original tiled asset is linked from the
 [STScI interactive gallery](https://www.stsci.edu/roman/news-and-events/roman-first-images).
+
+## Astronomical survey flythroughs
+
+The [survey flight guide](space-flythrough.md) documents the pinned sky-asset
+format, the COSMOS demo, camera controls and distance conventions.

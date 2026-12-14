@@ -21,6 +21,7 @@ from .effect_graph_fields import (
 )
 from .field_choreography import FieldChoreography
 from .bitmap_camera import BITMAP_FIELDS, DeepZoomBitmap, validate_bitmap_camera
+from .space_flight import SPACE_BOUNDS, SPACE_DEFAULTS, SPACE_FIELDS, SpaceSurvey, SpaceTimeline, validate_space_flight
 from .fractal_camera import CAMERA_RANGES, VIEWPORT_BORDERS, VIEWPORT_FIELDS, render_viewport_camera, validate_viewport_camera
 from .effect_graph_raster import (
     RASTER_CONTROLS, RASTER_ENUMS, RASTER_FIELDS, raster_capabilities,
@@ -80,7 +81,7 @@ MAX_NODES = 256
 MAX_INPUTS = 32
 TRANSITION_KINDS = {'transition', 'gl_transition', 'layer_transition'}
 KINDS = {'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
-         'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter', 'viewport_camera', 'bitmap_camera'}
+         'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter', 'viewport_camera', 'bitmap_camera', 'space_flight'}
 TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', *GEOMETRIC_STYLES}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
@@ -88,6 +89,7 @@ CONTROL_TARGETS = {
     'filter': set(FILTER_CONTROLS),
     'procedural_field': set(FIELD_CONTROLS),
     'bitmap_camera': set(CAMERA_RANGES),
+    'space_flight': set(SPACE_DEFAULTS),
     'viewport_camera': {*CAMERA_RANGES, 'field_camera_border'},
     'raster_effect': set(RASTER_CONTROLS),
     'spatial_warp': set(WARP_CONTROLS),
@@ -151,6 +153,7 @@ class EffectGraph:
     def __init__(self, spec: dict, *, asset_base=None):
         self.asset_base = Path(asset_base).resolve() if asset_base is not None else None
         self.bitmap_assets = {}
+        self.space_assets = {}
         spec, self.chain_expansions = expand_transition_chains(spec, max_nodes=MAX_NODES)
         if not isinstance(spec, dict) or set(spec) != {'nodes', 'output'}:
             raise ValueError('graph must contain exactly nodes and output')
@@ -164,7 +167,7 @@ class EffectGraph:
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
-                               'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
+                               'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
             if kind != 'transition' and METEOR_FIELDS.intersection(entry):
@@ -185,6 +188,8 @@ class EffectGraph:
                 raise ValueError('warp properties require a spatial_warp node')
             if kind not in {'procedural_field', 'viewport_camera', 'bitmap_camera'} and FIELD_FIELDS & entry.keys():
                 raise ValueError('field properties require a procedural_field or viewport_camera node')
+            if SPACE_FIELDS & entry.keys() and kind != 'space_flight':
+                raise ValueError('space properties require a space_flight node')
             if BITMAP_FIELDS & entry.keys() and kind != 'bitmap_camera':
                 raise ValueError('bitmap properties require a bitmap_camera node')
             if 'field_camera_border' in entry and kind != 'viewport_camera':
@@ -220,6 +225,8 @@ class EffectGraph:
                 validate_viewport_camera(entry, len(inputs))
             if kind == 'bitmap_camera':
                 validate_bitmap_camera(entry, len(inputs))
+            if kind == 'space_flight':
+                validate_space_flight(entry, len(inputs))
             if kind == 'raster_effect':
                 validate_raster(entry, len(inputs))
             if kind == 'spatial_warp':
@@ -286,6 +293,9 @@ class EffectGraph:
 
         visit(self.output)
         self.field_choreography = {}
+        self.space_timelines = {key: SpaceTimeline(self.nodes[key].config) for key in self.order
+                                if self.nodes[key].kind == 'space_flight' and
+                                'space_timeline' in self.nodes[key].config}
         budget = {'samples': 0, 'cells': 0}
         for key in self.order:
             cfg = self.nodes[key].config
@@ -498,6 +508,8 @@ class EffectGraph:
     def base_control_value(self, node_id, property_name):
         self.validate_control_target(node_id, property_name)
         config = self.nodes[node_id].config
+        if self.nodes[node_id].kind == 'space_flight' and property_name in SPACE_DEFAULTS:
+            return config.get(property_name, SPACE_DEFAULTS[property_name])
         if self.nodes[node_id].kind in {'viewport_camera', 'bitmap_camera'}:
             if property_name in CAMERA_RANGES:
                 return field_control_base(config, property_name)
@@ -566,12 +578,23 @@ class EffectGraph:
                 if edits:
                     config['_field_ca_rule_changes'] = edits
                 configs[key] = config
+            for key, timeline in self.space_timelines.items():
+                config = dict(self.nodes[key].config)
+                config.pop('space_timeline', None)
+                config.update(timeline.values(context))
+                configs[key] = config
         for target, value in parameter_values.items():
             if not isinstance(target, tuple) or len(target) != 2:
                 raise ValueError('graph control target must be (node_id, property)')
             node_id, property_name = target
             node = self.nodes.get(node_id)
             self.validate_control_target(node_id, property_name)
+            if node.kind == 'space_flight' and property_name in SPACE_BOUNDS:
+                from .io import number
+                lo, hi = SPACE_BOUNDS[property_name]
+                configs.setdefault(node_id, dict(node.config))[property_name] = number(
+                    value, property_name, minimum=lo, maximum=hi)
+                continue
             if node.kind in {'viewport_camera', 'bitmap_camera'} and property_name in CAMERA_RANGES:
                 configs[node_id] = field_control_apply(configs.get(node_id, node.config), property_name, value)
                 continue
@@ -678,6 +701,8 @@ class EffectGraph:
                 validate_layer_transition(config)
             if self.nodes[key].kind == 'filter':
                 validate_filter(config, len(self.nodes[key].inputs))
+            if self.nodes[key].kind == 'space_flight':
+                validate_space_flight(config, len(self.nodes[key].inputs))
             if self.nodes[key].kind == 'bitmap_camera':
                 validate_bitmap_camera(config, len(self.nodes[key].inputs))
             if self.nodes[key].kind == 'viewport_camera':
@@ -838,6 +863,15 @@ class EffectGraph:
                     result, raster_alpha = render_raster_with_alpha(
                         inputs[0], config, original_alpha=original_alphas[node.inputs[0]],
                     )
+                elif kind == 'space_flight':
+                    if gpu_strict:
+                        from .effect_graph_gpu import GPUUnsupported
+                        raise GPUUnsupported('space_flight GPU execution is not implemented; use cpu or auto')
+                    if gpu_backend is not None:
+                        gpu_backend.last_dispatch['cpu_fallbacks'] += 1
+                    if key not in self.space_assets:
+                        self.space_assets[key] = SpaceSurvey(config['space_survey'], base=self.asset_base)
+                    result = self.space_assets[key].render(inputs[0].size, config)
                 elif kind == 'bitmap_camera':
                     if gpu_strict:
                         from .effect_graph_gpu import GPUUnsupported
@@ -1026,7 +1060,7 @@ class EffectGraph:
                 original_alphas[key] = raster_alpha
             elif kind in {'spatial_warp', 'viewport_camera'}:
                 original_alphas[key] = warped_alpha
-            elif kind in {'source', 'composite', 'procedural_field', 'bitmap_camera', 'transition', 'gl_transition'}:
+            elif kind in {'source', 'composite', 'procedural_field', 'bitmap_camera', 'space_flight', 'transition', 'gl_transition'}:
                 original_alphas[key] = result.getchannel('A')
             else:
                 original_alphas[key] = original_alphas[node.inputs[0]]

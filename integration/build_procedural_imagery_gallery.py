@@ -457,6 +457,37 @@ def install_bitmap_study(data, kind, directory, font):
     data["effect_graph_controls"] = []
 
 
+SPACE_STUDIES = (("Perspective across distance layers", "space_flight", {}),)
+
+
+def install_space_study(data, directory):
+    random = Random(113)
+    colour = ("#cce7ff", "#eca976", "#aacfc3", "#e8c585")
+    rows = []
+    for index in range(450):
+        nearby = index < 190
+        depth = dict(distance_pc=random.uniform(14, 410)) if nearby else dict(redshift=random.uniform(.1, 2.0))
+        rows.append(dict(id=str(index), source="fixture", ra=(10+random.uniform(-1.6, 1.6)),
+                         dec=random.uniform(-1.2, 1.2), kind="parallax" if nearby else "specz",
+                         diameter_arcsec=random.uniform(16, 110), colour=random.choice(colour),
+                         brightness=random.uniform(.45, 1.), **depth))
+    survey = directory/"synthetic-space.json"
+    write_json(survey, dict(schema="framerudiments.space-survey.v1", center=[10, 0],
+                            sources={"fixture": "Generated example; not astronomical observations"},
+                            objects=rows))
+    data["effect_graph"] = {"nodes": [
+        dict(id="frame", type="source"),
+        dict(id="flight", type="space_flight", inputs=["frame"], space_fov=2.1,
+             space_survey=dict(path=survey.name, sha256=hashlib.sha256(survey.read_bytes()).hexdigest()),
+             space_timeline=dict(clock="output_seconds", keyframes=[
+                 dict(at=0, space_z=0, space_x=0),
+                 dict(at=1.2, space_z=1.2, space_x=.018, space_roll=-5, space_fov=3.2),
+                 dict(at=2.6, space_z=15.6, space_x=-.04, space_roll=10, space_fov=12),
+             ])),
+    ], "output": "flight"}
+    data["effect_graph_controls"] = []
+
+
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -612,15 +643,16 @@ def build(output, font, ffmpeg):
             ("voxel-sections", "Six new volumes and two automata section studies (with sound)", VOLUME_STUDIES),
             ("camera-flights", "Fractal flights and a reusable raster camera (with sound)", CAMERA_STUDIES),
             ("bitmap-flights", "Deep zoom: source detail vs magnified output", BITMAP_STUDIES),
+            ("space-flights", "Space flight: parallax and redshift (synthetic fixture)", SPACE_STUDIES),
         ):
             frames = scratch / slug
             frames.mkdir()
-            frame_count = 60 if slug == "camera-flights" else 45 if slug == "bitmap-flights" else FRAME_COUNT
+            frame_count = 60 if slug == "camera-flights" else 45 if slug in {"bitmap-flights", "space-flights"} else FRAME_COUNT
             hashes = [set() for _ in examples]
             audio_path, audio_sha = None, None
             columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2, "orbit-fractals": 2,
                        "voxel-fractals": 2, "reaction-automata": 2, "folded-volumes": 2,
-                       "orbit-traps": 4, "planar-maps": 4, "voxel-sections": 4, "bitmap-flights": 2}.get(slug, 3)
+                       "orbit-traps": 4, "planar-maps": 4, "voxel-sections": 4, "bitmap-flights": 2, "space-flights": 1}.get(slug, 3)
             rows = (len(examples) + columns - 1) // columns
             with ExitStack() as stack:
                 compositors = []
@@ -636,6 +668,8 @@ def build(output, font, ffmpeg):
                         install_camera_study(data, field, project.parent)
                     if slug == "bitmap-flights":
                         install_bitmap_study(data, field, project.parent, font)
+                    if slug == "space-flights":
+                        install_space_study(data, project.parent)
                     write_json(project, data)
                     compositor = Compositor(Project.load(project))
                     stack.callback(compositor.close)
