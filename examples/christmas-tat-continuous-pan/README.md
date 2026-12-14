@@ -222,6 +222,7 @@ preview. The video renderer refuses structure drafts by default. Use
 Pass `--strand-detail` to `build_flight.py` (or `refine_atlases.py`) to enable a second
 prompt-conditioned edit on the same native-resolution world grid. Only its signed
 mid-frequency difference is feathered into the shared atlas, so it does not replace
-the guide or the existing grain pass. Original camera anchors remain separate and
+the guide or the existing grain pass. A local contrast guard rejects changes that cancel
+existing strands. Original camera anchors remain separate and
 opacity is unchanged. Model work and refined-atlas caching are separate from the
 original mode; leave the flag off to reproduce previous renders.

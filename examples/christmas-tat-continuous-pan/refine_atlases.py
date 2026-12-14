@@ -22,7 +22,7 @@ CHIP, OVERLAP = 800, 64
 STRIDE = CHIP - OVERLAP
 STRENGTH = 0.50
 VERSION = "anchor-detail-world-grid-v1"
-STRAND_VERSION = "anchor-detail-world-grid-strands-v1"
+STRAND_VERSION = "anchor-detail-world-grid-strands-guarded-v2"
 
 
 def integer_bounds(bounds, density):
@@ -146,7 +146,7 @@ class AlignedDetail:
             base_rgb_sha256=fingerprint,
             engine=self.model.identity,
         )
-        prefix = "strands-" if self.strand_detail else ""
+        prefix = "strands-guarded-v2-" if self.strand_detail else ""
         p = self.cache / f"{prefix}{depth}x-{x}-{y}-{fingerprint[:16]}.npy"
         note = p.with_suffix(".json")
         if p.is_file() and note.is_file():

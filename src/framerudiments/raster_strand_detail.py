@@ -21,7 +21,17 @@ def strand_residual(before, edited, strength=0.8, limit=28.0):
         raise ValueError("The edited chip must be registered to its guide chip.")
     if not np.isfinite(strength) or not 0 <= strength <= 1 or not np.isfinite(limit) or limit <= 0:
         raise ValueError("Invalid strength or amplitude limit.")
-    return np.clip(strand_band(edited - before) * strength, -limit, limit)
+    delta = np.clip(strand_band(edited - before) * strength, -limit, limit)
+    original = strand_band(before)
+    luma = np.array([.2126, .7152, .0722], dtype=np.float32)
+    b, c = original @ luma, strand_band(delta) @ luma
+    cross = gaussian_filter(b * c, 24, mode="reflect")
+    energy = gaussian_filter(b * b, 24, mode="reflect")
+    # A smoother model prediction can cancel real strands when transferred.
+    # Reject the part of the delta that locally opposes the existing strands.
+    # Spatial averaging prevents the guard from responding to individual grains.
+    cancelled = np.clip(-cross / (energy + 1e-2), 0, 1.5)
+    return np.clip(delta + original * cancelled[..., None], -limit, limit)
 
 
 def restore_strand_contrast(rgb, reference_rms, max_gain=1.6):

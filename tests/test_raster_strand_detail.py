@@ -34,3 +34,11 @@ def test_bounded_restore_adds_contrast_not_noise():
 def test_rejects_mismatched_chips():
     with pytest.raises(ValueError, match="registered"):
         strand_residual(np.zeros((32, 32, 3)), np.zeros((16, 32, 3)))
+
+
+def test_model_blur_cannot_cancel_existing_strands():
+    base = 128 + 18 * pattern(20)
+    blurred = 128 + 5 * pattern(20)
+    naive = base + .8 * (blurred - base)
+    guarded = base + strand_residual(base, blurred)
+    assert guarded[:, 40:-40].std() > 1.3 * naive[:, 40:-40].std()
