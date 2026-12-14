@@ -23,6 +23,8 @@ from .raster_detail_controls import MAX_SEED, META, detail_profile, validate_det
 from .raster_detail_composite import add_detail, detail_plane, overlay_colour
 from .raster_locked_zoom import crop_view, distance_fallback, first_handoff, layer_for_zoom
 from .raster_parent_exact import exact_parent_detail
+from .raster_coverage import RasterCoverage
+from .raster_depth_generation import depth_settings, validate_depth_settings, make_zoom_depth
 
 DETAIL_KEY = "rastermoves_zoom"
 SESSION = frozenset(
@@ -102,6 +104,13 @@ TOP = frozenset(
         "refinement",
         "strategy",
         "lod_first_zoom",
+        "lod_reveal",
+        "lod_depth_count",
+        "lod_depth_settings",
+        "lod_structure_strength",
+        "lod_detail_strength",
+        "lod_generated_size",
+        "lod_generation",
         "lod_new_detail_gain",
         "tile_size",
         "context_pad",
@@ -143,8 +152,31 @@ def _validate_effective(config):
     fields(config, TOP, DETAIL_KEY)
     if config.get("strategy", "auto") not in ("auto", "exact", "tiled"):
         raise ValueError("RasterMoves strategy must be auto, exact or tiled")
+    if config.get("lod_reveal", "coverage") not in ("coverage", "cadence"):
+        raise ValueError("RasterMoves lod_reveal must be coverage or cadence")
+    if config.get("lod_generation", "structure_detail") not in ("structure_detail", "exact_parent"):
+        raise ValueError("RasterMoves lod_generation must be structure_detail or exact_parent")
+    if "lod_depth_count" in config:
+        integer(config["lod_depth_count"], "RasterMoves lod_depth_count", minimum=1)
+    if "lod_generated_size" in config:
+        dims = config["lod_generated_size"]
+        if not isinstance(dims, (list, tuple)) or len(dims) != 2:
+            raise ValueError("RasterMoves lod_generated_size needs a width and height")
+        for dimension in dims:
+            integer(dimension, "RasterMoves generated dimension", minimum=2)
+    for key in ("lod_structure_strength", "lod_detail_strength"):
+        if key in config:
+            number(config[key], key, minimum=0, maximum=1)
+    validate_depth_settings(config.get("lod_depth_settings", {}), MAX_SEED)
+    if config.get("strategy") == "tiled" and config.keys() & {
+        "lod_reveal", "lod_generation", "lod_depth_count", "lod_generated_size",
+        "lod_depth_settings", "lod_structure_strength", "lod_detail_strength",
+    }:
+        raise ValueError("RasterMoves locked depth options require a locked camera")
     if "lod_first_zoom" in config:
-        number(config["lod_first_zoom"], "RasterMoves lod_first_zoom", minimum=1)
+        first = number(config["lod_first_zoom"], "RasterMoves lod_first_zoom", minimum=1)
+        if first == 1 and config.get("lod_reveal", "coverage") == "coverage":
+            raise ValueError("RasterMoves coverage requires lod_first_zoom above one")
     if "lod_new_detail_gain" in config:
         number(config["lod_new_detail_gain"], "RasterMoves lod_new_detail_gain", minimum=0, maximum=4)
     number(config.get("mix", 1), "RasterMoves contribution", minimum=0, maximum=1)
@@ -404,23 +436,33 @@ class RasterMovesSession:
             raise ValueError("RasterMoves exact strategy requires the requested integer output dimensions")
         baseline = image.copy() if exact_gain is not None else None
         if self.refiner is not None and refine:
-            mask = source_mask(image.size, self.mask) if self.mask is not None else None
-            if coordinates is None:
-                image = self.refiner.refine_image(image, protect_mask=mask)
-            else:
-                authored = self.refiner.options
-                try:
-                    self.refiner.options = replace(
-                        authored, seed=spatial_seed(authored.seed, "refinement", *coordinates)
-                    )
-                    image = self.refiner.refine_image(image, protect_mask=mask)
-                finally:
-                    self.refiner.options = authored
-            self.last_report["refinement"] = self.refiner.last_report
+            image = self.refine_stage(image, source_mask, coordinates=coordinates)
         if exact_gain is not None:
             image = exact_parent_detail(parent, baseline, image, gain=exact_gain)
         self.generated_tiles += 1
         return image
+
+    def refine_stage(self, image, source_mask, *, coordinates=None):
+        """Refine an existing raster without running a second native upscale."""
+        self._initialize()
+        if self.refiner is None:
+            return image
+        if self.config.get("residency", "sequential") == "sequential" and self.up is not None:
+            self.up.close()
+            self.up = None
+        mask = source_mask(image.size, self.mask) if self.mask is not None else None
+        authored = self.refiner.options if coordinates is not None else None
+        if coordinates is not None:
+            self.refiner.options = replace(authored, seed=spatial_seed(authored.seed, "refinement", *coordinates))
+        try:
+            result = self.refiner.refine_image(image, protect_mask=mask)
+            self.last_report["refinement"] = self.refiner.last_report
+        finally:
+            if coordinates is not None:
+                self.refiner.options = authored
+        if result.size != image.size:
+            raise ValueError("RasterMoves refinement changed the generated raster size")
+        return result
 
     def close(self):
         try:
@@ -871,6 +913,10 @@ def _stack_identity(config):
         structure_lock=config.get("structure_lock", 0),
         structure_radius=config.get("structure_radius", 3) if config.get("structure_lock", 0) else None,
     )
+    for key in ("lod_generation", "lod_generated_size", "lod_depth_settings", "lod_structure_strength",
+                "lod_detail_strength"):
+        if key in config:
+            values[key] = config[key]
 
     def canonical(value):
         if isinstance(value, dict):
@@ -895,6 +941,8 @@ class RasterDetail:
         self.refined_by_depth = Counter()
         self.engine = RasterMovesSession(config, base)
         self.sample = {}
+        self._coverage_key = None
+        self._coverage_textures = {}
 
     def render(self, source, size, camera, original_render, *, blend_frames=0, past_zooms=(),
                feedback=None, regional_opacity=None):
@@ -942,7 +990,7 @@ class RasterDetail:
                 self.sample.update(visible_depth_weights=weights)
         return out
 
-    def render_exact(self, source, size, camera, original_render, *, schedule=None):
+    def render_exact(self, source, size, camera, original_render, *, schedule=None, max_zoom=None):
         """Preserve each parent pixel while rendering a full-frame, fixed-anchor chain."""
         config = detail_profile(camera[DETAIL_KEY])
         zoom = camera.get("field_camera_zoom", 1)
@@ -951,16 +999,36 @@ class RasterDetail:
             return original_render()
         step = int(config.get("depth_step", DEFAULT_DEPTH_STEP))
         gain = config.get("lod_new_detail_gain", 1.35)
-        first = first_handoff(source, size, config)
+        coverage = config.get("lod_reveal", "coverage") == "coverage"
+        modern = config.get("lod_generation", "structure_detail" if coverage else "exact_parent") == "structure_detail"
+        first = config.get("lod_first_zoom", step) if coverage else first_handoff(source, size, config)
+        if coverage and first <= 1:
+            raise ValueError("the first nested RasterMoves layer must have a zoom above one")
+        configured_size = tuple(config.get("lod_generated_size", (size[0]*step, size[1]*step)))
+        if modern and (configured_size[0]*size[1] != configured_size[1]*size[0]
+                       or any(d % step for d in configured_size)):
+            raise ValueError("RasterMoves generated dimensions must match the viewport aspect and divide by depth_step")
+        working_size = tuple(d // step for d in configured_size)
         anchor = tuple(camera.get("field_camera_anchor", (0, 0)))
         config["lod_feedback_mode"] = "full"
-        config.setdefault("upscale", {})["scale"] = step
+        upscale = config.setdefault("upscale", {})
+        upscale["scale"] = step
+        if modern:
+            for key, val in dict(tile=192, overlap=20, tile_pad=16, force_tiling=True).items():
+                upscale.setdefault(key, val)
         if config.get("refinement"):
             options = config["refinement"].setdefault("options", {})
             if not options.get("prompt_to"):
                 options.setdefault("prompt_strength", .5)
+        config["lod_generation"] = "structure_detail" if modern else "exact_parent"
+        if modern:
+            config["lod_generated_size"] = configured_size
         stack = _stack_identity(config)
         unprompted = _stack_identity({**config, "refinement": None, "mask_sha256": None})
+        stage_key = json.dumps({k: config[k] for k in
+                                ("lod_depth_settings", "lod_structure_strength", "lod_detail_strength")
+                                if k in config}, sort_keys=True)
+        generation_key = (modern, configured_size, stage_key)
         self.engine.configure(config)
         if isinstance(source, Image.Image):
             source_key = (source.size, digest(source.tobytes()).digest())
@@ -978,6 +1046,13 @@ class RasterDetail:
         before = self.engine.generated_tiles
         hits = 0
         new = Counter()
+        level = layer_for_zoom(zoom, first, step)
+        last = level
+        if coverage:
+            planned = (layer_for_zoom(max(zoom, max_zoom), first, step)
+                       if max_zoom is not None else level + 1)
+            last = config.get("lod_depth_count", planned + 1) - 1
+        cache_limit = max(last + 1, config.get("cache_tiles", 128))
 
         def sample(image, output_size, ratio):
             return crop_view(image, output_size, (image.width/ratio, image.height/ratio), anchor)
@@ -986,13 +1061,35 @@ class RasterDetail:
             nonlocal hits
             if i < 0:
                 return get_source()
-            key = (("exact-full", source_key, unprompted) if i == 0 else
-                   ("exact-depth", source_key, stack, tuple(size), anchor, first, gain, i))
+            key = (("exact-full", source_key, unprompted) if i == 0 and not modern else
+                   ("exact-depth", source_key, stack, tuple(size), anchor, first, gain, generation_key, i))
             if key in self.cache:
                 hits += 1
                 self.cache.move_to_end(key)
                 return self.cache[key]
-            if i == 0:
+            if modern:
+                if i == 0:
+                    parent = get_source().resize(working_size, Image.Resampling.LANCZOS)
+                else:
+                    previous = make_layer(i-1)
+                    ratio = layer_zoom(i)/layer_zoom(i-1)
+                    w, h = previous.width/ratio, previous.height/ratio
+                    x, y = (previous.width-w)*(.5+anchor[0]), (previous.height-h)*(.5+anchor[1])
+                    parent = previous.transform(
+                        working_size, Image.Transform.AFFINE, (w/working_size[0], 0, x, 0, h/working_size[1], y),
+                        Image.Resampling.BICUBIC,
+                    )
+                def source_mask(output_size, mask):
+                    if mask.size != (source.width, source.height):
+                        raise ValueError("RasterMoves protection mask must match the original source dimensions")
+                    return sample(mask, output_size, layer_zoom(i))
+
+                settings = depth_settings(config, i)
+                seed = (i, 0, 0) if config.get("seed_scope", "shared") == "spatial" and "seed" not in settings else None
+                image = make_zoom_depth(self.engine, parent, config, settings, source_mask, seed, gain=gain)
+                if config.get("refinement") and (settings["structure_strength"] or settings["detail_strength"]):
+                    self.refined_by_depth[i] += 1
+            elif i == 0:
                 image = self.engine.tile(get_source(), refine=False, full_frame=True)
             else:
                 prior = make_layer(i-1)
@@ -1008,28 +1105,41 @@ class RasterDetail:
                 image = self.engine.tile(parent, source_mask, coordinates=seed, exact_gain=gain)
                 if (self.engine.last_report.get("refinement") or {}).get("generative"):
                     self.refined_by_depth[i] += 1
-            if image.size != ((source.width*step, source.height*step) if i == 0 else
-                              (size[0]*step, size[1]*step)):
+            expected = configured_size if modern else ((source.width*step, source.height*step) if i == 0 else
+                                                       (size[0]*step, size[1]*step))
+            if image.size != expected:
                 raise ValueError("RasterMoves exact depth raster has an unexpected size")
             new[i] += 1
             self.cache[key] = image.convert("RGBA")
-            while len(self.cache) > config.get("cache_tiles", 128):
+            while len(self.cache) > cache_limit:
                 self.cache.popitem(last=False)
             return self.cache[key]
 
-        level = layer_for_zoom(zoom, first, step)
-        if schedule is not None:
-            scheduled, opacity, interval = schedule(first, step, zoom)
-            if scheduled != level:
-                raise ValueError("RasterMoves exact fade clock disagrees with the current zoom")
+        if coverage:
+            # A finite authored flight has the complete stack from its first frame.
+            layers = [make_layer(i) for i in range(last+1)]
+            texture_key = source_key, stack, generation_key, size, anchor, first, gain
+            if texture_key != self._coverage_key:
+                self._coverage_key = texture_key
+                self._coverage_textures.clear()
+            top, strengths = RasterCoverage(layers, [layer_zoom(i) for i in range(last+1)], size,
+                                            tuple(.5+a for a in anchor),
+                                            texture_cache=self._coverage_textures).render(zoom)
+            level, interval = min(last, level), None
         else:
-            opacity, interval = distance_fallback(zoom, first, step, level), None
-        top = sample(make_layer(level), size, zoom/layer_zoom(level))
-        if opacity < 1:
-            lower = (original_render() if level == 0 else
-                     sample(make_layer(level-1), size, zoom/layer_zoom(level-1)))
-            top = (lower if opacity == 0 else
-                   Image.blend(lower.convert("RGBa"), top.convert("RGBa"), opacity).convert("RGBA"))
+            if schedule is not None:
+                scheduled, opacity, interval = schedule(first, step, zoom)
+                if scheduled != level:
+                    raise ValueError("RasterMoves exact fade clock disagrees with the current zoom")
+            else:
+                opacity, interval = distance_fallback(zoom, first, step, level), None
+            top = sample(make_layer(level), size, zoom/layer_zoom(level))
+            if opacity < 1:
+                lower = (original_render() if level == 0 else
+                         sample(make_layer(level-1), size, zoom/layer_zoom(level-1)))
+                top = (lower if opacity == 0 else
+                       Image.blend(lower.convert("RGBa"), top.convert("RGBa"), opacity).convert("RGBA"))
+            strengths = {level: opacity}
         if self.engine.generated_tiles != before:
             self.stack_reports[stack] = deepcopy(self.engine.last_report)
             self.stack_reports.move_to_end(stack)
@@ -1037,10 +1147,12 @@ class RasterDetail:
             self.stack_reports.popitem(last=False)
         self.sample = dict(strategy="exact", stack_sha256=stack, depth_step=step,
                            lod_feedback_mode="full", lod_composite="replace", lod_first_zoom=first,
-                           lod_blend_frames=interval, visible_depth_opacity={level: opacity},
-                           parent_recovery="exact area", visible_depth=level,
-                           whole_frame_size=[source.width*step, source.height*step],
-                           generated_depth_size=[size[0]*step, size[1]*step],
+                           lod_blend_frames=interval, visible_depth_opacity=strengths,
+                           lod_reveal="coverage" if coverage else "cadence",
+                           parent_recovery="structure and fine detail" if modern and config.get("refinement")
+                           else "exact area", visible_depth=level,
+                           whole_frame_size=list(configured_size) if modern else [source.width*step, source.height*step],
+                           generated_depth_size=list(configured_size),
                            model_calls=self.engine.generated_tiles-before, new_tiles=sum(new.values()),
                            new_tiles_by_depth=dict(new), reused_tiles=hits)
         return top
@@ -1062,4 +1174,5 @@ class RasterDetail:
         self.cache.clear()
         self.stack_reports.clear()
         self.refined_by_depth.clear()
+        self._coverage_textures.clear()
         self.engine.close()

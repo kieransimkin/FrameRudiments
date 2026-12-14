@@ -26,6 +26,8 @@ META = {"profiles", "profile", "timeline", "quantize"}
 # (factory default, minimum, maximum, integer increment or zero)
 NUMERIC = {
     "mix": (1.0, 0, 1, 0),
+    "lod_structure_strength": (.05, 0, 1, 0),
+    "lod_detail_strength": (.50, 0, 1, 0),
     "structure_lock": (0.0, 0, 1, 0),
     "structure_radius": (3.0, 0.25, 64, 0),
     "upscale.seed": (0, 0, MAX_SEED, 1),
@@ -119,6 +121,9 @@ def validate_detail_motion(config, base_validator):
                 "seed_scope",
                 "structure_lock",
                 "structure_radius",
+                "lod_structure_strength",
+                "lod_detail_strength",
+                "lod_depth_settings",
             },
             "RasterMoves profile",
         )
@@ -134,6 +139,10 @@ def validate_detail_motion(config, base_validator):
 
 
 def _active(config, prop):
+    if prop in ("lod_structure_strength", "lod_detail_strength"):
+        return bool(config.get("refinement")) and config.get("strategy") != "tiled" and (
+            config.get("lod_generation", "structure_detail" if config.get("lod_reveal") != "cadence"
+                       else "exact_parent") == "structure_detail")
     if prop.startswith("refinement.") and not config.get("refinement"):
         return False
     if prop.startswith("upscale.") and prop.split(".")[-1] in SIZES:

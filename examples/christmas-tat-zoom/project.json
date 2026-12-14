@@ -1,0 +1,17 @@
+{
+  "manifest": "asset-manifest.json",
+  "canvas": [
+    1080,
+    1080
+  ],
+  "fps": 60,
+  "frames_per_octave": 48,
+  "opening_hold_frames": 18,
+  "closing_hold_frames": 24,
+  "ease_in_frames": 16,
+  "ease_out_frames": 24,
+  "opacity": "coverage",
+  "crf": 18,
+  "color_space": "bt709",
+  "depth_generation_reference": "depth-generation-reference.json"
+}

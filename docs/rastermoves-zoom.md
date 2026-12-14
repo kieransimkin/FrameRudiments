@@ -2,47 +2,71 @@
 
 Enable `rastermoves_zoom` on a `viewport_camera` or `bitmap_camera` node.
 The camera, keyframes and DanceRudiments/peak bindings keep their existing
-timing. A fixed, in-image viewport now defaults to the exact parent-preserving
+timing. A fixed, in-image viewport now defaults to the coverage-composited
 chain below. The tile-streaming path remains available for pans and existing
 projects with explicit tiled controls.
 
-## Default: exact parent-preserving zoom
+## Default: locked, coverage-composited zoom
 
-On an eligible fixed viewport, `rastermoves_zoom: {}` uses:
+- **Whole frame first.** The original artwork is resized as a whole to the
+  working parent size, then passes through a true RasterMoves upscale. Each
+  subsequent parent is the registered crop of the **unblended** preceding
+  generated depth. The step is 2× by default, so each crop is half the width
+  and height. Every raster defaults to the viewport dimensions multiplied by
+  the step. Set `lod_generated_size` to pin a different compatible size.
+- **Structure and fine detail are separate.** A configured refiner first
+  edits large forms from a whole-crop thumbnail. Inherited texture is aligned
+  to the new structure. A separate prompt-driven pass adds fine detail just
+  above the parent sampling limit, rather than replacing the whole image.
+  Alpha follows the base. No model, refiner, prompt or weights are selected
+  or downloaded automatically.
+- **Generation defaults.** Structure goes 5%, 17.5%, 30%, 42.5%, 55%, 60%, then
+  55% from depth 7 onwards. Detail defaults to 50%, with 50% single-prompt
+  conditioning; explicitly authored refiner values take precedence. Upscale
+  tiles default to 192 pixels, overlap 20, padding 16 and forced tiling in
+  this path. `lod_structure_strength` and `lod_detail_strength` can set a
+  project-wide value or use FrameRudiments modulation. A stage-specific
+  override takes precedence. Seeds are deterministic and can be authored
+  per depth.
+- **Coverage, not a clock.** The base is opaque. A depth covering 25% of the
+  frame is 25% opaque, reaching 100% exactly at full coverage. Area weighting
+  works below one projected pixel without enlarging the asset. There are no
+  timed fades. A finite authored flight prepares its full stack at the start;
+  direct interactive use prepares one level ahead. Set `lod_depth_count` for
+  an explicit finite stack, including when the zoom is driven by modulations
+  rather than a fixed destination.
 
-- An uncropped, unprompted whole-frame RasterMoves prepass at 2×, so the cover
-  can retain its lettering and framing. It is the one deliberate exception
-  to the old native-pixel cutoff.
-- A 2× depth interval and a new raster **twice the actual output dimensions**.
-  Once the whole-frame layer is exhausted, each stage uses the same anchored
-  field of view and the full-strength parent; the frame’s blend is not model input.
-- The optional refiner runs **after** upscaling, at the true target resolution.
-  A single authored prompt defaults to 50% influence. No specific model or
-  prompt is automatically downloaded or substituted; the configured runtime
-  must support the prompt options and have its weights available.
-- Exact parent pixel sums under integer area reduction. Generated residual lives
-  on the finer grid and is prevented from cancelling inherited high-frequency
-  detail before gamut limiting and quantization. This is a property of the depth
-  raster, not a claim that every filtering or playback mode preserves RGB exactly.
-- Full-screen crossfades, no Overlay or early regional patches. For project
-  playback, each fade spans the encoded-frame interval to the next full-screen
-  depth and brings in 90% halfway through. The final fade uses the preceding
-  interval, capped by the frames actually available. A zoom-out snaps to a
-  covering parent if the outgoing child no longer fills the frame. Direct
-  untimed renders use the corresponding zoom-distance ramp.
+These properties go inside `rastermoves_zoom`. For example:
 
-Use `"strategy": "exact"` to require this path, including for a manageable,
-same-aspect local Deep Zoom asset. It materializes the source for the whole-frame
-pass: leave large streamed Deep Zoom assets in `"strategy": "tiled"` mode.
-Integer multipliers from 2 to 4 are supported with suitable model weights.
-`lod_first_zoom` can pin the first post-cover handoff; by default this occurs
-at the whole-frame layer’s native sampling scale. `lod_new_detail_gain`
-(default 1.35) adjusts new detail without changing parent recovery.
+```json
+{
+  "lod_depth_count": 16,
+  "lod_generated_size": [1536, 1536],
+  "lod_depth_settings": {
+    "1": {"structure_strength": 0.05, "structure_prompt": "flame-lit artwork"},
+    "6": {"structure_strength": 0.6, "detail_prompt": "fine copper filaments", "seed": 2033}
+  }
+}
+```
 
-`"strategy": "tiled"` explicitly keeps the previous behavior. Auto also keeps
-that behavior for moving cameras, fractional steps, explicit tile geometry,
-regional/legacy fade knobs, output sizing overrides and experimental display
-blends. These settings are incompatible with explicitly required exact mode.
+Depth keys are **one-based**: depth 1 is the full cover. Each can override
+`structure_strength`, `detail_strength`, `structure_prompt`, `detail_prompt`,
+and `seed`. An omitted prompt inherits the configured refiner prompt.
+
+`"strategy": "exact"` requires the locked path and may materialize a
+same-aspect Deep Zoom asset; keep large streamed assets in tiled mode.
+Integer steps from 2 to 4 require suitable model weights. The first nested
+level normally fills the screen at the depth-step zoom; `lod_first_zoom`
+can pin another value greater than 1. `lod_new_detail_gain` (default 1.35)
+adjusts the fine-texture residual.
+
+For the former screen-filling timed fade plus unprompted opening and exact
+area recovery, use `"lod_reveal": "cadence"` and `"lod_generation": "exact_parent"`.
+`"strategy": "tiled"` keeps the separate streaming behavior. Auto still
+chooses it for moving cameras and explicit old tiled or display-blend knobs.
+
+The [Christmas Tat example](../examples/christmas-tat-zoom/) reproduces the
+approved 16-depth zoom from the verified lossless assets, without inference.
 
 ## Tiled strategy
 

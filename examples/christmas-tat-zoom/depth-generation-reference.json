@@ -1,0 +1,64 @@
+{
+  "input": "cover.jpg",
+  "output_size": 1536,
+  "zoom_anchor": [
+    0.3763671875,
+    0.3078125
+  ],
+  "count": 16,
+  "defaults": {
+    "prompt": "Close-up of a thick braided copper rope tied into a real overhand knot, two interlaced rounded strands visibly crossing over and under, molten gold and copper reflections, aubergine and magenta shadows, flame-lit macro photograph, no letters",
+    "structure_strength": 0.05,
+    "detail_strength": 0.5
+  },
+  "per_depth": {
+    "1": {
+      "structure_strength": 0.05
+    },
+    "2": {
+      "structure_strength": 0.175
+    },
+    "3": {
+      "structure_strength": 0.3
+    },
+    "4": {
+      "structure_strength": 0.425
+    },
+    "5": {
+      "structure_strength": 0.55
+    },
+    "6": {
+      "structure_strength": 0.6
+    },
+    "7": {
+      "structure_strength": 0.55
+    },
+    "8": {
+      "structure_strength": 0.55
+    },
+    "9": {
+      "structure_strength": 0.55
+    },
+    "10": {
+      "structure_strength": 0.55
+    },
+    "11": {
+      "structure_strength": 0.55
+    },
+    "12": {
+      "structure_strength": 0.55
+    },
+    "13": {
+      "structure_strength": 0.55
+    },
+    "14": {
+      "structure_strength": 0.55
+    },
+    "15": {
+      "structure_strength": 0.55
+    },
+    "16": {
+      "structure_strength": 0.55
+    }
+  }
+}

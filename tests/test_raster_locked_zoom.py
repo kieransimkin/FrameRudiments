@@ -63,7 +63,7 @@ def spec(detail=None, **cam):
     }
 
 
-def test_graph_defaults_use_uncropped_prepass_and_exact_child_sizes(monkeypatch):
+def test_legacy_cadence_keeps_uncropped_prepass_and_exact_child_sizes(monkeypatch):
     rng = np.random.default_rng(281)
     frame = Image.fromarray(rng.integers(20, 230, (24, 40, 4), dtype=np.uint8))
     calls = []
@@ -79,7 +79,8 @@ def test_graph_defaults_use_uncropped_prepass_and_exact_child_sizes(monkeypatch)
         return exact_parent_detail(parent, base, candidate, gain=exact_gain)
 
     monkeypatch.setattr(RasterMovesSession, "tile", engine)
-    opts = {"refinement": {"refiner": "sd15-tile", "options": {"prompt": "engraved texture"}}}
+    opts = {"lod_reveal": "cadence",
+            "refinement": {"refiner": "sd15-tile", "options": {"prompt": "engraved texture"}}}
     row = spec(opts, field_camera_anchor=[-0.12, 0.18])
     row["nodes"][1]["field_camera_timeline"] = dict(
         clock="output_seconds", easing="linear", keyframes=[dict(at=0, zoom=1), dict(at=64 / 30, zoom=16)]
@@ -149,6 +150,7 @@ def test_real_rastermoves_exact_default_if_span_weights_available(monkeypatch):
     pytest.importorskip("onnxruntime")
     monkeypatch.setenv("OMP_NUM_THREADS", "1")
     config = dict(
+        lod_depth_count=2,
         session=dict(
             model="4x-SPANkendata", model_file=model, backend="onnx", device="cpu", strict_checksums=True
         )

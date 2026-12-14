@@ -470,7 +470,11 @@ class EffectGraph:
         if exact_strategy(source, size, config, self.nodes[key].config,
                           project_blend_frames=self.lod_blend_frames):
             schedule = None if lod_exact is None else lambda first, step, zoom: lod_exact(key, first, step, zoom)
-            return self._raster_detail(key, config).render_exact(source, size, config, original, schedule=schedule)
+            authored = self.nodes[key].config
+            keys = authored.get("field_camera_timeline", {}).get("keyframes", ())
+            max_zoom = max((k.get("zoom", authored.get("field_camera_zoom", 1)) for k in keys), default=None)
+            return self._raster_detail(key, config).render_exact(
+                source, size, config, original, schedule=schedule, max_zoom=max_zoom)
         frames = config[DETAIL_KEY].get("lod_blend_frames", self.lod_blend_frames)
         previous, feedback, regional_opacity = (), None, None
         region = config[DETAIL_KEY].get("lod_region_pixels")

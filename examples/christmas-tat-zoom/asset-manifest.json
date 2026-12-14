@@ -1,0 +1,273 @@
+{
+  "original": {
+    "full_frame_aspect": 1
+  },
+  "normalized_fixed_camera_anchor": [
+    0.3763671875,
+    0.3078125
+  ],
+  "resolution_px": [
+    1536,
+    1536
+  ],
+  "level_1_covers_full_original_frame": true,
+  "level_after_1": "exact half-width and half-height subwindow of preceding generated depth, then 2\u00d7 model pass",
+  "sequence": [
+    {
+      "depth": 1,
+      "zoom": 1,
+      "frame": "Christmas-Tat-Knot-full60-01-1x.png",
+      "receipt": "Christmas-Tat-Knot-full60-01-1x.json",
+      "original_space_xywh": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "decoded_rgb_sha256": "9fe5952c41dd4e2f73d7fcc7cd464afedafc066cb4fe2a8b44d1de0be1ff3dba",
+      "png_sha256": "220bd68e26cab41d6bd69850b6f0bb71fc6d9bde9d02048b5e62db2bbdf714df",
+      "structure_strength": 0.05,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 2,
+      "zoom": 2,
+      "frame": "Christmas-Tat-Knot-full60-02-2x.png",
+      "receipt": "Christmas-Tat-Knot-full60-02-2x.json",
+      "original_space_xywh": [
+        0.18818359375,
+        0.15390625,
+        0.5,
+        0.5
+      ],
+      "decoded_rgb_sha256": "eb56502b3483281b3d6e2dbfb7e77b3c632de3a30cdef0ecfa43baf098eafcd0",
+      "png_sha256": "519f8c4659dbfb2b9d4e71624b7c8440765369606f045370a3078b448ae92fe9",
+      "structure_strength": 0.175,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 3,
+      "zoom": 4,
+      "frame": "Christmas-Tat-Knot-full60-03-4x.png",
+      "receipt": "Christmas-Tat-Knot-full60-03-4x.json",
+      "original_space_xywh": [
+        0.28227539062499996,
+        0.23085937499999998,
+        0.25,
+        0.25
+      ],
+      "decoded_rgb_sha256": "cc8cd4df8d282196ce8af38fbd5f79e875555f5e6b7f3c5d9a1f27f008e199d9",
+      "png_sha256": "c13c951513597e492d2c218ab67c4fba0660377254d24ad9dd3f71b507a3e3a4",
+      "structure_strength": 0.3,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 4,
+      "zoom": 8,
+      "frame": "Christmas-Tat-Knot-full60-04-8x.png",
+      "receipt": "Christmas-Tat-Knot-full60-04-8x.json",
+      "original_space_xywh": [
+        0.32932128906249997,
+        0.2693359375,
+        0.125,
+        0.125
+      ],
+      "decoded_rgb_sha256": "e71a942065ab3d3dcf52da75f1cb90538555a412ce01bf099e437e71f08c11e5",
+      "png_sha256": "b58f3df20ae5f270613ae39cbaa9060d43ccff539f896c8c2582e96870e6dc0e",
+      "structure_strength": 0.425,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 5,
+      "zoom": 16,
+      "frame": "Christmas-Tat-Knot-full60-05-16x.png",
+      "receipt": "Christmas-Tat-Knot-full60-05-16x.json",
+      "original_space_xywh": [
+        0.35284423828125,
+        0.28857421875,
+        0.0625,
+        0.0625
+      ],
+      "decoded_rgb_sha256": "3bf506e78d658ec76fde8ce29400f05b3552b23573d69632f9a89793a32fbcf8",
+      "png_sha256": "4641b7fa9d5c8aa93cc57c5bc515fc2c3eed00f27da9662445bdf02f0b307475",
+      "structure_strength": 0.55,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 6,
+      "zoom": 32,
+      "frame": "Christmas-Tat-Knot-full60-06-32x.png",
+      "receipt": "Christmas-Tat-Knot-full60-06-32x.json",
+      "original_space_xywh": [
+        0.364605712890625,
+        0.29819335937499997,
+        0.03125,
+        0.03125
+      ],
+      "decoded_rgb_sha256": "358f3b0b5d79f68b8a10a8faa77e8c83fb9f2e6dfb10bf8782e23e17b1f61f96",
+      "png_sha256": "63cc9636099b034bc7c25e0b74bccd5c0ea26aa9bab47516a2ffdf0d00a7fd7c",
+      "structure_strength": 0.6,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 7,
+      "zoom": 64,
+      "frame": "Christmas-Tat-Knot-full60-07-64x.png",
+      "receipt": "Christmas-Tat-Knot-full60-07-64x.json",
+      "original_space_xywh": [
+        0.37048645019531246,
+        0.3030029296875,
+        0.015625,
+        0.015625
+      ],
+      "decoded_rgb_sha256": "f7b03e9ede777936b1252b10efe47833935d58c87385d9ff6e8f338322cf208d",
+      "png_sha256": "f0016a3f06819d71446101327a03e4854a92ad86893055e5c8a828cb7161e90d",
+      "structure_strength": 0.55,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 8,
+      "zoom": 128,
+      "frame": "Christmas-Tat-Knot-full60-08-128x.png",
+      "receipt": "Christmas-Tat-Knot-full60-08-128x.json",
+      "original_space_xywh": [
+        0.3734268188476562,
+        0.30540771484375,
+        0.0078125,
+        0.0078125
+      ],
+      "decoded_rgb_sha256": "48e67cbdc2b7bb5b2c88b1c59f9ca2fc89b593dfa8e99bc302f7fd3f1bc77857",
+      "png_sha256": "e94f943017b240a6468855ae7d0723a9dc3827af84f1b09eb02beeb7d988ab93",
+      "structure_strength": 0.55,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 9,
+      "zoom": 256,
+      "frame": "Christmas-Tat-Knot-full60-09-256x.png",
+      "receipt": "Christmas-Tat-Knot-full60-09-256x.json",
+      "original_space_xywh": [
+        0.3748970031738281,
+        0.306610107421875,
+        0.00390625,
+        0.00390625
+      ],
+      "decoded_rgb_sha256": "8917315ef1d699f1a1a0dac76fb8baef7377011afb6e1c1ea27698d1a06751f9",
+      "png_sha256": "c958b35d3c1809163bdcdfd9e714e3960ae7d6d3f2e8fa3028e4df6ab621eea2",
+      "structure_strength": 0.55,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 10,
+      "zoom": 512,
+      "frame": "Christmas-Tat-Knot-full60-10-512x.png",
+      "receipt": "Christmas-Tat-Knot-full60-10-512x.json",
+      "original_space_xywh": [
+        0.37563209533691405,
+        0.30721130371093747,
+        0.001953125,
+        0.001953125
+      ],
+      "decoded_rgb_sha256": "2bc8d00fc93a388bcbcf3cc277688b09c9e3e0dc0a746cfdc093cd513403c8c2",
+      "png_sha256": "4c6d0a90f731f7a6e54e587e1dcf251d913c71831088524eca0157816e6ce263",
+      "structure_strength": 0.55,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 11,
+      "zoom": 1024,
+      "frame": "Christmas-Tat-Knot-full60-11-1024x.png",
+      "receipt": "Christmas-Tat-Knot-full60-11-1024x.json",
+      "original_space_xywh": [
+        0.375999641418457,
+        0.30751190185546873,
+        0.0009765625,
+        0.0009765625
+      ],
+      "decoded_rgb_sha256": "010ed45dbd004ab512fa4340920618912ede8886b08594244bea924766d1c132",
+      "png_sha256": "08baf2960b08bea675310aa6b41b28d1fe9a57119d978ad23da3629aae3a68fc",
+      "structure_strength": 0.55,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 12,
+      "zoom": 2048,
+      "frame": "Christmas-Tat-Knot-full60-12-2048x.png",
+      "receipt": "Christmas-Tat-Knot-full60-12-2048x.json",
+      "original_space_xywh": [
+        0.3761834144592285,
+        0.3076622009277344,
+        0.00048828125,
+        0.00048828125
+      ],
+      "decoded_rgb_sha256": "9a473fca04b97c6852bdc9b7d2a84b4627d2da92ad7405c98b7408c7259c1ccb",
+      "png_sha256": "6f3ebcab25d784615364d1cba73f956660745a65f64b15c0444958bf6b8fefc0",
+      "structure_strength": 0.55,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 13,
+      "zoom": 4096,
+      "frame": "Christmas-Tat-Knot-full60-13-4096x.png",
+      "receipt": "Christmas-Tat-Knot-full60-13-4096x.json",
+      "original_space_xywh": [
+        0.37627530097961426,
+        0.3077373504638672,
+        0.000244140625,
+        0.000244140625
+      ],
+      "decoded_rgb_sha256": "3ccdbf3901a407937c50709c16221df3dad56539a5eb0960f91e1750fd8e5e91",
+      "png_sha256": "62400bafa7113d72c49c49716493f91601290c3bed3ab38bb1365517eefaa2c5",
+      "structure_strength": 0.55,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 14,
+      "zoom": 8192,
+      "frame": "Christmas-Tat-Knot-full60-14-8192x.png",
+      "receipt": "Christmas-Tat-Knot-full60-14-8192x.json",
+      "original_space_xywh": [
+        0.3763212442398071,
+        0.30777492523193356,
+        0.0001220703125,
+        0.0001220703125
+      ],
+      "decoded_rgb_sha256": "b32ef4923514fbd7eca043aa238b2e72f5befb352f88d7ec134dc4df8e98aad4",
+      "png_sha256": "725ac9c679edddb145be5663c053c0d05b07f6d0d1b0218cc2ebdde4d8cf2a87",
+      "structure_strength": 0.55,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 15,
+      "zoom": 16384,
+      "frame": "Christmas-Tat-Knot-full60-15-16384x.png",
+      "receipt": "Christmas-Tat-Knot-full60-15-16384x.json",
+      "original_space_xywh": [
+        0.3763442158699035,
+        0.3077937126159668,
+        6.103515625e-05,
+        6.103515625e-05
+      ],
+      "decoded_rgb_sha256": "358e54802c48b4f1ceeb40c135716d980ce7ccccddc3a1ab5d7ee86ccc83f41b",
+      "png_sha256": "04d70b11eed1c26091d5b87a6d9b3671be1dbbdd03a7a3e857c481c98416e925",
+      "structure_strength": 0.55,
+      "detail_strength": 0.5
+    },
+    {
+      "depth": 16,
+      "zoom": 32768,
+      "frame": "Christmas-Tat-Knot-full60-16-32768x.png",
+      "receipt": "Christmas-Tat-Knot-full60-16-32768x.json",
+      "original_space_xywh": [
+        0.37635570168495175,
+        0.3078031063079834,
+        3.0517578125e-05,
+        3.0517578125e-05
+      ],
+      "decoded_rgb_sha256": "091f2d99fd5a59fa41a5c77f155d5d077305bd06a02aeb5cd9e07923c69dc54b",
+      "png_sha256": "57b981e491f5268d833a60894ac959b4d39a4b70e48f951fa617dbde21159811",
+      "structure_strength": 0.55,
+      "detail_strength": 0.5
+    }
+  ]
+}

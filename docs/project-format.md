@@ -537,3 +537,10 @@ format, the COSMOS demo, camera controls and distance conventions.
 See [RasterMoves deep zoom](rastermoves-zoom.md) for the optional continuation
 of a bitmap or viewport camera beyond 1:1, including model, runtime and
 diffusion controls.
+
+## Coverage opacity for locked raster zoom
+
+Fixed viewport and eligible bitmap cameras with RasterMoves zoom enabled
+default to coverage opacity and whole-frame-first depth generation. See the
+[RasterMoves controls](rastermoves-zoom.md) for one-based per-depth settings
+and compatibility modes.
