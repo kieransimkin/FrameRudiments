@@ -164,7 +164,8 @@ def render(args, config, flight, layers):
             )
             for layer in layers
         ]
-        atlas = AtlasCompositor([*load_atlases(args.atlas_manifest), *registered])
+        extension = load_atlases(args.atlas_manifest, require_matched_detail=not args.allow_structure_draft)
+        atlas = AtlasCompositor([*extension, *registered])
 
     def centred_transform(source, old, new):
         pc, z0 = old
@@ -336,6 +337,9 @@ def main():
     cli.add_argument("--underlay", type=Path)
     cli.add_argument(
         "--atlas-manifest", type=Path, help="Extended depth coverage; opacity uses projected normal tile size"
+    )
+    cli.add_argument(
+        "--allow-structure-draft", action="store_true", help="Explicitly allow a lower-detail preview"
     )
     cli.add_argument("--output", type=Path)
     cli.add_argument("--verify-timeline", action="store_true")

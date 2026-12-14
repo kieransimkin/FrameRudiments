@@ -132,7 +132,8 @@ the cover):
 
 ```sh
 python examples/christmas-tat-continuous-pan/generate_atlases.py --assets snails-assets/manifest.json --span-file models/4xSPANkendata_fp32.onnx --sd-dir models/sd-turbo --output-dir pan-atlases --pixels-per-tile 1024
-python examples/christmas-tat-continuous-pan/render_smooth.py --assets snails-assets/manifest.json --atlas-manifest pan-atlases/atlases.json --underlay transit.mp4 --output full-pan.mp4
+python examples/christmas-tat-continuous-pan/refine_atlases.py --assets snails-assets/manifest.json --draft-atlases pan-atlases/atlases.json --span-file models/4xSPANkendata_fp32.onnx --sd-dir models/sd-turbo --output-dir pan-atlases-final
+python examples/christmas-tat-continuous-pan/render_smooth.py --assets snails-assets/manifest.json --atlas-manifest pan-atlases-final/atlases.json --underlay transit.mp4 --output full-pan.mp4
 ```
 
 Use `--plan-only` to see which world rectangles it will synthesize. It
@@ -149,3 +150,30 @@ visible half of a tile at its design zoom is still fully opaque. Adjacent
 images at the same depth blend into a single layer, so their overlap
 does not double the depth opacity. Spatial clipping affects only which
 pixels show, not opacity or when the level comes in.
+
+
+### Match the extension to the original tile detail
+
+The first command produces the **structure draft**. It establishes the
+geometry and look but is not the final level of texture. The second command
+rerenders the extension at the originals' native sampling rate: 1536
+pixels across a normal tile, even where the atlas spans several tiles.
+It applies the original 50% prompt detail pass, 800px model windows with
+64px overlap, and the same 0.25–0.40 cycles/pixel residual band. Only that
+band is added back to the draft so the coarse geometry and color stay in
+place. It does not sharpen a low-resolution stand-in for a finished tile.
+
+At each depth the fine-detail samples are registered to a single world
+grid, across all atlas windows. A work tile is keyed by depth, world
+coordinate, seed, model and the conditioning pixels, not the camera frame
+or atlas name. This allows reuse across overlaps and rendering order.
+Original anchors remain separate and unchanged. The existing opacity
+and camera paths are unchanged.
+
+Use `refine_atlases.py --plan-only` with the two manifests to count the
+distinct model calls first. A complete refinement can be expensive on
+CPU; work tiles are checkpointed. With the same arguments as the second
+command, add `--preview-joins` to produce two native-detail seam samples
+instead of a finished atlas set. Choose a separate output folder for the
+preview. The video renderer refuses structure drafts by default. Use
+`--allow-structure-draft` only for an intentional rough review.

@@ -146,8 +146,16 @@ def generate(project, source_manifest, out, span_file, sd_dir, pixels_per_tile, 
     )
 
 
-def load_atlases(manifest):
+def load_atlases(manifest, *, require_matched_detail=False):
     data = json.loads(manifest.read_text(encoding="utf-8"))
+    if require_matched_detail and (
+        data.get("detail_pass") != "anchor-detail-world-grid-v1"
+        or data.get("pixels_per_normal_tile") != 1536
+        or data.get("detail_strength") != 0.50
+    ):
+        raise ValueError(
+            "Structure-only atlases are a draft. Refine them first or opt in with --allow-structure-draft."
+        )
     layers = []
     for row in data["atlases"]:
         filename = Path(row["file"])
@@ -158,6 +166,10 @@ def load_atlases(manifest):
             raise ValueError(f"Atlas checksum mismatch: {path}")
         x, y, w, h = row["world_xywh"]
         with Image.open(path) as im:
+            if require_matched_detail:
+                density = row["zoom"] * data["pixels_per_normal_tile"]
+                if abs(im.width - w * density) > 1e-6 or abs(im.height - h * density) > 1e-6:
+                    raise ValueError(f"Matched atlas was rescaled or misplaced: {path}")
             layers.append(RegisteredTile(Rect(x, y, x + w, y + h), row["zoom"], im.convert("RGB")))
     return layers
 
