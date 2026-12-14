@@ -11,6 +11,7 @@ import math
 
 from .drawn_fractals import DRAWN_FAMILIES, sample_drawn_fractal
 from .voxel_fields import VOLUME_FRACTALS
+from .orbit_traps import OrbitMeasure, OrbitTrap
 
 
 NORMALIZED_PERIOD = (-1.0, 1.0)
@@ -106,6 +107,12 @@ def julia_constant(center, orbit_radius: float, phase: float) -> complex:
     return complex(center_x, center_y) + orbit_radius * complex(math.cos(angle), math.sin(angle))
 
 
+def _orbit_measure(trap, shape):
+    if trap is not None and not isinstance(trap, OrbitTrap):
+        raise ValueError("trap must be an OrbitTrap")
+    return OrbitMeasure(trap, shape) if trap is not None and trap.enabled else None
+
+
 def escape_time_field(
     u,
     v,
@@ -119,6 +126,7 @@ def escape_time_field(
     iterations=96,
     escape_radius=4.0,
     power=2,
+    trap=None,
 ):
     """Return a smooth normalized field for an escape-time fractal family.
 
@@ -157,6 +165,7 @@ def escape_time_field(
 
     active = np.ones(z.shape, dtype=bool)
     result = np.zeros(z.shape, dtype=np.float64)
+    measure = _orbit_measure(trap, z.shape)
     log_power = math.log(power)
 
     for index in range(iterations):
@@ -183,6 +192,8 @@ def escape_time_field(
             powered = np.abs(powered.real) + 1j * powered.imag
         updated = powered + (c if family == "julia" else c[active])
         z[active] = updated
+        if measure is not None:
+            measure.observe(active, updated, index)
         escaped_active = np.abs(updated) > escape_radius
         if not escaped_active.any():
             continue
@@ -192,7 +203,9 @@ def escape_time_field(
         smooth = index + 1 - np.log(np.log(magnitude)) / log_power
         result.flat[escaped_indices] = np.clip(smooth / iterations, 0, 1)
         active.flat[escaped_indices] = False
-    return result
+        if measure is not None:
+            measure.mark_resolved(escaped_indices)
+    return result if measure is None else measure.apply(result, iterations)
 
 
 def julia_escape_field(
@@ -207,12 +220,13 @@ def julia_escape_field(
     iterations=96,
     escape_radius=4.0,
     power=2,
+    trap=None,
 ):
     """Backward-compatible Julia wrapper around :func:`escape_time_field`."""
     return escape_time_field(
         u, v, family="julia", center=constant, orbit_radius=orbit_radius,
         phase=phase, zoom=zoom, rotation=rotation, iterations=iterations,
-        escape_radius=escape_radius, power=power,
+        escape_radius=escape_radius, power=power, trap=trap,
     )
 
 
@@ -229,6 +243,7 @@ def newton_fractal_field(
     tolerance=1e-6,
     relaxation=1.0,
     method="newton",
+    trap=None,
 ):
     """Return basin and convergence detail for a polynomial with roots on a circle."""
     import numpy as np
@@ -252,6 +267,7 @@ def newton_fractal_field(
     roots = np.exp(1j * (root_phase + 2 * math.pi * np.arange(degree)) / degree)
     active = np.ones(z.shape, dtype=bool)
     result = np.zeros(z.shape, dtype=np.float64)
+    measure = _orbit_measure(trap, z.shape)
 
     for index in range(iterations):
         if not active.any():
@@ -267,7 +283,10 @@ def newton_fractal_field(
             updated[safe] -= relaxation * (2 * residual[safe] * derivative[safe] / denominator[safe])
             # A divergent pole is not a root. Drop it before the next power.
             indices = np.flatnonzero(active)
-            active.flat[indices[np.abs(updated) > 1e6]] = False
+            dropped = np.abs(updated) > 1e6
+            active.flat[indices[dropped]] = False
+            if measure is not None:
+                safe = safe[~dropped]
             # Keep correspondence between the current mask and the updated arrays.
             z.flat[indices] = updated
             updated = z[active]
@@ -275,6 +294,8 @@ def newton_fractal_field(
             safe = np.abs(derivative) > 1e-14
             updated[safe] -= relaxation * ((current[safe] ** degree - target) / derivative[safe])
         z[active] = updated
+        if measure is not None:
+            measure.observe(active, updated, index, valid=safe)
         converged_active = np.abs(updated ** degree - target) <= tolerance
         if not converged_active.any():
             continue
@@ -285,7 +306,9 @@ def newton_fractal_field(
         speed = 1 - index / iterations
         result.flat[converged_indices] = (root_indices + .1 + .8 * speed) / degree
         active.flat[converged_indices] = False
-    return np.clip(result, 0, 1)
+        if measure is not None:
+            measure.mark_resolved(converged_indices)
+    return np.clip(result if measure is None else measure.apply(result, iterations), 0, 1)
 
 
 

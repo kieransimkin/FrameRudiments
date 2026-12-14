@@ -22,6 +22,7 @@ from .fractals import (
     GEOMETRIC_FRACTAL_FAMILIES, geometric_fractal_field, julia_escape_field, newton_fractal_field,
     projected_volume_coordinates,
 )
+from .orbit_traps import TRAP_DEFAULTS, TRAP_ENUMS, TRAP_RANGES, configured_trap, orbit_step_cost
 from .voxel_fields import RECURSIVE_VOLUMES, VOLUME_FRACTALS, prepared_voxel_field
 from .effect_graph_layer_overlays import (
     DEFAULT_STOPS, _gradient_lut, _gradient_paint, overlay_control_apply,
@@ -32,7 +33,9 @@ FIELD_TYPES = frozenset({
     'constant', 'linear', 'radial', 'angular', 'stripes', 'rings', 'checker',
     'noise', 'fbm', 'ridged', 'cellular', *FRACTAL_FAMILIES, *AUTOMATA,
 })
+TRAP_FAMILIES = ESCAPE_FRACTAL_FAMILIES | ROOT_BASIN_FAMILIES
 FIELD_ENUMS = {
+    **TRAP_ENUMS,
     'field_type': FIELD_TYPES,
     'field_output': frozenset({'grayscale', 'alpha', 'color', 'vector'}),
     'field_alpha_source': frozenset({'opaque', 'current', 'original'}),
@@ -48,6 +51,7 @@ FIELD_ENUMS = {
     'field_interpolation': frozenset({'linear', 'smoothstep', 'constant'}),
 }
 FIELD_RANGES = {
+    **TRAP_RANGES,
     'field_value': (0, 1),
     'field_scale.x': (.25, 8192), 'field_scale.y': (.25, 8192),
     'field_center.x': (0, 1), 'field_center.y': (0, 1),
@@ -97,6 +101,7 @@ FIELD_RANGES = {
     'field_ca_survival_mask': (-1, (1 << 27) - 1),
 }
 FIELD_DEFAULTS = {
+    **TRAP_DEFAULTS,
     'field_type': 'noise', 'field_output': 'grayscale', 'field_alpha_source': 'opaque',
     'field_value': .5, 'field_scale': [64, 64], 'field_center': [.5, .5],
     'field_offset': [0, 0], 'field_angle': 0, 'field_phase': 0,
@@ -141,7 +146,7 @@ FIELD_FIELDS = frozenset(FIELD_DEFAULTS) | {'field_palette', 'field_ca_initial',
 FIELD_CONTROLS = frozenset(FIELD_ENUMS) | frozenset(FIELD_RANGES)
 _VECTORS = {
     'field_scale', 'field_center', 'field_offset', 'field_julia_c',
-    'field_fractal_center', 'field_newton_center',
+    'field_fractal_center', 'field_newton_center', 'field_trap_center',
 }
 _INTEGERS = {
     'field_seed', 'field_octaves', 'field_julia_iterations', 'field_julia_power',
@@ -217,6 +222,9 @@ def validate_field(config, input_count=None):
     _number(config.get('opacity', 1), 'opacity', (0, 1))
     validate_overlay(_palette_config(config))
     family = config.get('field_type')
+    if (config.get('field_trap_shape', 'none') != 'none' and config.get('field_trap_mix', 1)
+            and family not in TRAP_FAMILIES):
+        raise ValueError('active orbit traps require a planar escape-time or root-basin fractal')
     if 'field_choreography' in config:
         from .field_choreography import parse_choreography
 
@@ -377,6 +385,18 @@ def _active(config):
         # Rotation does not change radial scalar distance.
         if kind not in {'radial', 'rings'}:
             active.add('field_angle')
+    if kind in TRAP_FAMILIES:
+        active.add('field_trap_shape')
+        shape = config.get('field_trap_shape', 'none')
+        if shape != 'none':
+            active.update({'field_trap_center', 'field_trap_width', 'field_trap_mix', 'field_trap_detail',
+                           'field_trap_region', 'field_trap_combine'})
+            if shape not in {'point', 'circle'}:
+                active.add('field_trap_rotation')
+            if shape not in {'point', 'line', 'cross'}:
+                active.add('field_trap_radius')
+            if config.get('field_trap_detail') == 'bands':
+                active.add('field_trap_bands')
     if kind in {'noise', 'fbm', 'ridged', 'cellular'}:
         active.add('field_seed')
     if kind in {'fbm', 'ridged'}:
@@ -418,7 +438,7 @@ def field_parameter_descriptors(config=None, *, input_count=None):
                     'normalized_turn' if name in {
                         'field_julia_phase', 'field_julia_rotation',
                         'field_fractal_phase', 'field_fractal_rotation',
-                        'field_newton_phase', 'field_newton_rotation',
+                        'field_newton_phase', 'field_newton_rotation', 'field_trap_rotation',
                     } else
                     'iterations' if name in {
                         'field_julia_iterations', 'field_fractal_iterations',
@@ -492,6 +512,7 @@ def field_capabilities(config=None, *, input_count=None):
             'periodic_control_span': 2,
             'periodic_control_radians': 2 * math.pi,
             'joined_endpoints': True,
+            'orbit_traps': family in TRAP_FAMILIES,
             'periodic_controls': [f'{prefix}_phase', f'{prefix}_rotation'],
         }
     if family in AUTOMATA:
@@ -546,6 +567,7 @@ def _scalar(u, v, config, ca=None):
             iterations=config.get('field_julia_iterations', 96),
             escape_radius=config.get('field_julia_escape_radius', 4),
             power=config.get('field_julia_power', 2),
+            trap=configured_trap(config),
         )
     elif kind in ESCAPE_FRACTAL_FAMILIES:
         value = escape_time_field(
@@ -559,6 +581,7 @@ def _scalar(u, v, config, ca=None):
             iterations=config.get('field_fractal_iterations', 96),
             escape_radius=config.get('field_fractal_escape_radius', 4),
             power=config.get('field_fractal_power', 2),
+            trap=configured_trap(config),
         )
     elif kind in GEOMETRIC_FRACTAL_FAMILIES:
         value = geometric_fractal_field(
@@ -593,6 +616,7 @@ def _scalar(u, v, config, ca=None):
             degree=config.get('field_newton_degree', 3),
             tolerance=config.get('field_newton_tolerance', 1e-6),
             relaxation=config.get('field_newton_relaxation', 1), method=kind,
+            trap=configured_trap(config),
         )
     elif kind in {'linear', 'radial', 'angular'}:
         coordinate = (u + .5 if kind == 'linear' else np.hypot(u, v) if kind == 'radial'
@@ -681,6 +705,12 @@ def field_work_units(size, config):
                   72 if kind == 'cellular' else
                   4 * config.get('field_octaves', 3) if kind in {'fbm', 'ridged'} else
                   4 if kind == 'noise' else 1)
+    trap_shape = config.get('field_trap_shape', 'none')
+    if kind in TRAP_FAMILIES and trap_shape != 'none' and config.get('field_trap_mix', 1):
+        count = (config.get('field_julia_iterations', 96) if kind == 'julia'
+                 else config.get('field_newton_iterations', 48) if kind in ROOT_BASIN_FAMILIES
+                 else config.get('field_fractal_iterations', 96))
+        per_sample += orbit_step_cost(trap_shape) * count
     evaluations = 1
     if config.get('field_output') == 'vector':
         evaluations = 2 if config.get('field_vector', 'curl') == 'independent' else 4

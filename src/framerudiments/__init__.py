@@ -28,6 +28,8 @@ from .fractals import (
     normalized_turn_radians,
 )
 
+from .orbit_traps import OrbitTrap
+
 from .rudiment_renderers import (
     RendererRegistry,
     RudimentRenderer,
@@ -61,6 +63,7 @@ __all__ = [
     "julia_escape_field",
     "julia_constant",
     "escape_time_field",
+    "OrbitTrap",
     "newton_fractal_field",
     "ESCAPE_FRACTAL_FAMILIES",
     "FRACTAL_FAMILIES",

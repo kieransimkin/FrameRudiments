@@ -249,6 +249,39 @@ RULE_SCORE = (
                                                        field_ca_diffusion_u=.11)),
         ])))),
 )
+def trap_study(shape, prop, low, high, **settings):
+    return dict(field_trap_shape=shape, field_trap_mix=.94, field_trap_width=.21, field_gamma=.55,
+                field_choreography=dict(tracks=[
+                    dict(property=prop, period_beats=2, interpolation="smoothstep",
+                         keyframes=[[0, low], [.5, high], [1, low]])
+                ]), **settings)
+
+
+ORBIT_TRAP_STUDIES = (
+    ("Mandelbrot / point", "mandelbrot", trap_study(
+        "point", "field_trap_center.x", -.48, .51, field_scale=[55, 55], field_trap_center=[0, .4])),
+    ("Julia / circle", "julia", trap_study(
+        "circle", "field_trap_radius", .28, .7, field_scale=[60, 60], field_julia_iterations=46,
+        field_julia_c=[-.76, .16], field_trap_center=[.22, .1], field_trap_detail="bands", field_trap_bands=2)),
+    ("Tricorn / cross", "tricorn", trap_study(
+        "cross", "field_trap_rotation", -.24, .13, field_scale=[59, 59], field_trap_center=[.28, .17],
+        field_trap_detail="bands", field_trap_bands=1.4)),
+    ("Newton / box", "newton", trap_study(
+        "box", "field_trap_rotation", -.2, .27, field_scale=[89, 89], field_newton_iterations=37,
+        field_trap_radius=.54, field_trap_detail="bands", field_trap_bands=1.5, field_trap_combine="max")),
+    ("Halley / diamond", "halley", trap_study(
+        "diamond", "field_trap_radius", .35, .93, field_scale=[86, 86], field_newton_degree=5,
+        field_trap_region="resolved", field_trap_center=[-.12, .13], field_trap_detail="hit_time")),
+    ("Burning Ship / line", "burning_ship", trap_study(
+        "line", "field_trap_rotation", -.26, .1, field_scale=[59, 59], field_trap_center=[.22, -.28],
+        field_trap_detail="bands", field_trap_bands=1.2, field_trap_region="unresolved")),
+    ("Celtic / segment", "celtic", trap_study(
+        "segment", "field_trap_rotation", -.28, .14, field_scale=[55, 55], field_trap_center=[-.18, .25],
+        field_trap_radius=.42, field_trap_detail="hit_time")),
+    ("Buffalo / spiral", "buffalo", trap_study(
+        "spiral", "field_trap_rotation", -.35, .38, field_scale=[56, 56], field_trap_center=[.19, .22],
+        field_trap_radius=.48, field_trap_detail="bands", field_trap_bands=2.6)),
+)
 PALETTE = [
     {"id": "ink", "position": 0, "color": "#071124"},
     {"id": "violet", "position": .15, "color": "#6d36c3"},
@@ -399,20 +432,23 @@ def build(output, font, ffmpeg):
             ("swung-cue-score", "Swung subdivisions, accents and cue restarts (with sound)", SWUNG_SCORE),
             ("section-changes", "Section changes: fade, cut and restore (with sound)", SECTION_SCORE),
             ("rule-choreography", "Automata rules change without a reset (with sound)", RULE_SCORE),
+            ("orbit-traps", "Eight musical orbit traps for planar fractals (with sound)", ORBIT_TRAP_STUDIES),
         ):
             frames = scratch / slug
             frames.mkdir()
             hashes = [set() for _ in examples]
             audio_path, audio_sha = None, None
             columns = {"automata": 4, "fractal-constructions": 2, "branching-fractals": 2, "orbit-fractals": 2,
-                       "voxel-fractals": 2, "reaction-automata": 2, "folded-volumes": 2}.get(slug, 3)
+                       "voxel-fractals": 2, "reaction-automata": 2, "folded-volumes": 2,
+                       "orbit-traps": 4}.get(slug, 3)
             rows = (len(examples) + columns - 1) // columns
             with ExitStack() as stack:
                 compositors = []
                 for i, (_, field, settings) in enumerate(examples):
                     project = create_demo(frames / f"scene-{i}", str(font), width=WIDTH, height=HEIGHT)
                     data = config(Project.load(project), field, deepcopy(settings))
-                    if slug in {"beat-choreography", "swung-cue-score", "section-changes", "rule-choreography"}:
+                    if slug in {"beat-choreography", "swung-cue-score", "section-changes", "rule-choreography",
+                                "orbit-traps"}:
                         audio_path, audio_sha = choreographed_project(
                             data, project.parent, swung=slug == "swung-cue-score",
                             sections=slug in {"section-changes", "rule-choreography"})
@@ -467,9 +503,9 @@ def build(output, font, ffmpeg):
         '<style>body{margin:2rem auto;padding:0 1rem;max-width:68rem;background:#071124;'
         'color:#fff8db;font:1rem system-ui}a{color:#2ef1c4}video{width:100%;height:auto}</style>'
         '<a href="../">Visualisation Atlas</a><h1>Procedural imagery</h1>'
-        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the last four with '
-        'sound for straight and swung timing, cue resets, section changes and timed rule changes. '
-        'In the final clip, a deep click changes all three automata rules without clearing the lattice.</p>' + blocks +
+        '<p>Synthetic examples rendered by the compositor. Most are silent. Play the last five with '
+        'sound for straight and swung timing, cue resets, section changes, timed rule changes and '
+        'beat-locked orbit traps. In the final clip, each trap repeats its change every two beats.</p>' + blocks +
         '<a href="evidence.json">Render evidence</a></html>\n', encoding="utf-8")
     write_json(output / "evidence.json", {"schema": "framerudiments.procedural-imagery-gallery.v1",
                                         "sections": sections})

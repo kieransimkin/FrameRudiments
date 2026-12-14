@@ -11,6 +11,8 @@ Use swing and accent patterns, or give each song section its own look with
 [cue-triggered cuts and fades](docs/procedural-imagery.md#give-each-song-section-its-own-look).
 [Timed rule changes](docs/procedural-imagery.md#change-the-rules-without-clearing-the-simulation)
 change how existing cells evolve without clearing the lattice.
+[Orbit traps](docs/fractal-library.md#orbit-traps) reveal detail inside escape-time
+and root-basin fractals, with shapes that can move to the beat.
 
 [Channel-only colour grading](docs/channel-grade-performance.md) uses native
 lookup tables for brightness, contrast, gamma and posterization, preserving the

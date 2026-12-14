@@ -109,3 +109,72 @@ The builder retains `evidence.json` with project and media hashes, version,
 family inventory, endpoint equality and the exact FFmpeg command. The preview
 uses 15 fps to keep documentation generation bounded; production delivery
 retains the owning project's frame rate.
+
+## Orbit traps
+
+An orbit trap colours or masks a pixel by how close its successive complex
+values come to a shape. It adds interior detail to familiar fractals rather
+than substituting a new recurrence. The same controls work with Julia,
+Mandelbrot and the other planar escape families, and with Newton and Halley.
+They do not currently apply to voxel, recursive-mask or Buddhabrot renderers.
+The compositor tracks a single closest distance per pixel, plus the hit
+index only when needed. It does not store the full orbit.
+
+| Control | What it does |
+| --- | --- |
+| `field_trap_shape` | `none` (default), `point`, `line`, `cross`, `circle`, `box`, `diamond`, `segment`, or `spiral`. Box and diamond are outlines. |
+| `field_trap_center` | A two-component centre in complex coordinates; animate components through `field_trap_center.x` and `.y`. |
+| `field_trap_rotation` | One full turn across −1…1, with matching endpoints. Point and circle are rotation-invariant. |
+| `field_trap_radius` | Circle/box/diamond size, segment half-length, or radial pitch of a spiral. The spiral uses a wrapped radial distance, not the exact nearest Euclidean point on the curve. |
+| `field_trap_width` | Falloff length in complex coordinates. Narrow values draw fine threads; broad values preserve more orbit detail. |
+| `field_trap_detail` | `distance` for a smooth falloff, `bands` for contours, or `hit_time` to favour earlier visits. `field_trap_bands` sets contour frequency per falloff width. |
+| `field_trap_region` | `all`, `resolved`, or `unresolved`. “Resolved” means escaped for an escape-time field and converged to a root for a root basin. |
+| `field_trap_combine` | `mix` interpolates with the normal fractal; `max` keeps the stronger contribution; `add` adds highlights and clips to 1. All use `field_trap_mix` (0…1). |
+
+The first observation is made **after** the first recurrence; the common
+zero seed in Mandelbrot does not flood a trap at the origin. Terminating
+escapes and converged root samples are included; invalid poles are not.
+Equal minima keep their earliest hit. Trap intensity then passes through
+the ordinary field palette, alpha, vector and grading paths. A disabled
+trap or a mix of zero takes the original render path.
+
+For a Julia ring that breathes once every two beats, insert a node such as:
+
+```json
+{
+  "id": "orbits",
+  "type": "procedural_field",
+  "inputs": ["frame"],
+  "field_type": "julia",
+  "field_output": "color",
+  "field_scale": [60, 60],
+  "field_julia_c": [-0.76, 0.16],
+  "field_trap_shape": "circle",
+  "field_trap_center": [0.22, 0.1],
+  "field_trap_detail": "bands",
+  "field_trap_bands": 2,
+  "field_trap_width": 0.21,
+  "field_choreography": {
+    "tracks": [
+      {
+        "property": "field_trap_radius",
+        "period_beats": 2,
+        "interpolation": "smoothstep",
+        "keyframes": [[0, 0.28], [0.5, 0.7], [1, 0.28]]
+      }
+    ]
+  }
+}
+```
+
+Use the usual `effect_graph_controls` to drive trap properties with native
+DanceRudiments or pinned analysis. Categorical shape/region lookups accept
+`choices` and can also cut on cues. The project beat grid remains the only
+timing reference. Trap work is charged per recurrence to the existing
+deterministic field budget; lower the iteration count, preview resolution,
+or complexity of the trap when using very large vector fields or UHD output.
+
+The gallery's *Eight musical orbit traps* example shows all shapes with
+synthetic clicks at 120 BPM. For the general technique, see the
+[Ultra Fractal orbit-trap documentation](https://www.ultrafractal.com/help/coloring/standard/orbittraps.html);
+FrameRudiments uses its own scalar implementation.
