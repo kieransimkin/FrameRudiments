@@ -146,6 +146,8 @@ def render(args, config, flight, layers):
         layers = [tile for tile in layers if tile.bounds.side < 1]
     tex = [StableTexture(tile.texture) for tile in layers]
     atlas = None
+    intro_atlas = None
+    extensions_from = getattr(args, "extensions_from", None)
     if args.atlas_manifest:
         from framerudiments.raster_pan_atlas import AtlasCompositor, Rect, RegisteredTile, viewport
         from generate_atlases import load_atlases
@@ -166,6 +168,8 @@ def render(args, config, flight, layers):
         ]
         extension = load_atlases(args.atlas_manifest, require_matched_detail=not args.allow_structure_draft)
         atlas = AtlasCompositor([*extension, *registered])
+        if extensions_from is not None:
+            intro_atlas = AtlasCompositor(registered)
 
     def centred_transform(source, old, new):
         pc, z0 = old
@@ -278,7 +282,8 @@ def render(args, config, flight, layers):
                     return centred_transform(input_frame(i), flight.before.path_at(i / fps), (p, z))
 
                 if atlas is not None:
-                    return atlas.draw(viewport(p, z), (side, side), z, background)
+                    compositor = intro_atlas if intro_atlas is not None and t < extensions_from else atlas
+                    return compositor.draw(viewport(p, z), (side, side), z, background)
                 return compose(layers, tex, side, p, z, background)
 
             marks = getattr(flight, "sharp_frames", {0, round(flight.start * fps), round(flight.end * fps)})

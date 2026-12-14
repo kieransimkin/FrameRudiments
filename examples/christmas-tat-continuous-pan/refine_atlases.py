@@ -1,4 +1,4 @@
-"""Apply the anchor recipe's fine-detail pass to every extended pan region."""
+"""Refine registered pan extensions with the local crossing pass or a legacy recipe."""
 
 import argparse
 from contextlib import ExitStack
@@ -23,6 +23,8 @@ STRIDE = CHIP - OVERLAP
 STRENGTH = 0.50
 VERSION = "anchor-detail-world-grid-v1"
 STRAND_VERSION = "anchor-detail-world-grid-strands-guarded-v2"
+CROSSING_VERSION = "anchor-detail-world-grid-crossing-v1"
+CROSSING_CHIP, CROSSING_OVERLAP = 1536, 416
 
 
 def integer_bounds(bounds, density):
@@ -34,11 +36,13 @@ def integer_bounds(bounds, density):
     )
 
 
-def intersecting_cells(bounds):
+def intersecting_cells(bounds, chip=CHIP, overlap=OVERLAP):
     left, top, right, bottom = bounds
 
+    stride = chip - overlap
+
     def ranges(start, stop):
-        return range((start - CHIP) // STRIDE + 1, (stop - 1) // STRIDE + 1)
+        return range((start - chip) // stride + 1, (stop - 1) // stride + 1)
 
     return [(x, y) for y in ranges(top, bottom) for x in ranges(left, right)]
 
@@ -70,20 +74,21 @@ def band_residual(before, edited):
     return (1.35 * field[pad:-pad, pad:-pad]).astype(np.float32)
 
 
-def stitch(bounds, tile_at):
+def stitch(bounds, tile_at, *, chip=CHIP, overlap=OVERLAP):
     """Normalize overlapping *residuals*, then apply one pass to the draft."""
     left, top, right, bottom = bounds
     out = np.zeros((bottom - top, right - left, 3), np.float32)
     total = np.zeros(out.shape[:2], np.float32)
-    feather = np.arange(OVERLAP, dtype=np.float32) / OVERLAP
+    stride = chip - overlap
+    feather = np.arange(overlap, dtype=np.float32) / overlap
     feather = feather * feather * (3 - 2 * feather)
-    edge = np.ones(CHIP, np.float32)
-    edge[:OVERLAP] = feather
-    edge[-OVERLAP:] = 1 - feather
-    for x, y in intersecting_cells(bounds):
-        gx, gy = x * STRIDE, y * STRIDE
+    edge = np.ones(chip, np.float32)
+    edge[:overlap] = feather
+    edge[-overlap:] = 1 - feather
+    for x, y in intersecting_cells(bounds, chip, overlap):
+        gx, gy = x * stride, y * stride
         u, v = max(gx, left), max(gy, top)
-        r, b = min(gx + CHIP, right), min(gy + CHIP, bottom)
+        r, b = min(gx + chip, right), min(gy + chip, bottom)
         px, py = slice(u - gx, r - gx), slice(v - gy, b - gy)
         wx, wy = edge[px], edge[py]
         weights = wy[:, None] * wx[None, :]
@@ -96,12 +101,17 @@ def stitch(bounds, tile_at):
 
 
 class AlignedDetail:
-    def __init__(self, model, anchors, draft, prompt, cache, *, strand_detail=False):
+    def __init__(self, model, anchors, draft, prompt, cache, *, strand_detail=False, fine_detail_only=False):
+        if strand_detail and fine_detail_only:
+            raise ValueError("Choose at most one legacy detail mode.")
         self.model = model
         self.prompt = prompt
         self.cache = cache
         self.strand_detail = strand_detail
-        self.version = STRAND_VERSION if strand_detail else VERSION
+        self.crossing = not (strand_detail or fine_detail_only)
+        self.version = STRAND_VERSION if strand_detail else VERSION if fine_detail_only else CROSSING_VERSION
+        self.chip, self.overlap = (CROSSING_CHIP, CROSSING_OVERLAP) if self.crossing else (CHIP, OVERLAP)
+        self.anchors = tuple(anchors)
         self.sources = {}
         self.root = next(layer.image for layer in anchors if layer.zoom == 1)
         for level in {a.zoom for a in draft}:
@@ -133,8 +143,9 @@ class AlignedDetail:
     def residual(self, depth, x, y):
         # The input, seed and edit are associated with global tile coordinates,
         # so both sides of an atlas seam get exactly the same model detail.
-        u, v = x * STRIDE, y * STRIDE
-        image = self.base(depth, (u, v, u + CHIP, v + CHIP))
+        stride = self.chip - self.overlap
+        u, v = x * stride, y * stride
+        image = self.base(depth, (u, v, u + self.chip, v + self.chip))
         fingerprint = pixels(image)
         origin = dict(
             version=self.version,
@@ -146,7 +157,18 @@ class AlignedDetail:
             base_rgb_sha256=fingerprint,
             engine=self.model.identity,
         )
-        prefix = "strands-guarded-v2-" if self.strand_detail else ""
+        prefix = "crossing-v1-" if self.crossing else "strands-guarded-v2-" if self.strand_detail else ""
+        if self.crossing:
+            origin["recipe"] = {
+                "native_chip": self.chip,
+                "native_overlap": self.overlap,
+                "model_cut": 768,
+                "steps": 6,
+                "strength": 0.67,
+                "upscale": 2,
+                "coarse_sigma": 22,
+                "luma_only": True,
+            }
         p = self.cache / f"{prefix}{depth}x-{x}-{y}-{fingerprint[:16]}.npy"
         note = p.with_suffix(".json")
         if p.is_file() and note.is_file():
@@ -154,15 +176,23 @@ class AlignedDetail:
             if info["origin"] != origin or info["sha256"] != digest(p):
                 raise ValueError(f"Fine-detail checkpoint changed: {p}")
             return np.load(p, allow_pickle=False)
-        emb = self.model.embedding("").lerp(self.model.embedding(self.prompt), STRENGTH)
-        edited = self.model.edit(image, origin["seed"], 2, STRENGTH, prompt_embeds=emb)
-        residual = band_residual(image, edited)
-        if self.strand_detail:
-            from framerudiments.raster_strand_detail import strand_residual
+        if self.crossing:
+            from framerudiments.raster_crossing_detail import crossing_residual
 
-            strand_emb = self.model.embedding("").lerp(self.model.embedding(self.prompt), 0.75)
-            strand_edit = self.model.edit(image, origin["seed"], 4, 0.5, prompt_embeds=strand_emb)
-            residual += strand_residual(image, strand_edit)
+            cut = image.resize((768, 768), Image.Resampling.LANCZOS)
+            edited = self.model.edit(cut, origin["seed"], 6, 0.67, prompt=self.prompt)
+            shaped = self.model.upscale(edited, 2)
+            residual = crossing_residual(image, shaped)
+        else:
+            emb = self.model.embedding("").lerp(self.model.embedding(self.prompt), STRENGTH)
+            edited = self.model.edit(image, origin["seed"], 2, STRENGTH, prompt_embeds=emb)
+            residual = band_residual(image, edited)
+            if self.strand_detail:
+                from framerudiments.raster_strand_detail import strand_residual
+
+                strand_emb = self.model.embedding("").lerp(self.model.embedding(self.prompt), 0.75)
+                strand_edit = self.model.edit(image, origin["seed"], 4, 0.5, prompt_embeds=strand_emb)
+                residual += strand_residual(image, strand_edit)
         # Float16 checkpoint storage preserves the residual until final PNG
         # quantization. Both fresh and reused chips go through the same cast.
         item = residual.astype(np.float16)
@@ -176,8 +206,20 @@ class AlignedDetail:
 
     def region(self, depth, bounds):
         original = self.base(depth, bounds)
-        detail = stitch(bounds, lambda x, y: self.residual(depth, x, y).astype(np.float32))
-        image = Image.fromarray(np.uint8(np.clip(np.rint(np.asarray(original, np.float32) + detail), 0, 255)))
+        detail = stitch(
+            bounds, lambda x, y: self.residual(depth, x, y).astype(np.float32),
+            chip=self.chip, overlap=self.overlap,
+        )
+        if self.crossing:
+            from framerudiments.raster_crossing_detail import apply_crossing_luma, extension_weight
+
+            density = SIDE * depth
+            cores = [tuple(v * density for v in (a.bounds.x0, a.bounds.y0, a.bounds.x1, a.bounds.y1))
+                     for a in self.anchors if a.zoom == depth]
+            weight = extension_weight(bounds, cores)
+            image = Image.fromarray(apply_crossing_luma(original, detail[..., 0] * weight))
+        else:
+            image = Image.fromarray(np.uint8(np.clip(np.rint(np.asarray(original, np.float32) + detail), 0, 255)))
         return original, image
 
 
@@ -201,7 +243,7 @@ def refine_all(engine, draft, out):
         {
             "prompt": engine.prompt,
             "pixels_per_normal_tile": SIDE,
-            "detail_strength": STRENGTH,
+            "detail_strength": 0.67 if engine.crossing else STRENGTH,
             "detail_pass": engine.version,
             "atlases": rows,
         },
@@ -289,19 +331,22 @@ def main():
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--preview-joins", action="store_true")
     mode.add_argument("--plan-only", action="store_true")
-    cli.add_argument("--strand-detail", action="store_true", help="Run an extra strand-scale model pass.")
+    detail_mode = cli.add_mutually_exclusive_group()
+    detail_mode.add_argument("--strand-detail", action="store_true", help="Use the earlier guarded strand pass.")
+    detail_mode.add_argument("--fine-detail-only", action="store_true", help="Use only the legacy fine-detail pass.")
     args = cli.parse_args()
     project = json.loads(args.project.read_text(encoding="utf-8"))
     data = json.loads(args.draft_atlases.read_text(encoding="utf-8"))
     if args.plan_only:
         work = set()
+        chip, overlap = (CHIP, OVERLAP) if args.strand_detail or args.fine_detail_only else (CROSSING_CHIP, CROSSING_OVERLAP)
         for a in data["atlases"]:
             x, y, w, h = a["world_xywh"]
             z = a["zoom"]
             work.update(
-                (z, i, j) for i, j in intersecting_cells(integer_bounds(Rect(x, y, x + w, y + h), SIDE * z))
+                (z, i, j) for i, j in intersecting_cells(integer_bounds(Rect(x, y, x + w, y + h), SIDE * z), chip, overlap)
             )
-        print(f"{len(work)} distinct fine-detail model chips at {SIDE} pixels per normal tile.")
+        print(f"{len(work)} distinct model chips at {SIDE} pixels per normal tile.")
         return
     if not all((args.span_file, args.sd_dir, args.output_dir)):
         cli.error("refinement requires --span-file, --sd-dir and --output-dir")
@@ -314,7 +359,7 @@ def main():
         recipe = ModelRecipe(stack, args.span_file, args.sd_dir, 6)
         engine = AlignedDetail(
             recipe, anchors, draft, data["prompt"], args.output_dir / "detail-cache",
-            strand_detail=args.strand_detail,
+            strand_detail=args.strand_detail, fine_detail_only=args.fine_detail_only,
         )
         if args.preview_joins:
             preview_joins(engine, project, anchors, args.output_dir)

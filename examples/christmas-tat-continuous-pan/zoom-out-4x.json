@@ -1,0 +1,16 @@
+{
+  "flight": "zoom-out",
+  "width": 1080,
+  "fps": 60,
+  "anchor": [
+    0.3763671875,
+    0.3078125
+  ],
+  "peak_zoom": 38967.93874440916,
+  "zoom_out": 4,
+  "pan_widths": 6,
+  "intro_seconds": 13.25,
+  "pan_seconds": 9,
+  "hold_seconds": 0.5,
+  "prompt": "Close-up of a thick braided copper rope tied into a real overhand knot, two interlaced rounded strands visibly crossing over and under, molten gold and copper reflections, aubergine and magenta shadows, flame-lit macro photograph, no letters"
+}

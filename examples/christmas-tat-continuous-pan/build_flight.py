@@ -5,6 +5,7 @@ from contextlib import ExitStack
 import json
 from pathlib import Path
 import shutil
+from tempfile import mkdtemp
 from types import SimpleNamespace
 from urllib.request import urlopen
 
@@ -15,6 +16,8 @@ from ping_pong import PingPongFlight
 from refine_atlases import AlignedDetail, refine_all
 from render import registered_layers
 from render_smooth import render
+from swept_extension import ZoomOutFlight, generate_swept, planned_anchors, shutter_poses, sweep_report
+from framerudiments.raster_swept_detail import plan_swept_depths
 
 HERE = Path(__file__).resolve().parent
 SPAN_NAME = "4xSPANkendata_fp32.onnx"
@@ -51,7 +54,14 @@ def model_files(directory, *, offline=False):
     return span, sd
 
 
-def build(source, config, output, work, models, threads, *, offline=False, strand_detail=False):
+def camera(config):
+    return ZoomOutFlight(config) if config.get("flight") == "zoom-out" else PingPongFlight(config)
+
+
+def build(
+    source, config, output, work, models, threads, *, offline=False, strand_detail=False,
+    fine_detail_only=False, legacy_regions=False, fresh_images=False
+):
     if threads < 1:
         raise ValueError("Use at least one CPU thread.")
     cover = load_rgb(source)
@@ -60,35 +70,41 @@ def build(source, config, output, work, models, threads, *, offline=False, stran
     prompt = config["prompt"]
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("The timeline needs a nonempty prompt.")
-    flight = PingPongFlight(config)
+    flight = camera(config)
     project = flight.project(config)
     if output.suffix.lower() != ".mp4" or output.resolve() == source.resolve():
         raise ValueError("Choose a separate MP4 output path.")
+    depths = flight.depths() if isinstance(flight,ZoomOutFlight) else depth_plan(project)
+    if legacy_regions and isinstance(flight,ZoomOutFlight):
+        raise ValueError("The deep zoom-out timeline requires the swept depth generator")
+    if not legacy_regions:
+        plan_swept_depths(shutter_poses(project,flight),planned_anchors(depths))
     for folder in (work, output.resolve().parent):
         writable_probe(folder)
+    if fresh_images:
+        work = Path(mkdtemp(prefix="fresh-images-",dir=work))
+        print(f"Fresh generated-image folder: {work}",flush=True)
     if not offline:
         writable_probe(models)
     span, sd = model_files(models, offline=offline)
-    draft_dir = work / "structure"
-    final_dir = work / ("matched-strand-detail" if strand_detail else "matched-detail")
+    draft_dir = work / ("structure" if legacy_regions else "swept-structure-v1")
+    final_dir = work / (
+        "matched-strand-detail" if strand_detail else "matched-detail" if fine_detail_only else "matched-crossing"
+    )
+    if not legacy_regions:
+        final_dir = final_dir.with_name("swept-"+final_dir.name)
     with ExitStack() as stack:
         recipe = ModelRecipe(stack, span, sd, threads)
-        assets = build_depths(cover, digest(source), depth_plan(project), prompt, work / "anchors", recipe)
-        generate(
-            project,
-            assets,
-            draft_dir,
-            span,
-            sd,
-            1024,
-            3.15,
-            flight=flight,
-            recipe=recipe,
-        )
+        assets = build_depths(cover, digest(source), depths, prompt, work / "anchors", recipe)
         anchors = normal_tiles(project, assets)
+        if legacy_regions:
+            generate(project,assets,draft_dir,span,sd,1024,3.15,flight=flight,recipe=recipe)
+        else:
+            generate_swept(anchors,shutter_poses(project,flight),draft_dir,span,sd,prompt,recipe=recipe)
         draft = load_atlases(draft_dir / "atlases.json")
         engine = AlignedDetail(
-            recipe, anchors, draft, prompt, final_dir / "detail-cache", strand_detail=strand_detail
+            recipe, anchors, draft, prompt, final_dir / "detail-cache",
+            strand_detail=strand_detail, fine_detail_only=fine_detail_only,
         )
         refine_all(engine, draft, final_dir)
     # Release large model and atlas working sets before opening the renderer.
@@ -99,6 +115,7 @@ def build(source, config, output, work, models, threads, *, offline=False, stran
         atlas_manifest=final_dir / "atlases.json",
         allow_structure_draft=False,
         output=output,
+        extensions_from=None if legacy_regions else flight.start,
     )
     render(args, project, flight, registered_layers(project, assets))
 
@@ -115,31 +132,34 @@ def main():
     cli.add_argument(
         "--plan-only", action="store_true", help="Check the timeline and atlas plan without models"
     )
-    cli.add_argument("--strand-detail", action="store_true", help="Run an extra strand-scale model pass.")
+    cli.add_argument("--fresh-images", action="store_true", help="Use a new empty image folder; keep the model cache.")
+    cli.add_argument("--legacy-regions", action="store_true", help="Use the older per-visit draft generator.")
+    detail_mode = cli.add_mutually_exclusive_group()
+    detail_mode.add_argument("--strand-detail", action="store_true", help="Use the earlier guarded strand pass.")
+    detail_mode.add_argument("--fine-detail-only", action="store_true", help="Use only the legacy fine-detail pass.")
     args = cli.parse_args()
     config = json.loads(args.timeline.read_text(encoding="utf-8"))
     if args.plan_only:
-        flight = PingPongFlight(config)
+        flight = camera(config)
         project = flight.project(config)
-        plan = atlas_rows(project, 3.15, flight)
-        print(
-            json.dumps(
-                {
-                    "frames": project["frame_count"],
-                    "fps": config["fps"],
-                    "sharp_frames": sorted(flight.sharp_frames),
-                    "atlases": {z: [r.xywh() for r in regions] for z, regions in plan.items()},
-                },
-                indent=2,
-            )
-        )
+        if args.legacy_regions and isinstance(flight,ZoomOutFlight):
+            cli.error("The deep zoom-out timeline requires the swept depth generator")
+        if args.legacy_regions:
+            atlases = {z:[r.xywh() for r in regions] for z,regions in atlas_rows(project,3.15,flight).items()}
+            plan = dict(atlases=atlases)
+        else:
+            depths = flight.depths() if isinstance(flight,ZoomOutFlight) else depth_plan(project)
+            plan = sweep_report(plan_swept_depths(shutter_poses(project,flight),planned_anchors(depths)))
+        print(json.dumps(dict(frames=project["frame_count"],fps=config["fps"],
+                              sharp_frames=sorted(flight.sharp_frames),**plan),indent=2))
         return
     if args.source is None:
         cli.error("--source is required for rendering")
     work = args.work_dir or args.output.with_suffix(".work")
     build(
         args.source, config, args.output, work, args.model_dir, args.threads,
-        offline=args.offline, strand_detail=args.strand_detail,
+        offline=args.offline, strand_detail=args.strand_detail, fine_detail_only=args.fine_detail_only,
+        legacy_regions=args.legacy_regions, fresh_images=args.fresh_images,
     )
 
 

@@ -226,3 +226,30 @@ the guide or the existing grain pass. A local contrast guard rejects changes tha
 existing strands. Original camera anchors remain separate and
 opacity is unchanged. Model work and refined-atlas caching are separate from the
 original mode; leave the flag off to reproduce previous renders.
+
+### Default local crossing refinement
+
+New pan extensions use the local crossing pass by default in both the full build and standalone refiner. Overlapping 1,536-pixel windows share the registered atlas guide and a stable world grid. Each is edited at 768×768 using the prompt, six SD-Turbo steps and 0.67 strength, then scaled back with 2× RasterMoves SPAN. Only bounded strand-scale luminance is blended back. Broad lighting is filtered out of the difference; equal, clipped RGB changes preserve colour channel differences. Existing same-depth anchor footprints are left unchanged and the additional detail feathers in outside them. Crossing checkpoints are kept separately from the old modes.
+
+For previous results, pass --fine-detail-only to restore the original recipe or --strand-detail to select the earlier guarded strand mode explicitly. These flags are mutually exclusive. Use a fresh --work-dir when you want to regenerate input depth images as well as derived atlases.
+
+### Default swept depth generation
+
+The builder now finds the padded footprint of the entire pan, including its
+shutter samples and the enlarged final view during a zoom-out. It crops the
+deepest existing ancestor that covers that footprint and runs successive
+registered 2x model upscales on the same area. Intermediate guides come from
+the unblended parent. Wide inference is split into overlapping chunks at
+native resolution; the final atlas is not subject to the chunk size. Very large
+footprints are split into overlapping registered atlas files, not shrunk.
+
+The default local crossing pass then refines the required depth layers over
+that shared layout. The introduction uses the original anchor chain and at
+the handoff the registered anchor keeps its own pixels. The old per-visit
+approach is available for the original project with --legacy-regions.
+
+For the six-screen 4x zoom-out example, pass --timeline
+examples/christmas-tat-continuous-pan/zoom-out-4x.json to build_flight.py.
+Use --plan-only to inspect the chosen ancestor, shared footprint and actual
+output depths, or --fresh-images to make a new generated-image folder while
+retaining the pinned model weights. The original timeline remains the default.

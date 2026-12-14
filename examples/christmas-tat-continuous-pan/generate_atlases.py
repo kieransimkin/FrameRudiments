@@ -164,9 +164,10 @@ def load_atlases(manifest, *, require_matched_detail=False):
             "anchor-detail-world-grid-v1",
             "anchor-detail-world-grid-strands-v1",
             "anchor-detail-world-grid-strands-guarded-v2",
+            "anchor-detail-world-grid-crossing-v1",
         }
         or data.get("pixels_per_normal_tile") != 1536
-        or data.get("detail_strength") != 0.50
+        or data.get("detail_strength") != (0.67 if data.get("detail_pass") == "anchor-detail-world-grid-crossing-v1" else 0.50)
     ):
         raise ValueError(
             "Structure-only atlases are a draft. Refine them first or opt in with --allow-structure-draft."
@@ -196,30 +197,46 @@ def main():
     cli.add_argument("--span-file", type=Path)
     cli.add_argument("--sd-dir", type=Path)
     cli.add_argument("--output-dir", type=Path)
-    cli.add_argument("--pixels-per-tile", type=int, default=768)
+    cli.add_argument("--pixels-per-tile", type=int, default=1536, help="Legacy draft pixels per normal tile.")
+    cli.add_argument("--legacy-regions", action="store_true", help="Use the earlier per-visit draft generator.")
     cli.add_argument("--region-limit", type=float, default=3.15)
     cli.add_argument("--plan-only", action="store_true")
     args = cli.parse_args()
     project = json.loads(args.project.read_text(encoding="utf-8"))
-    if args.plan_only:
-        print(
-            json.dumps(
-                {k: [r.xywh() for r in v] for k, v in atlas_rows(project, args.region_limit).items()},
-                indent=2,
-            )
-        )
-        return
-    if not all((args.assets, args.span_file, args.sd_dir, args.output_dir)) or args.pixels_per_tile < 128:
+    if args.legacy_regions:
+        if args.plan_only:
+            print(json.dumps({z: [r.xywh() for r in v] for z, v in atlas_rows(project, args.region_limit).items()},
+                             indent=2))
+            return
+        if args.pixels_per_tile < 128:
+            cli.error("Legacy drafts require at least 128 pixels per normal tile.")
+    else:
+        from framerudiments.raster_swept_detail import plan_swept_depths
+        from generate_depths import depth_plan
+        from swept_extension import ZoomOutFlight, generate_swept, planned_anchors, shutter_poses, sweep_report
+
+        if project.get("flight") == "zoom-out":
+            flight = ZoomOutFlight(project)
+            project = flight.project(project)
+            depths = flight.depths()
+        else:
+            flight = SmoothFlight(project)
+            depths = depth_plan(project)
+        poses = shutter_poses(project, flight)
+        if args.plan_only:
+            print(json.dumps(sweep_report(plan_swept_depths(poses, planned_anchors(depths))),indent=2))
+            return
+        if args.pixels_per_tile != 1536:
+            cli.error("Swept drafts are generated at native resolution. Use --legacy-regions to change draft size.")
+
+    if not all((args.assets, args.span_file, args.sd_dir, args.output_dir)):
         cli.error("Atlas generation requires prepared anchors, local weights, and an output directory.")
-    generate(
-        project,
-        args.assets,
-        args.output_dir,
-        args.span_file,
-        args.sd_dir,
-        args.pixels_per_tile,
-        args.region_limit,
-    )
+    if args.legacy_regions:
+        generate(project,args.assets,args.output_dir,args.span_file,args.sd_dir,args.pixels_per_tile,args.region_limit)
+    else:
+        anchors=normal_tiles(project,args.assets)
+        prompt=json.loads(args.assets.read_text(encoding="utf-8"))["prompt"]
+        generate_swept(anchors,poses,args.output_dir,args.span_file,args.sd_dir,prompt)
 
 
 if __name__ == "__main__":
