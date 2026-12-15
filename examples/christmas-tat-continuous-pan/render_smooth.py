@@ -147,7 +147,7 @@ def render(args, config, flight, layers):
     tex = [StableTexture(tile.texture) for tile in layers]
     atlas = None
     intro_atlas = None
-    native_sweep = False
+    native_sweep = persistent = False
     extensions_from = getattr(args, "extensions_from", None)
     join_manifest = getattr(args, "join_manifest", None)
     if join_manifest and not args.atlas_manifest:
@@ -180,9 +180,13 @@ def render(args, config, flight, layers):
             for layer in layers
         ]
         extension = load_atlases(args.atlas_manifest, require_matched_detail=not args.allow_structure_draft)
-        native_sweep = json.loads(args.atlas_manifest.read_text(encoding="utf8")).get(
-            "detail_pass"
-        ) == "shared-native-parent-sweep-v1"
+        from native_pan_sweep import (
+            NATIVE_PASS, PREVIOUS_NATIVE_PASS, detail_zoom_at, persistent_plan, reveal_opacity,
+        )
+
+        manifest = json.loads(args.atlas_manifest.read_text(encoding="utf8"))
+        persistent = manifest.get("detail_pass") == NATIVE_PASS
+        native_sweep = persistent or manifest.get("detail_pass") == PREVIOUS_NATIVE_PASS
         if native_sweep:
             if join_manifest:
                 raise ValueError("A full native sweep cannot be combined with local join patches.")
@@ -191,9 +195,29 @@ def render(args, config, flight, layers):
             from shared_pan_joins import load_shared_joins
 
             extension.extend(load_shared_joins(join_manifest))
-        if extensions_from is not None:
+        if extensions_from is not None and not persistent:
             intro_atlas = AtlasCompositor(registered)
-        if native_sweep:
+        if persistent:
+            from framerudiments.raster_pan_atlas import projected_tile_opacity
+
+            covered = {tile.zoom for tile in extension}
+            xywh = manifest["atlas_plan"]["source_xywh"]
+            bounds = Rect(xywh[0], xywh[1], xywh[0] + xywh[2], xywh[1] + xywh[3])
+            needed, poses = persistent_plan(config, flight, [(tile.zoom, tile.bounds) for tile in registered])
+            if covered != set(needed.output_depths) or any(not bounds.contains(viewport(p, z)) for p, z in poses):
+                raise ValueError("Persistent atlas does not cover this camera timeline. Regenerate the atlas.")
+            floor = min(covered)
+
+            def opacity(detail_zoom, depth):
+                if depth in covered:
+                    return reveal_opacity(detail_zoom, depth, floor)
+                return projected_tile_opacity(detail_zoom, depth)
+
+            atlas = AtlasCompositor(
+                [*extension, *(tile for tile in registered if tile.zoom not in covered)],
+                opacity=opacity, soft_core_edges=True, continuous_sampling=True,
+            )
+        elif native_sweep:
             covered = {tile.zoom for tile in extension}
             # Do not reinsert independently-generated anchors into a shared
             # depth. They remain available for the intro and endpoint holds.
@@ -315,6 +339,11 @@ def render(args, config, flight, layers):
                     return centred_transform(input_frame(i), flight.before.path_at(i / fps), (p, z))
 
                 if atlas is not None:
+                    if persistent:
+                        return atlas.draw(
+                            viewport(p, z), (side, side), z, background,
+                            detail_zoom=detail_zoom_at(flight, t, z),
+                        )
                     compositor = intro_atlas if intro_atlas is not None and t < extensions_from else atlas
                     # At each exact 32x endpoint keep the original anchor.
                     # The shared window takes over during motion, across both

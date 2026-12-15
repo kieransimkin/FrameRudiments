@@ -317,3 +317,16 @@ The existing --shared-pan-joins option keeps the older local two-window
 comparison available. The separate deep zoom-out example keeps its existing
 wide-footprint renderer. New output and generation checkpoints are isolated
 under shared-native-pan in the work directory.
+
+### Persistent detail through the opening and the pan
+
+The default native sweep covers the *whole shutter-sampled camera view* from
+the first shared-depth reveal on the opening zoom, not just after the pan
+starts. Each shared level has one registered, stitched canvas. Its opacity
+comes from the strongest zoom reached so far: reveal it smoothly during the
+approach, then leave it in the scene during pullbacks, pans and returns.
+Normal texture sampling handles the apparent detail as the camera moves.
+There is no alternate 32x image inserted at an endpoint and no sharp
+standalone 32x crop surrounded by a lower-detail parent on the way in.
+Old native manifests remain available for comparison, but do not have this
+extra coverage; regenerate atlases for the new default.

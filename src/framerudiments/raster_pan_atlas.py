@@ -159,6 +159,28 @@ class RegisteredTile:
         return np.asarray(self._mips[scale].resize((c - a, d - b), Image.Resampling.LANCZOS, box=box))
 
 
+    def sample_continuous(self, rect, roi):
+        """One world-to-source filter, with no discrete mip switch on pullback."""
+        x, y, w, h = rect
+        a, b, c, d = roi
+        if min(w, h) < 1:
+            return self.sample(rect, roi)
+        iw, ih = self.image.size
+        sx, sy = iw / w, ih / h
+        box = ((a - x) * sx, (b - y) * sy, (c - x) * sx, (d - y) * sy)
+        if 0 <= box[0] < box[2] <= iw and 0 <= box[1] < box[3] <= ih:
+            return np.asarray(self.image.resize((c - a, d - b), Image.Resampling.LANCZOS, box=box))
+        # The geometric mask can include a fractional edge pixel. Crop only
+        # the needed filter support before padding, never the whole atlas.
+        left, top = floor(box[0] - 3 * max(1, sx)), floor(box[1] - 3 * max(1, sy))
+        right, bottom = ceil(box[2] + 3 * max(1, sx)), ceil(box[3] + 3 * max(1, sy))
+        u, v, r, t = max(0, left), max(0, top), min(iw, right), min(ih, bottom)
+        patch = np.asarray(self.image.crop((u, v, r, t)))
+        patch = np.pad(patch, ((v - top, bottom - t), (u - left, right - r), (0, 0)), mode="edge")
+        local = (box[0] - left, box[1] - top, box[2] - left, box[3] - top)
+        return np.asarray(Image.fromarray(patch).resize((c - a, d - b), Image.Resampling.LANCZOS, box=local))
+
+
 def swept_pan_tile_opacity(camera_zoom, tile_zoom):
     """Keep swept detail opaque down to half its nominal zoom, independent of clipping.
 
@@ -173,22 +195,27 @@ def swept_pan_tile_opacity(camera_zoom, tile_zoom):
 
 
 class AtlasCompositor:
-    def __init__(self, tiles, *, opacity=projected_tile_opacity):
+    def __init__(self, tiles, *, opacity=projected_tile_opacity, soft_core_edges=False, continuous_sampling=False):
         self._opacity = opacity
+        self._soft_core_edges = soft_core_edges
+        self._sample = RegisteredTile.sample_continuous if continuous_sampling else RegisteredTile.sample
         self.levels = defaultdict(list)
         for tile in sorted(tiles, key=lambda t: (bool(t.join_feather), t.core)):
             self.levels[tile.zoom].append(tile)
 
-    def draw(self, view, size, camera_zoom, background, *, join_strength=1.0):
+    def draw(self, view, size, camera_zoom, background, *, join_strength=1.0, detail_zoom=None):
         """Blend each depth once. Clip spatially without changing its depth weight."""
         if not 0 <= join_strength <= 1:
             raise ValueError("Join strength must be between zero and one.")
         width, height = size
         projections = {}
-        opacities = {depth: self._opacity(camera_zoom, depth) for depth in self.levels}
+        lod = camera_zoom if detail_zoom is None else detail_zoom
+        opacities = {depth: self._opacity(lod, depth) for depth in self.levels}
         baseline = None
         base_depth = opaque_depth = 0
         for depth, tiles in sorted(self.levels.items()):
+            if not opacities[depth]:
+                continue
             tiles = [tile for tile in tiles if join_strength or not tile.join_feather]
             join_visible = any(
                 tile.join_feather and tile.bounds.x0 < view.x1 and tile.bounds.x1 > view.x0
@@ -197,7 +224,8 @@ class AtlasCompositor:
             )
             if opacities[depth] == 1:
                 for tile in tiles:
-                    if not tile.join_feather and tile.bounds.contains(view):
+                    if (not tile.join_feather and tile.bounds.contains(view)
+                            and not (self._soft_core_edges and tile.core and depth > 1)):
                         opaque_depth = depth
                         # A fully fitting original tile remains exact. If an
                         # atlas is the only full coverage, retain its same-depth
@@ -210,7 +238,7 @@ class AtlasCompositor:
             start = opaque_depth
         elif baseline is not None:
             rect = baseline.projected(view, width, height)
-            out = baseline.sample(rect, (0, 0, width, height)).astype(np.float32)
+            out = self._sample(baseline, rect, (0, 0, width, height)).astype(np.float32)
             start = base_depth + 1
         else:
             out = np.asarray(background(), dtype=np.float32).copy()
@@ -251,6 +279,15 @@ class AtlasCompositor:
                     fx = _smoothstep(np.minimum(px, w - px) / (w * tile.join_feather))
                     fy = _smoothstep(np.minimum(py, h - py) / (h * tile.join_feather))
                     weight = geometry * fx[None, :] * fy[:, None] * join_strength
+                elif self._soft_core_edges and tile.core and depth > 1:
+                    # Only the old, localized 2x/4x guides need a feather;
+                    # persistent atlas layers cover the whole sampled view.
+                    feather = max(1.0, 0.10 * min(w, h))
+                    px = np.arange(a, c, dtype=np.float32) + 0.5 - x
+                    py = np.arange(b, d, dtype=np.float32) + 0.5 - y
+                    fx = _smoothstep(np.minimum(px, w - px) / feather)
+                    fy = _smoothstep(np.minimum(py, h - py) / feather)
+                    weight = geometry * fx[None, :] * fy[:, None]
                 elif tile.core:
                     # Match original endpoints; feather only the *join between
                     # same-depth images*, never the alpha of partly clipped depth.
@@ -274,7 +311,7 @@ class AtlasCompositor:
                         feather = _smoothstep(edge_y / seam)[:, None] * _smoothstep(edge_x / seam)[None, :]
                         weight = geometry * (1 - old * (1 - feather))
                 patch = rgba[ys, xs]
-                sample = tile.sample(rect, roi).astype(np.float32)
+                sample = self._sample(tile, rect, roi).astype(np.float32)
                 patch *= 1 - weight[..., None]
                 patch += weight[..., None] * sample
                 old *= 1 - weight

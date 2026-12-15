@@ -2,6 +2,8 @@
 
 import json
 from hashlib import sha256
+from dataclasses import replace
+from math import log
 
 
 from generate_depths import SIDE, Depth, atomic_write, digest, pixels, save_json, writable_probe
@@ -11,14 +13,54 @@ from framerudiments.raster_native_sweep import native_crop_sweep
 from framerudiments.raster_pan_atlas import viewport
 from framerudiments.raster_swept_detail import partition_swept_plan, plan_swept_depths
 
-NATIVE_PASS = "shared-native-parent-sweep-v1"
+PREVIOUS_NATIVE_PASS = "shared-native-parent-sweep-v1"
+NATIVE_PASS = "persistent-native-depth-v2"
+
+
+def reveal_start(depth, floor):
+    return max(0.75 * floor, 0.42 * depth)
+
+
+def reveal_opacity(detail_zoom, depth, floor):
+    """A continuous octave-scale reveal, driven by maximum zoom reached."""
+    start = reveal_start(depth, floor)
+    if detail_zoom <= start:
+        return 0.0
+    if detail_zoom >= depth:
+        return 1.0
+    t = log(detail_zoom / start) / log(depth / start)
+    return t**3 * (10 + t * (-15 + 6 * t))
+
+
+def detail_zoom_at(flight, t, z):
+    # The authored approach is monotone. At pan-start it has already
+    # reached the maximum; no later zoom or clipped view can undo that.
+    return z if t < flight.start else max(z, flight.at(flight.start)[1])
+
+
+def persistent_plan(project, flight, anchors, *, side=1536):
+    pan = shutter_poses(project, flight)
+    base = plan_swept_depths(pan, anchors, side=side)
+    floor = min(base.output_depths)
+    fps = project["fps"]
+    begin = max(0, int(getattr(flight, "intro_start", 0) * fps))
+    end = round(flight.start * fps)
+    approach = (
+        flight.at(max(0, (i + offset) / fps))[:2]
+        for i in range(begin, end + 1) for offset in (-0.3, 0, 0.3)
+    )
+    poses = (*pan, *((p, z) for p, z in approach if z > reveal_start(floor, floor)))
+    plan = plan_swept_depths(poses, anchors, side=side)
+    plan = replace(plan, output_depths=tuple(z for z in plan.output_depths if z >= floor))
+    if plan.output_depths != base.output_depths or any(
+        not plan.bounds.contains(viewport(p, z)) for p, z in poses
+    ):
+        raise ValueError("Persistent depth must cover the full opening and sliding view at every active shutter sample.")
+    return plan, poses
 
 
 def build_native_sweep(project, flight, anchors, output, recipe):
-    poses = shutter_poses(project, flight)
-    plan = plan_swept_depths(poses, [(tile.zoom, tile.bounds) for tile in anchors], side=SIDE)
-    if not plan.output_depths or any(not plan.bounds.contains(viewport(p, z)) for p, z in poses):
-        raise ValueError("Native shared pan atlas must cover every camera and shutter sample.")
+    plan, _ = persistent_plan(project, flight, [(tile.zoom, tile.bounds) for tile in anchors], side=SIDE)
     # Preflight before expensive work. Partitioning only happens AFTER one
     # shared canvas is generated/stiched at a depth.
     writable_probe(output)

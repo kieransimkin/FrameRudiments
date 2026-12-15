@@ -80,7 +80,12 @@ def build(
     depths = flight.depths() if isinstance(flight,ZoomOutFlight) else depth_plan(project)
     if legacy_regions and isinstance(flight,ZoomOutFlight):
         raise ValueError("The deep zoom-out timeline requires the swept depth generator")
-    if not legacy_regions:
+    native = not (legacy_pan_atlas or legacy_regions or shared_pan_joins or strand_detail or fine_detail_only
+                  or isinstance(flight, ZoomOutFlight))
+    if native:
+        from native_pan_sweep import persistent_plan
+        persistent_plan(project, flight, planned_anchors(depths))
+    elif not legacy_regions:
         plan_swept_depths(shutter_poses(project,flight),planned_anchors(depths))
     for folder in (work, output.resolve().parent):
         writable_probe(folder)
@@ -97,8 +102,6 @@ def build(
     if not legacy_regions:
         final_dir = final_dir.with_name("swept-"+final_dir.name)
     join_manifest = None
-    native = not (legacy_pan_atlas or legacy_regions or shared_pan_joins or strand_detail or fine_detail_only
-                  or isinstance(flight, ZoomOutFlight))
     engine = draft = None
     with ExitStack() as stack:
         recipe = ModelRecipe(stack, span, sd, threads, device=diffusion_device)
@@ -174,7 +177,13 @@ def main():
             plan = dict(atlases=atlases)
         else:
             depths = flight.depths() if isinstance(flight,ZoomOutFlight) else depth_plan(project)
-            plan = sweep_report(plan_swept_depths(shutter_poses(project,flight),planned_anchors(depths)))
+            if not (args.legacy_pan_atlas or args.shared_pan_joins or args.strand_detail or args.fine_detail_only
+                    or isinstance(flight, ZoomOutFlight)):
+                from native_pan_sweep import persistent_plan
+                plan, _ = persistent_plan(project, flight, planned_anchors(depths))
+            else:
+                plan = plan_swept_depths(shutter_poses(project, flight), planned_anchors(depths))
+            plan = sweep_report(plan)
         print(json.dumps(dict(frames=project["frame_count"],fps=config["fps"],
                               sharp_frames=sorted(flight.sharp_frames),**plan),indent=2))
         return

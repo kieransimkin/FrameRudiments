@@ -76,3 +76,67 @@ def test_example_emits_all_depths_from_recursive_native_parents(monkeypatch, tmp
     assert sorted(set(seen)) == [2, 4, 8, 16, 32]
     assert {r["zoom"] for r in data["atlases"]} == {8, 16, 32}
     assert importlib.import_module("generate_atlases").load_atlases(manifest)
+
+    if __import__("shutil").which("ffmpeg") is None:
+        return
+    from types import SimpleNamespace
+    from subprocess import check_output
+
+    render = importlib.import_module("render")
+    smooth = importlib.import_module("render_smooth")
+    output = tmp_path / "persistent.mp4"
+    args = SimpleNamespace(
+        output=output, underlay=None, atlas_manifest=manifest, allow_structure_draft=True,
+    )
+    layers = [render.Layer(str(t.zoom), render.Bounds(t.bounds.x0, t.bounds.y0, t.bounds.width), t.image)
+              for t in anchors]
+    cfg = flight.project(cfg)
+    cfg["width"] = 32
+    smooth.render(args, cfg, flight, layers)
+    result = check_output(["ffmpeg", "-v", "error", "-xerror", "-i", str(output), "-f", "rawvideo",
+                           "-pix_fmt", "gray", "-threads", "1", "-"])
+    assert len(result) == cfg["frame_count"] * 32 * 32
+    assert np.ptp(np.frombuffer(result, np.uint8).reshape(-1, 32, 32), axis=(1, 2)).max() <= 1
+
+
+def test_persistent_opening_and_reversals_use_the_same_full_depth(monkeypatch):
+    here = Path(__file__).resolve().parents[1] / "examples" / "christmas-tat-continuous-pan"
+    monkeypatch.syspath_prepend(str(here))
+    m = importlib.import_module("native_pan_sweep")
+    flight = importlib.import_module("ping_pong").PingPongFlight(
+        json.loads((here / "ping-pong.json").read_text(encoding="utf8"))
+    )
+    from framerudiments.raster_pan_atlas import AtlasCompositor, viewport
+
+    anchors = [(z, Rect(0, 0, 1 / z, 1 / z)) for z in (1, 2, 4, 8, 16, 32)]
+    project = {"frame_count": flight.last_frame + 1, "fps": flight.fps}
+    plan, poses = m.persistent_plan(project, flight, anchors)
+    assert plan.output_depths == (8, 16, 32)
+    assert min(z for _, z in poses) < 8
+    assert all(plan.bounds.contains(viewport(p, z)) for p, z in poses)
+    b = plan.bounds
+    mid = (b.x0 + b.x1) / 2
+    # Same image across a stitched edge, with enough overlap for both filters.
+    split = [Rect(b.x0, b.y0, mid + .015, b.y1), Rect(mid - .015, b.y0, b.x1, b.y1)]
+    tiles = [RegisteredTile(Rect(0, 0, 1, 1), 1, Image.new("RGB", (128, 128), "black"), core=True)]
+    for bounds in split:
+        tiles.append(RegisteredTile(bounds, 32, Image.new("RGB", (256, 128), (200, 40, 100))))
+    compositor = AtlasCompositor(
+        tiles, opacity=lambda z, d: m.reveal_opacity(z, d, 8) if d == 32 else 1,
+        soft_core_edges=True, continuous_sampling=True,
+    )
+
+    def draw(t):
+        p, z, _ = flight.at(t)
+        return compositor.draw(
+            viewport(p, z), (32, 32), z, lambda: pytest.fail("unexpected backdrop"),
+            detail_zoom=m.detail_zoom_at(flight, t, z),
+        )
+
+    frames = np.array([draw(i / 60) for i in range(flight.last_frame + 1)])
+    assert np.ptp(frames[..., 0], axis=(1, 2)).max() < 0.01  # never a sharp rectangle or border
+    opening = frames[:round(flight.start * 60), 0, 0, 0]
+    assert np.diff(opening).min() >= -0.01
+    assert np.count_nonzero((opening > 1) & (opening < 199)) > 20
+    assert np.diff(opening).max() < 10
+    np.testing.assert_allclose(frames[round(flight.start * 60):, 0, 0, 0], 200, atol=.01)
