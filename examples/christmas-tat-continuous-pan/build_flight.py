@@ -60,7 +60,7 @@ def camera(config):
 
 def build(
     source, config, output, work, models, threads, *, offline=False, strand_detail=False,
-    fine_detail_only=False, legacy_regions=False, fresh_images=False, diffusion_device=None
+    fine_detail_only=False, legacy_regions=False, fresh_images=False, diffusion_device=None, shared_pan_joins=False
 ):
     if threads < 1:
         raise ValueError("Use at least one CPU thread.")
@@ -72,6 +72,8 @@ def build(
         raise ValueError("The timeline needs a nonempty prompt.")
     flight = camera(config)
     project = flight.project(config)
+    if shared_pan_joins and (legacy_regions or isinstance(flight, ZoomOutFlight)):
+        raise ValueError("Shared 32x joins require the swept ping-pong timeline.")
     if output.suffix.lower() != ".mp4" or output.resolve() == source.resolve():
         raise ValueError("Choose a separate MP4 output path.")
     depths = flight.depths() if isinstance(flight,ZoomOutFlight) else depth_plan(project)
@@ -93,6 +95,7 @@ def build(
     )
     if not legacy_regions:
         final_dir = final_dir.with_name("swept-"+final_dir.name)
+    join_manifest = None
     with ExitStack() as stack:
         recipe = ModelRecipe(stack, span, sd, threads, device=diffusion_device)
         assets = build_depths(cover, digest(source), depths, prompt, work / "anchors", recipe)
@@ -107,6 +110,12 @@ def build(
             strand_detail=strand_detail, fine_detail_only=fine_detail_only,
         )
         refine_all(engine, draft, final_dir)
+        if shared_pan_joins:
+            from shared_pan_joins import build_shared_joins
+
+            join_manifest = build_shared_joins(
+                config, flight, anchors, final_dir / "atlases.json", work / "shared-pan-joins", recipe
+            )
     # Release large model and atlas working sets before opening the renderer.
     engine.residual.cache_clear()
     del engine, anchors, draft, recipe
@@ -116,6 +125,7 @@ def build(
         allow_structure_draft=False,
         output=output,
         extensions_from=None if legacy_regions else flight.start,
+        join_manifest=join_manifest,
     )
     render(args, project, flight, registered_layers(project, assets))
 
@@ -139,6 +149,7 @@ def main():
     detail_mode = cli.add_mutually_exclusive_group()
     detail_mode.add_argument("--strand-detail", action="store_true", help="Use the earlier guarded strand pass.")
     detail_mode.add_argument("--fine-detail-only", action="store_true", help="Use only the legacy fine-detail pass.")
+    cli.add_argument("--shared-pan-joins", action="store_true", help="Generate shared-parent tiles over the two 32x joins.")
     args = cli.parse_args()
     config = json.loads(args.timeline.read_text(encoding="utf-8"))
     if args.plan_only:
@@ -162,6 +173,7 @@ def main():
         args.source, config, args.output, work, args.model_dir, args.threads,
         offline=args.offline, strand_detail=args.strand_detail, fine_detail_only=args.fine_detail_only,
         legacy_regions=args.legacy_regions, fresh_images=args.fresh_images, diffusion_device=args.device,
+        shared_pan_joins=args.shared_pan_joins,
     )
 
 

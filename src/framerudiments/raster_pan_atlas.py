@@ -117,11 +117,14 @@ class RegisteredTile:
     zoom: int
     image: Image.Image
     core: bool = False
+    join_feather: float = 0.0
 
     def __post_init__(self):
         self.image = self.image.convert("RGB")
         if self.bounds.width <= 0 or self.bounds.height <= 0 or self.zoom <= 0:
             raise ValueError("A registered tile needs a nonempty region and a positive zoom.")
+        if not 0 <= self.join_feather <= 0.5 or (self.core and self.join_feather):
+            raise ValueError("Join feather must lie within one half of a non-core tile.")
         self._mips = {}
 
     def projected(self, view, width, height):
@@ -173,25 +176,33 @@ class AtlasCompositor:
     def __init__(self, tiles, *, opacity=projected_tile_opacity):
         self._opacity = opacity
         self.levels = defaultdict(list)
-        for tile in sorted(tiles, key=lambda t: t.core):
+        for tile in sorted(tiles, key=lambda t: (bool(t.join_feather), t.core)):
             self.levels[tile.zoom].append(tile)
 
-    def draw(self, view, size, camera_zoom, background):
+    def draw(self, view, size, camera_zoom, background, *, join_strength=1.0):
         """Blend each depth once. Clip spatially without changing its depth weight."""
+        if not 0 <= join_strength <= 1:
+            raise ValueError("Join strength must be between zero and one.")
         width, height = size
         projections = {}
         opacities = {depth: self._opacity(camera_zoom, depth) for depth in self.levels}
         baseline = None
         base_depth = opaque_depth = 0
         for depth, tiles in sorted(self.levels.items()):
+            tiles = [tile for tile in tiles if join_strength or not tile.join_feather]
+            join_visible = any(
+                tile.join_feather and tile.bounds.x0 < view.x1 and tile.bounds.x1 > view.x0
+                and tile.bounds.y0 < view.y1 and tile.bounds.y1 > view.y0
+                for tile in tiles
+            )
             if opacities[depth] == 1:
                 for tile in tiles:
-                    if tile.bounds.contains(view):
+                    if not tile.join_feather and tile.bounds.contains(view):
                         opaque_depth = depth
                         # A fully fitting original tile remains exact. If an
                         # atlas is the only full coverage, retain its same-depth
                         # overlaps above a blank base, skipping hidden ancestors.
-                        if tile.core or len(tiles) == 1:
+                        if not join_visible and (tile.core or len(tiles) == 1):
                             base_depth, baseline = depth, tile
             projections[depth] = [(tile, tile.projected(view, width, height)) for tile in tiles]
         if opaque_depth > base_depth:
@@ -234,7 +245,13 @@ class AtlasCompositor:
                 geometry = wy[:, None] * wx[None, :]
                 ys, xs = slice(b - top, d - top), slice(a - left, c - left)
                 old = cov[ys, xs]
-                if tile.core:
+                if tile.join_feather:
+                    px = np.arange(a, c, dtype=np.float32) + 0.5 - x
+                    py = np.arange(b, d, dtype=np.float32) + 0.5 - y
+                    fx = _smoothstep(np.minimum(px, w - px) / (w * tile.join_feather))
+                    fy = _smoothstep(np.minimum(py, h - py) / (h * tile.join_feather))
+                    weight = geometry * fx[None, :] * fy[:, None] * join_strength
+                elif tile.core:
                     # Match original endpoints; feather only the *join between
                     # same-depth images*, never the alpha of partly clipped depth.
                     seam = max(1.0, 0.075 * min(w, h))

@@ -148,6 +148,11 @@ def render(args, config, flight, layers):
     atlas = None
     intro_atlas = None
     extensions_from = getattr(args, "extensions_from", None)
+    join_manifest = getattr(args, "join_manifest", None)
+    if join_manifest and not args.atlas_manifest:
+        raise ValueError("Shared joins require the swept pan atlas.")
+    if join_manifest and extensions_from is None:
+        extensions_from = flight.start
     if args.atlas_manifest:
         from generate_atlases import load_atlases
 
@@ -174,6 +179,10 @@ def render(args, config, flight, layers):
             for layer in layers
         ]
         extension = load_atlases(args.atlas_manifest, require_matched_detail=not args.allow_structure_draft)
+        if join_manifest:
+            from shared_pan_joins import load_shared_joins
+
+            extension.extend(load_shared_joins(join_manifest))
         if extensions_from is not None:
             intro_atlas = AtlasCompositor(registered)
         if intro_atlas is not None and extension:
@@ -293,7 +302,11 @@ def render(args, config, flight, layers):
 
                 if atlas is not None:
                     compositor = intro_atlas if intro_atlas is not None and t < extensions_from else atlas
-                    return compositor.draw(viewport(p, z), (side, side), z, background)
+                    # At each exact 32x endpoint keep the original anchor.
+                    # The shared window takes over during motion, across both
+                    # sides of the previous join, in either direction.
+                    weight = smooth(32 - z) if join_manifest else 1.0
+                    return compositor.draw(viewport(p, z), (side, side), z, background, join_strength=weight)
                 return compose(layers, tex, side, p, z, background)
 
             marks = getattr(flight, "sharp_frames", {0, round(flight.start * fps), round(flight.end * fps)})
@@ -351,6 +364,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--project", type=Path, default=Path(__file__).with_name("timeline.json"))
     cli.add_argument("--assets", type=Path)
+    cli.add_argument("--join-manifest", type=Path, help="Use independently generated shared 32x join regions.")
     cli.add_argument("--underlay", type=Path)
     cli.add_argument(
         "--atlas-manifest", type=Path, help="Extended depth coverage; opacity uses projected normal tile size"

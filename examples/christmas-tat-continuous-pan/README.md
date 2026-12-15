@@ -271,3 +271,31 @@ SPAN still uses the CPU. Pass `--device cuda` to require CUDA or
 `FRAMERUDIMENTS_DIFFUSION_DEVICE=auto|cuda|cpu`. Use a new work directory
 when switching devices: their depth checkpoints are kept separate because
 CPU and GPU inference can generate different pixels.
+
+### Shared-parent 32× joins
+
+Pass --shared-pan-joins to the swept ping-pong builder. The join recipe
+takes one native crop of the 8× guide, generates a 16× parent, then prompts
+one 32× child from the centre 768px of that parent. Each child's left and
+right tiles share a lossless 384px overlap; the loader verifies it before
+reassembling the original child. Only the outer boundary of the whole
+join window feathers into the wider atlas. The opening and exact 32×
+endpoint poses still use their original anchors. This is a local join
+treatment, not a regeneration of every pan tile.
+
+To generate just the join images, without starting a video render or rebuilding
+the atlases, reuse a previous swept run's camera project, anchors and atlas
+manifest with pinned weights already installed:
+
+```sh
+python examples/christmas-tat-continuous-pan/shared_pan_joins.py \
+  --timeline examples/christmas-tat-continuous-pan/ping-pong.json \
+  --anchors path/to/anchors/manifest.json \
+  --atlas-manifest path/to/swept-matched-crossing/atlases.json \
+  --model-dir models/christmas-tat --output-dir shared-pan-joins --device auto
+```
+
+Each join saves its 16× parent crop, the two overlapping 32× children,
+checksums and world coordinates. Use shared_join_times in a timeline to
+override the two local join centres. Existing sweeps without the flag
+retain the previous rendering behaviour.
