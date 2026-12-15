@@ -18,7 +18,6 @@ def test_real_zoom_stitchers_archive_progressively(tmp_path, monkeypatch, native
     from danceflow_vibeflow.moves_receiver import History
     from danceflow_vibeflow.moves_composite import Tree, compose
 
-    monkeypatch.setenv("RASTERMOVES_MOVES", "0")
     monkeypatch.setenv("FRAMERUDIMENTS_ASSETS", "0")
     monkeypatch.setenv("RASTERMOVES_WORKFLOW_ID", "fixture-pan")
     history = History(tmp_path / "archive")

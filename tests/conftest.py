@@ -16,6 +16,12 @@ import pytest
 def _disable_asset_monitoring(monkeypatch):
     monkeypatch.setenv("FRAMERUDIMENTS_ASSETS", "0")
     monkeypatch.setenv("VIBEFLOW_AUTOSTART", "0")
+    # Isolate tests with an injection, not a production IPC-disable flag.
+    try:
+        from danceflow_vibeflow import moves
+    except ImportError:
+        return
+    monkeypatch.setattr(moves, "ensure_service", lambda **_: None)
 
 
 def _assign_windows_basetemp(config, local_app_data):

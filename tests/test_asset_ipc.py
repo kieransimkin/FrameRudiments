@@ -64,11 +64,15 @@ def test_committed_directory_does_not_follow_symlinks_or_parts(tmp_path, publish
     assert [r[1] for r in published if r[0] == "file"] == ["data.npy"]
 
 
-def test_disabled_is_noop(monkeypatch, published):
+def test_attachment_opt_out_keeps_socket_and_bitmap_events(monkeypatch, published):
     monkeypatch.setenv("FRAMERUDIMENTS_ASSETS", "0")
+    monkeypatch.setenv("VIBEFLOW_MOVES", "0")
+    a.start()
     assert not a.asset_file(object())
     assert not a.asset_bytes(object(), name="test")
-    assert published == []
+    a.asset_directory(object())
+    a.frame_output(Image.new("RGB", (8, 6)), 42)
+    assert [r[0] for r in published] == ["start", "start", "bitmap"]
 
 
 def test_no_subscriber_does_not_touch_file(monkeypatch, published):

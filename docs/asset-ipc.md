@@ -47,9 +47,11 @@ if every early output matters. Transfers apply bounded backpressure and can
 increase render time and local disk usage, especially when archiving every
 frame. No-subscriber publication does not read files or encode images. An IPC
 or archive failure does not invalidate the renderer's output. There is no
-replay guarantee. Set `FRAMERUDIMENTS_ASSETS=0` to disable this producer,
-`VIBEFLOW_MOVES=0` to disable all producer monitoring, or
-`VIBEFLOW_AUTOSTART=0` to retain IPC without starting the desktop tray.
+replay guarantee. Set `VIBEFLOW_AUTOSTART=0` on headless renders: the
+producer still registers its local socket but does not start the desktop
+tray. `FRAMERUDIMENTS_ASSETS=0` suppresses file and byte attachments only;
+it does not stop the socket or generated bitmap events. This separation
+requires the corresponding VibeFlow producer update.
 
 FrameRudiments remains MIT-licensed; VibeFlow is an independently distributed
 GPL-3.0-only dependency. Verify the exact VibeFlow release before updating the

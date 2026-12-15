@@ -19,8 +19,6 @@ _seen = ContextVar("framerudiments_published_assets", default=None)
 
 
 def _moves():
-    if os.environ.get("FRAMERUDIMENTS_ASSETS") == "0" or os.environ.get("VIBEFLOW_MOVES") == "0":
-        return None
     try:
         from danceflow_vibeflow import moves
         return moves
@@ -87,7 +85,7 @@ def asset_file(path, *, kind=None, stage="final", name=None):
     The renderer remains authoritative. Transport errors do not invalidate a
     generated asset, and no file is read when nobody subscribes to assets.
     """
-    moves = _moves()
+    moves = _moves() if os.environ.get("FRAMERUDIMENTS_ASSETS") != "0" else None
     if moves is None:
         return False
     try:
@@ -121,7 +119,7 @@ def asset_file(path, *, kind=None, stage="final", name=None):
 
 def asset_bytes(data, *, name, kind="data", stage="final", media_type=None):
     """Publish an immutable in-memory asset without first creating a file."""
-    moves = _moves()
+    moves = _moves() if os.environ.get("FRAMERUDIMENTS_ASSETS") != "0" else None
     if moves is None:
         return False
     try:
@@ -165,7 +163,7 @@ def asset_directory(directory):
     Used at atomic directory-rename boundaries for native subprocess writers.
     Never follow links or descend into dot directories.
     """
-    moves = _moves()
+    moves = _moves() if os.environ.get("FRAMERUDIMENTS_ASSETS") != "0" else None
     if moves is None:
         return
     try:
