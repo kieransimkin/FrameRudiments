@@ -23,13 +23,25 @@ SCHEMA = 'framerudiments.effect-controls-catalogue.v1'
 SECTIONS = ('renderers', 'graph', 'materials', 'visual', 'temporal', 'particles',
             'full_frame', 'composition')
 
+# These references satisfy the graph's schema checks. Discovery never renders
+# the graph, resolves the references or includes them in the returned config.
+DISCOVERY_ASSETS = {
+    'bitmap_camera': {'bitmap_manifest': 'catalogue.dzi'},
+    'space_flight': {'space_survey': {'path': 'catalogue.json', 'sha256': '0' * 64}},
+}
+ASSET_REQUIREMENTS = {
+    'bitmap_camera': 'local Deep Zoom .dzi manifest',
+    'space_flight': 'local SHA-256-pinned space survey manifest',
+}
+
 
 def _graph_entry(kind, config=None):
     config = {} if config is None else config
     inputs = (['a', 'b', 'mask'] if config.get('transition_style') == 'matte' else
               ['a', 'b'] if kind in {'transition', 'gl_transition', 'composite', 'matte'} or
               config.get('warp_type') == 'displacement' else ['a'])
-    node = {'id': 'effect', 'type': kind, 'inputs': inputs, **config}
+    node = {'id': 'effect', 'type': kind, 'inputs': inputs,
+            **DISCOVERY_ASSETS.get(kind, {}), **config}
     if kind == 'source':
         node.pop('inputs')
     if kind in TRANSITION_KINDS:
@@ -39,11 +51,14 @@ def _graph_entry(kind, config=None):
     graph = EffectGraph({'nodes': [
         {'id': key, 'type': 'source'} for key in ('a', 'b', 'mask')
     ] + [node], 'output': 'effect'})
-    return {'kind': kind, 'configuration': config,
-            'binding': 'effect_graph_controls: node + property',
-            'parameters': graph.control_descriptors('effect'),
-            'fixed': ['id', 'inputs', 'asset/shader references', 'band/stop array topology'],
-            'validation': 'native_graph_with_frame_local_joint_constraints'}
+    entry = {'kind': kind, 'configuration': config,
+             'binding': 'effect_graph_controls: node + property',
+             'parameters': graph.control_descriptors('effect'),
+             'fixed': ['id', 'inputs', 'asset/shader references', 'band/stop array topology'],
+             'validation': 'native_graph_with_frame_local_joint_constraints'}
+    if kind in ASSET_REQUIREMENTS:
+        entry['configuration_required'] = ASSET_REQUIREMENTS[kind]
+    return entry
 
 
 def _graph_catalogue():
