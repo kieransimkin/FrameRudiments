@@ -273,6 +273,7 @@ def test_regular_compositor_path_closes_its_optional_graph(project, fake):
     assert not comp.effect_graph.rastermoves_reports()
 
 
+@pytest.mark.live_raster_weights
 def test_real_onnx_detail_when_a_native_model_is_supplied(pixels):
     model = os.environ.get("FRAMERUDIMENTS_RASTERMOVES_TEST_MODEL")
     if not model:

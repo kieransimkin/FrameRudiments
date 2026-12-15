@@ -247,6 +247,8 @@ post-effect controls retain their source clocks. Export the actual registries
 with `framerudiments effect-controls --output controls.json`.
 The catalogue lists the project asset requirements for Deep Zoom cameras and
 survey flights. Inventory works without opening a project manifest or its media.
+The bitmap camera takes the exact source-pixel crop at integer offsets on every
+supported Python version and retains fractional sampling between those offsets.
 
 [![Actual catalogue controls at 60 fps](docs/media/catalogue-controls.png)](docs/effect-controls-catalogue.md)
 

@@ -101,8 +101,9 @@ def test_release_cpu_gate_matches_the_validated_native_dependency_boundary():
     required = {"dev", "colour_aov", "timeline_otio", "vision", "scope", "echo_analysis", "motion_flow"}
     assert required <= _cpu_extras(cpu)
     assert "'onnx>=1.17,<2'" in cpu
+    assert "'rastermoves==0.6.0'" in cpu
     assert "import cv2, librosa, soundfile" in cpu
-    assert "-m 'not isf_gl' -rs" in cpu
+    assert "-m 'not isf_gl and not live_raster_weights' -rs" in cpu
     assert "scripts/Invoke-Tests.ps1 -Python python -q" in cpu
     assert "assert not r.findall('.//skipped')" in cpu
     assert "uses: ./.github/workflows/ci.yml\n    with:\n      full: true" in release

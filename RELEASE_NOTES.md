@@ -1,4 +1,11 @@
-# FrameRudiments 1.6.0
+# FrameRudiments 1.6.1
+
+- Fix exact-source bitmap crops at integer offsets on Python 3.11.
+- Repair the atlas manifest regression fixture and exercise it in smoke CI.
+- Run model-independent RasterMoves cases against the pinned RasterMoves 0.6.0
+  package in the CPU matrix, with separately selectable local-weight tests.
+
+# FrameRudiments 1.6.0 development snapshot
 
 - Add procedural imagery and camera tools, including fractal families, orbit
   traps, cellular automata, planar maps, voxel fields and field choreography.

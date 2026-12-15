@@ -113,6 +113,7 @@ def test_fractional_frame_fade_coverage_and_model_feedback(monkeypatch, mode):
         assert at(cold,2).tobytes() == at2.tobytes()
 
 
+@pytest.mark.live_raster_weights
 def test_real_span_native_4x_then_rastermoves_resizes_to_2x_or_finer():
     import os
     path = os.environ.get("FRAMERUDIMENTS_RASTERMOVES_TEST_MODEL")
@@ -129,6 +130,7 @@ def test_real_span_native_4x_then_rastermoves_resizes_to_2x_or_finer():
             assert r["native_scale"] == 4 and r["output_size"] == [int(20*step), int(16*step)]
 
 
+@pytest.mark.live_raster_weights
 def test_real_graph_builds_more_depths_with_finer_geometry(monkeypatch):
     import os
 

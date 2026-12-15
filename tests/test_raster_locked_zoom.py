@@ -141,6 +141,7 @@ def test_legacy_selection_keeps_pan_and_fractional_zoom_options():
         validate_detail({"strategy": "invalid"})
 
 
+@pytest.mark.live_raster_weights
 def test_real_rastermoves_exact_default_if_span_weights_available(monkeypatch):
     import os
 

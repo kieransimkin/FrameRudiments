@@ -82,6 +82,8 @@ def test_exported_detail_manifest_preserves_native_world_grid(tmp_path, monkeypa
 
     class Engine:
         prompt = "knot"
+        crossing = False
+        version = module["VERSION"]
 
         def region(self, depth, box):
             x0, y0, x1, y1 = box
