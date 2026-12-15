@@ -71,6 +71,7 @@ jobs:
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q
           tests/test_ci_tiers.py tests/test_patch_validation.py tests/test_release_metadata.py
           tests/test_channel_grade.py
+          tests/test_catalogue_controls.py
           tests/test_gpu_ci_isolation.py tests/test_encoding.py tests/test_video_adapters_m11.py
           tests/test_effect_graph_project_integration.py --junitxml=smoke-results.xml
       - name: Require real smoke coverage without skips

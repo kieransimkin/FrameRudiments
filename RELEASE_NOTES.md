@@ -10,6 +10,8 @@
   See [RasterMoves zoom](docs/rastermoves-zoom.md).
 - Add procedural space-flight examples and gallery integration.
   See [space flythrough](docs/space-flythrough.md).
+- Include Deep Zoom and survey-flight controls in the read-only effect
+  catalogue with their required project asset references.
 - Integrate FrameRudiments asset and bitmap publishing with its own VibeFlow
   producer; pin the published VibeFlow 0.3.0 transport.
   See [asset IPC](docs/asset-ipc.md).
