@@ -1,3 +1,12 @@
+# FrameRudiments 1.6.2
+
+- Keep edge blending stable as a fixed zoom crosses detail levels. The
+  feather now stays attached to its tile throughout the camera move.
+- Use a depth tree to change prompts while retaining shared parent images
+  across zoom reversals. See [RasterMoves zoom](docs/rastermoves-zoom.md).
+- Verify staged MP4 exports before promotion and notify VibeFlow of the
+  finished video. See [asset monitoring](docs/asset-ipc.md).
+
 # FrameRudiments 1.6.1
 
 - Fix exact-source bitmap crops at integer offsets on Python 3.11.
