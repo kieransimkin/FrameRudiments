@@ -139,6 +139,19 @@ def compose(layers, textures, side, center, zoom, bg):
     return out
 
 
+def _fixed_zoom_compositor(layers):
+    """Use the standalone renderer only for a cover plus a single depth chain."""
+    from framerudiments.raster_pan_atlas import AtlasCompositor, Rect, RegisteredTile
+
+    depths = [round(1 / layer.bounds.side) for layer in layers]
+    if not depths or 1 not in depths or len(depths) != len(set(depths)):
+        return None
+    return AtlasCompositor.fixed_zoom(
+        RegisteredTile(Rect(b.x, b.y, b.x + b.side, b.y + b.side), depth, layer.texture, core=True)
+        for layer, b, depth in zip(layers, (layer.bounds for layer in layers), depths, strict=True)
+    )
+
+
 @asset_job("zoom-flight-render")
 def render(args, config, flight, layers):
     side, fps, frames = (config[k] for k in ("width", "fps", "frame_count"))
@@ -148,6 +161,11 @@ def render(args, config, flight, layers):
         layers = [tile for tile in layers if tile.bounds.side < 1]
     tex = [StableTexture(tile.texture) for tile in layers]
     atlas = None
+    fixed = None
+    if not args.atlas_manifest and not args.underlay:
+        from framerudiments.raster_pan_atlas import viewport
+
+        fixed = _fixed_zoom_compositor(layers)
     intro_atlas = None
     native_sweep = persistent = False
     extensions_from = getattr(args, "extensions_from", None)
@@ -361,6 +379,8 @@ def render(args, config, flight, layers):
                         new = atlas.draw(view, (side, side), z, background)
                         return old + weight * (new - old)
                     return compositor.draw(view, (side, side), z, background, join_strength=weight)
+                if fixed is not None:
+                    return fixed.draw(viewport(p, z), (side, side), z, background)
                 return compose(layers, tex, side, p, z, background)
 
             marks = getattr(flight, "sharp_frames", {0, round(flight.start * fps), round(flight.end * fps)})
@@ -370,7 +390,7 @@ def render(args, config, flight, layers):
                     if i in marks:
                         frame = draw(t)
                     else:
-                        # Three genuine camera poses across a 216° shutter;
+                        # Three genuine camera poses across a 216Â° shutter;
                         # no optical flow, repeated frames or global blur.
                         a, b, c = (
                             draw(min((frames - 1) / fps, max(0.0, (i + off) / fps)))

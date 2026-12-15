@@ -343,3 +343,15 @@ There is no alternate 32x image inserted at an endpoint and no sharp
 standalone 32x crop surrounded by a lower-detail parent on the way in.
 Old native manifests remain available for comparison, but do not have this
 extra coverage; regenerate atlases for the new default.
+
+### Fixed-point depth transitions
+
+A cover followed by a single generated image per depth uses
+`AtlasCompositor.fixed_zoom` in the no-atlas camera render. The next image
+fades spatially into its parent near its exposed perimeter, instead of
+showing a hard square as it approaches the viewport size. The centre keeps
+the nominal zoom-based opacity and is unchanged once the tile interior
+covers the view. The same pose uses the same blend in either direction;
+at 1× the original cover is shown alone. This changes final rendering only:
+use the unblended parent images for generation, and keep the existing atlas
+compositor for stitched or extended pan areas.

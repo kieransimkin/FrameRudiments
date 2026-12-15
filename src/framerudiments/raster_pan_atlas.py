@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
-from math import ceil, floor, isfinite
+from math import ceil, floor, isclose, isfinite
 
 import numpy as np
 from PIL import Image
@@ -194,14 +194,56 @@ def swept_pan_tile_opacity(camera_zoom, tile_zoom):
     return base + (1.0 - base) * ramp * ramp * (3.0 - 2.0 * ramp)
 
 
+def _smootherstep(value):
+    q = np.clip(value, 0.0, 1.0)
+    return q**3 * (10 + q * (-15 + 6 * q))
+
+
+def _fixed_zoom_opacity(camera_zoom, tile_zoom):
+    opacity = projected_tile_opacity(camera_zoom, tile_zoom)
+    # Preserve the full cover at the 1x start/return, then introduce detail.
+    return opacity if tile_zoom == 1 else opacity * float(_smoothstep((camera_zoom - 1) / .25))
+
+
 class AtlasCompositor:
-    def __init__(self, tiles, *, opacity=projected_tile_opacity, soft_core_edges=False, continuous_sampling=False):
+    def __init__(self, tiles, *, opacity=projected_tile_opacity, soft_core_edges=False,
+                 continuous_sampling=False, singleton_depth_edges=False):
         self._opacity = opacity
         self._soft_core_edges = soft_core_edges
+        self._singleton_depth_edges = singleton_depth_edges
         self._sample = RegisteredTile.sample_continuous if continuous_sampling else RegisteredTile.sample
         self.levels = defaultdict(list)
         for tile in sorted(tiles, key=lambda t: (bool(t.join_feather), t.core)):
             self.levels[tile.zoom].append(tile)
+
+    @classmethod
+    def fixed_zoom(cls, tiles):
+        """Use the smooth standalone-layer policy for the final camera render.
+
+        Do not use this for generation inputs: child crops must use the full
+        unblended parent texture. Shared pan atlases use their existing policy.
+        """
+        return cls(tiles, opacity=_fixed_zoom_opacity, continuous_sampling=True,
+                   singleton_depth_edges=True)
+
+    def _singleton_feather(self, tiles, view, camera_zoom):
+        """Return a world-space feather only when a normal tile edge is visible."""
+        if not self._singleton_depth_edges or len(tiles) != 1:
+            return None
+        tile = tiles[0]
+        b, depth = tile.bounds, tile.zoom
+        if (depth <= 1 or tile.join_feather
+                or not isclose(b.width * depth, 1.0, abs_tol=1e-8)
+                or not isclose(b.height * depth, 1.0, abs_tol=1e-8)):
+            return None
+        if b.x0 >= view.x1 or b.x1 <= view.x0 or b.y0 >= view.y1 or b.y1 <= view.y0:
+            return None
+        t = float(_smootherstep((camera_zoom / depth - .90) / .25))
+        fraction = .045 + .19 * (1 - t)
+        fx, fy = b.width * fraction, b.height * fraction
+        if Rect(b.x0 + fx, b.y0 + fy, b.x1 - fx, b.y1 - fy).contains(view, tolerance=0):
+            return None
+        return fx, fy
 
     def draw(self, view, size, camera_zoom, background, *, join_strength=1.0, detail_zoom=None):
         """Blend each depth once. Clip spatially without changing its depth weight."""
@@ -209,6 +251,7 @@ class AtlasCompositor:
             raise ValueError("Join strength must be between zero and one.")
         width, height = size
         projections = {}
+        singleton_feathers = {}
         lod = camera_zoom if detail_zoom is None else detail_zoom
         opacities = {depth: self._opacity(lod, depth) for depth in self.levels}
         baseline = None
@@ -222,7 +265,10 @@ class AtlasCompositor:
                 and tile.bounds.y0 < view.y1 and tile.bounds.y1 > view.y0
                 for tile in tiles
             )
-            if opacities[depth] == 1:
+            feather = self._singleton_feather(tiles, view, camera_zoom)
+            if feather is not None:
+                singleton_feathers[depth] = feather
+            if opacities[depth] == 1 and feather is None:
                 for tile in tiles:
                     if (not tile.join_feather and tile.bounds.contains(view)
                             and not (self._soft_core_edges and tile.core and depth > 1)):
@@ -273,7 +319,17 @@ class AtlasCompositor:
                 geometry = wy[:, None] * wx[None, :]
                 ys, xs = slice(b - top, d - top), slice(a - left, c - left)
                 old = cov[ys, xs]
-                if tile.join_feather:
+                if depth in singleton_feathers:
+                    # Evaluate at pixel centres in world coordinates. The local
+                    # weight stays spatial; nominal depth opacity is unchanged.
+                    fx, fy = singleton_feathers[depth]
+                    bounds = tile.bounds
+                    xx = view.x0 + (np.arange(a, c, dtype=np.float64) + .5) * view.width / width
+                    yy = view.y0 + (np.arange(b, d, dtype=np.float64) + .5) * view.height / height
+                    ax = _smootherstep(np.minimum(xx - bounds.x0, bounds.x1 - xx) / fx)
+                    ay = _smootherstep(np.minimum(yy - bounds.y0, bounds.y1 - yy) / fy)
+                    weight = geometry * (ay[:, None] * ax[None, :]).astype(np.float32)
+                elif tile.join_feather:
                     px = np.arange(a, c, dtype=np.float32) + 0.5 - x
                     py = np.arange(b, d, dtype=np.float32) + 0.5 - y
                     fx = _smoothstep(np.minimum(px, w - px) / (w * tile.join_feather))
