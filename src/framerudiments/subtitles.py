@@ -5,6 +5,8 @@ import re
 from .timeline import half_up
 from fractions import Fraction
 
+from .asset_ipc import asset_file
+
 
 def intervals(events, frame_count):
     # Stable last event wins when more than one event maps to one frame.
@@ -55,3 +57,5 @@ def export_subtitles(events, fps, frame_count, directory, width, height, *, base
             f"Dialogue: 0,{stamp(a, fps, ass=True)},{stamp(b, fps, ass=True)},Default,,0,0,0,,{inert}"
         )
     (directory / f"{basename}.ass").write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
+    for suffix in ("srt", "ass"):
+        asset_file(directory / f"{basename}.{suffix}", kind="captions")

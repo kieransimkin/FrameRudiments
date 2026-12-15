@@ -17,6 +17,8 @@ from pathlib import Path
 import re
 import tempfile
 
+from .asset_ipc import asset_file, asset_job
+
 SCHEMA = "framerudiments.timeline-interchange.v1"
 NAMESPACE = "framerudiments"
 MAX_JSON_BYTES = 8 * 1024 * 1024
@@ -483,6 +485,7 @@ def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+@asset_job("timeline")
 def _publish(target, payload, receipt):
     """Publish two new files without overwrite, rolling back partial publication."""
     target = Path(target)
@@ -510,6 +513,8 @@ def _publish(target, payload, receipt):
     finally:
         for path in staged:
             path.unlink(missing_ok=True)
+    asset_file(target, kind="timeline")
+    asset_file(second, kind="data")
     return {"output": str(target), "sha256": _sha(payload), "receipt": str(second)}
 
 

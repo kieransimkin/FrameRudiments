@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 import numpy as np
 from PIL import Image
 from framerudiments.raster_moves_monitor import anchor_node, child_node, emit, emit_output, monitored_zoom
+from framerudiments.asset_ipc import asset_file
 
 SPAN_SHA256 = "7478c40953a5902efd785ef1fe8e07a8bb7e7ee9b1977273550813ceefae6348"
 SD_REVISION = "b261bac6fd2cf515557d5d0707481eafa0485ec2"
@@ -96,6 +97,7 @@ def atomic_write(path, write):
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
+    asset_file(path)
 
 
 def save_json(path, value):

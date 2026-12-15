@@ -16,6 +16,8 @@ import re
 import subprocess
 import sys
 
+from .asset_ipc import asset_file, asset_job
+
 SCHEMA = "framerudiments.usd-m15.4.v1"
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
 MAX_TRIANGLES = 4096
@@ -331,6 +333,7 @@ def raster(scene):
     return AOVFrame(rgb, "Linear-sRGB", alpha, depth, normals)
 
 
+@asset_job("usd-render")
 def render_exr(path, sha256, output, *, camera, frame, fps, width, height, timeout=45):
     """No-overwrite EXR, provenance and PNG preview, with rollback of all outputs."""
     from PIL import Image
@@ -366,6 +369,7 @@ def render_exr(path, sha256, output, *, camera, frame, fps, width, height, timeo
             os.link(pending, preview)
         finally:
             Path(pending).unlink(missing_ok=True)
+        asset_file(preview, kind="image")
         return {**result, "preview_sha256": digest(preview), "source_sha256": sha256.lower(),
                 "hydra": "not_qualified", "frame": frame}
     except BaseException:

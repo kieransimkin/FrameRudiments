@@ -19,6 +19,8 @@ import time
 
 from PIL import Image
 
+from .asset_ipc import asset_directory, asset_job
+
 from .vision_m14 import (
     MAX_MANIFEST_BYTES, MAX_PAYLOAD_BYTES, _hash, _local_pinned,
     _postprocess, _preview, _tensor, _unique, inspect_request,
@@ -390,6 +392,7 @@ def _verify(stage, plan):
     return receipt
 
 
+@asset_job("vision-batch")
 def infer_batch(manifest, output):
     plan = inspect_batch(manifest)
     target = Path(output).absolute()
@@ -409,6 +412,7 @@ def infer_batch(manifest, output):
         if target.exists() or target.is_symlink():
             raise ValueError("M14.3 output destination appeared while processing")
         stage.rename(target)
+        asset_directory(target)
         return receipt
     finally:
         if stage.exists():

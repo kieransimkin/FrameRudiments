@@ -7,6 +7,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from .asset_ipc import asset_file
+
 
 def sha256(path):
     h = hashlib.sha256()
@@ -45,6 +47,7 @@ def write_json(path, value):
         os.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
+    asset_file(path, kind="data")
 
 
 def number(value, name, *, minimum=None, maximum=None):

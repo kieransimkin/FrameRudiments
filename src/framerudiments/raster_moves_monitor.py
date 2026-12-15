@@ -1,7 +1,6 @@
-"""Optional RasterMoves tray registration for generative zoom workflows.
+"""VibeFlow tray registration for generative zoom workflows.
 
-No renderer, prompt, checkpoint or model choice is changed. Older RasterMoves
-installations continue to work without workflow telemetry.
+No renderer, prompt, checkpoint or model choice is changed. The FrameRudiments producer owns its own socket.
 """
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -9,6 +8,8 @@ from functools import wraps
 import logging
 import os
 from uuid import uuid4
+
+from .asset_ipc import asset_job
 
 _run = ContextVar("framerudiments_zoom_run", default=None)
 _node = ContextVar("framerudiments_zoom_node", default=None)
@@ -18,14 +19,15 @@ LABEL = "FrameRudiments · Generative zoom"
 
 def monitored_zoom(function):
     @wraps(function)
+    @asset_job("generative-zoom")
     def wrapped(*args, **kwargs):
         if _run.get() is not None:
             return function(*args, **kwargs)
         token = _run.set(os.environ.get("RASTERMOVES_WORKFLOW_ID") or uuid4().hex)
         try:
             try:
-                from rastermoves.moves import ensure_service
-                ensure_service()
+                from danceflow_vibeflow.moves import ensure_service
+                ensure_service(producer="FrameRudiments")
             except ImportError:
                 pass
             return function(*args, **kwargs)
@@ -70,7 +72,7 @@ def image_node(node, title, kind, zoom, world_xywh, parents=()):
         yield
         return
     try:
-        from rastermoves.moves import workflow_scope
+        from danceflow_vibeflow.moves import workflow_scope
     except ImportError:
         yield
         return
@@ -78,7 +80,7 @@ def image_node(node, title, kind, zoom, world_xywh, parents=()):
     token = _node.set(fields)
     try:
         with workflow_scope(run, node, label=LABEL, title=title, kind=kind, parents=parents,
-                            zoom=zoom, world_xywh=fields[4]):
+                            zoom=zoom, world_xywh=fields[4], producer="FrameRudiments"):
             yield
     finally:
         _node.reset(token)
@@ -99,16 +101,16 @@ def interested():
     if _node.get() is None:
         return False
     try:
-        from rastermoves.moves import has_subscribers
-        return has_subscribers()
+        from danceflow_vibeflow.moves import has_subscribers
+        return has_subscribers(producer="FrameRudiments")
     except ImportError:
         return False
 
 
 def emit(image, stage="working", *, role="intermediate", **fields):
     if interested():
-        from rastermoves.moves import publish_bitmap
-        publish_bitmap(image, stage, workflow_role=role, **fields)
+        from danceflow_vibeflow.moves import publish_bitmap
+        publish_bitmap(image, stage, producer="FrameRudiments", workflow_role=role, **fields)
 
 
 def emit_output(image, *, cached=False):

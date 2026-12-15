@@ -9,6 +9,14 @@ import os
 from pathlib import Path
 import tempfile
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _disable_asset_monitoring(monkeypatch):
+    monkeypatch.setenv("FRAMERUDIMENTS_ASSETS", "0")
+    monkeypatch.setenv("VIBEFLOW_AUTOSTART", "0")
+
 
 def _assign_windows_basetemp(config, local_app_data):
     """Set a fresh per-invocation base, unless the caller explicitly set one.

@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw
 from dancerudiments_authoring.recording import Recording, RecordingClock, write_recording
 
 from .io import sha256, write_json
+from .asset_ipc import asset_file, asset_job, save_image
 
 
 def create_rangoli_demo(directory, font, *, width=640, height=360):
@@ -39,6 +40,7 @@ def create_rangoli_demo(directory, font, *, width=640, height=360):
     return path
 
 
+@asset_job("demo")
 def create_demo(directory, font, *, width=360, height=640):
     directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=False)
@@ -55,11 +57,12 @@ def create_demo(directory, font, *, width=360, height=640):
             value = round(9000 * envelope * math.sin(2 * math.pi * 220 * t))
             data.extend(struct.pack("<hh", value, value))
         handle.writeframes(data)
+    asset_file(directory / "tone.wav", kind="audio")
     sprite = Image.new("RGBA", (160, 160))
     draw = ImageDraw.Draw(sprite)
     draw.ellipse((20, 20, 140, 140), fill="#76d4cf", outline="#f9edca", width=5)
     draw.line((50, 80, 70, 105, 115, 55), fill="#101b2e", width=12)
-    sprite.save(directory / "sprite.png")
+    save_image(sprite, directory / "sprite.png")
     (directory / "lyrics.lrc").write_text(
         "[00:00.00]Signals into motion\n[00:01.25]Words into light\n"
         "[00:02.50]Keep the clock in sight\n[00:03.75]\n",
@@ -78,6 +81,9 @@ def create_demo(directory, font, *, width=360, height=640):
         clock,
     )
     write_recording(directory / "recording.json", recording)
+    asset_file(directory / "recording.json", kind="data")
+    asset_file(directory / "lyrics.lrc", kind="captions")
+    asset_file(directory / "sections.cue", kind="captions")
 
     def ref(name):
         path = directory / name
@@ -196,6 +202,7 @@ def create_rudiment_demo(directory, font, *, width=600, height=960):
     return path
 
 
+@asset_job("spectrum-demo")
 def create_spectrum_demo(directory, font, *, width=600, height=960):
     """Optional StemLab 1.6+ integration: actual synthetic Fourier sweep."""
     try:
@@ -220,6 +227,7 @@ def create_spectrum_demo(directory, font, *, width=600, height=960):
             pcm.extend(struct.pack("<hh", value, -value))
         handle.writeframes(pcm)
     audio = path.parent / "tone.wav"
+    asset_file(audio, kind="audio")
     recording = extract_recording(
         fourier_axes(audio, 64, fft_size=4096, maximum=8000),
         name="synthetic_sweep_fourier",
@@ -231,6 +239,7 @@ def create_spectrum_demo(directory, font, *, width=600, height=960):
         phase_status="supplied",
     )
     write_recording(path.parent / "fourier.json", recording)
+    asset_file(path.parent / "fourier.json", kind="data")
     data = read_json(path)
 
     def box(a, b, c, d):
@@ -294,7 +303,7 @@ def add_demo_effects(path, engines, preset="feedback"):
         left = index * 64
         draw.polygon([(left + 32, 6), (left + 58, 48 - index * 3), (left + 6, 48 - index * 3)], fill=colour)
         draw.ellipse((left + 25, 22, left + 39, 36), fill="#101b2e")
-    atlas.save(path.parent / "atlas.png")
+    save_image(atlas, path.parent / "atlas.png")
     data["layers"].append(
         dict(
             id="native-animated-atlas",

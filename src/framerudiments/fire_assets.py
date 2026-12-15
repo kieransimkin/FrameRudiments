@@ -11,6 +11,7 @@ import tempfile
 from PIL import Image, ImageChops, ImageFilter
 
 from .io import file_ref, fields, integer, number, sha256, write_json
+from .asset_ipc import asset_job, save_image
 
 
 class FireAtlas:
@@ -111,6 +112,7 @@ def key_black(image, *, black_level=0.035, softness=0.025):
     return Image.fromarray(np.rint(out * 255).astype(np.uint8))
 
 
+@asset_job("flame-atlas")
 def pack_frames(paths, output, *, fps, cell_size=(256, 256), provenance=None, columns=12):
     paths = list(map(Path, paths))
     output = Path(output)
@@ -142,7 +144,7 @@ def pack_frames(paths, output, *, fps, cell_size=(256, 256), provenance=None, co
                 tile = tile.convert("RGBa").resize((w, h), Image.Resampling.LANCZOS).convert("RGBA")
         sheet.alpha_composite(tile, (i % columns * w, i // columns * h))
     image = output / "flames.png"
-    sheet.save(image)
+    save_image(sheet, image)
     manifest = output / "atlas.json"
     write_json(
         manifest,

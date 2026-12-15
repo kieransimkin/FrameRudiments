@@ -14,6 +14,8 @@ from pathlib import Path
 import re
 import tempfile
 
+from .asset_ipc import asset_file, asset_job
+
 SCHEMA = "framerudiments.colour-aov.v1"
 MANIFEST_SCHEMA = "framerudiments.colour-aov-input.v1"
 MAX_RGB_BYTES = 512 * 1024 * 1024
@@ -323,6 +325,7 @@ def read_exr(path, *, sha256):
     return frame
 
 
+@asset_job("exr")
 def write_exr(output, frame, *, source_evidence=None):
     """Publish lossless float32 EXR + receipt only after independent pixel readback."""
     if not isinstance(frame, AOVFrame):
@@ -364,6 +367,8 @@ def write_exr(output, frame, *, source_evidence=None):
         os.link(pending, target)
         published = True
         os.link(pending_receipt, receipt)
+        asset_file(target, kind="image-aov")
+        asset_file(receipt, kind="data")
         return provenance
     except BaseException:
         if published:

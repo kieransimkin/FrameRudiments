@@ -1,0 +1,56 @@
+# Live asset monitoring
+
+FrameRudiments starts its own authenticated Socket.IO service when a generation
+operation starts. The released VibeFlow package owns the transport, heartbeat
+supervisor and desktop archive; FrameRudiments identifies itself as a separate
+producer even when RasterMoves is running inside the same process.
+
+- Windows: `\\.\pipe\FrameRudiments-<PID>`
+- Linux/macOS: `/tmp/rastermoves-<UID>/FrameRudiments-<PID>.sock`
+
+The account-private registry and singleton tray are shared with RasterMoves.
+The existing `moves` group delivers generated PNG bitmaps and registered zoom
+fragments. The `assets` group delivers exact file bytes via the `asset` event:
+`begin`, contiguous binary `chunk` packets, then a SHA-256-verified `end` (or
+`abort`). Each asset carries producer, instance, job, optional workflow,
+sequence, name, media type, kind and stage. VibeFlow 0.2.0 archives files of
+arbitrary formats, not just PNG. See the [VibeFlow repository](https://github.com/kieransimkin/VibeFlow).
+
+The first-party render pipeline publishes completed/preflight frames, encoded
+checkpoints, PNG posters, subtitles, verified video chunks and final videos,
+JSON documents and receipts. EXR, OTIO, USD preview, generated demos, video
+adapters, flame atlases, vision batches, GStreamer output directories and the
+continuous generative zoom writers use the same API. Native subprocess output
+is published only after its committed output boundary. Other asset writers
+can use the explicit file/bytes/bitmap functions below; files merely opened as
+inputs, runtime scratch, and unrelated files are not monitored. Cache contents
+and individual internal tensor/layer operations are not universally intercepted.
+
+```python
+from framerudiments.asset_ipc import asset_job, asset_file, asset_bytes, asset_bitmap
+
+@asset_job("generate-asset")
+def build(output):
+    output.write_bytes(b"example asset")
+    asset_file(output, kind="data")
+```
+
+Call `asset_file` after closing/flushing and committing a generated file, or
+`asset_bytes` with an immutable in-memory attachment. `asset_bitmap` is the
+existing spatial bitmap path; use it for tiles, rendered frames and image
+workflow geometry. `asset_directory` is reserved for new atomically committed
+output directories, not input or cache directories.
+
+No TCP listener, external upload, global filesystem interception or model
+weights are involved. Discovery is asynchronous; start VibeFlow before a job
+if every early output matters. Transfers apply bounded backpressure and can
+increase render time and local disk usage, especially when archiving every
+frame. No-subscriber publication does not read files or encode images. An IPC
+or archive failure does not invalidate the renderer's output. There is no
+replay guarantee. Set `FRAMERUDIMENTS_ASSETS=0` to disable this producer,
+`VIBEFLOW_MOVES=0` to disable all producer monitoring, or
+`VIBEFLOW_AUTOSTART=0` to retain IPC without starting the desktop tray.
+
+FrameRudiments remains MIT-licensed; VibeFlow is an independently distributed
+GPL-3.0-only dependency. Verify the exact VibeFlow release before updating the
+producer dependency, and retain applicable distribution license obligations.

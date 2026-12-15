@@ -1,5 +1,10 @@
 # FrameRudiments
 
+[Live asset monitoring](docs/asset-ipc.md) publishes generated frames and files
+through FrameRudiments' own authenticated local Socket.IO endpoint to
+[VibeFlow](https://github.com/kieransimkin/VibeFlow). The existing zoom-fragment
+workflow remains compatible with RasterMoves.
+
 [Procedural imagery](docs/procedural-imagery.md) extends the compositor's
 fractal palette and adds deterministic 1D, 2D and 3D cellular automata. The
 [gallery](https://kieransimkin.github.io/FrameRudiments/procedural-imagery/)

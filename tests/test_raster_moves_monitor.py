@@ -13,12 +13,13 @@ from framerudiments import raster_moves_monitor as monitor
 
 @pytest.mark.parametrize("native", [True, False])
 def test_real_zoom_stitchers_archive_progressively(tmp_path, monkeypatch, native):
-    pytest.importorskip("rastermoves.moves_composite")
-    from rastermoves import moves
-    from rastermoves.moves_receiver import History
-    from rastermoves.moves_composite import Tree, compose
+    pytest.importorskip("danceflow_vibeflow.moves_composite")
+    from danceflow_vibeflow import moves
+    from danceflow_vibeflow.moves_receiver import History
+    from danceflow_vibeflow.moves_composite import Tree, compose
 
     monkeypatch.setenv("RASTERMOVES_MOVES", "0")
+    monkeypatch.setenv("FRAMERUDIMENTS_ASSETS", "0")
     monkeypatch.setenv("RASTERMOVES_WORKFLOW_ID", "fixture-pan")
     history = History(tmp_path / "archive")
     captured = []
@@ -33,9 +34,9 @@ def test_real_zoom_stitchers_archive_progressively(tmp_path, monkeypatch, native
                         encoding="png", width=w, height=h, mode=mode, canvas=[w,h], rect=[0,0,w,h],
                         workflow=moves._workflow.get())
         metadata.update(fields)
-        captured.append(history.put(dict(pid=42, instance_id=instance), metadata, payload))
+        captured.append(history.put(dict(pid=42, instance_id=instance, producer="FrameRudiments"), metadata, payload))
 
-    monkeypatch.setattr(moves, "has_subscribers", lambda: True)
+    monkeypatch.setattr(moves, "has_subscribers", lambda **kw: True)
     monkeypatch.setattr(moves, "publish_bitmap", receive)
     # Synthetic nonuniform parent; each model window uses exact 2x nearest.
     # Native window padding is exercised by the short dimension.

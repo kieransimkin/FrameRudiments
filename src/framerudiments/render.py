@@ -24,6 +24,7 @@ from .visualisers import EffectChain
 from .work_cache import WorkingCache, stage_project_inputs
 from .resume import equivalent_runtime_inputs, prefix_strategy
 from .storage_wait import retry_storage, wait_for_space
+from .asset_ipc import asset_file, asset_job, frame_output, save_image
 
 
 def _exception_details(exc):
@@ -208,6 +209,7 @@ def extract_encoded_checkpoints(ffmpeg, video, directory, frames, *, batch_size=
         )
         for i, frame in enumerate(batch, start):
             (directory / f"checkpoint-{i:08}.png").rename(directory / f"encoded-{frame:08}.png")
+            asset_file(directory / f"encoded-{frame:08}.png", kind="image")
 
 
 def _validate_layer_cache_location(layer_cache, output):
@@ -278,6 +280,7 @@ def _prepare(project, output, ffmpeg, ffprobe, scene, renderers, *, resume=False
     return project, output, ffmpeg, ffprobe, compositor
 
 
+@asset_job("preflight")
 def preflight(
     project,
     output,
@@ -344,7 +347,7 @@ def preflight(
                 image, context = compositor.frame(n, apply_quality=False)
                 if effects:
                     if n in selected:
-                        image.save(out / "qa" / f"composed-{n:08}.png")
+                        save_image(image, out / "qa" / f"composed-{n:08}.png")
                     image = effects.process(
                         image,
                         context,
@@ -354,9 +357,10 @@ def preflight(
                     )
                 # Exactly one final AA pass, after optional GPU effects.
                 image = compositor.output_quality.apply(image)
+                frame_output(image, n, final=False)
                 _analysis(analysis, compositor, context)
                 if n in selected:
-                    image.save(out / "qa" / f"source-{n:08}.png")
+                    save_image(image, out / "qa" / f"source-{n:08}.png")
                 progress.advance(n + 1)
         if effects:
             effects.close()
@@ -400,6 +404,7 @@ def preflight(
 
 
 @retry_storage
+@asset_job("render")
 def render(
     project,
     output,
@@ -577,7 +582,7 @@ def _render_single(
                 wait_for_space(out, min_free_bytes, progress=progress)
                 if effects:
                     if n in selected:
-                        image.save(out / "qa" / f"composed-{n:08}.png")
+                        save_image(image, out / "qa" / f"composed-{n:08}.png")
                     image = effects.process(
                         image,
                         context,
@@ -587,9 +592,10 @@ def _render_single(
                     )
                 # Exactly one final AA pass, after optional GPU effects.
                 image = compositor.output_quality.apply(image)
+                frame_output(image, n)
                 _analysis(analysis, compositor, context)
                 if n in selected:
-                    image.save(out / "qa" / f"source-{n:08}.png")
+                    save_image(image, out / "qa" / f"source-{n:08}.png")
                 process.stdin.write(image.tobytes())
                 progress.advance(n + 1)
             process.stdin.close()
@@ -618,14 +624,15 @@ def _render_single(
         phase = "promoting verified candidate"
         progress.phase(phase)
         candidate.rename(final)
+        asset_file(final, kind="video")
         phase = "extracting encoded checkpoints"
         progress.phase(phase)
         extract_encoded_checkpoints(ffmpeg, final, out / "qa", selected)
         with Image.open(out / "qa" / "encoded-00000000.png") as first:
-            first.save(out / "poster.png")
+            save_image(first, out / "poster.png")
             thumbnail = first.copy()
             thumbnail.thumbnail((360, 640))
-            thumbnail.save(out / "phone-preview.png")
+            save_image(thumbnail, out / "phone-preview.png")
         result = dict(
             p.summary(),
             render_mode="single-pass",
@@ -703,6 +710,7 @@ def _write_json_atomic(path, value):
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     temporary.replace(path)
+    asset_file(path, kind="data")
 
 
 def _chunk_paths(directory, index):
@@ -1001,7 +1009,7 @@ def _render_chunked(
             wait_for_space(out, min_free_bytes, progress=progress)
             if effects:
                 if n in selected and not (out / "qa" / f"composed-{n:08}.png").exists():
-                    image.save(out / "qa" / f"composed-{n:08}.png")
+                    save_image(image, out / "qa" / f"composed-{n:08}.png")
                 image = effects.process(
                     image,
                     context,
@@ -1011,9 +1019,10 @@ def _render_chunked(
                 )
             image = compositor.output_quality.apply(image)
             if chunk["index"] >= first_missing:
+                frame_output(image, n)
                 _analysis(analysis, compositor, context)
                 if n in selected and not (out / "qa" / f"source-{n:08}.png").exists():
-                    image.save(out / "qa" / f"source-{n:08}.png")
+                    save_image(image, out / "qa" / f"source-{n:08}.png")
                 process.stdin.write(image.tobytes())
             if n + 1 == chunk["end_frame_exclusive"] and chunk["index"] >= first_missing:
                 process.stdin.close()
@@ -1039,6 +1048,7 @@ def _render_chunked(
                     state="finalized and fully decoded; retained for stream-copy assembly",
                 )
                 _write_json_atomic(receipt_path, receipt)
+                asset_file(final_chunk, kind="video", stage="intermediate")
                 completed.append(chunk)
                 _write_json_atomic(
                     out / "chunk-progress.json",
@@ -1100,14 +1110,15 @@ def _render_chunked(
         progress.phase(phase)
         seams = _verify_seams(ffmpeg, final, out, plan)
         _write_json_atomic(out / "seam-verification.json", seams)
+        asset_file(final, kind="video")
         phase = "extracting encoded checkpoints"
         progress.phase(phase)
         extract_encoded_checkpoints(ffmpeg, final, out / "qa", selected)
         with Image.open(out / "qa" / "encoded-00000000.png") as first:
-            first.save(out / "poster.png")
+            save_image(first, out / "poster.png")
             thumbnail = first.copy()
             thumbnail.thumbnail((360, 640))
-            thumbnail.save(out / "phone-preview.png")
+            save_image(thumbnail, out / "phone-preview.png")
         analysis_sidecars = []
         for chunk in chunks:
             path = out / "analysis" / f"chunk-{chunk['index']:04d}.jsonl"

@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 from framerudiments.fractal_camera import CameraTimeline
+from framerudiments.asset_ipc import asset_file, asset_job, frame_output
 from framerudiments.raster_coverage import coverage_opacity, pixel_coverage
 
 from render import project, registered_layers, smooth
@@ -138,6 +139,7 @@ def compose(layers, textures, side, center, zoom, bg):
     return out
 
 
+@asset_job("zoom-flight-render")
 def render(args, config, flight, layers):
     side, fps, frames = (config[k] for k in ("width", "fps", "frame_count"))
     path = args.output.resolve()
@@ -375,7 +377,9 @@ def render(args, config, flight, layers):
                             for off in (-0.30, 0.0, 0.30)
                         )
                         frame = 0.25 * a + 0.5 * b + 0.25 * c
-                    enc.stdin.write(np.uint8(np.clip(np.rint(frame), 0, 255)).tobytes())
+                    pixels = np.uint8(np.clip(np.rint(frame), 0, 255))
+                    frame_output(pixels, i)
+                    enc.stdin.write(pixels.tobytes())
                     if i % 120 == 0:
                         print(f"Frame {i} / {frames}", flush=True)
             finally:
@@ -388,6 +392,7 @@ def render(args, config, flight, layers):
             if enc.wait():
                 raise RuntimeError("FFmpeg did not encode the flight.")
         movie.replace(path)
+        asset_file(path, kind="video")
 
 
 def verify(config, flight):

@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from PIL import Image
 
 from .encoding import binaries
+from .asset_ipc import asset_directory, asset_job
 from .gstreamer_m15 import _executable, _bounded_command
 from .video_adapters import VideoInput, _digest, _pinned, _rate
 
@@ -174,6 +175,7 @@ def _publish_directory(target, stage):
     # Local atomic rename publishes a complete directory; never merge with an
     # existing output. On unusual cross-filesystem moves fail closed.
     stage.rename(target)
+    asset_directory(target)
 
 
 def _target_directory(output):
@@ -296,6 +298,7 @@ def _pinned_audio_clock(source, pin, *, ffprobe):
                           "stream_index": audio["index"], "source_clock": source_clock}
 
 
+@asset_job("gstreamer-ingest")
 def ingest_video(source, output, *, sha256, gst_launch=None, ffmpeg=None, ffprobe=None,
                  audio_source=None, audio_sha256=None, audio_rate=None, audio_origin=None,
                  timeout=TIMEOUT_SECONDS):
@@ -435,6 +438,7 @@ def _live_pipeline(source, limit, *, max_frames=MAX_FRAMES):
             "max-size-time=0", "leaky=downstream", *_video_pipeline(live=True, limit=limit, max_frames=max_frames)]
 
 
+@asset_job("gstreamer-capture")
 def capture_live(output, *, source="test", limit=30, fps="30", width=128, height=72,
                  gst_launch=None, device=None, rtsp_url=None, allow_network=False,
                  rtp_host=None, rtp_port=None, timeout=TIMEOUT_SECONDS, retries=0):

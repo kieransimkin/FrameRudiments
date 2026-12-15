@@ -11,8 +11,10 @@ from .project import Project
 from .rudiment_renderers import default_renderers
 from .render import preflight, render
 from .work_cache import cache_status
+from .asset_ipc import asset_job
 
 
+@asset_job("cli")
 def main(argv=None):
     parser = argparse.ArgumentParser(description="FrameRudiments: traceable Shorts and lyric visualisers")
     parser.add_argument("--version", action="version", version=__version__)

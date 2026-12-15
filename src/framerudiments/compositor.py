@@ -10,6 +10,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 from .effects import alpha_scaled, transformed_bounds, within, directional_trail, atlas_cell
 from .io import fields, number, integer, rectangle
+from .asset_ipc import frame_output
 from .rudiment_renderers import RudimentLayer, default_renderers
 from .particle_engine import ParticleEmitter
 from .natural_materials import NaturalMaterialLayer
@@ -860,8 +861,11 @@ class Compositor:
     def frame(self, frame, *, apply_quality=True, cancelled=None, progress=None):
         surfaces = self.layer_surfaces
         if surfaces is None:
-            return self._uncached_frame(frame, apply_quality=apply_quality,
-                                        cancelled=cancelled, progress=progress)
+            result = self._uncached_frame(frame, apply_quality=apply_quality,
+                                          cancelled=cancelled, progress=progress)
+            if apply_quality:
+                frame_output(result[0], frame)
+            return result
         outer = surfaces.begin()
         try:
             result = self._uncached_frame(frame, apply_quality=apply_quality,
@@ -870,6 +874,8 @@ class Compositor:
             surfaces.finish(False, outer)
             raise
         surfaces.finish(True, outer)
+        if apply_quality:
+            frame_output(result[0], frame)
         return result
 
     def _uncached_frame(self, frame, *, apply_quality=True, cancelled=None, progress=None):

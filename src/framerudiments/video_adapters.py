@@ -20,6 +20,7 @@ import tempfile
 from PIL import Image
 
 from .encoding import X264_PRESETS, binaries
+from .asset_ipc import asset_file, asset_job
 
 SCHEMA = "framerudiments.video-adapter.v1"
 MANIFEST_SCHEMA = "framerudiments.video-frames.v1"
@@ -249,6 +250,7 @@ def _temporary_near(target, suffix):
     return Path(path)
 
 
+@asset_job("extract-frame")
 def extract_png(source, output, *, sha256, index=None, time=None, policy="floor",
                 ffmpeg=None, ffprobe=None):
     if (index is None) == (time is None):
@@ -261,6 +263,7 @@ def extract_png(source, output, *, sha256, index=None, time=None, policy="floor"
     try:
         pixels.save(temp, format="PNG")
         os.link(temp, target)  # atomic no-replace, including Windows NTFS
+        asset_file(target, kind="image")
         return {"schema": SCHEMA, "frame": ordinal, "pts": video.pts[ordinal],
                 "seconds": str(video.timestamps[ordinal]), "output": str(target),
                 "sha256": _digest(target), "source_sha256": video.sha256}
@@ -310,6 +313,7 @@ def _verify_export(path, *, width, height, fps, count, ffmpeg, ffprobe):
             "full_decode": "passed", "timestamps": "exact rational CFR from zero"}
 
 
+@asset_job("encode-video")
 def encode_manifest(manifest, output, *, ffmpeg=None, ffprobe=None, preset="fast", crf=20):
     """Encode SHA-pinned RGB PNG frames to an exact-rational video-only MP4.
 
@@ -378,6 +382,8 @@ def encode_manifest(manifest, output, *, ffmpeg=None, ffprobe=None, preset="fast
         os.link(temp, target)
         published = True
         os.link(temp_receipt, receipt_path)
+        asset_file(target, kind="video")
+        asset_file(receipt_path, kind="data")
         return receipt
     except BaseException:
         if published:
