@@ -35,12 +35,28 @@ def test_fixed_zoom_softens_four_edges_without_altering_the_tile_center():
     assert new[128, 128, 0] > 200
 
 
+def test_fixed_zoom_keeps_the_same_edge_weight_at_a_world_point():
+    cover = tile(1, Rect(0, 0, 1, 1), 0, core=True)
+    child = tile(16, viewport((.5, .5), 16), 255)
+    fixed = AtlasCompositor.fixed_zoom([cover, child])
+    # Track points 10% inside the tile at exact pixel centres. Its nominal
+    # opacity has saturated, so only movement of the feather could change them.
+    weights = []
+    for offset in range(102, 122):
+        zoom = child.zoom * (offset + .5) / (256 * .4)
+        frame = draw(fixed, zoom)
+        lo, hi = 127 - offset, 128 + offset
+        weights.extend(frame[y, x, 0] for y, x in ((lo, 128), (hi, 128), (128, lo), (128, hi)))
+    assert 0 < min(weights) and max(weights) < 255
+    assert np.ptp(weights) < 1e-3
+
+
 def test_fixed_zoom_preserves_clean_cover_and_fully_covered_child_on_the_return():
     cover = tile(1, Rect(0, 0, 1, 1), 10, core=True)
     child = tile(2, viewport((.5, .5), 2), 250)
     fixed = AtlasCompositor.fixed_zoom([cover, child])
-    forward = [draw(fixed, z) for z in (1, 1.1, 1.85, 2, 2.4)]
-    returning = [draw(fixed, z) for z in (2.4, 2, 1.85, 1.1, 1)]
+    forward = [draw(fixed, z) for z in (1, 1.1, 1.85, 2, 2.4, 4)]
+    returning = [draw(fixed, z) for z in (4, 2.4, 2, 1.85, 1.1, 1)]
     assert np.all(forward[0] == 10)
     assert np.all(forward[-1] == 250)
     for a, b in zip(forward, reversed(returning), strict=True):

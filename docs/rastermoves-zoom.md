@@ -74,6 +74,19 @@ chooses it for moving cameras and explicit old tiled or display-blend knobs.
 The [Christmas Tat example](../examples/christmas-tat-zoom/) reproduces the
 approved 16-depth zoom from the verified lossless assets, without inference.
 
+## Fixed zoom atlas edges
+
+For a single chain of registered textures, use `AtlasCompositor.fixed_zoom(tiles)`
+for display. Each level above the base blends over the outer 23.5% of each
+side of its tile. The width stays fixed in tile coordinates as the camera
+moves. This keeps the mask steady at a given feature when the tile fills
+the frame. The centre still uses projected area to determine opacity.
+
+The same rule applies when constructing an atlas with
+`singleton_depth_edges=True`. It leaves stitched levels, expanded pan regions
+and explicit join feathers alone. Generate the next depth from the unblended
+parent crop so the edge mask never feeds back into the model.
+
 ## Retarget depths and pan at a fixed zoom
 
 In a same-aspect `viewport_camera` using coverage and structure/detail

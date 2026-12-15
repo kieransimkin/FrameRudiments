@@ -226,7 +226,7 @@ class AtlasCompositor:
         return cls(tiles, opacity=_fixed_zoom_opacity, continuous_sampling=True,
                    singleton_depth_edges=True)
 
-    def _singleton_feather(self, tiles, view, camera_zoom):
+    def _singleton_feather(self, tiles, view):
         """Return a world-space feather only when a normal tile edge is visible."""
         if not self._singleton_depth_edges or len(tiles) != 1:
             return None
@@ -238,8 +238,9 @@ class AtlasCompositor:
             return None
         if b.x0 >= view.x1 or b.x1 <= view.x0 or b.y0 >= view.y1 or b.y1 <= view.y0:
             return None
-        t = float(_smootherstep((camera_zoom / depth - .90) / .25))
-        fraction = .045 + .19 * (1 - t)
+        # Keep the mask fixed in tile space. Shrinking it as the tile fills
+        # the view makes stationary features brighten at every depth.
+        fraction = .235
         fx, fy = b.width * fraction, b.height * fraction
         if Rect(b.x0 + fx, b.y0 + fy, b.x1 - fx, b.y1 - fy).contains(view, tolerance=0):
             return None
@@ -265,7 +266,7 @@ class AtlasCompositor:
                 and tile.bounds.y0 < view.y1 and tile.bounds.y1 > view.y0
                 for tile in tiles
             )
-            feather = self._singleton_feather(tiles, view, camera_zoom)
+            feather = self._singleton_feather(tiles, view)
             if feather is not None:
                 singleton_feathers[depth] = feather
             if opacities[depth] == 1 and feather is None:
