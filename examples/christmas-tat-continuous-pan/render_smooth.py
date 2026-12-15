@@ -13,7 +13,8 @@ import numpy as np
 from PIL import Image
 
 from framerudiments.fractal_camera import CameraTimeline
-from framerudiments.asset_ipc import asset_file, asset_job, frame_output
+from framerudiments.asset_ipc import asset_job, frame_output
+from framerudiments.video_adapters import finalize_staged_mp4
 from framerudiments.raster_coverage import coverage_opacity, pixel_coverage
 
 from render import project, registered_layers, smooth
@@ -411,8 +412,7 @@ def render(args, config, flight, layers):
                     dec.wait()
             if enc.wait():
                 raise RuntimeError("FFmpeg did not encode the flight.")
-        movie.replace(path)
-        asset_file(path, kind="video")
+        finalize_staged_mp4(movie, path, width=side, height=side, fps=fps, frames=frames)
 
 
 def verify(config, flight):

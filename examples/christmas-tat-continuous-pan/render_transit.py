@@ -11,6 +11,9 @@ from types import SimpleNamespace
 
 from PIL import Image
 
+from framerudiments.asset_ipc import asset_job
+from framerudiments.video_adapters import finalize_staged_mp4
+
 from framerudiments.bitmap_camera import DeepZoomBitmap
 from framerudiments.effect_graph import EffectGraph
 
@@ -78,6 +81,7 @@ def graph_spec(project, manifest, span_file, *, prebuild=True):
     }
 
 
+@asset_job("zoom-transit-render")
 def render(project, source, span_file, output, still=None):
     output = output.resolve()
     side, fps = project["width"], project["fps"]
@@ -154,7 +158,7 @@ def render(project, source, span_file, output, still=None):
                     enc.stdin.close()
                 if enc.wait():
                     raise RuntimeError("FFmpeg did not encode the transit.")
-        movie.replace(output)
+        finalize_staged_mp4(movie, output, width=side, height=side, fps=fps, frames=project["frame_count"])
 
 
 def main():

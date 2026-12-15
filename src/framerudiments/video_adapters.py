@@ -313,6 +313,21 @@ def _verify_export(path, *, width, height, fps, count, ffmpeg, ffprobe):
             "full_decode": "passed", "timestamps": "exact rational CFR from zero"}
 
 
+def finalize_staged_mp4(staged, output, *, width, height, fps, frames, ffmpeg=None, ffprobe=None):
+    """Validate a custom video-only encode before atomically promoting and announcing it."""
+    staged, output = Path(staged), Path(output)
+    if staged.resolve() == output.resolve() or output.suffix.lower() != ".mp4":
+        raise ValueError("A staged video and a separate final MP4 path are required")
+    if not isinstance(frames, int) or isinstance(frames, bool) or frames < 1:
+        raise ValueError("A final MP4 must contain at least one frame")
+    ffmpeg, ffprobe = binaries(ffmpeg, ffprobe)
+    checked = _verify_export(staged, width=width, height=height, fps=Fraction(str(fps)),
+                             count=frames, ffmpeg=ffmpeg, ffprobe=ffprobe)
+    staged.replace(output)
+    asset_file(output, kind="video", stage="final")
+    return checked
+
+
 @asset_job("encode-video")
 def encode_manifest(manifest, output, *, ffmpeg=None, ffprobe=None, preset="fast", crf=20):
     """Encode SHA-pinned RGB PNG frames to an exact-rational video-only MP4.

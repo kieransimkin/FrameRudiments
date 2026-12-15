@@ -14,6 +14,9 @@ from typing import NamedTuple
 import numpy as np
 from PIL import Image
 
+from framerudiments.asset_ipc import asset_job
+from framerudiments.video_adapters import finalize_staged_mp4
+
 from framerudiments.fractal_camera import CameraTimeline
 from framerudiments.raster_coverage import coverage_opacity, pixel_coverage
 
@@ -153,6 +156,7 @@ def chart(project, timeline):
     return poses
 
 
+@asset_job("zoom-flight-render")
 def encode(project, poses, layers, output, underlay=None):
     side, fps = project["width"], project["fps"]
     output = output.resolve()
@@ -255,7 +259,7 @@ def encode(project, poses, layers, output, underlay=None):
                     decode.stdout.close()
             if enc.wait():
                 raise RuntimeError("FFmpeg did not encode the flight.")
-        temp.replace(output)
+        finalize_staged_mp4(temp, output, width=side, height=side, fps=fps, frames=len(poses))
 
 
 def main():

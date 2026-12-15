@@ -183,3 +183,31 @@ def test_real_vfr_presentation_timestamps_and_bounded_out_of_order_read(tmp_path
     assert video.frame_at('4/25', policy='nearest') == 2  # exact midpoint ties later
     for n in (3, 1, 0, 2):
         assert video.read(n).getpixel((5, 5)) == (n * 55, n * 19, n * 8)
+
+
+def test_finalize_staged_mp4_announces_verified_destination_once(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+
+    from framerudiments import video_adapters as video
+
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("FFmpeg and ffprobe required")
+    partial, final = tmp_path / "stage.mp4", tmp_path / "complete.mp4"
+    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=32x32:r=10",
+                    "-frames:v", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(partial)], check=True)
+    calls = []
+
+    def announce(path, **kwargs):
+        assert path == final and path.is_file() and not partial.exists()
+        calls.append(kwargs)
+
+    monkeypatch.setattr(video, "asset_file", announce)
+    options = dict(width=32, height=32, fps=10, ffmpeg=ffmpeg, ffprobe=ffprobe)
+    with pytest.raises(ValueError, match="frame count"):
+        video.finalize_staged_mp4(partial, final, frames=4, **options)
+    assert partial.is_file() and not final.exists() and calls == []
+    receipt = video.finalize_staged_mp4(partial, final, frames=3, **options)
+    assert receipt["full_decode"] == "passed"
+    assert calls == [{"kind": "video", "stage": "final"}]

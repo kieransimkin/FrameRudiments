@@ -56,3 +56,12 @@ requires the corresponding VibeFlow producer update.
 FrameRudiments remains MIT-licensed; VibeFlow is an independently distributed
 GPL-3.0-only dependency. Verify the exact VibeFlow release before updating the
 producer dependency, and retain applicable distribution license obligations.
+
+For a custom streaming MP4 renderer, wrap the job in
+`@asset_job("render-name")` so the tray can subscribe during encoding.
+Write to a staging path next to the requested output, then call
+`framerudiments.video_adapters.finalize_staged_mp4`. It checks dimensions,
+frame count, timestamps and a full independent decode, promotes the file
+to its final name and publishes one final video asset to VibeFlow. A
+failed encode or validation never emits a final-video event. The local
+tray must be subscribed to receive the asset; delivery is best-effort.

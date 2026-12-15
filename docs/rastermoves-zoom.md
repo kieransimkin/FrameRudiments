@@ -196,6 +196,7 @@ model settings for the whole stack evaluated on the current frame.
     "clock": "output_seconds",
     "keyframes": [
       {"at": 3.0, "set": {
+        "prompt_strength": 0.9,
         "refinement": {"options": {
           "prompt": "Celtic knot", "seed": 39, "strength": 0.55, "steps": 12
         }}
@@ -210,7 +211,13 @@ model settings for the whole stack evaluated on the current frame.
 
 Define the base session and refiner as usual. Sparse settings accumulate:
 the second key above changes the prompt and guidance, keeping seed 39 and
-12 steps. Keys can also change model or refiner IDs, model file/pin, device,
+12 steps. A bare `prompt_strength` in a depth-tree key targets **structure**:
+it is shorthand for `lod_structure_strength`, the amount of large-shape
+change. It does not override `refinement.options.prompt_strength`, the
+native model's prompt-conditioning setting, or `lod_detail_strength`.
+Use per-depth `structure_strength` values for a ramp across the first few
+generated images, then set `lod_structure_strength` as the value to hold.
+Keys can also change model or refiner IDs, model file/pin, device,
 precision, scheduler, tiling options, and per-depth structure/detail
 settings. A nested `null` clears an inherited option (for example an old
 `session.model_file` when switching to a catalogue model; clear its

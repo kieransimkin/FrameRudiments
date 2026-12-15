@@ -10,7 +10,7 @@ from .raster_detail_controls import _merge, detail_profile
 BRANCH_KEY = "depth_tree"
 MODEL_PATCH = {
     "session", "upscale", "refinement", "model_sha256", "mask_sha256", "residency",
-    "seed_scope", "lod_depth_settings", "lod_structure_strength", "lod_detail_strength",
+    "seed_scope", "lod_depth_settings", "lod_structure_strength", "lod_detail_strength", "prompt_strength",
 }
 
 
@@ -43,6 +43,12 @@ class RasterDepthTree:
             if "upscale" in values and (not isinstance(values["upscale"], dict) or
                                       values["upscale"].keys() & {"scale", "width", "height", "long_edge"}):
                 raise ValueError("RasterMoves depth trees cannot change upscale geometry")
+            if "prompt_strength" in values:
+                if "lod_structure_strength" in values:
+                    raise ValueError("Use either prompt_strength or lod_structure_strength on a depth-tree key")
+                values = dict(values)
+                values["lod_structure_strength"] = number(values.pop("prompt_strength"),
+                                                          "depth-tree prompt strength", minimum=0, maximum=1)
             config = _merge(config, values)
             if validator is not None:
                 validator(config)

@@ -162,3 +162,25 @@ def test_reject_ambiguous_or_invalid_branches_at_graph_validation(invalid, match
         del cam["field_camera_timeline"]
     with pytest.raises(ValueError, match=match):
         EffectGraph(spec)
+
+
+def test_prompt_strength_shorthand_targets_structure_only():
+    from framerudiments.raster_depth_generation import depth_settings
+
+    spec = scene("exact")
+    detail = spec["nodes"][1]["rastermoves_zoom"]
+    detail["lod_detail_strength"] = .5
+    detail["lod_depth_settings"] = {"1": {"structure_strength": .05}}
+    values = detail["depth_tree"]["keyframes"][0]["set"]
+    values["prompt_strength"] = .9
+    detail["refinement"]["options"]["prompt_strength"] = .4
+    with closing(EffectGraph(spec)) as graph:
+        active = graph.raster_depth_trees["cam"].at(SimpleNamespace(output_seconds=2))[0][2]
+    assert detail["depth_tree"]["keyframes"][0]["set"]["prompt_strength"] == .9
+    assert active["refinement"]["options"]["prompt_strength"] == .4
+    assert depth_settings(active, 0)["structure_strength"] == .05
+    assert depth_settings(active, 3)["structure_strength"] == .9
+    assert depth_settings(active, 3)["detail_strength"] == .5
+    values["lod_structure_strength"] = .7
+    with pytest.raises(ValueError, match="Use either prompt_strength or lod_structure_strength"):
+        EffectGraph(spec)
