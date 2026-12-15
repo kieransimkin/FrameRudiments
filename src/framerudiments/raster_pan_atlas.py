@@ -156,8 +156,22 @@ class RegisteredTile:
         return np.asarray(self._mips[scale].resize((c - a, d - b), Image.Resampling.LANCZOS, box=box))
 
 
+def swept_pan_tile_opacity(camera_zoom, tile_zoom):
+    """Keep swept detail opaque down to half its nominal zoom, independent of clipping.
+
+    Below a quarter of the nominal zoom (and on broad levels below 8x), use
+    the ordinary projected-tile area. Ease between those regimes.
+    """
+    base = projected_tile_opacity(camera_zoom, tile_zoom)
+    if tile_zoom < 8 or base == 1.0:
+        return base
+    ramp = min(1.0, max(0.0, 4.0 * (camera_zoom / tile_zoom) - 1.0))
+    return base + (1.0 - base) * ramp * ramp * (3.0 - 2.0 * ramp)
+
+
 class AtlasCompositor:
-    def __init__(self, tiles):
+    def __init__(self, tiles, *, opacity=projected_tile_opacity):
+        self._opacity = opacity
         self.levels = defaultdict(list)
         for tile in sorted(tiles, key=lambda t: t.core):
             self.levels[tile.zoom].append(tile)
@@ -166,10 +180,11 @@ class AtlasCompositor:
         """Blend each depth once. Clip spatially without changing its depth weight."""
         width, height = size
         projections = {}
+        opacities = {depth: self._opacity(camera_zoom, depth) for depth in self.levels}
         baseline = None
         base_depth = opaque_depth = 0
         for depth, tiles in sorted(self.levels.items()):
-            if projected_tile_opacity(camera_zoom, depth) == 1:
+            if opacities[depth] == 1:
                 for tile in tiles:
                     if tile.bounds.contains(view):
                         opaque_depth = depth
@@ -192,7 +207,7 @@ class AtlasCompositor:
         for depth, items in sorted(projections.items()):
             if depth < start:
                 continue
-            opacity = np.float32(projected_tile_opacity(camera_zoom, depth))
+            opacity = np.float32(opacities[depth])
             visible = []
             for tile, rect in items:
                 x, y, w, h = rect

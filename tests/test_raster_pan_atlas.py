@@ -7,6 +7,7 @@ from framerudiments.raster_pan_atlas import (
     RegisteredTile,
     plan_atlases,
     projected_tile_opacity,
+    swept_pan_tile_opacity,
     viewport,
 )
 
@@ -57,6 +58,32 @@ def test_same_projected_opacity_in_both_directions_and_deep_visits_stay_separate
             if z > d / 2:
                 assert any(b.contains(viewport(point, z, clip=True)) for b in atlas)
     assert projected_tile_opacity(2, 32768) > 0
+
+
+def test_swept_pan_holds_the_finer_level_to_half_scale():
+    zooms = np.linspace(1, 40, 1000)
+    alphas = [swept_pan_tile_opacity(z, 32) for z in zooms]
+    assert np.all(np.diff(alphas) >= -1e-12)
+    assert alphas == [swept_pan_tile_opacity(z, 32) for z in zooms[::-1]][::-1]
+    assert swept_pan_tile_opacity(16, 32) == swept_pan_tile_opacity(21.73, 32) == 1
+    assert swept_pan_tile_opacity(8, 32) == projected_tile_opacity(8, 32)
+    assert 0.14 < swept_pan_tile_opacity(12, 32) < 1
+    assert swept_pan_tile_opacity(2, 4) == projected_tile_opacity(2, 4)
+
+
+def test_swept_pan_does_not_fade_a_clipped_tile_or_change_the_default():
+    tile = RegisteredTile(Rect(0, 0, 1 / 32, 1 / 32), 32, Image.new("RGB", (32, 32), "red"))
+    camera = Rect(1 / 64, 0, 5 / 64, 1 / 16)
+
+    def base():
+        return np.zeros((32, 32, 3), np.uint8)
+
+    legacy = AtlasCompositor([tile]).draw(camera, (32, 32), 16, base)
+    swept = AtlasCompositor([tile], opacity=swept_pan_tile_opacity).draw(camera, (32, 32), 16, base)
+    assert np.all(legacy[:16, :8, 0] == 63.75)
+    assert np.all(swept[:16, :8, 0] == 255)
+    assert not np.any(swept[:, 8:])
+    assert not np.any(swept[16:])
 
 
 def test_example_plan_covers_every_shutter_sample_with_prompted_detail(monkeypatch):

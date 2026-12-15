@@ -182,13 +182,22 @@ separate. Each new atlas synthesizes a jointly prompted guide on a
 RasterMoves-upscaled coarser parent. The anchor tiles still win at the
 exact 32× endpoints. Generated atlases are checksummed and resumable.
 
-With an atlas manifest the compositor uses the area of a **normal
+By default the atlas compositor uses the area of a **normal
 unclipped tile** as opacity: `min(1, (camera_zoom / tile_zoom)^2)`. An atlas
 can be larger than one normal tile without becoming more opaque. The
 visible half of a tile at its design zoom is still fully opaque. Adjacent
 images at the same depth blend into a single layer, so their overlap
 does not double the depth opacity. Spatial clipping affects only which
 pixels show, not opacity or when the level comes in.
+
+The swept pan uses the same projected scale with a later handoff. At the 8×
+detail level and finer, a layer is fully opaque once its normal tile is at
+least half the frame width. From half to a quarter of frame width it eases
+back to the default area curve; below a quarter it follows that curve.
+For example, 32× detail stays opaque down to 16× camera zoom and eases back
+to the ordinary 6.25% by 8×. Both directions use the same curve. The
+opening zoom and the legacy per-visit compositor still use the default
+area curve.
 
 
 ### Match the extension to the original tile detail
@@ -253,3 +262,12 @@ examples/christmas-tat-continuous-pan/zoom-out-4x.json to build_flight.py.
 Use --plan-only to inspect the chosen ancestor, shared footprint and actual
 output depths, or --fresh-images to make a new generated-image folder while
 retaining the pinned model weights. The original timeline remains the default.
+
+SD-Turbo uses CUDA by default when PyTorch can see a GPU with enough free
+memory. It keeps the full FP16 model on the GPU when it fits, or moves
+components onto the GPU as needed when memory is tighter. RasterMoves
+SPAN still uses the CPU. Pass `--device cuda` to require CUDA or
+`--device cpu` to force CPU. The standalone generation commands also honor
+`FRAMERUDIMENTS_DIFFUSION_DEVICE=auto|cuda|cpu`. Use a new work directory
+when switching devices: their depth checkpoints are kept separate because
+CPU and GPU inference can generate different pixels.

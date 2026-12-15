@@ -206,10 +206,32 @@ def transport(source, target):
     )
 
 
+def select_diffusion_device(torch, requested):
+    """Prefer CUDA, keeping CPU available on machines without usable VRAM."""
+    if requested not in {"auto", "cuda", "cpu"}:
+        raise ValueError("Diffusion device must be auto, cuda or cpu.")
+    if requested == "cpu":
+        return "cpu-bfloat16", None
+    if not torch.cuda.is_available():
+        if requested == "cuda":
+            raise RuntimeError("CUDA was requested but is unavailable.")
+        return "cpu-bfloat16", None
+    free, total = torch.cuda.mem_get_info(0)
+    mib = 2**20
+    if free >= 4864 * mib:
+        return "cuda-fp16-full-resident", min(free - 512 * mib, 5500 * mib) / total
+    if free >= 3072 * mib:
+        return "cuda-fp16-model-offload", None
+    if requested == "cuda":
+        raise RuntimeError(f"CUDA needs at least 3072 MiB free; found {free // mib} MiB.")
+    print(f"CUDA memory is low ({free // mib} MiB free); running SD-Turbo on CPU.", flush=True)
+    return "cpu-bfloat16", None
+
+
 class ModelRecipe:
     """The original SD-Turbo structure/detail passes, with tiled RasterMoves SPAN."""
 
-    def __init__(self, stack, span_file, sd_dir, threads):
+    def __init__(self, stack, span_file, sd_dir, threads, *, device=None):
         import torch
         from diffusers import StableDiffusionImg2ImgPipeline
         from rastermoves.pipeline import Upscaler
@@ -234,10 +256,15 @@ class ModelRecipe:
         pinned = json.loads(Path(__file__).with_name("model-hashes.json").read_text(encoding="utf-8"))
         if actual != pinned["files"] or pinned["sd_turbo_revision"] != SD_REVISION:
             raise ValueError("The local SD-Turbo files do not match this example's pinned revision.")
+        from os import environ
+
+        requested = device if device is not None else environ.get("FRAMERUDIMENTS_DIFFUSION_DEVICE", "auto")
+        mode, fraction = select_diffusion_device(torch, requested)
+        self.diffusion_device = torch.device("cuda:0" if mode.startswith("cuda") else "cpu")
         self.identity = {
             "rastermoves_span_sha256": SPAN_SHA256,
             "sd_turbo_revision": SD_REVISION,
-            "device": "cpu-bfloat16",
+            "device": mode,
             "threads": threads,
             "versions": {
                 p: version(p)
@@ -260,12 +287,18 @@ class ModelRecipe:
         stack.enter_context(torch.inference_mode())
         self.pipe = StableDiffusionImg2ImgPipeline.from_pretrained(
             sd_dir,
-            torch_dtype=torch.bfloat16,
+            torch_dtype=torch.bfloat16 if mode == "cpu-bfloat16" else torch.float16,
             low_cpu_mem_usage=True,
             variant="fp16",
             use_safetensors=True,
             local_files_only=True,
         )
+        if mode == "cuda-fp16-full-resident":
+            torch.cuda.set_per_process_memory_fraction(fraction, self.diffusion_device)
+            self.pipe.to(self.diffusion_device)
+        elif mode == "cuda-fp16-model-offload":
+            self.pipe.enable_model_cpu_offload(device=self.diffusion_device)
+        print(f"SD-Turbo: {mode}; RasterMoves SPAN: CPU", flush=True)
         self.pipe.set_progress_bar_config(disable=True)
         self.up = stack.enter_context(
             Upscaler(
@@ -283,7 +316,7 @@ class ModelRecipe:
         if prompt not in self.embeddings:
             self.embeddings[prompt] = self.pipe.encode_prompt(
                 prompt,
-                device="cpu",
+                device=self.diffusion_device,
                 num_images_per_prompt=1,
                 do_classifier_free_guidance=False,
             )[0]

@@ -124,7 +124,8 @@ def test_cover_only_pipeline_encodes_all_return_frames(example, monkeypatch, tmp
     class Model:
         identity = {"fixture": True}
 
-        def __init__(self, *_):
+        def __init__(self, *_, device=None):
+            assert device == "cpu"
             self.up = self
 
         def __call__(self, parent, depth, prompt):
@@ -149,7 +150,10 @@ def test_cover_only_pipeline_encodes_all_return_frames(example, monkeypatch, tmp
         generate_atlases, "atlas_rows", lambda *a, **kw: {32: (Rect(0.375, 0.3125, 0.3828125, 0.3203125),)}
     )
     work = tmp_path / "work"
-    build.build(source, config, output, work, tmp_path / "models", 1, offline=True)
+    build.build(
+        source, config, output, work, tmp_path / "models", 1, offline=True,
+        legacy_regions=True, fine_detail_only=True, diffusion_device="cpu",
+    )
     assert len(calls) == 11 and all(p == config["prompt"] for _, _, p in calls)
     assert (work / "matched-detail" / "atlases.json").is_file()
     probe = subprocess.check_output(

@@ -149,8 +149,15 @@ def render(args, config, flight, layers):
     intro_atlas = None
     extensions_from = getattr(args, "extensions_from", None)
     if args.atlas_manifest:
-        from framerudiments.raster_pan_atlas import AtlasCompositor, Rect, RegisteredTile, viewport
         from generate_atlases import load_atlases
+
+        from framerudiments.raster_pan_atlas import (
+            AtlasCompositor,
+            Rect,
+            RegisteredTile,
+            swept_pan_tile_opacity,
+            viewport,
+        )
 
         registered = [
             RegisteredTile(
@@ -167,9 +174,12 @@ def render(args, config, flight, layers):
             for layer in layers
         ]
         extension = load_atlases(args.atlas_manifest, require_matched_detail=not args.allow_structure_draft)
-        atlas = AtlasCompositor([*extension, *registered])
         if extensions_from is not None:
             intro_atlas = AtlasCompositor(registered)
+        if intro_atlas is not None and extension:
+            atlas = AtlasCompositor([*extension, *registered], opacity=swept_pan_tile_opacity)
+        else:
+            atlas = AtlasCompositor([*extension, *registered])
 
     def centred_transform(source, old, new):
         pc, z0 = old

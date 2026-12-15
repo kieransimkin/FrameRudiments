@@ -60,7 +60,7 @@ def camera(config):
 
 def build(
     source, config, output, work, models, threads, *, offline=False, strand_detail=False,
-    fine_detail_only=False, legacy_regions=False, fresh_images=False
+    fine_detail_only=False, legacy_regions=False, fresh_images=False, diffusion_device=None
 ):
     if threads < 1:
         raise ValueError("Use at least one CPU thread.")
@@ -94,7 +94,7 @@ def build(
     if not legacy_regions:
         final_dir = final_dir.with_name("swept-"+final_dir.name)
     with ExitStack() as stack:
-        recipe = ModelRecipe(stack, span, sd, threads)
+        recipe = ModelRecipe(stack, span, sd, threads, device=diffusion_device)
         assets = build_depths(cover, digest(source), depths, prompt, work / "anchors", recipe)
         anchors = normal_tiles(project, assets)
         if legacy_regions:
@@ -128,6 +128,8 @@ def main():
     cli.add_argument("--work-dir", type=Path, help="Generated checkpoints; default: next to the output")
     cli.add_argument("--model-dir", type=Path, default=HERE.parents[1] / "models" / "christmas-tat")
     cli.add_argument("--threads", type=int, default=6)
+    cli.add_argument("--device", choices=("auto", "cuda", "cpu"),
+                     help="SD-Turbo device; defaults to auto (CUDA when usable).")
     cli.add_argument("--offline", action="store_true", help="Use already cached, hash-verified weights only")
     cli.add_argument(
         "--plan-only", action="store_true", help="Check the timeline and atlas plan without models"
@@ -159,7 +161,7 @@ def main():
     build(
         args.source, config, args.output, work, args.model_dir, args.threads,
         offline=args.offline, strand_detail=args.strand_detail, fine_detail_only=args.fine_detail_only,
-        legacy_regions=args.legacy_regions, fresh_images=args.fresh_images,
+        legacy_regions=args.legacy_regions, fresh_images=args.fresh_images, diffusion_device=args.device,
     )
 
 
