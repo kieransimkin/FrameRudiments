@@ -6,6 +6,19 @@ use the same ease and camera path in reverse. Pan and zoom overlap throughout
 each leg: the zoom pulls back to 8× mid-crossing and pushes in again, with no
 mid-crossing hold. The shipped result is 1080×1080 at 60 fps (1,972 frames).
 
+### Live generative image monitoring
+
+Install RasterMoves with its workflow-aware tray (`pip install 'rastermoves[tray]'`
+from the matching updated checkout), then start `rastermoves-tray` before the
+build. Open **Workflow images**. The full build registers its anchor depth
+chain, SD-Turbo detail windows, native pan windows, swept upscale chunks and
+assembled guide/atlas outputs under one run ID. Verified checkpoint images
+are published as cached outputs. Separate generator invocations can share the
+same explicit `RASTERMOVES_WORKFLOW_ID` to join an existing tree; use a new ID
+for a new render. The tray's provisional mosaics and world coverage are not
+the final render's feathering, detail residual or camera blending. No model,
+seed, camera path, image-cache validation or final-render pixels change.
+
 | Time | Camera |
 | --- | --- |
 | 0 s | Full cover, 1× |

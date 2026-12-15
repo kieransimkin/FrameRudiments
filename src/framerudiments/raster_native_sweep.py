@@ -8,7 +8,7 @@ from PIL import Image
 from .raster_swept_detail import _starts
 
 
-def native_crop_sweep(parent, generate, *, window=768, overlap=256, band_height=256):
+def native_crop_sweep(parent, generate, *, window=768, overlap=256, band_height=256, on_fragment=None):
     """Generate each 2x window from a common unblended previous-stage canvas."""
     if not 0 < overlap < window or band_height < 1:
         raise ValueError("Native sweep windows must overlap and use a positive band height.")
@@ -26,6 +26,8 @@ def native_crop_sweep(parent, generate, *, window=768, overlap=256, band_height=
                 )
             handle = generate(Image.fromarray(raw), box)
             rows.append((2 * x, 2 * y, 2 * right, 2 * bottom, handle))
+            if on_fragment is not None:
+                on_fragment(handle, box)
 
     @lru_cache(maxsize=max(4, 2 * len(xs)))
     def get(index):

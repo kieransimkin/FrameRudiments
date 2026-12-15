@@ -130,7 +130,8 @@ def _seam(length, axis):
     return t[None,:,None] if axis == 1 else t[:,None,None]
 
 
-def upscale_swept_2x(source, upscale, *, native_scale=4, chunk_native_pixels=48_000_000, overlap=128):
+def upscale_swept_2x(source, upscale, *, native_scale=4, chunk_native_pixels=48_000_000, overlap=128,
+                       on_fragment=None):
     """Bound each inference allocation, not the size or resolution of the atlas."""
     w,h=source.size
     if native_scale < 2 or chunk_native_pixels < 1 or overlap < 0:
@@ -145,7 +146,10 @@ def upscale_swept_2x(source, upscale, *, native_scale=4, chunk_native_pixels=48_
         return value
 
     if w*h <= limit:
-        return one(source)
+        image = one(source)
+        if on_fragment is not None:
+            on_fragment(image, (0,0,2*w,2*h), (2*w,2*h))
+        return image
     if edge <= overlap:
         raise ValueError("The native chunk budget must fit the overlap")
     ch=min(h,edge)
@@ -157,7 +161,10 @@ def upscale_swept_2x(source, upscale, *, native_scale=4, chunk_native_pixels=48_
         band=np.empty((2*ch,2*w,3),np.uint8)
         prev_right=0
         for x in xs:
-            img=np.asarray(one(source.crop((x,y,x+cw,y+ch))))
+            image=one(source.crop((x,y,x+cw,y+ch)))
+            if on_fragment is not None:
+                on_fragment(image, (2*x,2*y,2*cw,2*ch), (2*w,2*h))
+            img=np.asarray(image)
             left,right=2*x,2*(x+cw)
             n=prev_right-left
             if n>0:

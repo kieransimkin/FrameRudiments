@@ -23,6 +23,8 @@ keyframe pan and zoom, with beat and peak modulation for fractals and any render
 [RasterMoves deep raster zoom](docs/rastermoves-zoom.md) supports streaming detail beyond the native pixel limit and fixed-camera depth stacks. Locked views default to whole-frame upscaling, structure-and-detail refinement, and opacity driven by how much of the frame each level covers. See the [Christmas Tat zoom project](examples/christmas-tat-zoom/). The [fixed-depth pan example](examples/raster-pan/) retargets overlapping crops after a 32× zoom. [Keyframed pan and zoom](docs/rastermoves-zoom.md#plan-depth-coverage-from-a-keyframed-camera) plans the needed tiles at each depth automatically. The [continuous Christmas Tat flight](examples/christmas-tat-continuous-pan/) builds a 32× → 8× → 32× ping-pong flight from just the cover and camera keys, including the generated depth tiles.
   The [prompt choreography guide](docs/rastermoves-zoom.md#prompt-and-embedding-choreography) covers keyed text and model-encoded prompt blends.
 Seed-aware models and refiners have independent seeds, and structure lock can limit broad colour drift.
+The [continuous zoom monitoring workflow](examples/christmas-tat-continuous-pan/#live-generative-image-monitoring)
+registers image trees and progressive pan mosaics in the RasterMoves tray.
 [Survey space flights](docs/space-flythrough.md) fly past parallax stars and
 spectroscopic galaxy cutouts registered to a real sky image, with a keyframed
 camera that can respond to music.

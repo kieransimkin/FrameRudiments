@@ -10,6 +10,8 @@ from PIL import Image
 from framerudiments.raster_pan_atlas import Rect, viewport
 from framerudiments.raster_swept_detail import partition_swept_plan, plan_swept_depths, upscale_swept_2x
 from generate_depths import Depth, ModelRecipe, SIDE, atomic_write, digest, pixels, save_json, writable_probe
+from framerudiments.raster_moves_monitor import (child_node, emit, emit_output, image_node, monitored_zoom,
+                                                 region_id, registered_anchor_id)
 
 
 ALGORITHM = "registered-whole-sweep-chain-v1"
@@ -76,6 +78,7 @@ def sweep_report(plan):
     return dict(plan.report(), regions=[p.bounds.xywh() for p in partition_swept_plan(plan)])
 
 
+@monitored_zoom
 def generate_swept(anchors, poses, out, span_file, sd_dir, prompt, *, recipe=None):
     """Generate the unblended guide chain before the separate crossing pass."""
     anchors=tuple(anchors)
@@ -89,7 +92,11 @@ def generate_swept(anchors, poses, out, span_file, sd_dir, prompt, *, recipe=Non
         model=recipe if recipe is not None else ModelRecipe(stack,span_file,sd_dir,6)
         for index,part in enumerate(parts,1):
             guide=anchors[part.anchor_index].image.crop(part.parent_box)
+            parent_id = registered_anchor_id(anchors[part.anchor_index], anchors)
             for zoom in part.stages:
+                world = part.bounds.xywh()
+                node = region_id("swept", zoom, world)
+                cached = False
                 name=f"{zoom}x-swept-guide" if len(parts)==1 else f"{zoom}x-swept-guide-{index:02d}"
                 path=out/(name+".png")
                 receipt=path.with_suffix(".json")
@@ -104,18 +111,26 @@ def generate_swept(anchors, poses, out, span_file, sd_dir, prompt, *, recipe=Non
                         raise ValueError(f"Swept image checkpoint changed: {path}; start with --fresh-images")
                     with Image.open(path) as im:
                         guide=im.convert("RGB")
+                    cached = True
                 else:
                     print(f"Generating {zoom:,}x swept guide from {guide.size}",flush=True)
                     def run_chunk(im):
                         return model.up.upscale_image(
                             im,scale=2,tile=192,overlap=20,tile_pad=16,force_tiling=True,record_report=True,
                         )
-                    up=upscale_swept_2x(guide,run_chunk)
-                    up=_keep_cores(up,part.bounds,zoom,anchors)
-                    guide=_keep_cores(_wide_guide(model,up,prompt,seed),part.bounds,zoom,anchors)
+                    with image_node(node, f"{zoom}× swept pan guide {index}", "pan", zoom, world, (parent_id,)):
+                        with child_node("upscale", f"{zoom}× swept upscale chunks", "detail"):
+                            up=upscale_swept_2x(guide,run_chunk,on_fragment=lambda im,rect,canvas:
+                                emit(im,"tile",role="fragment",rect=list(rect),canvas=list(canvas)))
+                            emit_output(up)
+                        up=_keep_cores(up,part.bounds,zoom,anchors)
+                        guide=_keep_cores(_wide_guide(model,up,prompt,seed),part.bounds,zoom,anchors)
                     atomic_write(path,lambda f:guide.save(f,format="PNG",compress_level=2))
                     saved=dict(settings=settings,sha256=digest(path))
                     save_json(receipt,saved)
+                with image_node(node, f"{zoom}× swept pan guide {index}", "pan", zoom, world, (parent_id,)):
+                    emit_output(guide, cached=cached)
+                parent_id = node
                 if zoom in part.output_depths:
                     rows.append(dict(zoom=zoom,file=path.name,world_xywh=list(part.bounds.xywh()),sha256=saved["sha256"]))
     save_json(out/"atlases.json",dict(prompt=prompt,pixels_per_normal_tile=SIDE,atlas_plan=sweep_report(plan),atlases=rows))

@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from framerudiments.raster_pan_atlas import AtlasCompositor, Rect, RegisteredTile, plan_atlases
+from framerudiments.raster_moves_monitor import emit_output, image_node, monitored_zoom, region_id
 
 from generate_depths import ModelRecipe, STRUCTURE, atomic_write, digest, pixels, save_json, writable_probe
 from render_smooth import SmoothFlight
@@ -66,6 +67,7 @@ def shaped_atlas(model, parent, span, depth, seed, prompt):
     return Image.fromarray(np.uint8(np.clip(np.rint(shaped), 0, 255))), float(np.sqrt(np.mean(change**2)))
 
 
+@monitored_zoom
 def generate(
     project,
     source_manifest,
@@ -123,7 +125,14 @@ def generate(
                     seed=seed,
                     models=model.identity,
                 )
-                if receipt.exists():
+                world = bounds.xywh()
+                node = region_id("atlas", depth, world)
+                # Composite parent may draw from multiple coarser regions.
+                parents = tuple(region_id("atlas", t.zoom, t.bounds.xywh()) for t in atlases if t.zoom < depth)[-32:]
+                if not parents:
+                    parents = ("anchor:root",)
+                cached = receipt.exists()
+                if cached:
                     prev = json.loads(receipt.read_text(encoding="utf-8"))
                     if prev["settings"] != settings or digest(path) != prev["sha256"]:
                         raise ValueError(f"Atlas checkpoint changed: {path}")
@@ -134,20 +143,23 @@ def generate(
                         f"Generating {depth}× atlas {k}/{len(boxes)} ({dims[0] * 2}×{dims[1] * 2})",
                         flush=True,
                     )
-                    span = model.up.upscale_image(
-                        parent,
-                        scale=2,
-                        tile=192,
-                        overlap=20,
-                        tile_pad=16,
-                        force_tiling=True,
-                        record_report=True,
-                    ).convert("RGB")
-                    texture, change = shaped_atlas(model, parent, span, depth, seed, prompt)
+                    with image_node(node, f"{depth}× expanded atlas {k}", "atlas", depth, world, parents):
+                        span = model.up.upscale_image(
+                            parent,
+                            scale=2,
+                            tile=192,
+                            overlap=20,
+                            tile_pad=16,
+                            force_tiling=True,
+                            record_report=True,
+                        ).convert("RGB")
+                        texture, change = shaped_atlas(model, parent, span, depth, seed, prompt)
                     atomic_write(path, lambda p: texture.save(p, format="PNG", compress_level=2))
                     prev = dict(settings=settings, sha256=digest(path), prompt_residual_rms=change)
                     save_json(receipt, prev)
                     print(f"Ready {depth}× atlas {k}/{len(boxes)}; prompt RMS {change:.2f}", flush=True)
+                with image_node(node, f"{depth}× expanded atlas {k}", "atlas", depth, world, parents):
+                    emit_output(texture, cached=cached)
                 atlases.append(RegisteredTile(bounds, depth, texture))
                 rows.append(
                     dict(zoom=depth, file=name, world_xywh=list(bounds.xywh()), sha256=prev["sha256"])

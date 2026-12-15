@@ -18,6 +18,7 @@ from render import registered_layers
 from render_smooth import render
 from swept_extension import ZoomOutFlight, generate_swept, planned_anchors, shutter_poses, sweep_report
 from framerudiments.raster_swept_detail import plan_swept_depths
+from framerudiments.raster_moves_monitor import monitored_zoom
 
 HERE = Path(__file__).resolve().parent
 SPAN_NAME = "4xSPANkendata_fp32.onnx"
@@ -58,6 +59,7 @@ def camera(config):
     return ZoomOutFlight(config) if config.get("flight") == "zoom-out" else PingPongFlight(config)
 
 
+@monitored_zoom
 def build(
     source, config, output, work, models, threads, *, offline=False, strand_detail=False,
     fine_detail_only=False, legacy_regions=False, fresh_images=False, diffusion_device=None, shared_pan_joins=False,
@@ -121,6 +123,7 @@ def build(
                 recipe, anchors, draft, prompt, final_dir / "detail-cache",
                 strand_detail=strand_detail, fine_detail_only=fine_detail_only,
             )
+            engine.monitor_parent_prefix = "atlas" if legacy_regions else "swept"
             refine_all(engine, draft, final_dir)
             atlas_manifest = final_dir / "atlases.json"
             if shared_pan_joins:

@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from framerudiments.raster_pan_atlas import AtlasCompositor, Rect
+from framerudiments.raster_moves_monitor import emit_output, image_node, monitored_zoom, region_id
 
 from generate_atlases import load_atlases, normal_tiles
 from generate_depths import ModelRecipe, SIDE, atomic_write, digest, pixels, save_json, writable_probe
@@ -223,6 +224,7 @@ class AlignedDetail:
         return original, image
 
 
+@monitored_zoom
 def refine_all(engine, draft, out):
     rows = []
     for i, base in enumerate(draft, 1):
@@ -235,8 +237,12 @@ def refine_all(engine, draft, out):
             (bounds[2] - bounds[0]) / (SIDE * d),
             (bounds[3] - bounds[1]) / (SIDE * d),
         ]
-        _, image = engine.region(d, bounds)
-        atomic_write(p, lambda f: image.save(f, format="PNG", compress_level=3))
+        node = region_id("matched", d, rect)
+        parent = region_id(getattr(engine, "monitor_parent_prefix", "swept"), d, base.bounds.xywh())
+        with image_node(node, f"{d}× refined atlas {i}", "atlas", d, rect, (parent,)):
+            _, image = engine.region(d, bounds)
+            atomic_write(p, lambda f: image.save(f, format="PNG", compress_level=3))
+            emit_output(image)
         rows.append(dict(zoom=d, file=p.name, world_xywh=rect, sha256=digest(p)))
     save_json(
         out / "atlases.json",
@@ -361,6 +367,7 @@ def main():
             recipe, anchors, draft, data["prompt"], args.output_dir / "detail-cache",
             strand_detail=args.strand_detail, fine_detail_only=args.fine_detail_only,
         )
+        engine.monitor_parent_prefix = "swept" if "atlas_plan" in data else "atlas"
         if args.preview_joins:
             preview_joins(engine, project, anchors, args.output_dir)
         else:

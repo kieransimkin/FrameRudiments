@@ -10,6 +10,9 @@ from generate_depths import SIDE, Depth, atomic_write, digest, pixels, save_json
 from swept_extension import shutter_poses
 
 from framerudiments.raster_native_sweep import native_crop_sweep
+from framerudiments.raster_moves_monitor import (child_node, emit, emit_output, image_node,
+                                                 interested, monitored_zoom, region_id, registered_anchor_id)
+from PIL import Image
 from framerudiments.raster_pan_atlas import viewport
 from framerudiments.raster_swept_detail import partition_swept_plan, plan_swept_depths
 
@@ -59,6 +62,7 @@ def persistent_plan(project, flight, anchors, *, side=1536):
     return plan, poses
 
 
+@monitored_zoom
 def build_native_sweep(project, flight, anchors, output, recipe):
     plan, _ = persistent_plan(project, flight, [(tile.zoom, tile.bounds) for tile in anchors], side=SIDE)
     # Preflight before expensive work. Partitioning only happens AFTER one
@@ -67,7 +71,11 @@ def build_native_sweep(project, flight, anchors, output, recipe):
     parts = partition_swept_plan(plan, side=SIDE)
     guide = anchors[plan.anchor_index].image.crop(plan.parent_box)
     rows = []
+    parent_id = registered_anchor_id(anchors[plan.anchor_index], anchors)
     for z in plan.stages:
+        world = plan.bounds.xywh()
+        node = region_id("native-pan", z, world)
+        canvas = [2*guide.width, 2*guide.height]
         before = pixels(guide)
         stage_values = {
             "algorithm": NATIVE_PASS,
@@ -97,7 +105,9 @@ def build_native_sweep(project, flight, anchors, output, recipe):
                 if stored["sha256"] != digest(path):
                     raise ValueError(f"Shared pan checkpoint corrupt: {path}")
                 return path
-            image, _ = recipe(crop, depth, project["prompt"])
+            with child_node(name, f"{z}× native parent window {box[:2]}", "window"):
+                image, _ = recipe(crop, depth, project["prompt"])
+                if image.size == (SIDE, SIDE): emit_output(image)
             if image.size != (SIDE, SIDE):
                 raise ValueError("Native sweep expects an exact-size model result.")
             atomic_write(path, lambda p: image.save(p, format="PNG", compress_level=2))
@@ -105,7 +115,20 @@ def build_native_sweep(project, flight, anchors, output, recipe):
             print(f"{z}x shared-pan native parent crop at {box[:2]}", flush=True)
             return path
 
-        guide = native_crop_sweep(guide, generate, window=SIDE // 2, overlap=SIDE // 6)
+        def fragment(handle, box):
+            if not interested():
+                return
+            x,y,r,b = box
+            with Image.open(handle) as image:
+                if image.size == (SIDE, SIDE):
+                    emit(image, "tile", role="fragment", canvas=canvas,
+                         rect=[2*x,2*y,SIDE,SIDE], core=[2*x,2*y,2*(r-x),2*(b-y)])
+
+        with image_node(node, f"{z}× shared native pan", "pan", z, world, (parent_id,)):
+            guide = native_crop_sweep(guide, generate, window=SIDE // 2, overlap=SIDE // 6,
+                                      on_fragment=fragment)
+            emit_output(guide)
+        parent_id = node
         if z not in plan.output_depths:
             continue
         density = z * SIDE
@@ -122,6 +145,9 @@ def build_native_sweep(project, flight, anchors, output, recipe):
             image = guide.crop((a, b, c, d)).convert("RGB")
             path = output / f"shared-atlas-{z:02d}x-{i:02d}.png"
             atomic_write(path, lambda p: image.save(p, format="PNG", compress_level=2))
+            with image_node(region_id("native-atlas", z, part.bounds.xywh()),
+                            f"{z}× atlas partition {i}", "atlas", z, part.bounds.xywh(), (node,)):
+                emit_output(image)
             rows.append(
                 dict(
                     zoom=z,

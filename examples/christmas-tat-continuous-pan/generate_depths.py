@@ -11,6 +11,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 import numpy as np
 from PIL import Image
+from framerudiments.raster_moves_monitor import anchor_node, child_node, emit, emit_output, monitored_zoom
 
 SPAN_SHA256 = "7478c40953a5902efd785ef1fe8e07a8bb7e7ee9b1977273550813ceefae6348"
 SD_REVISION = "b261bac6fd2cf515557d5d0707481eafa0485ec2"
@@ -333,7 +334,9 @@ class ModelRecipe:
         )
         if any(result.nsfw_content_detected or []):
             raise ValueError("The model flagged an intermediate image.")
-        return result.images[0].convert("RGB")
+        image = result.images[0].convert("RGB")
+        emit(image, "inference", phase="sd-turbo")
+        return image
 
     def upscale(self, inp, scale):
         image = self.up.upscale_image(
@@ -362,6 +365,7 @@ class ModelRecipe:
         shaped, rms, gate = transport(base, self.upscale(changed, 3))
         if strength < 0.20:
             shaped = Image.blend(base, shaped, strength / 0.20)
+        emit(shaped, "working", phase="structure")
         metrics = dict(inherited_detail_rms=rms, alignment_gate_mean=gate)
         if not depth.detail_strength:
             return shaped, {**metrics, "detail_bypassed": True}
@@ -381,6 +385,9 @@ class ModelRecipe:
                     0.50,
                     prompt_embeds=emb,
                 )
+                with child_node("detail", f"{depth.zoom}× raw detail windows"):
+                    emit(tile, "tile", role="fragment", canvas=[SIDE, SIDE],
+                         rect=[x, y, 800, 800], tile_index=2*j+i+1, tile_count=4)
                 wx, wy = np.ones(800, np.float32), np.ones(800, np.float32)
                 if i:
                     wx[:64] = edge
@@ -400,6 +407,7 @@ class ModelRecipe:
         return image, {**metrics, **retained}
 
 
+@monitored_zoom
 def build_depths(cover, cover_hash, depths, prompt, output, recipe):
     """Compose, checkpoint and register the 1, 2, 4, 8, 16 and 32× source branches."""
     if cover.width != cover.height:
@@ -440,13 +448,16 @@ def build_depths(cover, cover_hash, depths, prompt, output, recipe):
         else:
             # If interrupted after writing a PNG but before its receipt,
             # start the tile over and leave the file alone until replacing it.
-            image, metrics = recipe(parent, depth, prompt)
+            with anchor_node(depth):
+                image, metrics = recipe(parent, depth, prompt)
         if image.size != (SIDE, SIDE):
             raise ValueError(f"Wrong dimensions for depth tile {image_path}")
         if metrics is not None:
             atomic_write(image_path, lambda p: image.save(p, format="PNG", compress_level=3))
             cached = dict(provenance=provenance, metrics=metrics, sha256=digest(image_path))
             save_json(receipt_path, cached)
+        with anchor_node(depth):
+            emit_output(image, cached=metrics is None)
         active[branch] = image
         if depth.level == 1:
             active["right"] = image
