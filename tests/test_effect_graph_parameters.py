@@ -8,9 +8,11 @@ import pytest
 
 from framerudiments.effect_graph import EffectGraph, KINDS
 from framerudiments.bundled_gl_transitions import shader_catalogue
+from test_bitmap_camera import make_pyramid
+from test_space_flight import fixture as make_survey
 
 
-def make(kind, **settings):
+def make(kind, *, asset_base=None, **settings):
     if kind == 'gl_transition':
         settings.setdefault('shader', shader_catalogue()[0])
     count = (0 if kind == 'source' else 3 if kind == 'transition' and settings.get('transition_style') == 'matte'
@@ -22,12 +24,18 @@ def make(kind, **settings):
         settings.setdefault('bands', [{'id': 'warm', 'source_color': '#ff0000'}])
     return EffectGraph({'nodes': sources + [
         {'id': 'effect', 'type': kind, 'inputs': [entry['id'] for entry in sources], **settings},
-    ], 'output': 'effect'})
+    ], 'output': 'effect'}, asset_base=asset_base)
 
 
 @pytest.mark.parametrize('kind', sorted(KINDS))
-def test_all_graph_kinds_have_detached_native_descriptors_and_editable_values(kind):
-    graph = make(kind)
+def test_all_graph_kinds_have_detached_native_descriptors_and_editable_values(kind, tmp_path):
+    settings = {}
+    if kind == 'bitmap_camera':
+        manifest, _, _ = make_pyramid(tmp_path)
+        settings['bitmap_manifest'] = manifest.name
+    elif kind == 'space_flight':
+        settings['space_survey'] = make_survey(tmp_path)
+    graph = make(kind, asset_base=tmp_path, **settings)
     original = deepcopy(graph.nodes['effect'].config)
     rows = graph.control_descriptors('effect')
     assert rows and rows['opacity']['range'] == [0, 1]

@@ -81,7 +81,7 @@ def test_no_silent_fallback_or_truncated_tile(tmp_path):
     _, bitmap, _ = make_pyramid(tmp_path)
     (bitmap.root / "7/1_1.png").unlink()
     cfg = dict(field_camera_zoom=bitmap.native_zoom((19, 19)))
-    with pytest.raises(ValueError, match="7/1_1.png"):
+    with pytest.raises(ValueError, match=r"7[/\\]1_1\.png"):
         bitmap.render((19, 19), cfg)
     Image.new("RGB", (1, 1)).save(bitmap.root / "7/1_1.png")
     with pytest.raises(ValueError, match="invalid tile dimensions"):
