@@ -21,7 +21,7 @@ from .effect_graph_fields import (
 )
 from .field_choreography import FieldChoreography
 from .bitmap_camera import BITMAP_FIELDS, DeepZoomBitmap, validate_bitmap_camera
-from .raster_detail import DETAIL_KEY, RasterDetail
+from .raster_detail import DETAIL_KEY, RasterDetail, raster_depth_tree
 from .raster_locked_zoom import exact_strategy
 from .raster_pan import PAN_KEYS
 from .io import integer
@@ -323,6 +323,7 @@ class EffectGraph:
                 program.bind(budget=budget)
                 self.field_choreography[key] = program
         self.raster_camera_timelines = {}
+        self.raster_depth_trees = {}
         for key in self.order:
             node = self.nodes[key]
             detail = node.config.get(DETAIL_KEY)
@@ -330,6 +331,10 @@ class EffectGraph:
                 continue
             program = self.field_choreography.get(key)
             camera = None if program is None else program.camera
+            if 'depth_tree' in detail:
+                if camera is None:
+                    raise ValueError('RasterMoves depth_tree needs field_camera_timeline')
+                self.raster_depth_trees[key] = raster_depth_tree(detail, camera)
             strategy = detail.get('strategy', 'auto')
             planned = strategy == 'timeline' or (strategy == 'auto' and camera is not None and camera.centered)
             if not planned:
@@ -361,6 +366,9 @@ class EffectGraph:
 
     def validate_control_target(self, node_id, property_name):
         node = self.nodes.get(node_id)
+        if node_id in self.raster_depth_trees and isinstance(property_name, str) and (
+                property_name in CAMERA_RANGES or property_name.startswith(DETAIL_PREFIX)):
+            raise ValueError('RasterMoves depth_tree requires authored camera and model settings')
         if node is not None and detail_target(node.config.get(DETAIL_KEY), property_name):
             return
         if (node is not None and node.kind == 'transition' and property_name in METEOR_RANGES
@@ -490,6 +498,8 @@ class EffectGraph:
     def _render_raster_detail(self, key, source, size, config, original, context, lod_history, lod_feedback,
                               lod_exact=None):
         timeline = self.raster_camera_timelines.get(key)
+        tree = self.raster_depth_trees.get(key)
+        branches = None if tree is None else tree.at(context)
         if timeline is None and exact_strategy(source, size, config, self.nodes[key].config,
                                                project_blend_frames=self.lod_blend_frames):
             schedule = None if lod_exact is None else lambda first, step, zoom: lod_exact(key, first, step, zoom)
@@ -497,7 +507,7 @@ class EffectGraph:
             keys = authored.get("field_camera_timeline", {}).get("keyframes", ())
             max_zoom = max((k.get("zoom", authored.get("field_camera_zoom", 1)) for k in keys), default=None)
             return self._raster_detail(key, config).render_exact(
-                source, size, config, original, schedule=schedule, max_zoom=max_zoom)
+                source, size, config, original, schedule=schedule, max_zoom=max_zoom, branches=branches)
         frames = config[DETAIL_KEY].get("lod_blend_frames", self.lod_blend_frames)
         previous, feedback, regional_opacity = (), None, None
         region = config[DETAIL_KEY].get("lod_region_pixels")
@@ -510,7 +520,8 @@ class EffectGraph:
                     tuple(self.nodes[key].config.get("field_camera_anchor", (0, 0)))):
                 raise ValueError("RasterMoves regional reveal requires a locked, in-image anchor")
         step = config[DETAIL_KEY].get("depth_step", DEFAULT_DEPTH_STEP)
-        full = timeline is not None or config[DETAIL_KEY].get("lod_feedback_mode", "visible") == "full"
+        full = (timeline is not None or branches is not None
+                or config[DETAIL_KEY].get("lod_feedback_mode", "visible") == "full")
         if frames > 1:
             if lod_history is None:
                 raise ValueError("RasterMoves lod_blend_frames requires a frame history provider")
@@ -540,7 +551,7 @@ class EffectGraph:
                     feedback = trace.advance(index, zoom_at)
         return self._raster_detail(key, config).render(
             source, size, config, original, blend_frames=frames, past_zooms=previous,
-            feedback=feedback, regional_opacity=regional_opacity, timeline=timeline)
+            feedback=feedback, regional_opacity=regional_opacity, timeline=timeline, branches=branches)
 
     def rastermoves_reports(self):
         """Inspect native provenance and tile counts from opted-in render nodes."""
@@ -709,7 +720,8 @@ class EffectGraph:
             # Standalone renders of new authored centre tracks use the
             # declared opening pose when no frame context was supplied.
             for key, program in self.field_choreography.items():
-                if program.camera is None or not (program.camera.centered or key in self.raster_camera_timelines):
+                if program.camera is None or not (program.camera.centered or key in self.raster_camera_timelines
+                                                  or key in self.raster_depth_trees):
                     continue
                 cfg = dict(self.nodes[key].config)
                 cfg.pop('field_camera_timeline', None)

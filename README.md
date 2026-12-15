@@ -4,6 +4,8 @@
 through FrameRudiments' own authenticated local Socket.IO endpoint to
 [VibeFlow](https://github.com/kieransimkin/VibeFlow). The existing zoom-fragment
 workflow remains compatible with RasterMoves.
+[Depth-tree keyframes](docs/rastermoves-zoom.md#branch-the-depth-tree-with-a-model-keyframe)
+change RasterMoves settings for deeper zoom detail without replacing parent images.
 
 [Procedural imagery](docs/procedural-imagery.md) extends the compositor's
 fractal palette and adds deterministic 1D, 2D and 3D cellular automata. The

@@ -19,7 +19,7 @@ PROMPT_STRENGTHS = frozenset(PREFIX + "refinement.options." + key for key in
 MAX_SEED = 2**63 - 1
 SEED_PATHS = {"upscale.seed", "refinement.options.seed"}
 SEED_PROPERTIES = frozenset(PREFIX + key for key in SEED_PATHS)
-META = {"profiles", "profile", "timeline", "quantize"}
+META = {"profiles", "profile", "timeline", "quantize", "depth_tree"}
 
 # Defaults mirror the RasterMoves 0.5 single-image API. These are motion
 # ranges, not additional limits on fixed authored RasterMoves settings.

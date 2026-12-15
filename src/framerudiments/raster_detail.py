@@ -20,6 +20,7 @@ from .raster_lod_fade import (
     blend_depth_views, depth_for_zoom, frame_depth_weights,
 )
 from .raster_detail_controls import MAX_SEED, META, detail_profile, validate_detail_motion
+from .raster_depth_tree import BRANCH_KEY, DepthLineage, RasterDepthTree
 from .raster_detail_composite import add_detail, detail_plane, overlay_colour
 from .raster_locked_zoom import crop_view, distance_fallback, first_handoff, layer_for_zoom
 from .raster_parent_exact import exact_parent_detail
@@ -155,6 +156,17 @@ def validate_detail(config):
     _validate_effective({k: v for k, v in config.items() if k not in META})
     if META & config.keys():
         validate_detail_motion(config, _validate_effective)
+    if BRANCH_KEY in config:
+        raster_depth_tree(config)
+
+
+def raster_depth_tree(config, camera=None):
+    if "timeline" in config:
+        raise ValueError("RasterMoves depth_tree replaces the per-frame model timeline on this camera")
+    effective = detail_profile(config)
+    if effective.get("lod_prebuild") or effective.keys() & {"lod_pan_window", "lod_region_pixels"}:
+        raise ValueError("RasterMoves depth_tree uses on-demand timeline tiles, not fixed pan or regional reveal")
+    return RasterDepthTree(config, camera, validator=_validate_effective)
 
 
 def _validate_effective(config):
@@ -519,14 +531,13 @@ def lock_structure(generated, baseline, amount, radius):
 class DetailPyramid(DeepZoomBitmap):
     """Infinite-by-construction (coordinate precision bounded) virtual tiles with geometric depth spacing."""
 
-    def __init__(self, source, config, session, cache, stack, feedback=None, anchor=(0, 0)):
+    def __init__(self, source, config, session, cache, stack, feedback=None, anchor=(0, 0), trees=None):
         self.source = source
         self.session = session
         self.config = config
         self.timeline_structure = config.get("_timeline_structure", False)
         self.stack = stack
-        self.mix = config.get("mix", 1.0)
-        self.spatial_seeds = config.get("seed_scope", "shared") == "spatial"
+        self.trees = trees
         self.structure = config.get("structure_lock", 0)
         self.structure_radius = config.get("structure_radius", 3)
         self.hits = self.built = 0
@@ -749,7 +760,8 @@ class DetailPyramid(DeepZoomBitmap):
         return blend_depth_views(weights, source_at, premultiplied=True)
 
     def cached(self, level, x, y):
-        key = self.stack, self.source_key, level, x, y, self.region, self.anchor if self.region else (), self.lineage.get(level, ())
+        lineage = self.stack if self.trees is None else self.trees.key(level)
+        key = lineage, self.source_key, level, x, y, self.region, self.anchor if self.region else (), self.lineage.get(level, ())
         if key in self.shared_cache:
             self.hits += 1
             self.shared_cache.move_to_end(key)
@@ -773,19 +785,22 @@ class DetailPyramid(DeepZoomBitmap):
                 Image.Resampling.BILINEAR,
             )
 
+        cfg = self.config if self.trees is None else self.trees.config(level)
+        if self.trees is not None:
+            # Ancestor reads above can recursively select a different session.
+            self.session.configure(cfg)
+        mix, structure = cfg.get("mix", 1.), cfg.get("structure_lock", 0.)
         expected = tuple(round(n * step) for n in parent.size)
-        baseline = (
-            parent.resize(expected, Image.Resampling.BICUBIC) if self.mix < 1 or self.structure else None
-        )
-        coordinates = {"coordinates": (level, x, y)} if self.spatial_seeds else {}
-        if self.timeline_structure and self.mix > 0:
-            settings = depth_settings(self.config,level-1)
+        baseline = parent.resize(expected, Image.Resampling.BICUBIC) if mix < 1 or structure else None
+        spatial = cfg.get("seed_scope", "shared") == "spatial"
+        coordinates = {"coordinates": (level, x, y)} if spatial else {}
+        if self.timeline_structure and mix > 0:
+            settings = depth_settings(cfg, level-1)
             seed = None if "seed" in settings else coordinates.get("coordinates")
-            gen = make_zoom_depth(self.session,parent,self.config,settings,source_mask,seed,
-                                  gain=self.config.get("lod_new_detail_gain",1.35))
-            refined = bool(self.config.get("refinement") and
-                           (settings["structure_strength"] or settings["detail_strength"]))
-        elif self.mix > 0:
+            gen = make_zoom_depth(self.session, parent, cfg, settings, source_mask, seed,
+                                 gain=cfg.get("lod_new_detail_gain", 1.35))
+            refined = bool(cfg.get("refinement") and (settings["structure_strength"] or settings["detail_strength"]))
+        elif mix > 0:
             gen = self.session.tile(parent,source_mask,**coordinates)
             refined = bool((self.session.last_report.get("refinement") or {}).get("generative"))
         else:
@@ -795,11 +810,11 @@ class DetailPyramid(DeepZoomBitmap):
             self.refined_by_depth[level] += 1
         if gen.size != expected:
             gen = gen.resize(expected, Image.Resampling.LANCZOS)
-        if self.structure and self.mix > 0:
-            gen = lock_structure(gen, baseline, self.structure, self.structure_radius)
-        if 0 < self.mix < 1:
+        if structure and mix > 0:
+            gen = lock_structure(gen, baseline, structure, cfg.get("structure_radius", 3))
+        if 0 < mix < 1:
             gen = Image.blend(
-                baseline.convert("RGBa"), gen.convert("RGBA").convert("RGBa"), self.mix
+                baseline.convert("RGBa"), gen.convert("RGBA").convert("RGBa"), mix
             ).convert("RGBA")
         self.built += 1
         # Align every padded inference result to the same global child
@@ -1018,29 +1033,46 @@ class RasterDetail:
         self._timeline_prebuilt = None
 
     def render(self, source, size, camera, original_render, *, blend_frames=0, past_zooms=(),
-               feedback=None, regional_opacity=None, timeline=None):
+               feedback=None, regional_opacity=None, timeline=None, branches=None):
         config = detail_profile(camera[DETAIL_KEY])
-        if timeline is not None:
-            config["lod_feedback_mode"] = "full"
-            stage_keys = {"lod_depth_settings","lod_structure_strength","lod_detail_strength","lod_new_detail_gain"}
-            mode = config.get("lod_generation","structure_detail" if stage_keys & config.keys() else None)
-            if mode == "exact_parent":
-                raise ValueError("RasterMoves exact_parent belongs to fixed coverage stacks, not timeline tiles")
-            if mode == "structure_detail":
-                step = config.get("depth_step",DEFAULT_DEPTH_STEP)
-                upscale = config.setdefault("upscale",{})
-                if (not float(step).is_integer() or upscale.keys() & {"width","height","long_edge"}
-                        or upscale.get("scale",step) != step):
-                    raise ValueError("RasterMoves timeline structure_detail needs integer depth_step and matching upscale scale")
-                config["lod_generation"] = mode
-                config["_timeline_structure"] = True
-                upscale["scale"] = int(step)
+        stage_keys = {"lod_depth_settings", "lod_structure_strength", "lod_detail_strength", "lod_new_detail_gain"}
+        stage_authored = stage_keys & config.keys()
+        # All versions of a tree use the same sampling grid and generation path.
+        # The branch may still change the native model, options, or per-depth tuning.
+        def normalize(settings):
+            settings = deepcopy(settings)
+            if timeline is not None or branches is not None:
+                settings["lod_feedback_mode"] = "full"
+                mode = settings.get("lod_generation", "structure_detail" if stage_authored else None)
+                if mode is None and stage_keys & settings.keys():
+                    raise ValueError("RasterMoves tiled depth-tree stage settings require base lod_generation: structure_detail")
+                if mode == "exact_parent":
+                    raise ValueError("RasterMoves exact_parent belongs to fixed coverage stacks, not timeline tiles")
+                if mode == "structure_detail":
+                    step = settings.get("depth_step", DEFAULT_DEPTH_STEP)
+                    upscale = settings.setdefault("upscale", {})
+                    if (not float(step).is_integer() or upscale.keys() & {"width", "height", "long_edge"}
+                            or upscale.get("scale", step) != step):
+                        raise ValueError("RasterMoves timeline structure_detail needs integer depth_step and matching upscale scale")
+                    settings["lod_generation"] = mode
+                    settings["_timeline_structure"] = True
+                    upscale["scale"] = int(step)
+            return settings
+
+        config = normalize(config)
         # Deterministic settings, not video frame IDs or output timestamps.
         # Pose/LOD controls affect selection, not tile identity.
         stack = _stack_identity(config)
         self.engine.configure(config)
         pipeline = DetailPyramid(source, config, self.engine, self.cache, stack, feedback=feedback,
                                  anchor=camera.get("field_camera_anchor", (0, 0)))
+        if branches is not None:
+            native = pipeline.native_zoom(size)
+            step = pipeline.depth_step
+            def depth_at(zoom):
+                return depth_for_zoom(zoom, native, step)
+            pipeline.trees = DepthLineage(config, branches, depth_at, _stack_identity, start=1, normalize=normalize)
+            stack = pipeline.trees.key(depth_at(camera.get("field_camera_zoom", 1)))
         before = self.engine.generated_tiles
         plan = None
         prebuilt_count = None
@@ -1088,6 +1120,8 @@ class RasterDetail:
             requested_refiner_seed=(config.get("refinement") or {}).get("options", {}).get("seed"),
             structure_lock=config.get("structure_lock", 0),
         )
+        if pipeline.trees is not None:
+            self.sample["depth_tree"] = pipeline.trees.report()
         if plan is not None:
             self.sample.update(strategy="timeline", timeline_depth_coverage=plan.report(),
                                timeline_prebuilt_tiles=prebuilt_count)
@@ -1100,7 +1134,7 @@ class RasterDetail:
                 self.sample.update(visible_depth_weights=weights)
         return out
 
-    def render_exact(self, source, size, camera, original_render, *, schedule=None, max_zoom=None):
+    def render_exact(self, source, size, camera, original_render, *, schedule=None, max_zoom=None, branches=None):
         """Preserve each parent pixel while rendering a full-frame, fixed-anchor chain."""
         config = detail_profile(camera[DETAIL_KEY])
         zoom = camera.get("field_camera_zoom", 1)
@@ -1120,19 +1154,24 @@ class RasterDetail:
             raise ValueError("RasterMoves generated dimensions must match the viewport aspect and divide by depth_step")
         working_size = tuple(d // step for d in configured_size)
         anchor = tuple(camera.get("field_camera_anchor", (0, 0)))
-        config["lod_feedback_mode"] = "full"
-        upscale = config.setdefault("upscale", {})
-        upscale["scale"] = step
-        if modern:
-            for key, val in dict(tile=192, overlap=20, tile_pad=16, force_tiling=True).items():
-                upscale.setdefault(key, val)
-        if config.get("refinement"):
-            options = config["refinement"].setdefault("options", {})
-            if not options.get("prompt_to"):
-                options.setdefault("prompt_strength", .5)
-        config["lod_generation"] = "structure_detail" if modern else "exact_parent"
-        if modern:
-            config["lod_generated_size"] = configured_size
+        def normalize(settings):
+            settings = deepcopy(settings)
+            settings["lod_feedback_mode"] = "full"
+            upscale = settings.setdefault("upscale", {})
+            upscale["scale"] = step
+            if modern:
+                for key, val in dict(tile=192, overlap=20, tile_pad=16, force_tiling=True).items():
+                    upscale.setdefault(key, val)
+            if settings.get("refinement"):
+                options = settings["refinement"].setdefault("options", {})
+                if not options.get("prompt_to"):
+                    options.setdefault("prompt_strength", .5)
+            settings["lod_generation"] = "structure_detail" if modern else "exact_parent"
+            if modern:
+                settings["lod_generated_size"] = configured_size
+            return settings
+
+        config = normalize(config)
         stack = _stack_identity(config)
         unprompted = _stack_identity({**config, "refinement": None, "mask_sha256": None})
         stage_key = json.dumps({k: config[k] for k in
@@ -1175,6 +1214,11 @@ class RasterDetail:
                 raise ValueError("RasterMoves depth target lies beyond the configured depth stack")
             last = max(int(k) for k in targets)-1
         births = [layer_zoom(i) for i in range(last+1)]
+        trees = None
+        if branches is not None:
+            trees = DepthLineage(config, branches, lambda z: layer_for_zoom(z, first, step),
+                                 _stack_identity, start=0, normalize=normalize, birth_zoom=layer_zoom)
+        branch_stack = stack if trees is None else trees.key(last)
         # Cadence does not prebuild a list: the modern layout is only used by
         # coverage or by the new authored geometry mode.
         layout = main_footprints(births, tuple(.5+a for a in anchor), targets) if planned_geometry else ()
@@ -1202,7 +1246,7 @@ class RasterDetail:
             return image.transform(image_size, Image.Transform.AFFINE,
                                    ((c-a)*w/image_size[0], 0, a*w, 0, (d-b)*h/image_size[1], b*h), resample)
 
-        def generate(parent, i, rect=None):
+        def generate(parent, i, rect=None, *, cfg=config):
             def source_mask(output_size, mask):
                 if mask.size != (source.width, source.height):
                     raise ValueError("RasterMoves protection mask must match the original source dimensions")
@@ -1210,16 +1254,16 @@ class RasterDetail:
                     return registered_crop(mask, output_size, rect, Footprint(0.,0.,1.))
                 return sample(mask, output_size, layer_zoom(i))
 
-            settings = depth_settings(config, i)
+            settings = depth_settings(cfg, i)
             seed = None
-            if config.get("seed_scope", "shared") == "spatial" and "seed" not in settings:
+            if cfg.get("seed_scope", "shared") == "spatial" and "seed" not in settings:
                 if rect is None or rect == layout[i]:
                     seed = i, 0, 0
                 else:
                     seed = (i, round((rect.x-layout[i].x)/rect.side * 65536),
                             round((rect.y-layout[i].y)/rect.side * 65536))
-            image = make_zoom_depth(self.engine, parent, config, settings, source_mask, seed, gain=gain)
-            if config.get("refinement") and (settings["structure_strength"] or settings["detail_strength"]):
+            image = make_zoom_depth(self.engine, parent, cfg, settings, source_mask, seed, gain=gain)
+            if cfg.get("refinement") and (settings["structure_strength"] or settings["detail_strength"]):
                 self.refined_by_depth[i] += 1
             return image
 
@@ -1232,13 +1276,17 @@ class RasterDetail:
                 self.cache.popitem(last=False)
             return self.cache[key]
 
-        def make_layer(i):
+        def make_layer(i, version=None):
             nonlocal hits
             if i < 0:
                 return get_source()
             lineage = layout[:i+1] if targets else ()
-            key = (("exact-full", source_key, unprompted) if i == 0 and not modern else
-                   ("exact-depth", source_key, stack, tuple(size), anchor, first, gain, generation_key, i, lineage))
+            version_key = stack if trees is None else trees.key(i, version)
+            key = (("exact-full", source_key, unprompted if trees is None else version_key)
+                   if i == 0 and not modern else
+                   ("exact-depth", source_key, version_key, tuple(size), anchor, first, gain,
+                    generation_key, i, lineage))
+            cfg = config if trees is None else trees.config(i, version)
             if key in self.cache:
                 hits += 1
                 self.cache.move_to_end(key)
@@ -1247,7 +1295,7 @@ class RasterDetail:
                 if i == 0:
                     parent = get_source().resize(working_size, Image.Resampling.LANCZOS)
                 else:
-                    previous = make_layer(i-1)
+                    previous = make_layer(i-1, version)
                     if targets:
                         parent = registered_crop(previous, working_size, layout[i], layout[i-1])
                     else:
@@ -1258,11 +1306,17 @@ class RasterDetail:
                             working_size, Image.Transform.AFFINE, (w/working_size[0], 0, x, 0, h/working_size[1], y),
                             Image.Resampling.BICUBIC,
                         )
-                image = generate(parent, i, layout[i] if targets else None)
+                if trees is not None:
+                    self.engine.configure(cfg)
+                image = generate(parent, i, layout[i] if targets else None, cfg=cfg)
             elif i == 0:
+                if trees is not None:
+                    self.engine.configure(cfg)
                 image = self.engine.tile(get_source(), refine=False, full_frame=True)
             else:
-                prior = make_layer(i-1)
+                prior = make_layer(i-1, version)
+                if trees is not None:
+                    self.engine.configure(cfg)
                 birth = layer_zoom(i)
                 parent = sample(prior, size, birth/layer_zoom(i-1))
 
@@ -1271,7 +1325,7 @@ class RasterDetail:
                         raise ValueError("RasterMoves protection mask must match the original source dimensions")
                     return sample(mask, output_size, birth)
 
-                seed = (i, 0, 0) if config.get("seed_scope", "shared") == "spatial" else None
+                seed = (i, 0, 0) if cfg.get("seed_scope", "shared") == "spatial" else None
                 image = self.engine.tile(parent, source_mask, coordinates=seed, exact_gain=gain)
                 if (self.engine.last_report.get("refinement") or {}).get("generative"):
                     self.refined_by_depth[i] += 1
@@ -1279,10 +1333,31 @@ class RasterDetail:
                                                        (size[0]*step, size[1]*step))
             return insert(key, image, i, expected)
 
+        def display_layer(i):
+            if trees is None:
+                return make_layer(i)
+            # Always prepare the active branch. Blend for display only; no
+            # partially-visible or mixed layer becomes a parent crop.
+            active = make_layer(i)
+            weights = trees.visible(i)
+            if all(trees.key(i, version) == trees.key(i) for version, _ in weights):
+                return active
+            version, total = weights[0]
+            image = make_layer(i, version)
+            if len(weights) == 1:
+                return image
+            blended = image.convert("RGBa")
+            for version, weight in weights[1:]:
+                total += weight
+                pixels = make_layer(i, version).convert("RGBa")
+                blended = Image.blend(blended, pixels, weight / total)
+            return blended.convert("RGBA")
+
         if coverage:
-            # Build/read the original route first. Branches cannot mutate it.
-            layers = [make_layer(i) for i in range(last+1)]
-            texture_key = source_key, stack, generation_key, tuple(size), anchor, first, gain, layout
+            layers = [display_layer(i) for i in range(last+1)]
+            texture_key = source_key, branch_stack, generation_key, tuple(size), anchor, first, gain, layout
+            if trees is not None:
+                texture_key += (tuple(tuple(trees.visible(i)) for i in range(last+1)),)
             canvas = None
             if pan_plan and pan_plan.paths:
                 pan_key = texture_key, pan_plan, overlap
@@ -1333,19 +1408,19 @@ class RasterDetail:
                     raise ValueError("RasterMoves exact fade clock disagrees with the current zoom")
             else:
                 opacity, interval = distance_fallback(zoom, first, step, level), None
-            top = sample(make_layer(level), size, zoom/layer_zoom(level))
+            top = sample(display_layer(level), size, zoom/layer_zoom(level))
             if opacity < 1:
                 lower = (original_render() if level == 0 else
-                         sample(make_layer(level-1), size, zoom/layer_zoom(level-1)))
+                         sample(display_layer(level-1), size, zoom/layer_zoom(level-1)))
                 top = (lower if opacity == 0 else
                        Image.blend(lower.convert("RGBa"), top.convert("RGBa"), opacity).convert("RGBA"))
             strengths = {level: opacity}
         if self.engine.generated_tiles != before:
-            self.stack_reports[stack] = deepcopy(self.engine.last_report)
-            self.stack_reports.move_to_end(stack)
+            self.stack_reports[branch_stack] = deepcopy(self.engine.last_report)
+            self.stack_reports.move_to_end(branch_stack)
         while len(self.stack_reports) > config.get("cache_tiles", 128):
             self.stack_reports.popitem(last=False)
-        self.sample = dict(strategy="exact", stack_sha256=stack, depth_step=step,
+        self.sample = dict(strategy="exact", stack_sha256=branch_stack, depth_step=step,
                            lod_feedback_mode="full", lod_composite="replace", lod_first_zoom=first,
                            lod_blend_frames=interval, visible_depth_opacity=strengths,
                            lod_reveal="coverage" if coverage else "cadence",
@@ -1355,6 +1430,8 @@ class RasterDetail:
                            generated_depth_size=list(configured_size),
                            model_calls=self.engine.generated_tiles-before, new_tiles=sum(new.values()),
                            new_tiles_by_depth=dict(new), reused_tiles=hits)
+        if trees is not None:
+            self.sample["depth_tree"] = trees.report()
         if layout:
             self.sample["depth_footprints"] = [[r.x,r.y,r.side] for r in layout]
         if pan_plan is not None:

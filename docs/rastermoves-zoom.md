@@ -184,6 +184,60 @@ the full-frame pre-upscale used by the fixed-stack strategy.
 
 See the [timeline example](../examples/raster-pan/timeline-graph.json). The [continuous Christmas Tat flight](../examples/christmas-tat-continuous-pan/) rebuilds a smooth ping-pong camera flight from the cover and camera keys, generating both endpoint depth stacks and the full transit coverage without a pre-rendered underlay.
 
+## Branch the depth tree with a model keyframe
+
+Use `depth_tree` inside `rastermoves_zoom` when a model change should affect
+only new zoom detail. This is different from `timeline`, which changes the
+model settings for the whole stack evaluated on the current frame.
+
+```json
+{
+  "depth_tree": {
+    "clock": "output_seconds",
+    "keyframes": [
+      {"at": 3.0, "set": {
+        "refinement": {"options": {
+          "prompt": "Celtic knot", "seed": 39, "strength": 0.55, "steps": 12
+        }}
+      }},
+      {"at": 7.5, "set": {
+        "refinement": {"options": {"prompt": "fractal copper filaments", "guidance": 4.0}}
+      }}
+    ]
+  }
+}
+```
+
+Define the base session and refiner as usual. Sparse settings accumulate:
+the second key above changes the prompt and guidance, keeping seed 39 and
+12 steps. Keys can also change model or refiner IDs, model file/pin, device,
+precision, scheduler, tiling options, and per-depth structure/detail
+settings. A nested `null` clears an inherited option (for example an old
+`session.model_file` when switching to a catalogue model; clear its
+`model_sha256` pin too). Explicit per-depth overrides still take precedence.
+
+The key uses the current depth required by the authored camera at `at`.
+That depth and its ancestors remain unchanged; each deeper crop takes the
+actual unblended pixels from its parent and uses the new model settings.
+While holding the same zoom, the key does not swap the picture. On the
+fixed coverage path, already-visible lookahead detail blends into the new
+branch as the camera reaches the next depth. Once that blend completes,
+pulling back does not undo it. Seeking reconstructs the same tree for the
+requested time. Cache identity includes the full sequence of ancestors.
+
+Both fixed zooms and the on-demand tile path support this. Use an authored
+`field_camera_timeline` on the same clock, in `hold` mode (you can keyframe
+an out-and-back or a ping-pong explicitly). Live overrides of that camera
+or its RasterMoves settings, the separate model `timeline`, eager tile
+prebuild, a manual `lod_pan_window`, and regional fade are not supported in
+branch mode. For pan coverage use `strategy: "timeline"` instead of a
+manual window. Switching models must not change the effective upscale
+geometry; choose matching scale and compatible model weights. For
+stage-specific overrides on the tiled path, enable
+`lod_generation: "structure_detail"` on the base timeline configuration.
+Use a stable source image when you want unchanged parent pixels across
+frames. Reports list the active keyframes' parent depths in `depth_tree`.
+
 ## Tiled strategy
 
 **Tiled RasterMoves is not initialized at or below native 1:1.** Frames on this
