@@ -165,6 +165,7 @@ def load_atlases(manifest, *, require_matched_detail=False):
             "anchor-detail-world-grid-strands-v1",
             "anchor-detail-world-grid-strands-guarded-v2",
             "anchor-detail-world-grid-crossing-v1",
+            "shared-native-parent-sweep-v1",
         }
         or data.get("pixels_per_normal_tile") != 1536
         or data.get("detail_strength") != (0.67 if data.get("detail_pass") == "anchor-detail-world-grid-crossing-v1" else 0.50)
@@ -187,6 +188,13 @@ def load_atlases(manifest, *, require_matched_detail=False):
                 if abs(im.width - w * density) > 1e-6 or abs(im.height - h * density) > 1e-6:
                     raise ValueError(f"Matched atlas was rescaled or misplaced: {path}")
             layers.append(RegisteredTile(Rect(x, y, x + w, y + h), row["zoom"], im.convert("RGB")))
+    if data.get("detail_pass") == "shared-native-parent-sweep-v1":
+        from framerudiments.raster_native_sweep import verify_stitched_atlases
+
+        plan = data["atlas_plan"]
+        x, y, w, h = plan["source_xywh"]
+        verify_stitched_atlases(layers, Rect(x, y, x+w, y+h), plan["output_depths"],
+                                data["pixels_per_normal_tile"])
     return layers
 
 

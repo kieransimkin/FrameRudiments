@@ -60,7 +60,8 @@ def camera(config):
 
 def build(
     source, config, output, work, models, threads, *, offline=False, strand_detail=False,
-    fine_detail_only=False, legacy_regions=False, fresh_images=False, diffusion_device=None, shared_pan_joins=False
+    fine_detail_only=False, legacy_regions=False, fresh_images=False, diffusion_device=None, shared_pan_joins=False,
+    legacy_pan_atlas=False
 ):
     if threads < 1:
         raise ValueError("Use at least one CPU thread.")
@@ -96,32 +97,42 @@ def build(
     if not legacy_regions:
         final_dir = final_dir.with_name("swept-"+final_dir.name)
     join_manifest = None
+    native = not (legacy_pan_atlas or legacy_regions or shared_pan_joins or strand_detail or fine_detail_only
+                  or isinstance(flight, ZoomOutFlight))
+    engine = draft = None
     with ExitStack() as stack:
         recipe = ModelRecipe(stack, span, sd, threads, device=diffusion_device)
         assets = build_depths(cover, digest(source), depths, prompt, work / "anchors", recipe)
         anchors = normal_tiles(project, assets)
-        if legacy_regions:
-            generate(project,assets,draft_dir,span,sd,1024,3.15,flight=flight,recipe=recipe)
-        else:
-            generate_swept(anchors,shutter_poses(project,flight),draft_dir,span,sd,prompt,recipe=recipe)
-        draft = load_atlases(draft_dir / "atlases.json")
-        engine = AlignedDetail(
-            recipe, anchors, draft, prompt, final_dir / "detail-cache",
-            strand_detail=strand_detail, fine_detail_only=fine_detail_only,
-        )
-        refine_all(engine, draft, final_dir)
-        if shared_pan_joins:
-            from shared_pan_joins import build_shared_joins
+        if native:
+            from native_pan_sweep import build_native_sweep
 
-            join_manifest = build_shared_joins(
-                config, flight, anchors, final_dir / "atlases.json", work / "shared-pan-joins", recipe
+            atlas_manifest = build_native_sweep(project, flight, anchors, work / "shared-native-pan", recipe)
+        else:
+            if legacy_regions:
+                generate(project, assets, draft_dir, span, sd, 1024, 3.15, flight=flight, recipe=recipe)
+            else:
+                generate_swept(anchors, shutter_poses(project, flight), draft_dir, span, sd, prompt, recipe=recipe)
+            draft = load_atlases(draft_dir / "atlases.json")
+            engine = AlignedDetail(
+                recipe, anchors, draft, prompt, final_dir / "detail-cache",
+                strand_detail=strand_detail, fine_detail_only=fine_detail_only,
             )
+            refine_all(engine, draft, final_dir)
+            atlas_manifest = final_dir / "atlases.json"
+            if shared_pan_joins:
+                from shared_pan_joins import build_shared_joins
+
+                join_manifest = build_shared_joins(
+                    config, flight, anchors, atlas_manifest, work / "shared-pan-joins", recipe
+                )
     # Release large model and atlas working sets before opening the renderer.
-    engine.residual.cache_clear()
+    if engine is not None:
+        engine.residual.cache_clear()
     del engine, anchors, draft, recipe
     args = SimpleNamespace(
         underlay=None,
-        atlas_manifest=final_dir / "atlases.json",
+        atlas_manifest=atlas_manifest,
         allow_structure_draft=False,
         output=output,
         extensions_from=None if legacy_regions else flight.start,
@@ -150,6 +161,7 @@ def main():
     detail_mode.add_argument("--strand-detail", action="store_true", help="Use the earlier guarded strand pass.")
     detail_mode.add_argument("--fine-detail-only", action="store_true", help="Use only the legacy fine-detail pass.")
     cli.add_argument("--shared-pan-joins", action="store_true", help="Generate shared-parent tiles over the two 32x joins.")
+    cli.add_argument("--legacy-pan-atlas", action="store_true", help="Restore the previous broad guide and crossing pass.")
     args = cli.parse_args()
     config = json.loads(args.timeline.read_text(encoding="utf-8"))
     if args.plan_only:
@@ -173,7 +185,7 @@ def main():
         args.source, config, args.output, work, args.model_dir, args.threads,
         offline=args.offline, strand_detail=args.strand_detail, fine_detail_only=args.fine_detail_only,
         legacy_regions=args.legacy_regions, fresh_images=args.fresh_images, diffusion_device=args.device,
-        shared_pan_joins=args.shared_pan_joins,
+        shared_pan_joins=args.shared_pan_joins, legacy_pan_atlas=args.legacy_pan_atlas,
     )
 
 

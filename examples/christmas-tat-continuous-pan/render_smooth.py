@@ -147,6 +147,7 @@ def render(args, config, flight, layers):
     tex = [StableTexture(tile.texture) for tile in layers]
     atlas = None
     intro_atlas = None
+    native_sweep = False
     extensions_from = getattr(args, "extensions_from", None)
     join_manifest = getattr(args, "join_manifest", None)
     if join_manifest and not args.atlas_manifest:
@@ -179,13 +180,26 @@ def render(args, config, flight, layers):
             for layer in layers
         ]
         extension = load_atlases(args.atlas_manifest, require_matched_detail=not args.allow_structure_draft)
+        native_sweep = json.loads(args.atlas_manifest.read_text(encoding="utf8")).get(
+            "detail_pass"
+        ) == "shared-native-parent-sweep-v1"
+        if native_sweep:
+            if join_manifest:
+                raise ValueError("A full native sweep cannot be combined with local join patches.")
+            extensions_from = flight.start if extensions_from is None else extensions_from
         if join_manifest:
             from shared_pan_joins import load_shared_joins
 
             extension.extend(load_shared_joins(join_manifest))
         if extensions_from is not None:
             intro_atlas = AtlasCompositor(registered)
-        if intro_atlas is not None and extension:
+        if native_sweep:
+            covered = {tile.zoom for tile in extension}
+            # Do not reinsert independently-generated anchors into a shared
+            # depth. They remain available for the intro and endpoint holds.
+            fallback = [tile for tile in registered if tile.zoom not in covered]
+            atlas = AtlasCompositor([*extension, *fallback], opacity=swept_pan_tile_opacity)
+        elif intro_atlas is not None and extension:
             atlas = AtlasCompositor([*extension, *registered], opacity=swept_pan_tile_opacity)
         else:
             atlas = AtlasCompositor([*extension, *registered])
@@ -305,8 +319,17 @@ def render(args, config, flight, layers):
                     # At each exact 32x endpoint keep the original anchor.
                     # The shared window takes over during motion, across both
                     # sides of the previous join, in either direction.
-                    weight = smooth(32 - z) if join_manifest else 1.0
-                    return compositor.draw(viewport(p, z), (side, side), z, background, join_strength=weight)
+                    weight = smooth(32 - z) if join_manifest or native_sweep else 1.0
+                    view = viewport(p, z)
+                    if native_sweep and compositor is atlas and weight < 1:
+                        # Blend the entire image at the anchors, never a
+                        # rectangle or a clipping-derived weight within it.
+                        old = intro_atlas.draw(view, (side, side), z, background)
+                        if weight <= 0:
+                            return old
+                        new = atlas.draw(view, (side, side), z, background)
+                        return old + weight * (new - old)
+                    return compositor.draw(view, (side, side), z, background, join_strength=weight)
                 return compose(layers, tex, side, p, z, background)
 
             marks = getattr(flight, "sharp_frames", {0, round(flight.start * fps), round(flight.end * fps)})

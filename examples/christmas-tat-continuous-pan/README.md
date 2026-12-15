@@ -299,3 +299,21 @@ Each join saves its 16× parent crop, the two overlapping 32× children,
 checksums and world coordinates. Use shared_join_times in a timeline to
 override the two local join centres. Existing sweeps without the flag
 retain the previous rendering behaviour.
+
+### Full shared-parent pan coverage (swept ping-pong default)
+
+The default starts from one registered ancestor covering the full pan. Each
+new stage uses overlapping native crops from the previous finished canvas,
+reapplies the timeline prompt, and stitches before writing any atlas pieces.
+Every overlapping output tile therefore refers to the same pixel values, not
+to two separate generations. The loader rejects gaps, missing depths,
+off-grid tiles, and disagreeing overlap pixels. During the pan it does not
+paste the old anchors into those shared levels. The opening zoom and exact
+32× holds still use the original anchors; the departure and arrival blend
+the full view, not rectangular detail patches.
+
+Use --legacy-pan-atlas to select the earlier wide guide and crossing detail.
+The existing --shared-pan-joins option keeps the older local two-window
+comparison available. The separate deep zoom-out example keeps its existing
+wide-footprint renderer. New output and generation checkpoints are isolated
+under shared-native-pan in the work directory.
