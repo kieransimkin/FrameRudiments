@@ -2,12 +2,11 @@
 
 import json
 from contextlib import ExitStack
-from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-from framerudiments.raster_pan_atlas import Rect, viewport
+from framerudiments.raster_pan_atlas import Rect
 from framerudiments.raster_swept_detail import partition_swept_plan, plan_swept_depths, upscale_swept_2x
 from generate_depths import Depth, ModelRecipe, SIDE, atomic_write, digest, pixels, save_json, writable_probe
 from framerudiments.raster_moves_monitor import (child_node, emit, emit_output, image_node, monitored_zoom,
@@ -42,16 +41,16 @@ def _keep_cores(guide, bounds, zoom, anchors):
         if anchor.zoom!=zoom:
             continue
         x,y=(anchor.bounds.x0-bounds.x0)*density,(anchor.bounds.y0-bounds.y0)*density
-        l,t,r,b=max(0,int(np.ceil(x))),max(0,int(np.ceil(y))),min(w,int(np.floor(x+SIDE))),min(h,int(np.floor(y+SIDE)))
-        if l>=r or t>=b:
+        left,t,r,b=max(0,int(np.ceil(x))),max(0,int(np.ceil(y))),min(w,int(np.floor(x+SIDE))),min(h,int(np.floor(y+SIDE)))
+        if left>=r or t>=b:
             continue
-        small=anchor.image.resize((r-l,b-t),Image.Resampling.LANCZOS,box=(l-x,t-y,r-x,b-y))
-        sx=np.arange(l,r)+.5-x
+        small=anchor.image.resize((r-left,b-t),Image.Resampling.LANCZOS,box=(left-x,t-y,r-x,b-y))
+        sx=np.arange(left,r)+.5-x
         sy=np.arange(t,b)+.5-y
         fx=np.clip(np.minimum(sx,SIDE-sx)/56,0,1)
         fy=np.clip(np.minimum(sy,SIDE-sy)/56,0,1)
         weight=(fy*fy*(3-2*fy))[:,None]*(fx*fx*(3-2*fx))[None,:]
-        view=data[t:b,l:r]
+        view=data[t:b,left:r]
         view+=weight[...,None]*(np.asarray(small,np.float32)-view)
     return Image.fromarray(np.uint8(np.clip(np.rint(data),0,255)))
 

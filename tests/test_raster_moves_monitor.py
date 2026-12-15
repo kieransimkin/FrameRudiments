@@ -41,7 +41,8 @@ def test_real_zoom_stitchers_archive_progressively(tmp_path, monkeypatch, native
     # Synthetic nonuniform parent; each model window uses exact 2x nearest.
     # Native window padding is exercised by the short dimension.
     parent = Image.fromarray(np.random.default_rng(44).integers(0,256,(19,73,3),dtype=np.uint8))
-    upscale = lambda im: im.resize((im.width*2, im.height*2), Image.Resampling.NEAREST)
+    def upscale(im):
+        return im.resize((im.width*2, im.height*2), Image.Resampling.NEAREST)
     expected = upscale(parent)
     snapshots = []
 
@@ -87,11 +88,14 @@ def test_current_zoom_out_plan():
     poses=[]
     for frame in range(9*60+1):
         for offset in (-.3,0,.3):
-            u=float(np.clip((frame+offset)/(9*60),0,1)); a=u**3*(10+u*(-15+6*u))
+            u=float(np.clip((frame+offset)/(9*60),0,1))
+            a=u**3*(10+u*(-15+6*u))
             poses.append((first+np.array((6*a/peak,0.0)),peak/4**a))
     anchors=[]
     for i in range(int(peak).bit_length()):
-        z=2**i; w=1/z; x,y=anchor*(1-w)
+        z=2**i
+        w=1/z
+        x,y=anchor*(1-w)
         anchors.append((z,Rect(x,y,x+w,y+w)))
     plan=plan_swept_depths(poses, anchors)
     parts=partition_swept_plan(plan)

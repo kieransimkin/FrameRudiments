@@ -1,3 +1,21 @@
+# FrameRudiments 1.6.0
+
+- Add procedural imagery and camera tools, including fractal families, orbit
+  traps, cellular automata, planar maps, voxel fields and field choreography.
+  See [procedural imagery](docs/procedural-imagery.md) and the
+  [fractal library](docs/fractal-library.md).
+- Expand registered raster detail, swept pan atlases, native parent crops,
+  persistent depth compositing and zoom-out camera paths. Include reproducible
+  Christmas Tat deep-zoom examples and supporting regressions.
+  See [RasterMoves zoom](docs/rastermoves-zoom.md).
+- Add procedural space-flight examples and gallery integration.
+  See [space flythrough](docs/space-flythrough.md).
+- Integrate FrameRudiments asset and bitmap publishing with its own VibeFlow
+  producer; pin the published VibeFlow 0.3.0 transport.
+  See [asset IPC](docs/asset-ipc.md).
+- Correct lint errors in raster-pan examples and their tests without changing
+  their intended numerical operations or coverage assertions.
+
 # FrameRudiments 1.5.2
 
 - Accelerate channel-separable brightness, contrast, gamma and posterization

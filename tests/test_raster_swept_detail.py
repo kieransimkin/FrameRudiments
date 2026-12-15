@@ -78,11 +78,11 @@ def test_panorama_shards_cover_the_whole_integer_footprint():
     plan=plan_swept_depths([((.2,.5),8),((.8,.5),8)],anchors,side=32)
     parts=partition_swept_plan(plan,side=32,atlas_pixels=5000,overlap_pixels=12)
     assert len(parts)>1
-    l,t,r,b=plan.parent_box
-    coverage=np.zeros((b-t,r-l),dtype=int)
+    left,t,r,b=plan.parent_box
+    coverage=np.zeros((b-t,r-left),dtype=int)
     for part in parts:
         x,y,u,v=part.parent_box
-        coverage[y-t:v-t,x-l:u-l]+=1
+        coverage[y-t:v-t,x-left:u-left]+=1
         assert (u-x)*(v-y)*64 <= 5000
         assert plan.bounds.contains(part.bounds)
     assert (coverage>=1).all() and (coverage>1).any()
@@ -106,9 +106,12 @@ def test_swept_generation_is_registered_and_resumable(example,tmp_path):
              RegisteredTile(Rect(.17,.17,.42,.42),4,im,core=True)]
     class Model:
         identity={"test":"model"}
-        def __init__(self): self.up=self; self.calls=[]
+        def __init__(self):
+            self.up=self
+            self.calls=[]
         def edit(self,image,seed,steps,strength,*,prompt):
-            self.calls.append((strength,prompt)); return image
+            self.calls.append((strength,prompt))
+            return image
         def upscale_image(self,source,**options):
             return source.resize((source.width*2,source.height*2),Image.Resampling.NEAREST)
     m=Model()

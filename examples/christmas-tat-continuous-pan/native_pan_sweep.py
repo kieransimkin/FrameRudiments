@@ -107,7 +107,8 @@ def build_native_sweep(project, flight, anchors, output, recipe):
                 return path
             with child_node(name, f"{z}× native parent window {box[:2]}", "window"):
                 image, _ = recipe(crop, depth, project["prompt"])
-                if image.size == (SIDE, SIDE): emit_output(image)
+                if image.size == (SIDE, SIDE):
+                    emit_output(image)
             if image.size != (SIDE, SIDE):
                 raise ValueError("Native sweep expects an exact-size model result.")
             atomic_write(path, lambda p: image.save(p, format="PNG", compress_level=2))
