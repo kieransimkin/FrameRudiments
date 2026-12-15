@@ -186,6 +186,7 @@ def test_spatial_seeding_passed_to_actual_model_slots_and_refiner_root_is_restor
     rt.close()
 
 
+@pytest.mark.live_raster_weights
 def test_real_deterministic_model_seed_modulation_does_not_rebuild_stack():
     model = os.environ.get("FRAMERUDIMENTS_RASTERMOVES_TEST_MODEL")
     if not model:

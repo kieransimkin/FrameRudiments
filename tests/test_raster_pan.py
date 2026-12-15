@@ -123,6 +123,7 @@ def test_off_depth_pan_does_not_fall_back_to_unrelated_tiles():
         graph.render({"src":Image.new("RGBA",(12,12))},context=SimpleNamespace(output_seconds=0))
 
 
+@pytest.mark.live_raster_weights
 def test_real_onnx_pans_at_fixed_density_when_weights_are_supplied(monkeypatch):
     import os
 

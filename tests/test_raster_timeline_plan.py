@@ -204,6 +204,7 @@ def test_tile_stages_inherit_unblended_parent_and_per_depth_prompt(monkeypatch):
         assert len(calls) == 2
 
 
+@pytest.mark.live_raster_weights
 def test_keyframed_pan_and_zoom_with_native_span(monkeypatch):
     import os
 

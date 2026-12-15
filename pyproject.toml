@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "framerudiments"
-version = "1.6.0"
+version = "1.6.1"
 description = "Deterministic Shorts and lyric visualisers using DanceRudiments and StemLab evidence."
 requires-python = ">=3.11"
 readme = "README.md"
@@ -54,7 +54,10 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-markers = ["isf_gl: requires a working native ISF OpenGL context"]
+markers = [
+    "isf_gl: requires a working native ISF OpenGL context",
+    "live_raster_weights: requires externally supplied RasterMoves model weights",
+]
 
 [tool.ruff]
 line-length = 110

@@ -129,7 +129,7 @@ class DeepZoomBitmap:
             return None
         lw, lh = self.level_size(level)
         # Include the bicubic halo even when the view straddles a tile seam.
-        halo = 0 if step == 1 and left.is_integer() and top.is_integer() else 2
+        halo = 0 if step == 1 and left == int(left) and top == int(top) else 2
         roi = (max(0, floor(left+x0*step)-halo), max(0, floor(top+y0*step)-halo),
                min(lw, ceil(left+x1*step)+halo), min(lh, ceil(top+y1*step)+halo))
         return TileWindow(level, (x0, y0, x1, y1), left, top, step, roi)
@@ -208,7 +208,7 @@ class DeepZoomBitmap:
         if prepare is not None:
             roi = prepare(roi)
         delta_x, delta_y = plan.left + x0*plan.step - left, plan.top + y0*plan.step - top
-        if plan.step == 1 and delta_x.is_integer() and delta_y.is_integer():
+        if plan.step == 1 and delta_x == int(delta_x) and delta_y == int(delta_y):
             ox, oy = int(delta_x), int(delta_y)
             view = roi.crop((ox, oy, ox+x1-x0, oy+y1-y0))
         else:
