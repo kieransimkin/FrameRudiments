@@ -230,6 +230,18 @@ change. It does not override `refinement.options.prompt_strength`, the
 native model's prompt-conditioning setting, or `lod_detail_strength`.
 Use per-depth `structure_strength` values for a ramp across the first few
 generated images, then set `lod_structure_strength` as the value to hold.
+Each effective model-setting change restarts the strength ramp. For example,
+after a prompt change at 64× with 2× depth steps, 128× takes strength row 1,
+256× takes row 2 and 512× takes row 3. The shared 64× parent keeps its old
+settings. A repeated identical setting or a camera reversal alone does
+not restart the ramp. Seeking resolves the same settings in either direction.
+
+Both the built-in structure ramp and authored `structure_strength` and
+`detail_strength` rows use this local position. Fixed strengths stay fixed.
+Seeds and per-depth prompt overrides keep their absolute depth. Custom
+generators should use `lineage.settings(depth)` for the resolved stages and
+`lineage.config(depth)` for the model session and native refiner options.
+Use `lineage.key(depth)` to validate cached images.
 Keys can also change model or refiner IDs, model file/pin, device,
 precision, scheduler, tiling options, and per-depth structure/detail
 settings. A nested `null` clears an inherited option (for example an old

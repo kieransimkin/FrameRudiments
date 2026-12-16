@@ -5,6 +5,7 @@ from hashlib import sha256
 
 from .fractal_camera import CAMERA_CLOCKS
 from .io import fields, number
+from .raster_depth_generation import depth_settings
 from .raster_detail_controls import _merge, detail_profile
 
 BRANCH_KEY = "depth_tree"
@@ -81,22 +82,34 @@ class DepthLineage:
         self.prefix = {}
         self.identity = identity
         self.rows = []
+        previous = base
         for zoom, peak, config in branches:
+            config = normalize(config)
+            if config == previous:
+                continue
+            previous = config
             root = depth_at(zoom)
             amount = 1.
             if birth_zoom is not None:
                 end = birth_zoom(root + 1)
                 t = min(1., max(0., (peak - zoom) / (end - zoom))) if end > zoom else float(peak > zoom)
                 amount = t*t*(3.-2.*t)
-            config = normalize(config)
             self.rows.append((root, amount, config))
 
-    def config(self, depth, version=None):
+    def _resolve(self, depth, version=None):
         count = len(self.rows) if version is None else version
         for root, _, config in reversed(self.rows[:count]):
             if depth > root:
-                return config
-        return self.base
+                return config, depth - root - 1
+        return self.base, depth - self.start
+
+    def config(self, depth, version=None):
+        return self._resolve(depth, version)[0]
+
+    def settings(self, depth, version=None):
+        """The first generated child after a model change uses ramp position one."""
+        config, position = self._resolve(depth, version)
+        return depth_settings(config, depth - self.start, ramp_index=position)
 
     def key(self, depth, version=None):
         version = len(self.rows) if version is None else version
@@ -104,7 +117,10 @@ class DepthLineage:
             entry = version, level
             if entry not in self.prefix:
                 parent = self.prefix.get((version, level-1), "")
-                identity = self.identity(self.config(level, version))
+                config, position = self._resolve(level, version)
+                identity = self.identity(config)
+                if position != level - self.start:
+                    identity += f":ramp:{position}"
                 self.prefix[entry] = sha256((parent + identity).encode("ascii")).hexdigest()
         return self.prefix.get((version, depth), "")
 

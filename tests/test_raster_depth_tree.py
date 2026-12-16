@@ -134,6 +134,56 @@ def test_equal_settings_do_not_alias_across_different_ancestry():
     assert chain.key(3) != shallow.key(3)
 
 
+@pytest.mark.parametrize("strategy", ["exact", "tiled", "timeline"])
+def test_key_replays_strength_rows_in_real_generation(monkeypatch, strategy):
+    calls = []
+
+    def generate(engine, parent, cfg, settings, mask, coordinates, *, gain):
+        calls.append((settings["detail_prompt"], settings["structure_strength"], settings["detail_strength"]))
+        return parent.resize((parent.width * 2, parent.height * 2))
+
+    monkeypatch.setattr("framerudiments.raster_detail.make_zoom_depth", generate)
+    spec = scene(strategy)
+    cfg = spec["nodes"][1]["rastermoves_zoom"]
+    cfg.update(lod_generation="structure_detail", lod_structure_strength=.75,
+               lod_depth_settings={"1": {"structure_strength": .05, "detail_strength": .2},
+                                   "2": {"structure_strength": .15, "detail_strength": .4}})
+    with closing(EffectGraph(spec)) as g:
+        frame(g, 4)
+        changed = [c[1:] for c in calls if c[0] == "Celtic knot"]
+        assert changed == [(.05, .2), (.15, .4)]
+        frame(g, 1.25)
+        frame(g, 4)
+        assert [c[1:] for c in calls if c[0] == "Celtic knot"] == changed
+
+
+def test_nested_strength_restarts_preserve_absolute_overrides_and_versions():
+    base = {"lod_depth_settings": {"1": {"seed": 42, "structure_prompt": "opening"},
+                                   "9": {"detail_prompt": "ninth", "seed": 80}}}
+    first = dict(base, refinement={"options": {"prompt": "new"}})
+    second = dict(base, refinement={"options": {"prompt": "new", "steps": 8}})
+    tree = DepthLineage(base, [(6, 9, first), (7, 9, deepcopy(first)), (8, 9, second)],
+                        int, _stack_identity, start=0)
+    assert len(tree.rows) == 2
+    assert tree.settings(6) == tree.settings(6, 0)
+    assert tree.key(6) == tree.key(6, 0)
+    assert tree.settings(7)["seed"] == 2035
+    assert tree.settings(7)["structure_prompt"] == "new"
+    assert tree.settings(8)["detail_prompt"] == "ninth"
+    assert tree.settings(8)["seed"] == 80
+    assert [tree.settings(i)["structure_strength"] for i in (7, 8, 9, 10)] == [.05, .175, .05, .175]
+    assert tree.settings(9, 1)["structure_strength"] == .30
+    assert tree.settings(9, 0)["structure_strength"] == .55
+
+
+def test_return_to_initial_model_at_same_root_does_not_reuse_full_strength_cache():
+    tree = DepthLineage({}, [(6, 7, {"session": {"model": "other"}}), (6, 7, {})],
+                        int, _stack_identity, start=0)
+    assert tree.key(6) == tree.key(6, 0)
+    assert tree.key(7) != tree.key(7, 0)
+    assert tree.settings(7)["structure_strength"] == .05
+
+
 @pytest.mark.parametrize("invalid,match", [
     ("clock", "same clock"),
     ("scale", "geometry"),
