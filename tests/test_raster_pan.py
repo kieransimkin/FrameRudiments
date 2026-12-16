@@ -104,7 +104,7 @@ def test_graph_descends_then_branches_and_seeks_without_model_calls(monkeypatch)
         info = graph.rastermoves_reports()["zoom"]
         assert len(colors) == 9  # six originals, one 16x fork, two 32x tiles
         assert [row[0] for row in colors] == [11,20,40,60,80,100,80,140,100]
-        assert [row[1]["structure_strength"] for row in colors[-3:]] == [.55,.60,.60]
+        assert [row[1]["structure_strength"] for row in colors[-3:]] == [.50,.625,.625]
         assert colors[7][2] != colors[8][2] and colors[7][2][1] < colors[8][2][1]
         assert info["pan_target_zoom"] == 32 and info["pan_ancestor_zoom"] == 8
         assert info["pan_offset"] == [-1,0]

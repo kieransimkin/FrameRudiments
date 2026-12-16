@@ -65,3 +65,35 @@ frame count, timestamps and a full independent decode, promotes the file
 to its final name and publishes one final video asset to VibeFlow. A
 failed encode or validation never emits a final-video event. The local
 tray must be subscribed to receive the asset; delivery is best-effort.
+
+## Recover a missed zoom
+
+FrameRudiments requests VibeFlow startup when a producer starts. A
+registered endpoint alone cannot confirm a live subscription. A sandbox
+or a separate desktop can prevent the startup lock or pipe from opening.
+Leave account permissions intact. The desktop producer can replay outputs
+through the ordinary VibeFlow service.
+
+1. Create a private, empty, ordinary folder accessible to both processes.
+   Set `FRAMERUDIMENTS_ZOOM_OUTBOX` to its absolute path in the render
+   process. Use one folder per trusted job. Allow extra space for each
+   queued PNG and MP4. Leave the variable unset to avoid offline copies.
+2. On the signed-in desktop, run
+   `framerudiments-zoom-tray /absolute/path/to/folder --watch`.
+   This requests tray startup and waits for bitmap and asset subscriptions.
+   Omit `--watch` for a single pass. Stop watching with Ctrl+C.
+3. Check the confirmed archive IDs and the tray's popup setting. A
+   subscriber can archive events while notifications are paused.
+
+The queue covers final registered zoom images up to 16 megapixels and
+completed MP4 exports up to 512 MiB. A dedicated render process should
+set this option because all its completed MP4s are eligible. It excludes
+model intermediates and input paths. `FRAMERUDIMENTS_ASSETS=0` disables
+offline copies. Directly subscribed channels stay live.
+
+Use a unique workflow ID for each job. Keep each node tied to one final
+image. The desktop checks workflow identity and decoded pixels or the
+movie SHA-256 before replacing queued payloads with small .sent receipts.
+If the process stops, inspect the partial queue and archive before resuming.
+Only remove a stale .zoom-replay.lock after confirming its owner has exited.
+Do not load an outbox from an untrusted source.

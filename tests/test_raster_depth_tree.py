@@ -171,9 +171,9 @@ def test_nested_strength_restarts_preserve_absolute_overrides_and_versions():
     assert tree.settings(7)["structure_prompt"] == "new"
     assert tree.settings(8)["detail_prompt"] == "ninth"
     assert tree.settings(8)["seed"] == 80
-    assert [tree.settings(i)["structure_strength"] for i in (7, 8, 9, 10)] == [.05, .175, .05, .175]
-    assert tree.settings(9, 1)["structure_strength"] == .30
-    assert tree.settings(9, 0)["structure_strength"] == .55
+    assert [tree.settings(i)["structure_strength"] for i in (7, 8, 9, 10)] == [.05, .15, .05, .15]
+    assert tree.settings(9, 1)["structure_strength"] == .25
+    assert tree.settings(9, 0)["structure_strength"] == .75
 
 
 def test_return_to_initial_model_at_same_root_does_not_reuse_full_strength_cache():

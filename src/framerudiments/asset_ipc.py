@@ -83,20 +83,26 @@ def asset_file(path, *, kind=None, stage="final", name=None):
     """Publish a completed regular file of any type after its writer has closed.
 
     The renderer remains authoritative. Transport errors do not invalidate a
-    generated asset, and no file is read when nobody subscribes to assets.
+    generated asset. Offline copies of final MP4s require explicit opt-in.
     """
     moves = _moves() if os.environ.get("FRAMERUDIMENTS_ASSETS") != "0" else None
     if moves is None:
         return False
     try:
         moves.ensure_service(producer=PRODUCER)
-        if not moves.has_subscribers(producer=PRODUCER, assets=True):
+        live = moves.has_subscribers(producer=PRODUCER, assets=True)
+        if not live and not (stage == "final" and os.getenv("FRAMERUDIMENTS_ZOOM_OUTBOX")):
             return False
         path = Path(path).absolute()
         # Never expose private staging paths or temporary partial outputs.
         if any(part.startswith((".fr-", ".pending-")) for part in path.parts) or path.name.startswith("."):
             return False
         if path.suffix.lower() in {".part", ".partial", ".tmp", ".lock"}:
+            return False
+        if not live:
+            if path.suffix.lower() == ".mp4" and kind in (None, "video"):
+                from .zoom_tray import outbox, queue_movie
+                queue_movie(outbox(), path)
             return False
         signature = _signature(path)
         if signature is None:
