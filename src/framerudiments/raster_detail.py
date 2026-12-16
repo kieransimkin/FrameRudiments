@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter, OrderedDict
 from copy import deepcopy
 from dataclasses import replace
+from functools import partial
 from hashlib import sha256 as digest
 from math import ceil, floor, isclose, log2
 import os
@@ -153,9 +154,10 @@ def _path(value):
 
 def validate_detail(config):
     fields(config, TOP | META, DETAIL_KEY)
-    _validate_effective({k: v for k, v in config.items() if k not in META})
+    validate = partial(_validate_effective, branching=BRANCH_KEY in config)
+    validate({k: v for k, v in config.items() if k not in META})
     if META & config.keys():
-        validate_detail_motion(config, _validate_effective)
+        validate_detail_motion(config, validate)
     if BRANCH_KEY in config:
         raster_depth_tree(config)
 
@@ -166,10 +168,10 @@ def raster_depth_tree(config, camera=None):
     effective = detail_profile(config)
     if effective.get("lod_prebuild") or effective.keys() & {"lod_pan_window", "lod_region_pixels"}:
         raise ValueError("RasterMoves depth_tree uses on-demand timeline tiles, not fixed pan or regional reveal")
-    return RasterDepthTree(config, camera, validator=_validate_effective)
+    return RasterDepthTree(config, camera, validator=partial(_validate_effective, branching=True))
 
 
-def _validate_effective(config):
+def _validate_effective(config, *, branching=False):
     fields(config, TOP, DETAIL_KEY)
     if config.get("strategy", "auto") not in ("auto", "exact", "tiled", "timeline"):
         raise ValueError("RasterMoves strategy must be auto, exact, tiled or timeline")
@@ -198,11 +200,12 @@ def _validate_effective(config):
         raise ValueError("RasterMoves depth targets and pan windows require structure_detail with coverage")
     if "lod_target_zoom" in config and "lod_depth_count" in config:
         raise ValueError("RasterMoves lod_target_zoom replaces lod_depth_count")
-    if config.get("strategy") == "tiled" and config.keys() & {
-        "lod_reveal", "lod_generation", "lod_depth_count", "lod_generated_size",
-        "lod_depth_settings", "lod_structure_strength", "lod_detail_strength",
-    }:
-        raise ValueError("RasterMoves locked depth options require a locked camera")
+    if config.get("strategy") == "tiled":
+        locked = {"lod_reveal", "lod_depth_count", "lod_generated_size"}
+        if not branching or config.get("lod_generation") != "structure_detail":
+            locked.update({"lod_generation", "lod_depth_settings", "lod_structure_strength", "lod_detail_strength"})
+        if config.keys() & locked:
+            raise ValueError("RasterMoves locked depth options require a locked camera")
     if "lod_first_zoom" in config:
         first = number(config["lod_first_zoom"], "RasterMoves lod_first_zoom", minimum=1)
         if first == 1 and config.get("lod_reveal", "coverage") == "coverage":
@@ -795,7 +798,7 @@ class DetailPyramid(DeepZoomBitmap):
         spatial = cfg.get("seed_scope", "shared") == "spatial"
         coordinates = {"coordinates": (level, x, y)} if spatial else {}
         if self.timeline_structure and mix > 0:
-            settings = depth_settings(cfg, level-1)
+            settings = self.trees.settings(level) if self.trees is not None else depth_settings(cfg, level-1)
             seed = None if "seed" in settings else coordinates.get("coordinates")
             gen = make_zoom_depth(self.session, parent, cfg, settings, source_mask, seed,
                                  gain=cfg.get("lod_new_detail_gain", 1.35))
@@ -1246,7 +1249,7 @@ class RasterDetail:
             return image.transform(image_size, Image.Transform.AFFINE,
                                    ((c-a)*w/image_size[0], 0, a*w, 0, (d-b)*h/image_size[1], b*h), resample)
 
-        def generate(parent, i, rect=None, *, cfg=config):
+        def generate(parent, i, rect=None, *, cfg=config, version=None):
             def source_mask(output_size, mask):
                 if mask.size != (source.width, source.height):
                     raise ValueError("RasterMoves protection mask must match the original source dimensions")
@@ -1254,7 +1257,7 @@ class RasterDetail:
                     return registered_crop(mask, output_size, rect, Footprint(0.,0.,1.))
                 return sample(mask, output_size, layer_zoom(i))
 
-            settings = depth_settings(cfg, i)
+            settings = trees.settings(i, version) if trees is not None else depth_settings(cfg, i)
             seed = None
             if cfg.get("seed_scope", "shared") == "spatial" and "seed" not in settings:
                 if rect is None or rect == layout[i]:
@@ -1308,7 +1311,7 @@ class RasterDetail:
                         )
                 if trees is not None:
                     self.engine.configure(cfg)
-                image = generate(parent, i, layout[i] if targets else None, cfg=cfg)
+                image = generate(parent, i, layout[i] if targets else None, cfg=cfg, version=version)
             elif i == 0:
                 if trees is not None:
                     self.engine.configure(cfg)

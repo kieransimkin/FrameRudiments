@@ -1,3 +1,11 @@
+# FrameRudiments 1.6.3
+
+- Restart the zoom strength ramp on the first new depth after a prompt or
+  model setting changes. Shared parent images keep their original settings.
+  Seeking, reversing the camera or repeating an identical setting leaves
+  the ramp intact. Fixed strengths and depth-based seeds stay unchanged.
+  See [RasterMoves zoom](docs/rastermoves-zoom.md).
+
 # FrameRudiments 1.6.2
 
 - Keep edge blending stable as a fixed zoom crosses detail levels. The

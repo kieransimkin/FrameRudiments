@@ -31,20 +31,27 @@ def validate_depth_settings(value, maximum_seed):
                 raise ValueError(f"RasterMoves {name} must be text")
 
 
-def depth_settings(config, index):
-    """Resolve per-depth values, independently of display settings or render order."""
+def depth_settings(config, index, *, ramp_index=None):
+    """Index strengths within a branch, keeping prompts and seeds at physical depth."""
+    if ramp_index is None:
+        ramp_index = index
     overrides = config.get("lod_depth_settings", {})
     options = (config.get("refinement") or {}).get("options", {})
     value = dict(
         structure_strength=config.get(
-            "lod_structure_strength", STRUCTURE_RAMP[index] if index < len(STRUCTURE_RAMP) else .55),
+            "lod_structure_strength", STRUCTURE_RAMP[ramp_index] if ramp_index < len(STRUCTURE_RAMP) else .55),
         detail_strength=config.get("lod_detail_strength", options.get("strength", DETAIL_STRENGTH)),
         structure_prompt=options.get("prompt", ""),
         detail_prompt=options.get("prompt", ""),
     )
     if "seed" not in options and config.get("seed_scope", "shared") == "shared":
         value["seed"] = 2028+index
-    value.update(overrides.get(str(index+1), {}))
+    for key, setting in overrides.get(str(index+1), {}).items():
+        if not key.endswith("_strength"):
+            value[key] = setting
+    for key, setting in overrides.get(str(ramp_index+1), {}).items():
+        if key.endswith("_strength"):
+            value[key] = setting
     return value
 
 
