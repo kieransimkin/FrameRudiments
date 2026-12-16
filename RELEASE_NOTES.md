@@ -1,3 +1,14 @@
+# FrameRudiments 1.6.4
+
+- Default structure and detail now reach 75% and stay there. Existing
+  explicit strengths still take precedence. See [the paired schedules
+  and migration notes](docs/rastermoves-zoom.md#plan-a-plateau).
+- Add a curved structure option and a target calculator for four or more
+  new levels at peak after a shared parent.
+- Check VibeFlow startup for monitored zooms. Opt in to local
+  [desktop replay](docs/asset-ipc.md#recover-a-missed-zoom) when direct
+  subscription is unavailable. Confirm recovered images and MP4s by readback.
+
 # FrameRudiments 1.6.3
 
 - Restart the zoom strength ramp on the first new depth after a prompt or

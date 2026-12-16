@@ -68,7 +68,7 @@ def test_graph_prepares_entire_authored_stack_and_uses_unblended_crops(monkeypat
         assert len(calls) == 4
         assert [c[0].getpixel((0,0))[0] for c in calls] == [12,20,40,60]
         assert all(c[0].size == (16,16) and c[3] == 2 for c in calls)
-        assert [c[1]["structure_strength"] for c in calls] == [.05,.175,.30,.425]
+        assert [c[1]["structure_strength"] for c in calls] == [.05,.15,.25,.375]
         assert calls[0][1]["structure_prompt"] == "whole cover" and calls[0][1]["seed"] == 17
         assert calls[2][1]["detail_strength"] == .73
         assert graph.render({"src":frame}).tobytes() == a.tobytes()
@@ -89,7 +89,7 @@ def test_cutoff_refinement_keeps_flat_shape_and_preserves_source_alpha():
 
 
 def test_schedule_overrides_are_checked():
-    assert [depth_settings({}, d)["structure_strength"] for d in (0,4,5,6,11)] == [.05,.55,.60,.55,.55]
+    assert [depth_settings({}, d)["structure_strength"] for d in (0,4,5,6,11)] == [.05,.50,.625,.75,.75]
     for cfg in ({"lod_reveal":"invalid"},{"lod_first_zoom":1},{"lod_depth_count":0},
                 {"lod_depth_settings":{"0":{"seed":2}}},{"lod_depth_settings":{"1":{"detail_strength":-1}}}):
         with pytest.raises(ValueError):

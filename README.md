@@ -7,6 +7,11 @@ workflow remains compatible with RasterMoves.
 [Depth-tree keyframes](docs/rastermoves-zoom.md#branch-the-depth-tree-with-a-model-keyframe)
 change RasterMoves settings for deeper zoom detail without replacing parent images.
 Each change restarts the strength ramp on the first new child depth.
+[Deep Plateau 75](docs/rastermoves-zoom.md#plan-a-plateau) pairs a 5–75%
+structure ramp with a 50–75% detail ramp and four more doublings at peak.
+Use its curved option for a faster start. For isolated renders, the
+[desktop replay command](docs/asset-ipc.md#recover-a-missed-zoom) can recover
+finished images and videos without running the model again.
 
 [Procedural imagery](docs/procedural-imagery.md) extends the compositor's
 fractal palette and adds deterministic 1D, 2D and 3D cellular automata. The

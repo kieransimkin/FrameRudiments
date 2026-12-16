@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "framerudiments"
-version = "1.6.3"
+version = "1.6.4"
 description = "Deterministic Shorts and lyric visualisers using DanceRudiments and StemLab evidence."
 requires-python = ">=3.11"
 readme = "README.md"
 license = "MIT"
 authors = [{name = "Kieran Simkin"}]
-dependencies = ["Pillow>=10", "dancerudiments>=0.3.0,<0.4", "danceflow-vibeflow==0.3.0"]
+dependencies = ["Pillow>=10", "dancerudiments>=0.3.0,<0.4", "danceflow-vibeflow>=0.3.0,<0.4"]
 
 [project.optional-dependencies]
 midi = ["python-rtmidi==1.5.8; python_version < '3.13'"]
@@ -37,6 +37,7 @@ Documentation = "https://github.com/kieransimkin/FrameRudiments#readme"
 
 [project.scripts]
 framerudiments = "framerudiments.cli:main"
+framerudiments-zoom-tray = "framerudiments.zoom_tray:main"
 framerudiments-colour = "framerudiments.colour_aov_cli:main"
 framerudiments-timeline = "framerudiments.timeline_otio_cli:main"
 framerudiments-gstreamer = "framerudiments.gstreamer_m15_cli:main"

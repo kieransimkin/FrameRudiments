@@ -8,10 +8,34 @@ from PIL import Image
 from .io import fields, integer, number
 from .raster_parent_exact import exact_parent_detail
 
-# One-based depths: 1×, 2×, 4×, 8×, 16×, 32×, then hold 55%.
-STRUCTURE_RAMP = (.05, .175, .30, .425, .55, .60)
-DETAIL_STRENGTH = .50
+# Branch-local, starting at the first generation. Hold both final values.
+STRUCTURE_RAMP = (.05, .15, .25, .375, .50, .625, .75)
+DETAIL_RAMP = (.50, .55, .60, .65, .70, .75, .75)
+PLATEAU_LEVELS = 4
 STAGE_KEYS = {"structure_strength", "detail_strength", "structure_prompt", "detail_prompt", "seed"}
+
+
+def plateau_profile(*, curved=False):
+    """Return an independent, serializable rastermoves_zoom block for a new camera."""
+    structure = STRUCTURE_RAMP
+    name = "Deep Plateau 75"
+    if curved:
+        # Quadratic ease-out, rounded to tenths of a percentage point.
+        intervals = len(STRUCTURE_RAMP) - 1
+        structure = tuple(round(.75 - .70 * (1 - i / intervals) ** 2, 3) for i in range(intervals + 1))
+        name += " Curved"
+    rows = {str(i): dict(structure_strength=s, detail_strength=d)
+            for i, (s, d) in enumerate(zip(structure, DETAIL_RAMP, strict=True), 1)}
+    settings = dict(lod_structure_strength=structure[-1], lod_detail_strength=DETAIL_RAMP[-1],
+                    lod_depth_settings=rows)
+    return dict(depth_step=2, profile=name, profiles={name: settings})
+
+
+def plateau_target(parent_zoom=None, *, extra_levels=PLATEAU_LEVELS):
+    """Plan the last zoom, counting a generated 1x root or starting after a shared parent."""
+    integer(extra_levels, "extra plateau levels", minimum=PLATEAU_LEVELS, maximum=64)
+    first = 1 if parent_zoom is None else 2 * number(parent_zoom, "parent zoom", minimum=1)
+    return first * 2 ** (len(STRUCTURE_RAMP) - 1 + extra_levels)
 
 
 def validate_depth_settings(value, maximum_seed):
@@ -38,9 +62,8 @@ def depth_settings(config, index, *, ramp_index=None):
     overrides = config.get("lod_depth_settings", {})
     options = (config.get("refinement") or {}).get("options", {})
     value = dict(
-        structure_strength=config.get(
-            "lod_structure_strength", STRUCTURE_RAMP[ramp_index] if ramp_index < len(STRUCTURE_RAMP) else .55),
-        detail_strength=config.get("lod_detail_strength", options.get("strength", DETAIL_STRENGTH)),
+        structure_strength=config.get("lod_structure_strength", STRUCTURE_RAMP[min(ramp_index, len(STRUCTURE_RAMP)-1)]),
+        detail_strength=config.get("lod_detail_strength", options.get("strength", DETAIL_RAMP[min(ramp_index, len(DETAIL_RAMP)-1)])),
         structure_prompt=options.get("prompt", ""),
         detail_prompt=options.get("prompt", ""),
     )

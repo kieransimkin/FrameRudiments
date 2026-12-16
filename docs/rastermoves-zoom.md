@@ -26,9 +26,9 @@ checks, supply the matching local weights through
   above the parent sampling limit, rather than replacing the whole image.
   Alpha follows the base. No model, refiner, prompt or weights are selected
   or downloaded automatically.
-- **Generation defaults.** Structure goes 5%, 17.5%, 30%, 42.5%, 55%, 60%, then
-  55% from depth 7 onwards. Detail defaults to 50%, with 50% single-prompt
-  conditioning; explicitly authored refiner values take precedence. Upscale
+- **Generation defaults.** [Deep Plateau 75](#plan-a-plateau) ramps structure
+  from 5% and detail from 50%, holding both at 75% after seven generations.
+  Single-prompt conditioning defaults to 50%. Explicit values take precedence. Upscale
   tiles default to 192 pixels, overlap 20, padding 16 and forced tiling in
   this path. `lod_structure_strength` and `lod_detail_strength` can set a
   project-wide value or use FrameRudiments modulation. A stage-specific
@@ -832,3 +832,39 @@ For Overlay without most of the colour drift, also set
 `"lod_overlay_detail": true`. That keeps the same Overlay blend math but
 feeds it a neutral-grey luminance band instead of the full colour tile.
 `lod_detail_gain` controls the input texture contrast for this variant.
+
+## Plan a plateau
+
+The default schedule applies to structure/detail generation. Fixed stage
+strengths, explicit refiner strength for detail, and per-level overrides
+retain their precedence. Seeds remain tied to the physical depth.
+
+| Generation | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8–11 and later |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Default structure | 5% | 15% | 25% | 37.5% | 50% | 62.5% | 75% | 75% |
+| Optional curved structure | 5% | 26.4% | 43.9% | 57.5% | 67.2% | 73.1% | 75% | 75% |
+| Detail for either curve | 50% | 55% | 60% | 65% | 70% | 75% | 75% | 75% |
+
+```python
+from framerudiments.raster_depth_generation import plateau_profile, plateau_target
+
+zoom = plateau_profile()  # or plateau_profile(curved=True)
+zoom.update(strategy="exact", refinement={"refiner": "sd-turbo",
+                                          "options": {"prompt": "painted glass"}})
+end_zoom = plateau_target(parent_zoom=64)  # 131072
+```
+
+Use `zoom` as the camera's `rastermoves_zoom` and `end_zoom` as the last
+camera key's zoom. A 64× shared image leads to a first child at 128×,
+peak structure at 8,192× and four more generations ending at 131,072×.
+Each doubling needs a new image. With no parent, the 1× root counts as
+generation one and the endpoint is 1,024×. The planner accepts a longer
+hold via `extra_levels`. It leaves explicit camera paths, durations and
+reversals under author control. The curved option uses quadratic ease-out
+rounded to 0.1 percentage points. Only the structure values change.
+
+To reproduce the previous implicit schedule on an older project, set
+`lod_structure_strength` to 0.55 and `lod_detail_strength` to 0.50, with
+one-based `lod_depth_settings` structure values of 0.05, 0.175, 0.30,
+0.425, 0.55 and 0.60. Keep any original overrides and refiner settings.
+Rebuild implicitly configured stacks when moving between versions.

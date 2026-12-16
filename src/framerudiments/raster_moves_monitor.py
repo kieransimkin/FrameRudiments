@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from functools import wraps
 import logging
 import os
+import time
 from uuid import uuid4
 
 from .asset_ipc import asset_job
@@ -26,10 +27,20 @@ def monitored_zoom(function):
         token = _run.set(os.environ.get("RASTERMOVES_WORKFLOW_ID") or uuid4().hex)
         try:
             try:
-                from danceflow_vibeflow.moves import ensure_service
-                ensure_service(producer="FrameRudiments")
+                from danceflow_vibeflow.moves import ensure_service, has_subscribers
+                service = ensure_service(producer="FrameRudiments")
+                if service is None:
+                    log.warning("VibeFlow producer unavailable. Zoom will continue locally.")
+                elif getattr(service, "tray_monitor", None) is not None:
+                    deadline = time.monotonic() + 5
+                    while not has_subscribers(producer="FrameRudiments"):
+                        if time.monotonic() >= deadline:
+                            log.warning("No VibeFlow bitmap subscriber after auto-start. Check the "
+                                        "desktop startup lock and local pipe or use desktop replay.")
+                            break
+                        time.sleep(.1)
             except ImportError:
-                pass
+                log.warning("VibeFlow is missing from the zoom producer environment.")
             return function(*args, **kwargs)
         finally:
             _run.reset(token)
@@ -116,10 +127,19 @@ def emit(image, stage="working", *, role="intermediate", **fields):
 def emit_output(image, *, cached=False):
     """Publish a verified workflow output, chunking very large canvases.
 
-    This is a copy-free no-op without subscribers. A large output is represented
+    Without subscribers this is copy-free unless the user enabled replay.
+    A large live output is represented
     by exact, disjoint registered tiles rather than a second huge PNG buffer.
     """
     if not interested():
+        if _node.get() and os.environ.get("FRAMERUDIMENTS_ZOOM_OUTBOX"):
+            try:
+                from .zoom_tray import outbox, queue_image
+                folder = outbox()
+                if folder:
+                    queue_image(folder, image, _run.get(), _node.get(), LABEL)
+            except Exception as exc:
+                log.warning("Zoom preview not queued (%s). Output retained", type(exc).__name__)
         return
     role = "cached" if cached else "output"
     w, h = image.size
@@ -139,7 +159,8 @@ def emit_output(image, *, cached=False):
 
 
 def emit_file(path, *, cached=False):
-    if interested():
+    if interested() or (_node.get() and os.getenv("FRAMERUDIMENTS_ZOOM_OUTBOX")
+                        and os.getenv("FRAMERUDIMENTS_ASSETS") != "0"):
         from PIL import Image
         with Image.open(path) as image:
             emit_output(image, cached=cached)

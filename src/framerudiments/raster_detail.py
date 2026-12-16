@@ -27,7 +27,7 @@ from .raster_locked_zoom import crop_view, distance_fallback, first_handoff, lay
 from .raster_parent_exact import exact_parent_detail
 from .raster_timeline_plan import compile_timeline_depth_plan
 from .raster_coverage import RasterCoverage
-from .raster_depth_generation import depth_settings, validate_depth_settings, make_zoom_depth
+from .raster_depth_generation import DETAIL_RAMP, STRUCTURE_RAMP, depth_settings, validate_depth_settings, make_zoom_depth
 from .raster_pan import (
     PAN_KEYS, Footprint, PanCanvas, crop_box, main_footprints, plan_pan, planned_depth,
     validate_pan_options, view_origin,
@@ -1001,6 +1001,11 @@ def _stack_identity(config):
         structure_lock=config.get("structure_lock", 0),
         structure_radius=config.get("structure_radius", 3) if config.get("structure_lock", 0) else None,
     )
+    # Include implicit schedules so a saved stack cannot alias a different factory ramp.
+    if "lod_structure_strength" not in config:
+        values["default_structure_ramp"] = STRUCTURE_RAMP
+    if "lod_detail_strength" not in config and "strength" not in (config.get("refinement") or {}).get("options", {}):
+        values["default_detail_ramp"] = DETAIL_RAMP
     for key in ("lod_generation", "lod_generated_size", "lod_depth_settings", "lod_structure_strength",
                 "lod_detail_strength"):
         if key in config:
