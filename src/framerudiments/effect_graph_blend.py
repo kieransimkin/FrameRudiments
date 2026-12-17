@@ -9,7 +9,7 @@ from PIL import Image
 
 BLEND_MODES = frozenset({
     'normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten',
-    'color_dodge', 'color_burn', 'hard_light', 'soft_light', 'difference',
+    'linear_dodge', 'vivid_light', 'color_dodge', 'color_burn', 'hard_light', 'soft_light', 'difference',
     'exclusion', 'hue', 'saturation', 'color', 'luminosity',
 })
 COMPOSITE_MODES = BLEND_MODES | {'over', 'add'}
@@ -80,6 +80,11 @@ def blend_rgb(backdrop, paint, mode):
         result = np.minimum(b, s)
     elif mode == 'lighten':
         result = np.maximum(b, s)
+    elif mode == 'linear_dodge':
+        result = np.minimum(1, b+s)
+    elif mode == 'vivid_light':
+        result = np.where(s < .5, blend_rgb(b, np.minimum(1, 2*s), 'color_burn'),
+                          blend_rgb(b, np.maximum(0, 2*s-1), 'color_dodge'))
     elif mode == 'color_dodge':
         ratio = np.divide(b, 1-s, out=np.ones_like(b), where=s < 1)
         result = np.where(b == 0, 0, np.minimum(1, ratio))

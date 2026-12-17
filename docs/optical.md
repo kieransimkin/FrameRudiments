@@ -81,3 +81,7 @@ Use a transition node with progress from 0 to 1 and choose transition_style from
 ## Speed
 
 In temporal_fx.time_remap set output_end and supply rate_keys such as [[0,2],[60,0]] for a 60-frame window. The frame offsets must span the entire window starting at zero. Signed rates range from -32 to 32. The sampler integrates linear rates from source_start on each seek. Omit rate when using keys. Audio stays on the programme clock.
+
+## Compositing
+
+Use composite mode linear_dodge for clipped addition in overlapping coverage. vivid_light burns below mid-grey and dodges above it. Both respect layer alpha.
