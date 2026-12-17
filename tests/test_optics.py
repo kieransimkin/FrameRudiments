@@ -109,3 +109,21 @@ def test_extended_seek_and_amount(mode):
     middle = frame(0.37)
     frame(0.8)
     assert middle == frame(0.37)
+
+
+def test_depth_plate_and_outline():
+    im = Image.new("RGBA", (41, 31), "red")
+    spec2 = spec("depth_haze", optic_amount=1, optic_size=1)
+    spec2["nodes"].insert(1, dict(id="depth", type="source"))
+    spec2["nodes"][-1]["inputs"].append("depth")
+    graph = EffectGraph(spec2)
+
+    def frame(d):
+        return graph.render({"background": im, "depth": Image.new("RGBA", im.size, d)})
+
+    assert frame("white") == im and frame("black") != im
+    plate = Image.new("RGBA", im.size)
+    plate.paste(im.crop((0, 0, 10, 10)), (12, 12))
+    result = EffectGraph(spec("neon_outline")).render({"background": plate})
+    assert result.getpixel((11, 15))[3] > 0
+    assert result.getpixel((0, 0))[3] == 0

@@ -2,6 +2,7 @@
 
 import math
 
+from . import optical_textures
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 MODES = {
@@ -68,8 +69,9 @@ MODES = {
     "crosshatch": "size angle",
 }
 MODES = {k: ("amount " + v).strip() for k, v in MODES.items()}
+MODES.update(optical_textures.MODES)
 JOINS = set(
-    "colour_distance random_dissolve glitch_dissolve double_zoom flashback fast_blur_zoom glitter holi neon_mosaic phantom_in phantom_out phantom_up push_pull rgb_bloom rgb_spin shake_zoom wormhole doorway pinwheel pixel_steps roll_clockwise skew_split reverse_black colour_violet evaporate shutter".split()
+    "colour_distance random_dissolve glitch_dissolve double_zoom flashback fast_blur_zoom glitter holi neon_mosaic phantom_in phantom_out phantom_up push_pull rgb_bloom rgb_spin shake_zoom wormhole doorway pinwheel pixel_steps roll_clockwise skew_split reverse_black colour_violet evaporate shutter slide_push drop_in round_pull spiral_wipe light_pass shape_split".split()
 )
 
 
@@ -97,6 +99,8 @@ def render(im, c, t):
         return base(c, "optic_" + k)
 
     m = c["optic"]
+    if m in optical_textures.MODES:
+        return optical_textures.render(im, c, t)
     a = value("amount")
     mix = value("mix")
     if not mix or not a:
@@ -486,6 +490,43 @@ def join(left, right, style, p):
             layer = Image.new("RGBA", out.size, tint)
             layer.putalpha(out.getchannel("A"))
             out = Image.composite(layer, out, mask(a * np.exp(-abs(d) * 29)))
+        return out
+    if style in ("slide_push", "drop_in"):
+
+        def translate(image, f):
+            return (
+                image.convert("RGBa")
+                .transform(
+                    left.size,
+                    Image.Transform.AFFINE,
+                    (1, 0, w * f if style == "slide_push" else 0, 0, 1, -h * f if style == "drop_in" else 0),
+                    Image.Resampling.BILINEAR,
+                )
+                .convert("RGBA")
+            )
+
+        return Image.alpha_composite(translate(left, p), translate(right, p - 1))
+    if style in ("round_pull", "spiral_wipe", "shape_split", "light_pass"):
+        x, y = grid(w, h, {})
+        r = np.hypot(x, y)
+        if style == "light_pass":
+            field = x + 0.5 + 0 * y
+        elif style == "shape_split":
+            field = abs(x) + abs(y)
+        elif style == "round_pull":
+            field = 1 - r * 1.414
+        else:
+            field = (np.arctan2(y, x) / math.tau + r * 1.5) % 1
+        dist = p * 1.1 - 0.05 - field
+        if style == "round_pull":
+            left = fx(left, "transform", scale_x=1 - 0.6 * p, scale_y=1 - 0.6 * p, x=0, y=0)
+        out = Image.composite(right.convert("RGBa"), left.convert("RGBa"), mask(0.5 + 10 * dist)).convert(
+            "RGBA"
+        )
+        if style == "light_pass":
+            glow = Image.new("RGBA", left.size, "#ffe2a3")
+            glow.putalpha(out.getchannel("A"))
+            return Image.composite(glow, out, mask(a * np.exp(-20 * abs(dist))))
         return out
     if style == "reverse_black":
         side = left if p < 0.5 else right

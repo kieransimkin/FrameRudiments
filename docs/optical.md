@@ -144,10 +144,58 @@ Prefix each control below with optic_. Unless specified, values use 0 to 1. Angl
 |vignette|amount size softness|
 |vortex_rings|amount frequency phase size angle softness|
 |zoom_focus|amount size softness x y|
+|afterglow|amount spread phase|
+|ascii|amount size|
+|burst_lines|amount phase size|
+|colour_bands|amount angle frequency phase|
+|colour_echo|amount spread phase|
+|crystal|amount size angle|
+|depth_focus|amount size softness|
+|depth_haze|amount size|
+|disperse|amount spread phase|
+|ember_outline|amount size phase|
+|film_scratches|amount phase size|
+|frost|amount size phase|
+|gradient_wash|amount phase angle|
+|halos|amount size phase|
+|heart_iris|amount size|
+|ink|amount size|
+|ink_outline|amount size phase|
+|jigsaw|amount size|
+|lens_facets|amount size angle|
+|lightning_edge|amount phase size|
+|neon_outline|amount size softness phase|
+|neon_shadow|amount size phase x y|
+|palette_cycle|amount phase frequency|
+|paper_outline|amount size phase|
+|prism_flares|amount size angle phase|
+|rain|amount phase size|
+|rainbow_outline|amount size phase|
+|rolling_shutter|amount phase frequency|
+|rose_shower|amount phase size|
+|shadow_echo|amount spread phase|
+|silhouette|amount|
+|split_light|amount angle|
+|spotlight|amount size softness x y|
+|stacked_outline|amount size|
+|stained_glass|amount size|
+|thermal|amount phase|
+|tunnel|amount phase size angle|
+|waveform_ring|amount frequency phase size|
+|wind_smear|amount size angle|
+|woven|amount size angle|
+
+## Isolated subjects and depth
+
+Use a transparent subject plate for the outline, shadow and echo effects. Composite the result over a separate background. The echoes duplicate the current plate at different offsets. For earlier frames use temporal_fx.motion_echoes. Supply a second input to depth_focus or depth_haze for a greyscale depth map registered to the colour plate. White is near, black is far. A single input uses brightness as a proxy. Neither operator runs an inference model.
+
+![Cutout effects on a transparent star](media/cutout-study.png)
+
+The upper row shows neon, stacked and ember outlines. The lower row shows coloured copies, dispersion and a neon shadow. The background was added after the effect.
 
 ## Two-input transition styles
 
-Use a transition node with progress from 0 to 1 and choose transition_style from blur_dissolve, colour_burn, colour_cool, dip_black, dispersion, energy_burst, exposure_zoom, glass_pan, parallax_left, petal, rise_dissolve, shockwave, signal_crack, soft_dissolve, star_iris, warp_mix. Additional styles include colour_distance, colour_violet, doorway, double_zoom, evaporate, fast_blur_zoom, flashback, glitch_dissolve, glitter, holi, neon_mosaic, phantom_in, phantom_out, phantom_up, pinwheel, pixel_steps, push_pull, random_dissolve, reverse_black, rgb_bloom, rgb_spin, roll_clockwise, shake_zoom, shutter, skew_split, wormhole. The existing timing and progress motion controls apply.
+Use a transition node with progress from 0 to 1 and choose transition_style from blur_dissolve, colour_burn, colour_cool, dip_black, dispersion, energy_burst, exposure_zoom, glass_pan, parallax_left, petal, rise_dissolve, shockwave, signal_crack, soft_dissolve, star_iris, warp_mix. Additional styles include colour_distance, colour_violet, doorway, double_zoom, drop_in, evaporate, fast_blur_zoom, flashback, glitch_dissolve, glitter, holi, light_pass, neon_mosaic, phantom_in, phantom_out, phantom_up, pinwheel, pixel_steps, push_pull, random_dissolve, reverse_black, rgb_bloom, rgb_spin, roll_clockwise, round_pull, shake_zoom, shape_split, shutter, skew_split, slide_push, spiral_wipe, wormhole. The existing timing and progress motion controls apply.
 
 ## Speed
 

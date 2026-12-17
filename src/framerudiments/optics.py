@@ -109,7 +109,11 @@ def checked(k, v):
 
 def validate(c, n):
     mode = c.get("optic")
-    if n != 1 or not isinstance(mode, str) or mode not in MODES:
+    if (
+        not isinstance(mode, str)
+        or mode not in MODES
+        or (n != 1 and not (n == 2 and mode in ("depth_focus", "depth_haze")))
+    ):
         raise ValueError("invalid optical node")
     active = targets(mode)
     if set(c) - active - {"id", "type", "inputs", "optic", "optic_keys"}:
