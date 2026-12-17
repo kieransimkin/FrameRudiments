@@ -34,7 +34,8 @@ def test_catalogue_covers_every_registered_family_and_uses_native_descriptors():
     registry = default_renderers()
     assert set(sections['renderers']) == set(registry.names)
     assert {row['kind'] for row in sections['graph'].values()} == KINDS
-    for kind, parameter in [('bitmap_camera', 'field_camera_zoom'), ('space_flight', 'space_yaw')]:
+    for kind, parameter in [('bitmap_camera', 'field_camera_zoom'), ('space_flight', 'space_yaw'),
+                            ('ai_redetail', 'ai_stability')]:
         row = sections['graph'][kind]
         assert row['configuration_required']
         assert row['configuration'] == {}

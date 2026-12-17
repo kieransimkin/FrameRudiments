@@ -1,5 +1,11 @@
 # FrameRudiments
 
+[AI detail without zooming](docs/ai-redetail.md) takes one graph input,
+reduces it and reconstructs the full frame with RasterMoves. Motion tracking
+helps new texture follow the subject. [Watch the 60 fps comparison](docs/media/ai-redetail.mp4).
+
+![Input, independent upscaling and motion-tracked reconstruction of the same skyline](docs/media/ai-redetail.png)
+
 [Optical effects, transition examples and speed keyframes](docs/optical.md)
 
 [Browse 421 editable graph recipes](docs/optical.md#editable-graph-library) or

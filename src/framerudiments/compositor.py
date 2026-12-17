@@ -1050,7 +1050,10 @@ class Compositor:
     def evidence(self):
         virtual = getattr(self, "_temporal_virtual", None)
         controls = (virtual or self).effect_graph_controls
+        graph = (virtual or self).effect_graph
         return dict(
+            **({"ai_redetail": {k: v.report() for k, v in graph.redetail_assets.items()}}
+               if graph is not None and graph.redetail_assets else {}),
             **({"performance_score": controls.performance_evidence}
                if controls is not None and hasattr(controls, "performance_evidence") else {}),
             **({"midi_controls": controls.midi_evidence}

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from . import ai_redetail
+
 from .effect_graph_fields import field_parameter_descriptors
 from .effect_graph_filter import filter_parameter_descriptors
 from .effect_graph_raster import raster_parameter_descriptors
@@ -27,6 +29,7 @@ from .layer_transitions import SHARD_CONTROL_RANGES, SHARD_DEFAULTS, TEAR_CONTRO
 
 
 GENERIC_DEFAULTS = {
+    **ai_redetail.DEFAULTS,
     **SHARD_DEFAULTS,
     **TEAR_DEFAULTS,
     'opacity': 1, 'mix': 1, 'feather': 0, 'tolerance': .1, 'softness': .1,
@@ -39,6 +42,8 @@ GENERIC_DEFAULTS.update(METEOR_DEFAULTS)
 
 def generic_control_bounds(kind, name):
     """The scalar bounds used by EffectGraph's actual frame-local resolver."""
+    if kind == 'ai_redetail' and name in ai_redetail.BOUNDS:
+        return ai_redetail.BOUNDS[name]
     if kind == 'transition' and name in GEOMETRY_RANGES:
         return GEOMETRY_RANGES[name]
     if kind == 'transition' and name in METEOR_RANGES:

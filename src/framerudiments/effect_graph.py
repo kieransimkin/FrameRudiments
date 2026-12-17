@@ -54,6 +54,7 @@ from .effect_graph_filter import (
     filter_control_apply, filter_control_base, render_filter, validate_filter,
 )
 from . import optics
+from . import ai_redetail
 from .effect_graph_transitions import render_transition
 from .layer_transitions import (
     LAYER_TRANSITION_FIELDS, SHARD_CONTROL_RANGES, TEAR_CONTROL_RANGES,
@@ -90,11 +91,12 @@ from .effect_graph_spectral import (
 MAX_NODES = 256
 MAX_INPUTS = 32
 TRANSITION_KINDS = {'transition', 'gl_transition', 'layer_transition'}
-KINDS = {'optical', 'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
+KINDS = {'ai_redetail', 'optical', 'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
          'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter', 'viewport_camera', 'bitmap_camera', 'space_flight'}
 TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', *GEOMETRIC_STYLES, *optics.JOINS}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
+    'ai_redetail': set(ai_redetail.DEFAULTS),
     'optical': {'optic_' + k for k in optics.DEFAULTS},
     'layer_transition': {'progress', *SHARD_CONTROL_RANGES, *TEAR_CONTROL_RANGES},
     'filter': set(FILTER_CONTROLS),
@@ -167,6 +169,7 @@ class EffectGraph:
         self.asset_base = Path(asset_base).resolve() if asset_base is not None else None
         self.bitmap_assets = {}
         self.raster_detail_assets = {}
+        self.redetail_assets = {}
         self.raster_lod_lineages = {}
         self.space_assets = {}
         spec, self.chain_expansions = expand_transition_chains(spec, max_nodes=MAX_NODES)
@@ -181,10 +184,12 @@ class EffectGraph:
                 raise ValueError('invalid node')
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
-                               'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
+                               'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma', *ai_redetail.FIELDS,
                                'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *optics.FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
+            if kind != 'ai_redetail' and ai_redetail.FIELDS.intersection(entry):
+                raise ValueError('AI detail properties require an ai_redetail node')
             if kind != 'transition' and METEOR_FIELDS.intersection(entry):
                 raise ValueError('star parameters require a shooting_star transition')
             if not isinstance(key, str) or not key or len(key) > 128 or key in self.nodes:
@@ -251,6 +256,8 @@ class EffectGraph:
                 validate_space_flight(entry, len(inputs))
             if kind == 'raster_effect':
                 validate_raster(entry, len(inputs))
+            if kind == 'ai_redetail':
+                ai_redetail.validate(entry, len(inputs))
             if kind == 'spatial_warp':
                 validate_spatial(entry, len(inputs))
             opacity = entry.get('opacity', 1.0)
@@ -570,9 +577,13 @@ class EffectGraph:
 
     def rastermoves_reports(self):
         """Inspect native provenance and tile counts from opted-in render nodes."""
-        return {key: entry.report() for key, entry in self.raster_detail_assets.items()}
+        return {key: entry.report() for assets in (self.raster_detail_assets, self.redetail_assets)
+                for key, entry in assets.items()}
 
     def close(self):
+        for entry in self.redetail_assets.values():
+            entry.close()
+        self.redetail_assets.clear()
         for entry in self.raster_detail_assets.values():
             entry.close()
         self.raster_detail_assets.clear()
@@ -1032,6 +1043,15 @@ class EffectGraph:
                     result = render_procedural_field(
                         inputs[0], config, original_alpha=original_alphas[node.inputs[0]],
                     )
+                elif kind == 'ai_redetail':
+                    if gpu_strict:
+                        from .effect_graph_gpu import GPUUnsupported
+                        raise GPUUnsupported('ai_redetail requires a host surface; use cpu or auto')
+                    if gpu_backend is not None:
+                        gpu_backend.last_dispatch['cpu_fallbacks'] += 1
+                    if key not in self.redetail_assets:
+                        self.redetail_assets[key] = ai_redetail.Redetail(node.config, self.asset_base)
+                    result = self.redetail_assets[key].render(inputs[0], config, context)
                 elif kind == 'raster_effect':
                     # CPU reference, including identity operations in strict mode.
                     # Never advertise a raster node as an executed GPU shader.

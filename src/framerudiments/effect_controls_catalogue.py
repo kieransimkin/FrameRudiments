@@ -31,6 +31,7 @@ DISCOVERY_ASSETS = {
     'space_flight': {'space_survey': {'path': 'catalogue.json', 'sha256': '0' * 64}},
 }
 ASSET_REQUIREMENTS = {
+    'ai_redetail': 'Offline RasterMoves upscaler, optional refiner and OpenCV for temporal stability',
     'bitmap_camera': 'local Deep Zoom .dzi manifest',
     'space_flight': 'local SHA-256-pinned space survey manifest',
 }

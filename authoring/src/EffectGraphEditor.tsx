@@ -23,7 +23,7 @@ interface Props {
 }
 const errorText=(error:unknown)=>error instanceof Error?error.message:'Graph operation failed';
 const names:Record<AddableEffect,string>={copy:'Copy / fork',opacity:'Opacity',filter:'Blur',composite:'Composite layers',
- matte:'Image with matte',transition:'Dissolve transition',matte_transition:'Matte transition'};
+ ai_redetail:'AI detail (no zoom)',matte:'Image with matte',transition:'Dissolve transition',matte_transition:'Matte transition'};
 const template=(kind:AddableEffect):EffectNode=>({id:'new-node',type:kind==='matte_transition'?'transition':kind,
  ...(kind==='matte_transition'?{transition_style:'matte'}:{})});
 
@@ -152,6 +152,8 @@ export function EffectGraphEditor({project,revision=project,sidecars,validation,
        <form onSubmit={event=>{event.preventDefault();act(()=>{onAdd(adding,inputs,{makeOutput});setCreateInputs([]);setSelected('');},`${names[adding]} node created.`);}}>
          <label>Node template<select value={adding} onChange={event=>{setAdding(event.target.value as AddableEffect);setCreateInputs([]);}}>
            {ADDABLE_EFFECTS.map(kind=><option key={kind} value={kind}>{names[kind]}</option>)}</select></label>
+         {adding==='ai_redetail'&&<p>Uses the cached RasterMoves 4x-SPANkendata ONNX model and OpenCV.
+           Check motion tracking in a sequential render.</p>}
          {inputs.map((value,index)=><label key={index}>{addContract.labels[index]??`input ${index+1}`}<select required value={value}
            onChange={event=>setCreateInputs(inputs.map((entry,i)=>i===index?event.target.value:entry))}>
            <option value="">Choose a graph output</option>{graph.nodes.map(node=><option key={node.id} value={node.id}>{node.id}</option>)}</select></label>)}

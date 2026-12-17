@@ -22,6 +22,19 @@ test('graph initialisation and unary editing preserve original source identities
  assert.equal(withoutTerminalEffectNode(third,'editor-opacity-1').effect_graph.output,'editor-filter-1');
 });
 
+test('AI detail accepts one existing surface and preserves the offline session on edits',()=>{
+ const first=withEffectNode(withInitialEffectGraph(base),'ai_redetail');
+ const graph=inspectEffectGraph(first)!;
+ const node=graph.nodes[1];
+ assert.equal(node.type,'ai_redetail');
+ assert.deepEqual(node.inputs,['frame']);
+ assert.deepEqual(node.rastermoves,{depth_step:4,session:{
+  model:'4x-SPANkendata',backend:'onnx',offline:true,strict_checksums:true}});
+ assert.equal(graph.output,node.id);
+ assert.deepEqual(withEffectOpacity(first,node.id,.7).effect_graph.nodes[1].rastermoves,node.rastermoves);
+ assert.throws(()=>withEffectNode(first,'ai_redetail',['frame',node.id]));
+});
+
 test('layout displays separate input ports and preserves fork identities',()=>{
  const graph=withGraph([
   {id:'frame',type:'source'},

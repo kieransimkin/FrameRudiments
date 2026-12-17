@@ -355,7 +355,7 @@ class RasterMovesSession:
             from rastermoves.refinement.api import config_refiner, read_mask
         except ImportError as exc:
             raise ValueError(
-                "Deep raster zoom requires RasterMoves and its selected backend in this runtime"
+                "Raster detail requires RasterMoves and its selected backend in this runtime"
             ) from exc
         self.make_up = Upscaler
         self.make_refiner = config_refiner

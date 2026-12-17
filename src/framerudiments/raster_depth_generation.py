@@ -86,13 +86,13 @@ def _rgba_with_source_alpha(image, source):
 
 def _preserve_structure_texture(base, shape):
     """Warp inherited fine detail into the model's changed large shapes."""
+    if min(base.size) < 24:
+        return _rgba_with_source_alpha(shape, base)
     from scipy.ndimage import gaussian_filter, map_coordinates, zoom
     from skimage.registration import optical_flow_tvl1
 
     s, t = (np.asarray(im.convert("RGB"), dtype=np.float32) for im in (base, shape))
     height, width = s.shape[:2]
-    if min(height, width) < 24:
-        return _rgba_with_source_alpha(shape, base)
     flow_size = max(6, min(384, round(width/4))), max(6, min(384, round(height/4)))
     luma = np.array([.2126, .7152, .0722], dtype=np.float32)
 
