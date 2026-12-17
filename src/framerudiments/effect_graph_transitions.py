@@ -40,6 +40,9 @@ def render_transition(from_image: Image.Image, to_image: Image.Image, config: di
 
     height, width = from_image.height, from_image.width
     style = config.get('transition_style', 'dissolve')
+    from . import optics
+    if style in optics.JOINS:
+        return optics.join(from_image, to_image, style, progress)
     if style == 'matte':
         if matte_image is None:
             raise ValueError('matte transition needs a third mask input')

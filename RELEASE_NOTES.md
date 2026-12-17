@@ -1,4 +1,4 @@
-# FrameRudiments 1.6.6
+# FrameRudiments 1.7.1
 
 - Render planned AI-camera poses through the regular Project and Compositor
   entry points, using the same pose for tile selection and model branches.
@@ -6,6 +6,10 @@
   clock between variable-tempo beat anchors without moving the anchors.
 - Shape native motion with gain keys and optional continuous subpip
   interpolation. Hybrid depth fades soften detail changes on a pullback.
+
+# FrameRudiments 1.7.0
+
+- Add CPU optical effects with output-time keys and motion bindings, sixteen two-source transitions and integrated playback speed ramps. See [the optical guide](docs/optical.md).
 
 # FrameRudiments 1.6.5 (source tag only)
 

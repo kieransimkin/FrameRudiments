@@ -16,7 +16,7 @@ from .effect_graph_surface_transport import bridge_contract, transport_capabilit
 
 GPU_KINDS = frozenset({'matte', 'chroma_key', 'spectral_displacement',
                        'transition', 'gl_transition', 'chromatic_displacement', 'filter', 'spatial_warp'})
-CPU_EFFECTS = frozenset({'layer_style', 'raster_effect', 'procedural_field', 'layer_transition', 'viewport_camera', 'bitmap_camera', 'space_flight'})
+CPU_EFFECTS = frozenset({'optical', 'layer_style', 'raster_effect', 'procedural_field', 'layer_transition', 'viewport_camera', 'bitmap_camera', 'space_flight'})
 HOST_KINDS = frozenset({'source', 'copy', 'opacity', 'composite'})
 KNOWN_KINDS = GPU_KINDS | CPU_EFFECTS | HOST_KINDS
 MAX_GPU_MORPH_RADIUS = 16

@@ -96,7 +96,7 @@ def _settings(project, config):
             'temporal_fx retained_rgb_budget_mib', minimum=64, maximum=MAX_RETAINED_RGB_BUDGET_MIB)
     if 'time_remap' in config:
         cfg = config['time_remap']
-        _expected_fields(cfg, ('output_start', 'output_end', 'source_start', 'rate', 'interpolation'),
+        _expected_fields(cfg, ('output_start', 'output_end', 'source_start', 'rate', 'rate_keys', 'interpolation'),
                          'temporal_fx.time_remap')
         start = integer(cfg.get('output_start', 0), 'remap output_start', minimum=0,
                         maximum=project.frame_count - 1)
@@ -116,6 +116,20 @@ def _settings(project, config):
             raise ValueError('time_remap interpolation must be linear or nearest')
         result['time_remap'] = {'output_start': start, 'output_end': end,
             'source_start': source_start, 'rate': (num, den), 'interpolation': interpolation}
+        if 'rate_keys' in cfg:
+            keys = cfg['rate_keys']
+            if 'rate' in cfg or not isinstance(keys, list) or not 2 <= len(keys) <= 4096:
+                raise ValueError('use rate_keys instead of rate')
+            previous = -1
+            for pair in keys:
+                if not isinstance(pair, list) or len(pair) != 2:
+                    raise ValueError('expected [relative frame, speed]')
+                previous = integer(pair[0], 'speed frame', minimum=previous + 1, maximum=end-start)
+                if type(pair[1]) not in (int, float) or not -32 <= pair[1] <= 32:
+                    raise ValueError('invalid speed')
+            if keys[0][0] != 0 or previous != end-start:
+                raise ValueError('rate_keys must span the remap window')
+            result['time_remap']['rate_keys'] = [pair.copy() for pair in keys]
     if 'motion_echoes' in config:
         cfg = config['motion_echoes']
         _expected_fields(cfg, ('count', 'delay_frames', 'decay', 'strength', 'shift_x', 'shift_y'),
@@ -252,6 +266,16 @@ class NativeTemporalFX:
         if cfg is None or not cfg['output_start'] <= frame < cfg['output_end']:
             return Fraction(frame)
         elapsed = frame - cfg['output_start']
+        if 'rate_keys' in cfg:
+            pos = Fraction(cfg['source_start'])
+            keys = cfg['rate_keys']
+            for (start, a), (end, b) in zip(keys, keys[1:]):
+                dt = min(end, elapsed) - start
+                a, b = Fraction(str(a)), Fraction(str(b))
+                pos += a * dt + (b - a) * Fraction(dt * dt, 2 * (end - start))
+                if elapsed <= end:
+                    break
+            return pos
         return Fraction(cfg['source_start']) + Fraction(elapsed * cfg['rate'][0], cfg['rate'][1])
 
     def _samples(self, anchor, logical_frame):
@@ -471,6 +495,10 @@ def temporal_fx_bounds(config, *, prism_past=None):
             raise ValueError('invalid temporal_fx remap bounds')
         diff = [Fraction(source - start),
                 Fraction(source - (end - 1)) + Fraction((end - 1 - start) * rate[0], rate[1])]
+        if 'rate_keys' in remap:
+            # Include interior extrema even when the speed changes sign.
+            reach = abs(source - start) + 33 * (end - start)
+            diff = [-reach, reach]
         # Temporal taps themselves may move across the beginning of a remap
         # window, adding at most the authored history lookback.
         past += max(0, ceil(-min(diff))) + 1

@@ -1,5 +1,7 @@
 # FrameRudiments
 
+[Optical effects, transition examples and speed keyframes](docs/optical.md)
+
 [Live asset monitoring](docs/asset-ipc.md) publishes generated frames and files
 through FrameRudiments' own authenticated local Socket.IO endpoint to
 [VibeFlow](https://github.com/kieransimkin/VibeFlow). The existing zoom-fragment
