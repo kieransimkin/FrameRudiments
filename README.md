@@ -1,5 +1,7 @@
 # FrameRudiments
 
+[Simulate a lava lamp in any alpha mask and cast its light onto a room](docs/lava-lamp.md).
+
 [AI detail without zooming](docs/ai-redetail.md) takes one graph input,
 reduces it and reconstructs the full frame with RasterMoves. Motion tracking
 helps new texture follow the subject. [Watch the 60 fps comparison](docs/media/ai-redetail.mp4).

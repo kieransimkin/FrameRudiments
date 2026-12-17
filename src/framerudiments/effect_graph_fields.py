@@ -17,6 +17,7 @@ from .cellular_automata import (
 )
 from .drawn_fractals import DRAWN_DEPTH_LIMITS, DRAWN_FAMILIES, ORBIT_FAMILIES, STROKED_FAMILIES
 from .effect_graph_spatial import _noise
+from .lava_lamp import wax
 from .fractals import (
     ESCAPE_FRACTAL_FAMILIES, FRACTAL_FAMILIES, ROOT_BASIN_FAMILIES, escape_time_field,
     GEOMETRIC_FRACTAL_FAMILIES, geometric_fractal_field, julia_escape_field, newton_fractal_field,
@@ -44,7 +45,7 @@ from .effect_graph_layer_overlays import (
 
 FIELD_TYPES = frozenset({
     'constant', 'linear', 'radial', 'angular', 'stripes', 'rings', 'checker',
-    'noise', 'fbm', 'ridged', 'cellular', *FRACTAL_FAMILIES, *AUTOMATA,
+    'noise', 'fbm', 'ridged', 'cellular', 'lava_lamp', *FRACTAL_FAMILIES, *AUTOMATA,
 })
 TRAP_FAMILIES = ESCAPE_FRACTAL_FAMILIES | ROOT_BASIN_FAMILIES | ADVANCED_PLANAR_FAMILIES
 FIELD_ENUMS = {
@@ -66,6 +67,7 @@ FIELD_ENUMS = {
     'field_interpolation': frozenset({'linear', 'smoothstep', 'constant'}),
 }
 FIELD_RANGES = {
+    'field_lava_size': (.25, 2.5), 'field_lava_intensity': (0, 3),
     **TRAP_RANGES,
     **CAMERA_RANGES,
     'field_map_constant.x': (-4, 4), 'field_map_constant.y': (-4, 4),
@@ -125,6 +127,7 @@ FIELD_RANGES = {
     'field_ca_survival_mask': (-1, (1 << 27) - 1),
 }
 FIELD_DEFAULTS = {
+    'field_lava_size': 1, 'field_lava_intensity': 1,
     **TRAP_DEFAULTS,
     **CAMERA_DEFAULTS,
     'field_map_constant': [.54, .08], 'field_phoenix_feedback': [-.5, 0.],
@@ -471,6 +474,10 @@ def _active(config):
                 active.add('field_trap_radius')
             if config.get('field_trap_detail') == 'bands':
                 active.add('field_trap_bands')
+    if kind == 'lava_lamp':
+        active.update({'field_seed', 'field_lava_size'})
+        if config.get('field_output', 'grayscale') in {'color', 'grayscale'}:
+            active.add('field_lava_intensity')
     if kind in {'noise', 'fbm', 'ridged', 'cellular'}:
         active.add('field_seed')
     if kind in {'fbm', 'ridged'}:
@@ -657,6 +664,8 @@ def _scalar(u, v, config, ca=None):
     seed = config.get('field_seed', 0)
     if kind == 'constant':
         value = np.full_like(u, config.get('field_value', .5))
+    elif kind == 'lava_lamp':
+        value = wax(u, v, phase, seed, config.get('field_lava_size', 1))
     elif kind == 'julia':
         value = julia_escape_field(
             u, v,
@@ -818,6 +827,7 @@ def field_work_units(size, config):
                   12 if kind in DRAWN_FAMILIES else
                   3 * config.get('field_fractal_depth', 6) if kind in GEOMETRIC_FRACTAL_FAMILIES else
                   72 if kind == 'cellular' else
+                  16 if kind == 'lava_lamp' else
                   4 * config.get('field_octaves', 3) if kind in {'fbm', 'ridged'} else
                   4 if kind == 'noise' else 1)
     trap_shape = config.get('field_trap_shape', 'none')
@@ -894,6 +904,15 @@ def render_procedural_field(reference, config, *, original_alpha=None, tile_rows
     coverage = (None if alpha_source == 'opaque' else
                 original_alpha if alpha_source == 'original' and original_alpha is not None else
                 reference.getchannel('A'))
+    lava = config.get('field_type') == 'lava_lamp'
+    if lava and 'field_scale' not in config:
+        # The entire mask determines the vessel, never the current tile.
+        bounds = coverage.getbbox() if coverage is not None else (0, 0, *reference.size)
+        if bounds is None:
+            return Image.new('RGBA', reference.size)
+        left, top, right, bottom = bounds
+        config = {**config, 'field_scale': [right-left, bottom-top]}
+        config.setdefault('field_center', [(left+right)/(2*reference.width), (top+bottom)/(2*reference.height)])
     paint_config = _palette_config(config)
     lut = _gradient_lut(paint_config) if mode == 'color' else None
     result = Image.new('RGBA', reference.size)
@@ -920,6 +939,8 @@ def render_procedural_field(reference, config, *, original_alpha=None, tile_rows
                 alpha *= value
             else:
                 rgb = np.repeat(value[..., None], 3, axis=-1)
+        if lava and mode in {'color', 'grayscale'}:
+            rgb = rgb * config.get('field_lava_intensity', 1)
         rgba = np.uint8(np.rint(np.clip(np.concatenate([rgb, alpha[..., None]], axis=-1), 0, 1) * 255))
         rgba[rgba[..., 3] == 0, :3] = 0
         result.paste(Image.fromarray(rgba), (0, top))

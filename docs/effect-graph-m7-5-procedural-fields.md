@@ -1,5 +1,7 @@
 # M7.5 — procedural textures, masks and control fields
 
+[Simulate a lava lamp in any alpha mask and cast its light onto a room](lava-lamp.md).
+
 Implementation increment **v30**, based on `8d638a143b3e19823d22e9b3287f739e8f94c49b`.
 This is a CPU implementation, not a package release, GPU qualification or completed
 full-project acceptance. No new runtime dependency is introduced.
