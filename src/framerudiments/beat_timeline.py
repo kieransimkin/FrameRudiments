@@ -10,6 +10,7 @@ import math
 from pathlib import Path
 import re
 
+from .interpolation import SmoothBeatPhase
 from .io import read_json
 
 SCHEMA = "stemlab.beat-timeline.v1"
@@ -40,9 +41,10 @@ def _exact(value, label):
     return Fraction(value)
 
 
-def phase_pips_at_frame(anchors, origin, source_frame):
+def phase_pips_at_frame(anchors, origin, source_frame, *, positions=None):
     """Exact rational integrated phase; extrapolate only the adjacent outer interval."""
-    positions = [row[1] for row in anchors]
+    if positions is None:
+        positions = tuple(row[1] for row in anchors)
     i = max(0, min(len(anchors) - 2, bisect_right(positions, source_frame) - 1))
     beat_a, frame_a = anchors[i]
     beat_b, frame_b = anchors[i + 1]
@@ -157,6 +159,7 @@ class BeatTimelineClock:
         self.anchors = tuple(anchors)
         self.frames = tuple(frame for _, frame in anchors)
         self.beat_ordinals = tuple(beat for beat, _ in anchors)
+        self._smooth_phase = SmoothBeatPhase(self.frames, (beat - origin for beat in self.beat_ordinals))
         self.origin = origin
         self.sample_rate = rate
         self.num_frames = frames
@@ -179,7 +182,7 @@ class BeatTimelineClock:
     def phase_pips_at_frame(self, source_frame):
         if isinstance(source_frame, bool) or not isinstance(source_frame, (int, Fraction)):
             raise ValueError("Source frame must be integer or rational")
-        return phase_pips_at_frame(self.anchors, self.origin, source_frame)
+        return phase_pips_at_frame(self.anchors, self.origin, source_frame, positions=self.frames)
 
     def _source_frame(self, source_seconds):
         if isinstance(source_seconds, bool) or not isinstance(source_seconds, (int, float, Fraction)):
@@ -198,6 +201,9 @@ class BeatTimelineClock:
     def beat_at(self, source_seconds):
         source_frame = self._source_frame(source_seconds)
         return float(self.phase_pips_at_frame(source_frame) / 64)
+
+    def smooth_beat_at(self, source_seconds):
+        return self._smooth_phase.at(self._source_frame(source_seconds))
 
     def seconds_at_beat(self, beat):
         """Invert source-frame beat phase, preserving the clock's Beat 1 origin."""

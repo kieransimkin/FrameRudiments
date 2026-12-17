@@ -299,14 +299,13 @@ class Project:
         output = min(output, self.duration - Fraction(1, self.sample_rate))
         return float(Fraction(self.start_sample, self.sample_rate) + output % self.slice_duration)
 
-    def continuous_beat(self, frame):
+    def continuous_beat(self, frame, *, smooth=False):
         output = min(Fraction(frame, self.fps), self.duration - Fraction(1, self.sample_rate))
         cycle = int(output // self.slice_duration)
         start = float(Fraction(self.start_sample, self.sample_rate))
         end = float(Fraction(self.end_sample, self.sample_rate))
-        return self.clock.beat_at(self.source_time(frame)) + cycle * (
-            self.clock.beat_at(end) - self.clock.beat_at(start)
-        )
+        beat_at = self.clock.smooth_beat_at if smooth else self.clock.beat_at
+        return beat_at(self.source_time(frame)) + cycle * (beat_at(end) - beat_at(start))
 
     def verify_inputs(self):
         references = [*(self.canonical_inputs or []), *self.inputs]

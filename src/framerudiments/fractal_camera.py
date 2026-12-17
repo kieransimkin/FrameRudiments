@@ -5,6 +5,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 import math
 
+from .interpolation import hermite, monotone_slopes
 from .io import fields, number
 from .motion import Motion
 
@@ -26,7 +27,7 @@ CAMERA_CLOCKS = {
     "source_seconds": "source_seconds", "output_seconds": "output_seconds",
 }
 CAMERA_MODES = ("hold", "loop", "ping_pong")
-CAMERA_EASINGS = ("linear", "smoothstep", "ease_in", "ease_out", "step")
+CAMERA_EASINGS = ("linear", "smoothstep", "ease_in", "ease_out", "step", "continuous")
 CAMERA_PAN_PATHS = ("linear", "zoom_weighted")
 MAX_CAMERA_KEYS = 256
 VIEWPORT_BORDERS = frozenset({"transparent", "clamp", "repeat", "mirror"})
@@ -64,15 +65,104 @@ def _eased(t, mode):
     return t
 
 
+def _centered_track(rows, *, logarithmic=False):
+    times = tuple(row[0] for row in rows)
+    if not any(ease == "continuous" for _, _, ease in rows[:-1]):
+        return times, tuple(rows), ()
+    axes = (tuple(math.log(value) for _, value, _ in rows),) if logarithmic else tuple(
+        zip(*(value for _, value, _ in rows)))
+    # Start, end and joins with explicit easing come to rest on the continuous
+    # side. Interior monotone slopes pass through the key without overshoot.
+    active = tuple(i > 0 and i < len(rows) - 1 and rows[i - 1][2] == rows[i][2] == "continuous"
+                   for i in range(len(rows)))
+    slopes = tuple(tuple(slope if keep else 0. for slope, keep in zip(monotone_slopes(times, axis), active))
+                   for axis in axes)
+    return times, tuple(rows), slopes
+
+
+@dataclass(frozen=True, slots=True)
+class CameraMotion:
+    sampler: Motion
+    axis: int
+    amount: float
+    clock: str
+    smooth: bool
+    times: tuple = ()
+    gains: tuple = ()
+
+    @classmethod
+    def read(cls, row, timeline_clock):
+        fields(row, {"target", "axis", "amount", "clock", "motion", "interpolation", "gain_keyframes"},
+               "camera motion")
+        target = row.get("target")
+        if target not in ("pan_x", "pan_y", "zoom"):
+            raise ValueError("camera motion target must be pan_x, pan_y or zoom")
+        axis = row.get("axis", "x")
+        clock = row.get("clock", timeline_clock if timeline_clock in ("beat", "source_beat") else "source_beat")
+        if axis not in ("x", "y", "z") or clock not in ("beat", "source_beat"):
+            raise ValueError("camera motion requires axis x/y/z and clock beat/source_beat")
+        amount = number(row.get("amount"), "camera motion amount", minimum=-1, maximum=1)
+        motion = row.get("motion")
+        fields(motion, {"kind", "pattern", "rate", "origin_beat", "phase_beats", "interpolate"},
+               "camera motion pattern")
+        if motion.get("kind", "named") != "named":
+            raise ValueError("camera motion requires a named DanceRudiments pattern")
+        interpolation = row.get("interpolation")
+        if interpolation is not None and (interpolation not in ("linear", "smooth", "step")
+                                          or "interpolate" in motion):
+            raise ValueError("camera motion interpolation must be linear, smooth or step and replace interpolate")
+        keys = row.get("gain_keyframes", [])
+        if not isinstance(keys, list) or len(keys) > 64:
+            raise ValueError("camera motion gain_keyframes must be a list of up to 64 keys")
+        times, gains = [], []
+        for key in keys:
+            fields(key, {"at", "gain"}, "camera motion gain keyframe")
+            beat = number(key.get("at"), "camera motion gain beat", minimum=-1e6, maximum=1e6)
+            if times and beat - times[-1] < 1e-6:
+                raise ValueError("camera motion gain keys must strictly increase")
+            times.append(beat)
+            gains.append(number(key.get("gain"), "camera motion gain", minimum=0, maximum=1))
+        sampler = Motion({"interpolate": interpolation != "step", **motion}, None, None)
+        return target, cls(sampler, "xyz".index(axis), amount, clock, interpolation == "smooth",
+                           tuple(times), tuple(gains))
+
+    @property
+    def bound(self):
+        return abs(self.amount) * max(self.gains, default=1.)
+
+    def gain_at(self, beat):
+        if not self.times:
+            return 1.
+        i = bisect_right(self.times, beat) - 1
+        if i < 0:
+            return self.gains[0]
+        if i == len(self.times) - 1:
+            return self.gains[-1]
+        step = _eased((beat - self.times[i]) / (self.times[i + 1] - self.times[i]), "smoothstep")
+        return self.gains[i] + step * (self.gains[i + 1] - self.gains[i])
+
+    def at(self, beat):
+        gain = self.amount * self.gain_at(beat)
+        if gain == 0:
+            return 0.
+        sample = self.sampler._sample_beat(beat, smooth=self.smooth)[self.axis]
+        return max(-1., min(1., sample)) * gain
+
+
 class CameraTimeline:
     """Resolve a flight by absolute time, with exact endpoint and seek semantics."""
 
     def __init__(self, config):
         authored = config["field_camera_timeline"]
-        fields(authored, {"clock", "mode", "pan_path", "easing", "keyframes", "motions"}, "fractal camera timeline")
+        fields(authored, {"clock", "mode", "pan_path", "easing", "keyframes", "motions", "beat_interpolation"},
+               "fractal camera timeline")
         self.clock = authored.get("clock", "beat")
         if not isinstance(self.clock, str) or self.clock not in CAMERA_CLOCKS:
             raise ValueError("fractal camera clock must be beat, source_beat, source_seconds or output_seconds")
+        phase = authored.get("beat_interpolation", "linear")
+        if phase not in ("linear", "smooth"):
+            raise ValueError("camera beat_interpolation must be linear or smooth")
+        self.smooth_beat = phase == "smooth"
         self.mode = authored.get("mode", "hold")
         if self.mode not in CAMERA_MODES:
             raise ValueError("fractal camera mode must be hold, loop or ping_pong")
@@ -106,21 +196,10 @@ class CameraTimeline:
                         or config["rastermoves_zoom"].get("strategy", "auto") not in {"auto", "timeline"}):
             raise ValueError("camera motions require a planned RasterMoves flight with center keyframes")
         for row in motions:
-            fields(row, {"target", "axis", "amount", "clock", "motion"}, "camera motion")
-            target = row.get("target")
-            if target not in ("pan_x", "pan_y", "zoom") or target in self.motions:
-                raise ValueError("camera motion target must be unique and one of pan_x, pan_y or zoom")
-            axis = row.get("axis", "x")
-            clock = row.get("clock", self.clock if self.clock in ("beat", "source_beat") else "source_beat")
-            if axis not in ("x", "y", "z") or clock not in ("beat", "source_beat"):
-                raise ValueError("camera motion requires axis x/y/z and clock beat/source_beat")
-            amount = number(row.get("amount"), "camera motion amount", minimum=-1, maximum=1)
-            motion = row.get("motion")
-            fields(motion, {"kind", "pattern", "rate", "origin_beat", "phase_beats", "interpolate"}, "camera motion pattern")
-            if motion.get("kind", "named") != "named":
-                raise ValueError("camera motion requires a named DanceRudiments pattern")
-            sampler = Motion({"interpolate": True, **motion}, None, None)
-            self.motions[target] = (sampler, "xyz".index(axis), amount, clock)
+            target, binding = CameraMotion.read(row, self.clock)
+            if target in self.motions:
+                raise ValueError("camera motion target must be unique")
+            self.motions[target] = binding
         self.pan_motion_bounds = tuple(self._motion_bound(target) for target in ("pan_x", "pan_y"))
         stops = self._motion_bound("zoom")
         self.zoom_motion_factors = (2 ** -stops, 2 ** stops)
@@ -134,6 +213,8 @@ class CameraTimeline:
             segment_ease = row.get("easing", ease)
             if segment_ease not in CAMERA_EASINGS:
                 raise ValueError("unknown fractal camera keyframe easing")
+            if segment_ease == "continuous" and not self.centered:
+                raise ValueError("continuous camera easing requires absolute center keyframes")
             if "pan" in row:
                 pan = _pair(row["pan"], "field_camera_pan")
                 channels.add("pan")
@@ -156,15 +237,15 @@ class CameraTimeline:
         self.times = tuple(key.at for key in keys)
         if self.centered:
             initial = self.times[0]
-            def track(rows, default):
+            for rows, default in ((center_keys, (.5, .5)), (zoom_keys, default_zoom)):
                 if not rows or rows[0][0] > initial:
                     rows.insert(0, (initial, default, keys[0].ease))
-                return tuple(row[0] for row in rows), tuple(rows)
-            self.center_track = track(center_keys, (.5, .5))
-            self.zoom_track = track(zoom_keys, default_zoom)
+            self.center_track = _centered_track(center_keys)
+            self.zoom_track = _centered_track(zoom_keys, logarithmic=True)
 
     def _motion_bound(self, target):
-        return abs(self.motions[target][2]) if target in self.motions else 0.
+        motion = self.motions.get(target)
+        return motion.bound if motion else 0.
 
     def zoom_with_motion(self, zoom, factor):
         minimum, maximum = self.zoom_bounds
@@ -172,17 +253,15 @@ class CameraTimeline:
 
     def _modulated_pose(self, pan, zoom, context):
         offsets = {}
-        for target, (motion, axis, amount, clock) in self.motions.items():
-            beat = number(getattr(context, clock, None), f"camera motion {clock}")
-            sample = motion._sample_beat(beat)[axis]
-            offsets[target] = max(-1., min(1., sample)) * amount
+        for target, motion in self.motions.items():
+            offsets[target] = motion.at(self._time(context, motion.clock))
         moved = tuple(offset + offsets.get(target, 0.) / zoom
                       for offset, target in zip(pan, ("pan_x", "pan_y")))
         return moved, self.zoom_with_motion(zoom, 2 ** offsets.get("zoom", 0.))
 
     @staticmethod
     def _track_at(track, when, left, logarithmic=False):
-        times, rows = track
+        times, rows, slopes = track
         search = bisect_left if left else bisect_right
         i = search(times, when)-1
         if i < 0:
@@ -196,6 +275,13 @@ class CameraTimeline:
             return start
         if t == 1:
             return end
+        if ease == "continuous":
+            width = b - a
+            if logarithmic:
+                return math.exp(hermite(math.log(start), math.log(end), slopes[0][i] * width,
+                                        slopes[0][i + 1] * width, t))
+            return tuple(hermite(x, y, axis[i] * width, axis[i + 1] * width, t)
+                         for x, y, axis in zip(start, end, slopes))
         if logarithmic:
             return start * math.exp(t * math.log(end/start))
         return tuple((1-t)*x+t*y for x,y in zip(start,end))
@@ -245,11 +331,20 @@ class CameraTimeline:
         # rather than adding an independent transform to either renderer.
         return tuple(p-.5 for p in position), zoom
 
+    def _time(self, context, clock):
+        attr = CAMERA_CLOCKS[clock]
+        if self.smooth_beat and clock in ("beat", "source_beat"):
+            attr = f"smooth_{attr}"
+        value = getattr(context, attr, None)
+        if value is None:
+            raise ValueError(f"fractal camera requires {attr} in the render context")
+        return number(value, "fractal camera time")
+
+    def time_at(self, context):
+        return self.times[0] if context is None else self._time(context, self.clock)
+
     def values(self, context):
-        when = self.times[0] if context is None else getattr(context, CAMERA_CLOCKS[self.clock], None)
-        if when is None:
-            raise ValueError(f"fractal camera requires {self.clock} in the render context")
-        pan, zoom = self._pose_at(number(when, "fractal camera time"))
+        pan, zoom = self._pose_at(self.time_at(context))
         if self.motions and context is not None:
             pan, zoom = self._modulated_pose(pan, zoom, context)
         result = {}

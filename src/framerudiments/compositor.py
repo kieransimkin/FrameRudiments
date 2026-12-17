@@ -53,6 +53,8 @@ class FrameContext:
     lyric_next: dict | None = None
     lyric_next_beat: float | None = None
     source_beat: float | None = None
+    smooth_beat: float | None = None
+    smooth_source_beat: float | None = None
 
 
 class TextBlock:
@@ -590,17 +592,21 @@ class Compositor:
         lyric = self.lyrics.at(frame)
         lyric_next = self.lyrics.next_effective(frame)
         word = self.words.at(frame, lyric if p.lyrics else None) if self.words else None
+        source_seconds = p.source_time(frame)
+        smooth = self.effect_graph is not None and self.effect_graph.smooth_camera_beat
         return FrameContext(
             frame,
             frame / p.fps,
-            p.source_time(frame),
+            source_seconds,
             p.continuous_beat(frame),
             lyric,
             self.cues.at(frame),
             word,
             lyric_next,
             p.continuous_beat(lyric_next["frame"]) if lyric_next is not None else None,
-            source_beat=p.clock.beat_at(p.source_time(frame)),
+            source_beat=p.clock.beat_at(source_seconds),
+            smooth_beat=p.continuous_beat(frame, smooth=True) if smooth else None,
+            smooth_source_beat=p.clock.smooth_beat_at(source_seconds) if smooth else None,
         )
 
     def _caption_draw(self, image, text, ctx):

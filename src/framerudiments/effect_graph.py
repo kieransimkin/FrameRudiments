@@ -28,7 +28,7 @@ from .io import integer
 from .raster_lod_fade import DEFAULT_DEPTH_STEP, MAX_LOD_BLEND_FRAMES, RegionalDepthHistory, VisibleDepthHistory
 from .raster_detail_controls import (
     PREFIX as DETAIL_PREFIX, RasterDetailTimeline,
-    detail_apply, detail_base_value, detail_choices, detail_target,
+    detail_apply, detail_base_value, detail_choices, detail_profile, detail_target,
 )
 from .space_flight import SPACE_BOUNDS, SPACE_DEFAULTS, SPACE_FIELDS, SpaceSurvey, SpaceTimeline, validate_space_flight
 from .fractal_camera import CAMERA_RANGES, VIEWPORT_BORDERS, VIEWPORT_FIELDS, render_viewport_camera, validate_viewport_camera
@@ -329,6 +329,8 @@ class EffectGraph:
                 program = FieldChoreography(cfg)
                 program.bind(budget=budget)
                 self.field_choreography[key] = program
+        self.smooth_camera_beat = any(program.camera is not None and program.camera.smooth_beat
+                                      for program in self.field_choreography.values())
         self.raster_camera_timelines = {}
         self.raster_depth_trees = {}
         for key in self.order:
@@ -345,6 +347,8 @@ class EffectGraph:
             strategy = detail.get('strategy', 'auto')
             planned = strategy == 'timeline' or (strategy == 'auto' and camera is not None and camera.centered)
             if not planned:
+                if detail_profile(detail).get('lod_blend_mode') == 'hybrid':
+                    raise ValueError('RasterMoves hybrid depth blending requires a planned camera timeline')
                 if detail.get('lod_prebuild'):
                     raise ValueError('RasterMoves lod_prebuild needs a planned camera timeline')
                 continue
@@ -378,6 +382,8 @@ class EffectGraph:
         if node_id in self.raster_depth_trees and isinstance(property_name, str) and (
                 property_name in CAMERA_RANGES or property_name.startswith(DETAIL_PREFIX)):
             raise ValueError('RasterMoves depth_tree requires authored camera and model settings')
+        if node_id in self.raster_camera_timelines and isinstance(property_name, str) and property_name in CAMERA_RANGES:
+            raise ValueError('RasterMoves planned camera geometry must come from its authored keyframes')
         if node is not None and detail_target(node.config.get(DETAIL_KEY), property_name):
             return
         if (node is not None and node.kind == 'transition' and property_name in METEOR_RANGES
@@ -762,8 +768,6 @@ class EffectGraph:
                     value, property_name, minimum=lo, maximum=hi)
                 continue
             if node.kind in {'viewport_camera', 'bitmap_camera'} and property_name in CAMERA_RANGES:
-                if node_id in self.raster_camera_timelines:
-                    raise ValueError('RasterMoves planned camera geometry must come from its authored keyframes')
                 configs[node_id] = field_control_apply(configs.get(node_id, node.config), property_name, value)
                 continue
             if node.kind == 'procedural_field' and property_name != 'opacity':

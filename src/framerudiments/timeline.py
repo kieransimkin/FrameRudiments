@@ -143,12 +143,21 @@ class BeatClock:
             raise ValueError("Beat grid needs two or more strictly increasing times")
         if not self.beats and self.bpm is None:
             raise ValueError("Supply a justified BPM or saved beat grid")
+        if self.beats:
+            from .interpolation import SmoothBeatPhase
+            self._smooth_phase = SmoothBeatPhase(self.beats, range(len(self.beats)))
 
     def beat_at(self, source_seconds):
         if not self.beats:
             return (source_seconds - self.origin) * self.bpm / 60
         index = max(0, min(len(self.beats) - 2, bisect_right(self.beats, source_seconds) - 1))
         return index + (source_seconds - self.beats[index]) / (self.beats[index + 1] - self.beats[index])
+
+    def smooth_beat_at(self, source_seconds):
+        """Motion phase through the same anchors with continuous beat velocity."""
+        if not self.beats:
+            return self.beat_at(source_seconds)
+        return self._smooth_phase.at(source_seconds)
 
     def seconds_at_beat(self, beat):
         """Invert the same piecewise-linear clock, including outside its anchors."""

@@ -23,12 +23,23 @@ def depth_for_zoom(zoom, native_zoom, depth_step=DEFAULT_DEPTH_STEP):
     return level + 1 if ratio > depth_step ** level else level
 
 
-def frame_depth_weights(zoom, native_zoom, frames, previous_zooms, *, depth_step=DEFAULT_DEPTH_STEP):
+def depth_fade_weight(ratio, level, depth_step, width):
+    progress = log2(ratio / depth_step ** (level - 1)) / log2(depth_step)
+    t = min(1., max(0., progress / width))
+    return t * t * (3. - 2. * t)
+
+
+def frame_depth_weights(zoom, native_zoom, frames, previous_zooms, *,
+                        depth_step=DEFAULT_DEPTH_STEP, zoom_blend=None):
     """Apply a causal smoothstep window to requested depths, newest sample first.
 
     A step request reaches full weight on its Nth encoded frame. Reverse
     motion clamps older requests at the current finest useful depth so the
     renderer never fetches excessive detail for a zoomed-out view.
+
+    In hybrid mode, interpolate the historical requests between depths and
+    limit the finest layer by the current view's distance from its boundary.
+    Its contribution then goes to zero even on a fast reversal.
     """
     if len(previous_zooms) != frames - 1:
         raise ValueError("RasterMoves frame fade requires exactly one zoom per previous frame")
@@ -38,9 +49,20 @@ def frame_depth_weights(zoom, native_zoom, frames, previous_zooms, *, depth_step
     for i, z in enumerate((zoom, *previous_zooms), 1):
         t = i / frames
         area = t * t * (3 - 2 * t)
-        weights[min(current, depth_for_zoom(z, native_zoom, depth_step))] += area - last
+        depth = depth_for_zoom(z, native_zoom, depth_step)
+        amount = area - last
+        if zoom_blend is not None and 0 < depth <= current:
+            fade = depth_fade_weight(z / native_zoom, depth, depth_step, zoom_blend)
+            weights[depth - 1] += amount * (1. - fade)
+            amount *= fade
+        weights[min(current, depth)] += amount
         last = area
-    return dict(sorted(weights.items()))
+    if zoom_blend is not None and current > 0:
+        limit = depth_fade_weight(zoom / native_zoom, current, depth_step, zoom_blend)
+        excess = max(0., weights[current] - limit)
+        weights[current] -= excess
+        weights[current - 1] += excess
+    return dict(sorted((depth, weight) for depth, weight in weights.items() if weight > 0))
 
 
 class VisibleDepthHistory:
