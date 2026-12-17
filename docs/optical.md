@@ -184,6 +184,27 @@ Prefix each control below with optic_. Unless specified, values use 0 to 1. Angl
 |waveform_ring|amount frequency phase size|
 |wind_smear|amount size angle|
 |woven|amount size angle|
+|auto_levels|amount size|
+|blinds|amount size angle|
+|bubbles|amount phase size|
+|clarity|amount size|
+|cube_strip|amount size|
+|denoise|amount size softness|
+|diamonds|amount size angle|
+|disc|amount size angle|
+|equalize|amount|
+|grade|amount contrast saturation exposure warmth gamma|
+|mono|amount|
+|planet|amount x y size phase|
+|ribbon|amount phase size angle|
+|scales|amount size angle|
+|smooth_skin|amount size softness|
+
+## Colour correction and lookup tables
+
+The grade operator defaults to neutral. Exposure accepts -3 to 3 stops. Gamma uses a power of two from -2 to 2. Contrast, warmth and saturation accept -1 to 1. Use optic_amount for overall strength. Smooth skin uses a soft chroma selection and local contrast, without face detection.
+
+For cube_strip connect the picture first, then an opaque colour table image on a second source at the same canvas size. Use N horizontal tiles, each N by N. Red increases left to right in each tile, green increases downwards, blue increases from tile to tile. Set optic_size to (N - 2) / 30 for N from 2 to 32. The canvas must be at least N squared pixels wide and N pixels high. The renderer reads cell centres and interpolates the colour cube. Use your own licensed table.
 
 ## Isolated subjects and depth
 

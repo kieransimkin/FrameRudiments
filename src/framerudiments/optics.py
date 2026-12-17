@@ -19,6 +19,11 @@ DEFAULTS = dict(
     scale_x=1,
     scale_y=1,
     sensitivity=1,
+    contrast=0,
+    saturation=0,
+    exposure=0,
+    warmth=0,
+    gamma=0,
 )
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))
 BOUNDS.update(
@@ -30,6 +35,11 @@ BOUNDS.update(
     scale_x=(0.01, 10),
     scale_y=(0.01, 10),
     sensitivity=(0, 4),
+    contrast=(-1, 1),
+    saturation=(-1, 1),
+    exposure=(-3, 3),
+    warmth=(-1, 1),
+    gamma=(-2, 2),
 )
 FIELDS = {"optic", "optic_keys", *("optic_" + k for k in DEFAULTS)}
 MODES = {
@@ -112,7 +122,11 @@ def validate(c, n):
     if (
         not isinstance(mode, str)
         or mode not in MODES
-        or (n != 1 and not (n == 2 and mode in ("depth_focus", "depth_haze")))
+        or (
+            n != 2
+            if mode == "cube_strip"
+            else n != 1 and not (n == 2 and mode in ("depth_focus", "depth_haze"))
+        )
     ):
         raise ValueError("invalid optical node")
     active = targets(mode)

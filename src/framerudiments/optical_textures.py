@@ -4,6 +4,21 @@ import math
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 MODES = {
+    "grade": "contrast saturation exposure warmth gamma",
+    "cube_strip": "size",
+    "auto_levels": "size",
+    "equalize": "",
+    "mono": "",
+    "clarity": "size",
+    "smooth_skin": "size softness",
+    "denoise": "size softness",
+    "blinds": "size angle",
+    "ribbon": "phase size angle",
+    "disc": "size angle",
+    "diamonds": "size angle",
+    "scales": "size angle",
+    "bubbles": "phase size",
+    "planet": "x y size phase",
     "neon_outline": "size softness phase",
     "ember_outline": "size phase",
     "paper_outline": "size phase",
@@ -168,6 +183,95 @@ def render(im, c, t):
                 mask(abs(field - s) / (0.02 + v("softness"))),
             ).convert("RGBA")
         )
+    if m == "grade":
+        from PIL import ImageEnhance
+
+        # Signed controls around a neutral factory setting.
+        out = ImageEnhance.Contrast(rgb).enhance(1 + v("contrast"))
+        out = ImageEnhance.Color(out).enhance(1 + v("saturation"))
+        gain = 2 ** v("exposure")
+        warm = v("warmth")
+        table = [
+            round(255 * gain * factor * (n / 255) ** (2 ** (-v("gamma"))))
+            for factor in (1 + 0.35 * warm, 1, 1 - 0.35 * warm)
+            for n in range(256)
+        ]
+        return finish(out.point(table))
+    if m == "cube_strip":
+        # Flattened RGB cube, red fastest. A source plate can carry the strip
+        # at any graph resolution. Use the centres of the cells.
+        reference = c.get("_reference")
+        if reference is None:
+            raise ValueError("cube_strip requires a second input")
+        n = round(2 + 30 * s)
+        if w < n * n or h < n:
+            raise ValueError("cube_strip needs at least N*N by N pixels")
+        table = reference.convert("RGB").resize((n * n, n), Image.Resampling.NEAREST)
+        lut = np.asarray(table).reshape(n, n, n, 3).transpose(1, 0, 2, 3).reshape(-1, 3)
+        return finish(rgb.filter(ImageFilter.Color3DLUT(n, (lut / 255).ravel().tolist())))
+    if m == "auto_levels":
+        return finish(ImageOps.autocontrast(rgb, cutoff=5 * s, mask=alpha))
+    if m == "equalize":
+        return finish(ImageOps.equalize(rgb, mask=alpha))
+    if m == "mono":
+        return finish(grey.convert("RGB"))
+    if m == "clarity":
+        return finish(rgb.filter(ImageFilter.UnsharpMask(radius=1 + s * 4, percent=140, threshold=3)))
+    if m == "smooth_skin" or m == "denoise":
+        smooth = src.filter(ImageFilter.GaussianBlur(0.5 + 4 * s)).convert("RGBA").convert("RGB")
+        delta = np.asarray(ImageChops.difference(rgb, smooth).convert("L"), dtype="f")
+        weight = np.exp(-delta / (1 + v("softness") * 70))
+        if m == "smooth_skin":
+            _, cb, cr = rgb.convert("YCbCr").split()
+            weight *= np.exp(
+                -(((np.asarray(cb, dtype="f") - 108) / 23) ** 2)
+                - ((np.asarray(cr, dtype="f") - 151) / 22) ** 2
+            )
+        return finish(Image.composite(smooth, rgb, mask(weight)))
+    if m == "blinds":
+        return finish(ImageChops.multiply(rgb, mask(0.5 + 0.5 * np.cos(z * h / (1 + 8 * s))).convert("RGB")))
+    if m == "ribbon":
+        wave = np.sin(12 * u + t * 3) * (0.08 + 0.22 * s)
+        return finish(
+            ImageChops.screen(
+                rgb,
+                ImageChops.multiply(palette(10 * u + t), mask(np.exp(-65 * abs(z - wave))).convert("RGB")),
+            )
+        )
+    if m in ("disc", "diamonds", "scales"):
+        f = 3 + s * 24
+        dx = (u * w / f) % 1 - 0.5
+        dy = (z * h / f) % 1 - 0.5
+        if m == "diamonds":
+            shape = abs(dx) + abs(dy)
+        elif m == "disc":
+            shape = np.hypot(dx, dy)
+        else:
+            shape = np.hypot(dx, dy + 0.25)
+        return finish(
+            ImageChops.multiply(rgb, mask(0.25 + 0.75 * np.clip((0.5 - shape) * 12, 0, 1)).convert("RGB"))
+        )
+    if m == "bubbles":
+        layer = Image.new("RGB", im.size)
+        draw = ImageDraw.Draw(layer)
+        for px, py, sz in np.random.default_rng(43).random((45, 3)):
+            xi = w * (px + 0.03 * math.sin(2 * t + sz * 30))
+            yi = h * ((py - t * (0.05 + 0.12 * sz)) % 1)
+            radius = 2 + sz * s * h * 0.12
+            rect = (xi - radius, yi - radius, xi + radius, yi + radius)
+            draw.ellipse(rect, outline="#50869a")
+            draw.arc(rect, 200, 260, fill="white", width=2)
+        return finish(ImageChops.screen(rgb, layer))
+    if m == "planet":
+        # A procedural, keyable prop. Hand occlusion requires a separate matte.
+        radius = 0.02 + 0.45 * s
+        nx, ny = x * w / h / radius, y / radius
+        nz = np.sqrt(np.clip(1 - nx * nx - ny * ny, 0, 1))
+        field = np.sin(14 * ny + 1.5 * np.sin(4 * nx + 3 * nz + t * 2) + 0.4 * np.cos(37 * ny))
+        planet = ImageOps.colorize(mask(0.5 + 0.5 * field), "#523099", "#ffbf65")
+        lit = ImageChops.multiply(planet, mask(0.25 + 0.7 * nz - 0.3 * nx - 0.3 * ny).convert("RGB"))
+        lit.putalpha(mask((radius - r) * h + 0.5))
+        return finish(Image.alpha_composite(im, lit))
     if m == "ink":
         q = grey.filter(ImageFilter.GaussianBlur(1 + 5 * s))
         return finish(

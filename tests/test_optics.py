@@ -12,10 +12,18 @@ __all__ = ["project"]
 
 
 def spec(mode, **kwargs):
+    if mode == "cube_strip":
+        kwargs.setdefault("optic_size", 0)
     return dict(
         nodes=[
             dict(id="background", type="source"),
-            dict(id="lens", type="optical", inputs=["background"], optic=mode, **kwargs),
+            dict(
+                id="lens",
+                type="optical",
+                inputs=["background"] * (2 if mode == "cube_strip" else 1),
+                optic=mode,
+                **kwargs,
+            ),
         ],
         output="lens",
     )
@@ -127,3 +135,15 @@ def test_depth_plate_and_outline():
     result = EffectGraph(spec("neon_outline")).render({"background": plate})
     assert result.getpixel((11, 15))[3] > 0
     assert result.getpixel((0, 0))[3] == 0
+
+
+def test_cube_strip_interpolates_rgb_and_preserves_alpha():
+    spec2 = spec("cube_strip", optic_amount=1)
+    spec2["nodes"].insert(1, dict(id="cube", type="source"))
+    spec2["nodes"][-1]["inputs"] = ["background", "cube"]
+    graph = EffectGraph(spec2)
+    im = Image.new("RGBA", (4, 2), (40, 70, 175, 255))
+    cube = Image.new("RGBA", im.size)
+    cube.putdata([(b, g, r, 255) for g in (0, 255) for b in (0, 255) for r in (0, 255)])
+    pixel = graph.render({"background": im, "cube": cube}).getpixel((0, 0))
+    assert pixel == pytest.approx((175, 70, 40, 255), abs=1)

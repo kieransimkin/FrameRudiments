@@ -1157,7 +1157,10 @@ class EffectGraph:
                             raise GPUUnsupported('optical effects require CPU')
                         gpu_backend.last_dispatch['cpu_fallbacks'] += 1
                     if len(inputs)==2:
-                        config = {**config, '_depth': inputs[1].convert('L')}
+                        if config['optic'] == 'cube_strip':
+                            config = {**config, '_reference': inputs[1]}
+                        else:
+                            config = {**config, '_depth': inputs[1].convert('L')}
                     result = optics.render(inputs[0], config, context.output_seconds if context else 0)
                 elif kind == 'filter':
                     if (gpu_backend is None or config.get('filter_mix', 1) == 0
