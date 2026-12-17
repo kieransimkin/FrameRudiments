@@ -2,7 +2,7 @@
 
 import math
 
-from . import optical_textures
+from . import optical_textures, optical_variants, optical_mattes
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 MODES = {
@@ -70,7 +70,9 @@ MODES = {
 }
 MODES = {k: ("amount " + v).strip() for k, v in MODES.items()}
 MODES.update(optical_textures.MODES)
-JOINS = set(
+MODES.update(optical_variants.MODES)
+MODES.update(optical_mattes.MODES)
+JOINS = optical_variants.JOINS | set(
     "colour_distance random_dissolve glitch_dissolve double_zoom flashback fast_blur_zoom glitter holi neon_mosaic phantom_in phantom_out phantom_up push_pull rgb_bloom rgb_spin shake_zoom wormhole doorway pinwheel pixel_steps roll_clockwise skew_split reverse_black colour_violet evaporate shutter slide_push drop_in round_pull spiral_wipe light_pass shape_split".split()
 )
 
@@ -99,6 +101,10 @@ def render(im, c, t):
         return base(c, "optic_" + k)
 
     m = c["optic"]
+    if m in optical_mattes.MODES:
+        return optical_mattes.render(im, c, t)
+    if m in optical_variants.MODES:
+        return optical_variants.render(im, c, t)
     if m in optical_textures.MODES:
         return optical_textures.render(im, c, t)
     a = value("amount")
@@ -433,6 +439,9 @@ def render(im, c, t):
 def join(left, right, style, p):
     import numpy as np
     from .optics import render as apply
+
+    if style in optical_variants.JOINS:
+        return optical_variants.join(left, right, style, p)
 
     w, h = left.size
     a = math.sin(math.pi * p)

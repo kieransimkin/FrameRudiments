@@ -49,7 +49,7 @@ BOUNDS.update(
     shadows=(-1, 1),
     highlights=(-1, 1),
 )
-FIELDS = {"optic", "optic_keys", *("optic_" + k for k in DEFAULTS)}
+FIELDS = {"optic", "optic_keys", "optic_easing", *("optic_" + k for k in DEFAULTS)}
 MODES = {
     **optical_studio.MODES,
     "transform": "scale_x scale_y angle x y",
@@ -138,16 +138,24 @@ def validate(c, n):
     ):
         raise ValueError("invalid optical node")
     active = targets(mode)
-    if set(c) - active - {"id", "type", "inputs", "optic", "optic_keys"}:
+    if set(c) - active - {"id", "type", "inputs", "optic", "optic_keys", "optic_easing"}:
         raise ValueError("invalid optical parameter")
     for k in active:
         checked(k, base(c, k))
     keys = c.get("optic_keys", {})
     if not isinstance(keys, dict) or set(keys) - active:
         raise ValueError("invalid optical track")
+    easing = c.get("optic_easing", {})
+    if not isinstance(easing, dict) or set(easing) - set(keys):
+        raise ValueError("Optical easing requires an existing key track")
     for k, track in keys.items():
         if not isinstance(track, list) or not 1 <= len(track) <= 4096:
             raise ValueError("invalid optical keys")
+        if k in easing:
+            curves = easing[k]
+            if (not isinstance(curves, list) or len(curves) != len(track)-1 or
+                    any(v not in ("linear", "hold", "smooth", "ease_in", "ease_out") for v in curves)):
+                raise ValueError("Specify one valid easing curve per optical segment")
         last = -1
         for pair in track:
             if not isinstance(pair, list) or len(pair) != 2:
@@ -170,7 +178,19 @@ def sample(c, t):
         else:
             a, x = track[i - 1]
             b, y = track[i]
-            result[k] = x + (y - x) * float((t - a) / (b - a))
+            u = float((t - a) / (b - a))
+            curves = c.get("optic_easing", {}).get(k)
+            if curves:
+                curve = curves[i-1]
+                if curve == "hold":
+                    u = 0
+                elif curve == "smooth":
+                    u = u*u*(3-2*u)
+                elif curve == "ease_in":
+                    u = u*u
+                elif curve == "ease_out":
+                    u = u*(2-u)
+            result[k] = x + (y - x) * u
     return result
 
 

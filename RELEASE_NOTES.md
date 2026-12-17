@@ -1,3 +1,17 @@
+# FrameRudiments 1.9.0
+
+- Browse 421 editable CPU graph recipes, including 50 colour looks, seven
+  gestures for isolated titles and 71 transition recipes.
+- Add 52 optical modes and 25 transition styles. Animate masks, rim lighting,
+  cutout treatments, colour channels and panorama projection.
+- Choose linear, hold, smooth, ease-in or ease-out independently for each
+  optical keyframe interval. Existing tracks retain linear interpolation.
+- Use a one-way transition window on the shared source beat clock. A saved
+  StemLab timeline preserves uneven beat intervals.
+
+[Watch the original 60 fps study](docs/media/optical-library.mp4) and
+[read the recipe guide](docs/optical.md#editable-graph-library).
+
 # FrameRudiments 1.8.1
 
 - Let particle anticipation and expiry sample the original beat clock while
