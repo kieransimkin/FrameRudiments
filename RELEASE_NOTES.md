@@ -1,3 +1,7 @@
+# FrameRudiments 1.8.0
+
+- Add 122 optical modes and 32 transition styles. [Watch the twelve-second comparison](docs/optical.md#extended-optics-in-18).
+
 # FrameRudiments 1.7.1
 
 - Render planned AI-camera poses through the regular Project and Compositor
