@@ -57,8 +57,7 @@ class RasterDepthTree:
             self.configs.append(config)
 
     def at(self, context):
-        when = self.camera.times[0] if context is None else getattr(context, CAMERA_CLOCKS[self.clock], None)
-        when = number(when, "RasterMoves depth-tree time")
+        when = self.camera.time_at(context)
         count = bisect_right(self.times, when)
         branches = []
         for at, config in zip(self.times[:count], self.configs[:count]):

@@ -5,6 +5,7 @@ from copy import deepcopy
 from importlib.metadata import version
 from functools import lru_cache
 
+from .interpolation import hermite, limited_slope
 from .io import file_ref, read_json, fields, number, integer, sha256
 from .stemlab import selected_match
 
@@ -214,7 +215,7 @@ class Motion:
             beat = beat if continuous_beat is None else continuous_beat
         return self._sample_beat(beat)
 
-    def _sample_beat(self, beat):
+    def _sample_beat(self, beat, *, smooth=False):
         position = ((beat - self.origin) * self.rate + self.phase) * 64
         pip = math.floor(position)
 
@@ -228,4 +229,8 @@ class Motion:
         # Explicit legacy compositor mode, still only adjacent native integer samples.
         b = sample_at(pip + 1)
         fraction = position - pip
+        if smooth and fraction:
+            before, after = sample_at(pip - 1), sample_at(pip + 2)
+            return tuple(hermite(x, y, limited_slope(x - w, y - x), limited_slope(y - x, z - y), fraction)
+                         for w, x, y, z in zip(before, a, b, after))
         return tuple(x + (y - x) * fraction for x, y in zip(a, b))

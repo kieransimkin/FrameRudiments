@@ -85,8 +85,13 @@ class EffectGraphControls:
             self.files.extend(driver.motion.files)
 
     def values(self, ctx, graph, *, base_values=None):
+        # Planned RasterMoves cameras resolve their geometry inside the graph.
+        # Sending those same values back as overrides bypasses tile planning.
+        owned_cameras = getattr(graph, "raster_camera_timelines", {}).keys() | getattr(
+            graph, "raster_depth_trees", {}).keys()
         result = {(node, prop): value
                   for node, program in getattr(graph, "field_choreography", {}).items()
+                  if node not in owned_cameras
                   for prop, value in program.property_values(ctx).items()}
         result.update({(node, prop): value
                        for node, timeline in getattr(graph, "space_timelines", {}).items()

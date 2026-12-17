@@ -250,6 +250,70 @@ Model keyframes still take their parent depth from the base flight,
 so a zoom pulse cannot move a branch point or restart
 the strength ramp.
 
+### Keep the flight moving through a tempo change
+
+![The same flight through three coloured rings with standard interpolation at left and continuous motion at right](media/smooth-ai-camera.png)
+
+[Play the 60 fps comparison with the variable-tempo soundtrack](media/smooth-ai-camera.mp4).
+Both sides use the same camera keys, motion patterns, image and local model.
+The right flight adds continuous camera and beat interpolation, smooth native
+samples and hybrid detail blending. All eleven beat markers stay on the same
+source frames.
+
+On an absolute-centre flight, set `field_camera_timeline.easing` to
+`"continuous"` for continuous per-axis velocity through neighbouring
+continuous segments. Zoom is interpolated in log space. Each segment stays
+between its authored endpoints, so the planned tiles still cover the path.
+Holds and reversals come to rest. A key with `"easing": "step"` still cuts.
+
+Set `"beat_interpolation": "smooth"` on the timeline to remove abrupt
+velocity changes between irregular beat markers. The project clock still
+places every saved beat at exactly the same source time. Between markers the
+camera phase varies continuously, so unmarked subdivisions can move slightly.
+This setting only affects the camera and its model keys. Use the default
+`"linear"` if you want evenly spaced subdivisions within each beat interval
+or need a tempo change to act as a sharp cut. A fixed BPM clock gives the
+same phase with either interpolation.
+
+For a more gradual accent, add `"interpolation": "smooth"` to a motion
+binding. It keeps every native DanceRudiments sample while removing velocity
+jumps at the 64-pip sample boundaries. The default is linear interpolation.
+Choose `"step"` for deliberately held samples. On the same binding you can
+set an intensity envelope in beats:
+
+```json
+{
+  "target": "zoom",
+  "axis": "y",
+  "amount": 0.25,
+  "clock": "source_beat",
+  "interpolation": "smooth",
+  "gain_keyframes": [
+    {"at": 0, "gain": 0},
+    {"at": 2, "gain": 1},
+    {"at": 6, "gain": 1},
+    {"at": 8, "gain": 0}
+  ],
+  "motion": {"pattern": "beat_four_floor_bounce"}
+}
+```
+
+Gains range from 0 to 1 and multiply the signed amount. They ease between
+keys and hold their endpoints. They follow the binding's beat clock before
+the native pattern's rate and phase transforms. Give the first and last key
+zero gain for an accent that enters and leaves gently; a source-beat envelope
+repeats with the same audio section. The planner bounds the maximum gain.
+
+### Avoid detail pops on rhythmic pullbacks
+
+For a planned timeline that already uses a frame fade, set
+`"lod_blend_mode": "hybrid"` in `rastermoves_zoom`. The frame fade still
+spreads a reveal over `lod_blend_frames`, while `lod_blend` sets how
+gradually the finest layer approaches zero near its zoom boundary. The
+camera can reverse or revisit that boundary without a sudden drop in detail.
+Existing projects use `"frames"` unless they opt in. With no frame fade,
+the renderer already uses the current zoom to blend neighbouring depths.
+
 ## Branch the depth tree with a model keyframe
 
 Use `depth_tree` inside `rastermoves_zoom` when a model change should affect

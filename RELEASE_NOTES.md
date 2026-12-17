@@ -1,4 +1,13 @@
-# FrameRudiments 1.6.5
+# FrameRudiments 1.6.6
+
+- Render planned AI-camera poses through the regular Project and Compositor
+  entry points, using the same pose for tile selection and model branches.
+- Keep camera speed continuous through centre and zoom keys, and smooth the
+  clock between variable-tempo beat anchors without moving the anchors.
+- Shape native motion with gain keys and optional continuous subpip
+  interpolation. Hybrid depth fades soften detail changes on a pullback.
+
+# FrameRudiments 1.6.5 (source tag only)
 
 - Modulate planned AI zoom flights with native DanceRudiments pan and zoom
   on the source or continuous beat clock. Tile planning covers the full
