@@ -199,6 +199,13 @@ See the [timeline example](../examples/raster-pan/timeline-graph.json). The [con
 
 ## Choreograph the camera to the beat
 
+![The same circuit-board flight with base keyframes at left and beat-driven pan and zoom at right](media/ai-zoom-on-the-beat.png)
+
+[Play the 60 fps comparison with a beat click](media/ai-zoom-on-the-beat.mp4).
+Both flights share the same camera keys and RasterMoves model. The right
+camera pulses on each click and sways as the grid goes from 120 BPM to
+100 BPM.
+
 Use the project clock's BPM and source-time origin for a steady track, or
 its saved source-bound beat grid for a track that changes tempo. Set the
 camera timeline clock to `source_beat` to put camera keys on those beats
