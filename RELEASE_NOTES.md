@@ -1,3 +1,8 @@
+# FrameRudiments 1.11.0
+
+- Animate wax inside arbitrary alpha masks with a seekable speed curve, adjustable globule size and colour intensity. Cast matching light onto selected parts of the room.
+- [See the controls and 60 fps demonstration](https://github.com/kieransimkin/FrameRudiments/blob/v1.11.0/docs/lava-lamp.md)
+
 # FrameRudiments 1.10.0
 
 - Add **AI detail (no zoom)** to the graph editor and renderer. Reduce any

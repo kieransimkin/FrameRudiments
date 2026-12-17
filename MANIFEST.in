@@ -33,3 +33,4 @@ recursive-include src/framerudiments/sprite_assets *.png *.json
 recursive-include src/framerudiments/fire_assets *.png *.json *.md
 recursive-include src/framerudiments/gl_transition_shaders *.glsl
 recursive-include src/framerudiments/vulkan_assets *.c *.comp
+include examples/lava_lamp.py
