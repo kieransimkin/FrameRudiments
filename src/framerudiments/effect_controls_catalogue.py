@@ -40,7 +40,7 @@ def _graph_entry(kind, config=None):
     config = {} if config is None else config
     inputs = (['a', 'b', 'mask'] if config.get('transition_style') == 'matte' else
               ['a', 'b'] if kind in {'transition', 'gl_transition', 'composite', 'matte'} or
-              config.get('warp_type') == 'displacement' else ['a'])
+              config.get('optic') == 'cube_strip' or config.get('warp_type') == 'displacement' else ['a'])
     node = {'id': 'effect', 'type': kind, 'inputs': inputs,
             **DISCOVERY_ASSETS.get(kind, {}), **config}
     if kind == 'source':

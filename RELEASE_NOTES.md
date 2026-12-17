@@ -1,10 +1,14 @@
-# FrameRudiments 1.7.2
+# FrameRudiments 1.8.1
 
 - Let particle anticipation and expiry sample the original beat clock while
   the camera graph is still being prepared. The planned AI camera uses its
   selected smoothed phase once the graph is available.
 - Let the test runner take an explicit scratch directory for project-local
   temporary storage.
+
+# FrameRudiments 1.8.0
+
+- Add 122 optical modes and 32 transition styles. [Watch the twelve-second comparison](docs/optical.md#extended-optics-in-18).
 
 # FrameRudiments 1.7.1 (source tag only)
 
