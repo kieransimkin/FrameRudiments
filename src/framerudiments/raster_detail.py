@@ -7,7 +7,7 @@ from copy import deepcopy
 from dataclasses import replace
 from functools import partial
 from hashlib import sha256 as digest
-from math import ceil, floor, isclose, log2
+from math import ceil, floor, isclose
 import os
 import json
 from pathlib import Path
@@ -18,7 +18,7 @@ from .bitmap_camera import DeepZoomBitmap, TileWindow
 from .io import fields, integer, number, sha256
 from .raster_lod_fade import (
     DEFAULT_DEPTH_STEP, MAX_DEPTH_STEP, MAX_LOD_BLEND_FRAMES, MIN_DEPTH_STEP,
-    blend_depth_views, depth_for_zoom, frame_depth_weights,
+    blend_depth_views, depth_fade_weight, depth_for_zoom, frame_depth_weights,
 )
 from .raster_detail_controls import MAX_SEED, META, detail_profile, validate_detail_motion
 from .raster_depth_tree import BRANCH_KEY, DepthLineage, RasterDepthTree
@@ -129,6 +129,7 @@ TOP = frozenset(
         "cache_tiles",
         "lod_blend",
         "lod_blend_frames",
+        "lod_blend_mode",
         "lod_region_pixels",
         "depth_step",
         "lod_feedback_mode",
@@ -294,6 +295,8 @@ def _validate_effective(config, *, branching=False):
     integer(config.get("cache_tiles", 128), "raster detail cached tile count", minimum=1, maximum=65536)
     number(config.get("lod_blend", 0.4), "raster detail level blend octaves", minimum=0.001, maximum=1)
     integer(config.get("lod_blend_frames", 0), "RasterMoves lod_blend_frames", maximum=MAX_LOD_BLEND_FRAMES)
+    if config.get("lod_blend_mode", "frames") not in ("frames", "hybrid"):
+        raise ValueError("RasterMoves lod_blend_mode must be frames or hybrid")
     if "lod_region_pixels" in config:
         integer(config["lod_region_pixels"], "RasterMoves lod_region_pixels", minimum=64, maximum=4096)
     if config.get("residency", "sequential") not in ("sequential", "resident"):
@@ -884,10 +887,8 @@ class DetailPyramid(DeepZoomBitmap):
                              for i in range(1, max(depth_weights) + 1)}
             else:
                 level = depth_for_zoom(ratio, 1, self.depth_step)
-                phase = log2(ratio / self.depth_step ** (level - 1)) / log2(self.depth_step)
-                t = min(1, max(0, phase / self.fade))
                 opacities = dict.fromkeys(range(1, level), 1.)
-                opacities[level] = t*t*(3-2*t)
+                opacities[level] = depth_fade_weight(ratio, level, self.depth_step, self.fade)
             return self._composite_depths(size, camera, original_render, opacities)
         if self.region:
             result = original_render()
@@ -910,9 +911,7 @@ class DetailPyramid(DeepZoomBitmap):
         fin = self.plan(size, camera, level=level)
         if fin is None:
             return Image.new("RGBA", size)
-        progress = log2(ratio / self.depth_step ** (level - 1)) / log2(self.depth_step)
-        phase = min(1, max(0, progress / self.fade))
-        weight = phase * phase * (3 - 2 * phase)
+        weight = depth_fade_weight(ratio, level, self.depth_step, self.fade)
         high = self._render_window(size, fin)
         if weight >= 1:
             return high
@@ -1104,6 +1103,7 @@ class RasterDetail:
         weights = frame_depth_weights(
             camera.get("field_camera_zoom", 1), pipeline.native_zoom(size), blend_frames, past_zooms,
             depth_step=pipeline.depth_step,
+            zoom_blend=pipeline.fade if config.get("lod_blend_mode") == "hybrid" else None,
         ) if blend_frames else None
         out = pipeline.generate(size, camera, original_render, depth_weights=weights, regional_opacity=regional_opacity)
         self.refined_by_depth.update(pipeline.refined_by_depth)
@@ -1134,7 +1134,9 @@ class RasterDetail:
             self.sample.update(strategy="timeline", timeline_depth_coverage=plan.report(),
                                timeline_prebuilt_tiles=prebuilt_count)
         if weights is not None:
-            self.sample.update(lod_blend_frames=blend_frames, lod_feedback_depth_weights=dict(pipeline.feedback))
+            self.sample.update(lod_blend_frames=blend_frames,
+                               lod_blend_mode=config.get("lod_blend_mode", "frames"),
+                               lod_feedback_depth_weights=dict(pipeline.feedback))
             if config.get("lod_region_pixels"):
                 self.sample.update(lod_region_pixels=config["lod_region_pixels"],
                                    visible_depth_opacity=dict(regional_opacity or {}))
