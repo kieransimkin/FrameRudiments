@@ -20,7 +20,7 @@ settings. Only the right view carries detail forward.
 Install the `raster_detail` and `motion_flow` extras plus the selected
 RasterMoves backend in the renderer's Python environment. For example, for
 the CPU ONNX comparison use
-`python -m pip install "framerudiments[raster_detail,motion_flow]==1.9.0" onnxruntime`.
+`python -m pip install "framerudiments[raster_detail,motion_flow]==1.10.0" onnxruntime`.
 Keep model files in the project's ignored models directory. The editor
 template expects the checksum-verified 4x-SPANkendata ONNX weights in the
 RasterMoves cache. The example below points directly to the same local file.

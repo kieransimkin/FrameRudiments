@@ -8,6 +8,12 @@ helps new texture follow the subject. [Watch the 60 fps comparison](docs/media/a
 
 [Optical effects, transition examples and speed keyframes](docs/optical.md)
 
+[Browse 421 editable graph recipes](docs/optical.md#editable-graph-library) or
+[watch the six-second study](docs/media/optical-library.mp4). Version 1.9 adds
+soft shape masks, title motion, lighting, colour looks and beat-timed joins.
+
+![Heart tunnel, violet shock, powder burst and spinning zoom at midpoint](docs/media/optical-library.png)
+
 [Live asset monitoring](docs/asset-ipc.md) publishes generated frames and files
 through FrameRudiments' own authenticated local Socket.IO endpoint to
 [VibeFlow](https://github.com/kieransimkin/VibeFlow). The existing zoom-fragment

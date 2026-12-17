@@ -1,5 +1,55 @@
 # Optical motion
 
+## Editable graph library
+
+[Watch the silent 60 fps study](media/optical-library.mp4). Read each group left to right, top to bottom.
+The first two seconds show the aurora border, capsule meter, braided wave and golden rain with shafts.
+The next two show a heart stroke, a pop gesture on a cutout, amber plasma and a spiral flare.
+The last two show a heart tunnel, violet shock, powder burst and spinning zoom. All plates are synthetic.
+
+![The four transitions halfway through the final group](media/optical-library.png)
+
+Install the effect_graph extra. Version 1.9 ships [421 graph recipes](../src/framerudiments/optical_recipes.json).
+Each call returns an independent dictionary. Change the individual nodes, add keyframes or bind them to motion.
+
+```python
+from framerudiments.optical_presets import recipe_names, recipe
+from framerudiments.effect_graph import EffectGraph
+
+print(recipe_names())
+graph = recipe("heart_tunnel", start_beat=8, duration_beats=2)
+print(EffectGraph(graph).source_ids)
+```
+
+Connect the source IDs to your graph inputs. Use plate for the outgoing image and next for the incoming one.
+Matte examples also require a mask. Supply an isolated RGBA plate for outlines and title gestures.
+The renderer does not infer subjects, track poses or reproduce proprietary artwork. A copy node passes its input through.
+The 50 colour recipes are original SDR interpretations. Use a calibrated cube strip when exact grades matter.
+Meter and wave shapes are procedural. Bind optic_amount to a measured recording for level response.
+
+With start_beat, each of the 71 transition recipes runs once on the project's source beat clock.
+Set clock.beat_timeline to a file reference with path and SHA-256 for the StemLab v1 map of the exact audio.
+Keep estimated timelines marked estimated. A saved detector report with numeric beats can instead use
+clock.beat_grid. Use only one clock. The example starts at beat 8 and holds the next plate from beat 10.
+Without timing, joins have a preview progress value. Replace it with progress from a beat envelope or
+recorded analysis to pulse between plates. A pulse can reverse the join.
+
+Use title_graph("pop") from the same module for a one-second entrance and exit.
+For manual edits, specify one curve per interval in optic_easing. Each key retains its exact value.
+The available names are linear, hold, smooth, ease_in and ease_out. Omitting a track keeps it linear.
+
+```json
+{"type":"optical","id":"window","inputs":["plate"],"optic":"mask_heart","optic_amount":1,
+ "optic_keys":{"optic_size":[[0,0.1],[0.4,0.8],[1.2,0.8],[1.6,0.1]]},
+ "optic_easing":{"optic_size":["ease_out","hold","ease_in"]}}
+```
+
+The mask cuts the input alpha. Use optic_softness for feathering, optic_angle in degrees,
+optic_x and optic_y for the centre offset, and optic_scale_x and optic_scale_y to stretch the shape.
+For channel_balance the signed warmth, contrast and saturation controls adjust red, green and blue gain respectively.
+
+## Optical controls
+
 [Play the silent 60 fps demonstration](media/optical.mp4). Each second shows one operation on synthetic plates in reading order.
 
 ![Prism separation, left parallax, drawing blur and star iris](media/optical.png)
