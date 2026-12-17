@@ -593,7 +593,9 @@ class Compositor:
         lyric_next = self.lyrics.next_effective(frame)
         word = self.words.at(frame, lyric if p.lyrics else None) if self.words else None
         source_seconds = p.source_time(frame)
-        smooth = self.effect_graph is not None and self.effect_graph.smooth_camera_beat
+        # Particle schedules can sample the clock while the graph is still being prepared.
+        graph = getattr(self, "effect_graph", None)
+        smooth = graph is not None and graph.smooth_camera_beat
         return FrameContext(
             frame,
             frame / p.fps,

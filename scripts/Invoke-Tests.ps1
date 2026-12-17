@@ -2,6 +2,9 @@
 param(
     [Parameter()]
     [string] $Python,
+
+    [Parameter()]
+    [string] $TempDirectory,
     [Parameter(Position = 0, ValueFromRemainingArguments = $true)]
     [string[]] $PytestArgs = @()
 )
@@ -14,7 +17,9 @@ if (-not $Python) {
 }
 $projectSrc = Join-Path $repoRoot "src"
 $onWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
-$tempParent = if ($onWindows -and $env:LOCALAPPDATA) {
+$tempParent = if ($TempDirectory) {
+    [IO.Path]::GetFullPath($TempDirectory)
+} elseif ($onWindows -and $env:LOCALAPPDATA) {
     Join-Path $env:LOCALAPPDATA "FrameRudiments\pytest-tmp"
 } else {
     Join-Path $repoRoot ".test-tmp"
@@ -60,7 +65,13 @@ try {
     Push-Location -LiteralPath $repoRoot
     try {
         Write-Host "pytest interpreter: $Python"
-        & $Python -m pytest @PytestArgs "--basetemp=$tempRoot"
+        $pythonArgs = @()
+    $cacheArgs = @()
+    if ($TempDirectory) {
+        $pythonArgs = @("-B")
+        $cacheArgs = @("-o", "cache_dir=$(Join-Path $tempRoot 'pytest-cache')")
+    }
+    & $Python @pythonArgs -m pytest @PytestArgs @cacheArgs "--basetemp=$tempRoot"
         $exitCode = $LASTEXITCODE
     }
     finally {

@@ -1,4 +1,12 @@
-# FrameRudiments 1.7.1
+# FrameRudiments 1.7.2
+
+- Let particle anticipation and expiry sample the original beat clock while
+  the camera graph is still being prepared. The planned AI camera uses its
+  selected smoothed phase once the graph is available.
+- Let the test runner take an explicit scratch directory for project-local
+  temporary storage.
+
+# FrameRudiments 1.7.1 (source tag only)
 
 - Render planned AI-camera poses through the regular Project and Compositor
   entry points, using the same pose for tile selection and model branches.
