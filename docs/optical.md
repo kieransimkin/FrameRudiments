@@ -11,10 +11,10 @@ Install the effect_graph extra. Add a CPU node to an effect graph. Omitting opti
  "optic_keys":{"optic_angle":[[0,275.19],[2,818.12]],"optic_amount":[[0,0],[1,1],[2,0]]}}
 ```
 
-Keys are strictly increasing [output seconds, value] pairs with linear interpolation and held endpoints. Angles retain complete turns. Every mode accepts optic_mix (effect blend) and opacity (output alpha). Use effect_graph_controls to replace a key or combine a motion with it. For example, multiply the keyed amount by a saved analysis peak using this control row with your own recording path.
+Keys are strictly increasing [output seconds, value] pairs with linear interpolation and held endpoints. Angles retain complete turns. Every mode accepts optic_mix (effect blend) and opacity (output alpha). Use effect_graph_controls to replace a key or combine a motion with it. For example, multiply the keyed amount by a saved analysis peak using this control row. Save the [synthetic peak recording](media/music-recording.json) beside the project as music-recording.json. At 120 BPM the peak begins half a second in. For your own recording, replace both the relative path and SHA-256 digest.
 
 ```json
-{"node":"lens","property":"optic_amount","axis":"level","combine":"multiply","range":[0,1],"motion":{"kind":"analysis","file":"peaks.json","axes":["peak"],"interpolate":false}}
+{"node":"lens","property":"optic_amount","axis":"level","combine":"multiply","range":[0,1],"motion":{"kind":"analysis","file":{"path":"music-recording.json","sha256":"96016d3b413d15eee1c86d35aeb7b571044b29ab07b5e2f79161c5d500991966"},"axes":["peak"],"interpolate":false}}
 ```
 
 Motion can also use a named rudiment such as sway on axis x. Keep combined values inside the ranges returned by graph.control_descriptors("lens"). Phase offsets the output clock in seconds. Offsets are fractions of frame dimensions. Scale is a multiplier. Colour and simulated light overlays preserve the input alpha. Apply subject effects to an isolated layer. These are original procedural interpretations. Pack artwork, automatic segmentation, and vendor-specific interpolation are outside the renderer.
