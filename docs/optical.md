@@ -19,6 +19,16 @@ Keys are strictly increasing [output seconds, value] pairs with linear interpola
 
 Motion can also use a named rudiment such as sway on axis x. Keep combined values inside the ranges returned by graph.control_descriptors("lens"). Phase offsets the output clock in seconds. Offsets are fractions of frame dimensions. Scale is a multiplier. Colour and simulated light overlays preserve the input alpha. Apply subject effects to an isolated layer. These are original procedural interpretations. Pack artwork, automatic segmentation, and vendor-specific interpolation are outside the renderer.
 
+## Extended optics in 1.8
+
+[Play the twelve-second silent study at 60 fps](media/extended-optics.mp4). Reading left to right across each row, each second alternates between an optical node with a keyed amount and a two-input transition.
+
+![Anamorphic flare, pinwheel, band focus, colour distance, VCR, RGB spin, rings, neon mosaic, kaleidoscope, wormhole, sun rays and doorway](media/extended-optics.png)
+
+For a focus pull, animate optic_size on tilt_circle. Move its centre using optic_x and optic_y relative to the middle of the image. Use tilt_band with optic_angle for a tilted focal plane. In colour_distance, similar regions arrive first. Uniform plates still crossfade continuously.
+
+The bars are a stylised pattern. Bind the amount to an analysis peak for amplitude response or use a native spectrum visualiser for actual frequency bins. For low-frequency flicker, set optic_frequency explicitly. Animating phase scrubs the pattern relative to the output clock.
+
 ## Optical modes and controls
 
 Prefix each control below with optic_. Unless specified, values use 0 to 1. Angle is in degrees from -3600 to 3600, x and y range from -1 to 1, scale from 0.01 to 10, sensitivity from 0 to 4, frequency from 0 to 250 and phase from -10000 to 10000.
@@ -73,10 +83,71 @@ Prefix each control below with optic_. Unless specified, values use 0 to 1. Angl
 |vortex|amount phase|
 |waves|amount phase|
 |zoom_blur|amount|
+|anamorphic|amount x y angle spread softness size|
+|arc_slide|amount phase angle|
+|audio_bars|amount phase frequency|
+|blue_tint|amount|
+|bokeh|amount size phase|
+|box_blur|amount size|
+|breathe|amount phase frequency|
+|cartoon|amount size|
+|checker|amount size|
+|colour_focus|amount angle spread|
+|crosshatch|amount size angle|
+|duotone|amount angle|
+|edge_blur|amount size softness|
+|emboss|amount|
+|expose|amount|
+|film_bars|amount size|
+|film_roll|amount phase|
+|fisheye|amount size x y|
+|flash_zoom|amount phase frequency|
+|fly_out|amount phase angle|
+|fog|amount phase size|
+|gradient|amount angle spread|
+|grain|amount phase|
+|grain_blur|amount size phase|
+|halftone|amount size angle|
+|kaleido|amount size angle|
+|light_trail|amount phase angle spread|
+|lightning|amount phase x y|
+|liquid_split|amount phase spread|
+|magnify|amount size x y|
+|metal|amount angle|
+|mirror_tile|amount size|
+|mirror_x|amount|
+|mosaic|amount size|
+|oil|amount size|
+|pencil|amount size|
+|pendulum|amount angle frequency phase|
+|perspective_tile|amount size x y|
+|petals|amount phase size|
+|poster|amount size|
+|progress_bar|amount size|
+|rgb_shadow|amount x y|
+|rgb_stroke|amount spread|
+|rgb_sweep|amount phase angle spread|
+|scanlines|amount phase frequency|
+|sepia|amount|
+|shock_ring|amount phase size softness|
+|snow|amount phase size|
+|sparkles|amount phase size|
+|split_focus|amount size angle|
+|strobe|amount phase frequency|
+|sun_rays|amount x y spread phase|
+|swing_zoom|amount phase frequency angle|
+|tilt_band|amount size x y softness angle|
+|tilt_circle|amount size x y softness|
+|twist_blur|amount size angle phase|
+|vcr|amount phase spread|
+|vertical_stretch|amount phase frequency|
+|vignette|amount size softness|
+|vortex_rings|amount frequency phase size angle softness|
+|zoom_focus|amount size softness x y|
 
 ## Two-input transition styles
 
-Use a transition node with progress from 0 to 1 and choose transition_style from blur_dissolve, colour_burn, colour_cool, dip_black, dispersion, energy_burst, exposure_zoom, glass_pan, parallax_left, petal, rise_dissolve, shockwave, signal_crack, soft_dissolve, star_iris, warp_mix. The existing timing and progress motion controls apply.
+Use a transition node with progress from 0 to 1 and choose transition_style from blur_dissolve, colour_burn, colour_cool, dip_black, dispersion, energy_burst, exposure_zoom, glass_pan, parallax_left, petal, rise_dissolve, shockwave, signal_crack, soft_dissolve, star_iris, warp_mix. Additional styles include colour_distance, colour_violet, doorway, double_zoom, evaporate, fast_blur_zoom, flashback, glitch_dissolve, glitter, holi, neon_mosaic, phantom_in, phantom_out, phantom_up, pinwheel, pixel_steps, push_pull, random_dissolve, reverse_black, rgb_bloom, rgb_spin, roll_clockwise, shake_zoom, shutter, skew_split, wormhole. The existing timing and progress motion controls apply.
 
 ## Speed
 

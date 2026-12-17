@@ -1,3 +1,7 @@
+# FrameRudiments 1.8.0
+
+- Add 61 optical modes and 26 transition styles. [Watch the twelve-second comparison](docs/optical.md#extended-optics-in-18).
+
 # FrameRudiments 1.7.0
 
 - Add CPU optical effects with output-time keys and motion bindings, sixteen two-source transitions and integrated playback speed ramps. See [the optical guide](docs/optical.md).

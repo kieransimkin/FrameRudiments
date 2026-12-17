@@ -85,3 +85,27 @@ def test_speed():
     assert owner._position(10) == 10
     with pytest.raises(ValueError):
         fx(dict(time_remap=dict(output_end=10, rate_keys=[[0, 2], [0, 0]])))
+
+
+def test_colour_distance_reveals_similar_regions_first():
+    from framerudiments.optical_studio import join
+
+    left = Image.new("RGBA", (2, 1), "black")
+    right = Image.new("RGBA", (2, 1), "white")
+    right.putpixel((0, 0), (100, 100, 100, 255))
+    frame = join(left, right, "colour_distance", 0.5)
+    assert frame.getpixel((0, 0))[0] / 100 > frame.getpixel((1, 0))[0] / 255
+
+
+@pytest.mark.parametrize("mode", sorted(optics.optical_studio.MODES))
+def test_extended_seek_and_amount(mode):
+    graph = EffectGraph(spec(mode, optic_keys={"optic_amount": [[0, 0], [1, 1]]}))
+    im = Image.effect_mandelbrot((93, 63), (-2, -1, 1, 1), 32).convert("RGBA")
+
+    def frame(t):
+        return graph.render({"background": im}, context=SimpleNamespace(output_seconds=t))
+
+    assert frame(0) == im
+    middle = frame(0.37)
+    frame(0.8)
+    assert middle == frame(0.37)

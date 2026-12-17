@@ -3,6 +3,7 @@
 import math
 from PIL import Image, ImageFilter, ImageChops
 from .io import number
+from . import optical_studio
 
 DEFAULTS = dict(
     amount=0.5,
@@ -32,6 +33,7 @@ BOUNDS.update(
 )
 FIELDS = {"optic", "optic_keys", *("optic_" + k for k in DEFAULTS)}
 MODES = {
+    **optical_studio.MODES,
     "transform": "scale_x scale_y angle x y",
     "prism": "amount spread softness size",
     "zoom_blur": "amount",
@@ -81,7 +83,7 @@ MODES = {
     "terror": "amount phase",
     "clone_fan": "amount size",
 }
-JOINS = set(
+JOINS = optical_studio.JOINS | set(
     "dip_black soft_dissolve rise_dissolve blur_dissolve signal_crack dispersion shockwave glass_pan petal star_iris exposure_zoom colour_burn colour_cool warp_mix parallax_left energy_burst".split()
 )
 
@@ -93,7 +95,9 @@ def targets(mode):
 def base(c, k):
     if k == "opacity":
         return c.get(k, 1)
-    if c["optic"] == "transform" and k in ("optic_x", "optic_y"):
+    if (
+        c["optic"] == "transform" or c["optic"] in optical_studio.MODES.keys() - {"rgb_shadow", "lightning"}
+    ) and k in ("optic_x", "optic_y"):
         return c.get(k, 0)
     return c.get(k, DEFAULTS[k[6:]])
 
@@ -148,6 +152,8 @@ def render(im, c, seconds=0):
     import numpy as np
 
     m = c["optic"]
+    if m in optical_studio.MODES:
+        return optical_studio.render(im, c, float(seconds))
 
     def v(k):
         return base(c, "optic_" + k)
@@ -364,7 +370,7 @@ def light(im, c, t):
         x = x.astype("f") / w - 0.5
         y = y.astype("f") / h - 0.5
         if m == "heartbeat":
-            u = (x + t * base(c,"optic_frequency") * 0.04 + 0.5) % 1 - 0.5
+            u = (x + t * base(c, "optic_frequency") * 0.04 + 0.5) % 1 - 0.5
             trace = 0.32 * np.sin(u * 60) * np.exp(-u * u * 170)
             f = np.exp(-130 * abs(y - trace))
         elif m == "light_leak":
@@ -405,6 +411,8 @@ def join(left, right, style, p):
     def effect(im, mode, **kw):
         return render(im, {"optic": mode, **{"optic_" + k: v for k, v in kw.items()}}, p)
 
+    if style in optical_studio.JOINS:
+        return optical_studio.join(left, right, style, p)
     if style == "dip_black":
         return Image.blend(
             (left if p < 0.5 else right).convert("RGBa"),
