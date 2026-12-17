@@ -168,6 +168,25 @@ def test_tracked_residual_follows_translation_and_rejects_reveals():
     assert not result[30:45, 80:96].any()
 
 
+def test_revealed_edge_drops_model_outline_outside_the_occluder(monkeypatch):
+    pytest.importorskip("cv2")
+    # Isolate the rejection policy from any particular optical flow estimator.
+    def stationary(cv2, a, b):
+        return np.zeros((*a.shape, 2), np.float32), np.ones(a.shape, bool)
+    monkeypatch.setattr("framerudiments.sonic_motion_flow.checked_flow", stationary)
+    cur = np.full((145, 120, 4), 255, np.uint8)
+    prev = cur.copy()
+    prev[:, 45:64, :3] = 20
+    prev[44, 92, :3] = 0
+    correction = np.full((145, 120, 3), 30, np.float32)
+    result, mode, _ = _align(prev, cur, correction, np.zeros_like(correction), .8)
+    assert mode == "tracked"
+    assert not result[:, 40:69].any()
+    assert result[44, 92, 0] == 0
+    assert result[44, 93, 0] == pytest.approx(24)
+    assert result[128, 10, 0] == pytest.approx(24)
+
+
 @pytest.mark.parametrize("width", [1, 96, 820])
 def test_history_suppresses_model_variation_without_crossing_a_cut(width, monkeypatch):
     pytest.importorskip("cv2")

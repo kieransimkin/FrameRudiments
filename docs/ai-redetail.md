@@ -108,6 +108,8 @@ Check a short moving sample at the intended resolution before committing to a fi
 The graph estimates forward and backward motion from the original input.
 Only the generated RGB difference follows the motion. Local colour and alpha
 disagreement, inconsistent flow and out-of-frame samples reject history.
+Clusters of mismatches also suppress nearby generated outlines so a
+passing object is less likely to leave a trail in the background.
 Unchanged frames can reuse a result without inference. A large mismatch
 resets the shot. For a subtle edit, set `"ai_reset_frames": [120, 360]`
 on the node to start fresh at those zero-based native sample indices.
@@ -143,7 +145,7 @@ The script uses original synthetic pictures and the
 It records model and output hashes. The measurements compare the inner RGB
 area after undoing the known one-pixel pan, excluding the foreground, holds
 and cut. With RasterMoves 0.5.0 on CPU, 148 frame pairs averaged 5.38 levels
-of change per channel without tracking and 1.03 with tracking on a 0–255
+of change per channel without tracking and 1.12 with tracking on a 0–255
 scale. Both views made 210 upscaler calls. These figures describe the two
 synthetic scenes before encoding. They measure flicker during translation,
 without establishing performance on arbitrary footage.

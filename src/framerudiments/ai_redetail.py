@@ -72,12 +72,21 @@ def _align(previous, current, correction, fresh, stability):
     if np.count_nonzero(valid & visible & (mismatch < 32)) < .35 * max(1, np.count_nonzero(visible)):
         return fresh, "cut", 0.
 
+    # Upscaling can draw an outline several pixels *outside* an occluder.
+    # Fade history around clusters of rejected matches as well as on the
+    # moving edge itself. Isolated bad matches need no such exclusion zone.
+    rejected = ((mismatch >= 20) | ~valid).astype(np.float32)
+    density = cv2.blur(rejected, (7, 7))
+    nearby = cv2.dilate(density, np.ones((23, 23), np.uint8))
+    support = np.clip((.60 - nearby) / .35, 0, 1)
+
     # Expand the low-cost motion grid, but test the correspondence again at
     # full resolution. A moving edge can be narrower than a single proxy pixel.
     if ratio < 1:
         flow *= (w / size[0], h / size[1])
         flow = cv2.resize(flow, (w, h), interpolation=cv2.INTER_LINEAR)
         valid = cv2.resize(valid.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
+        support = cv2.resize(support, (w, h), interpolation=cv2.INTER_LINEAR)
     carried = 0.
     for start in range(0, h, 128):
         band = slice(start, min(start + 128, h))
@@ -88,7 +97,7 @@ def _align(previous, current, correction, fresh, stability):
         confidence = np.maximum(0, 1 - (error / 32) ** 2) ** 2
         confidence *= valid[band] * ((px >= 0) & (px <= w-1) & (py >= 0) & (py <= h-1))
         confidence *= current[band, :, 3] / 255.
-        weight = stability * confidence
+        weight = stability * support[band] * confidence
         inherited = cv2.remap(correction, px, py, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
         np.clip(inherited, -255, 255, out=inherited)
         fresh[band] += weight[..., None] * (inherited - fresh[band])
