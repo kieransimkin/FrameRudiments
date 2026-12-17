@@ -1,3 +1,9 @@
+# FrameRudiments 1.6.5
+
+- Modulate planned AI zoom flights with native DanceRudiments pan and zoom
+  on the source or continuous beat clock. Tile planning covers the full
+  motion range while prompt branches follow the base flight.
+
 # FrameRudiments 1.6.4
 
 - Default structure and detail now reach 75% and stay there. Existing

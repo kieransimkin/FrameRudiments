@@ -197,6 +197,59 @@ the full-frame pre-upscale used by the fixed-stack strategy.
 
 See the [timeline example](../examples/raster-pan/timeline-graph.json). The [continuous Christmas Tat flight](../examples/christmas-tat-continuous-pan/) rebuilds a smooth ping-pong camera flight from the cover and camera keys, generating both endpoint depth stacks and the full transit coverage without a pre-rendered underlay.
 
+## Choreograph the camera to the beat
+
+![The same circuit-board flight with base keyframes at left and beat-driven pan and zoom at right](media/ai-zoom-on-the-beat.png)
+
+[Play the 60 fps comparison with a beat click](media/ai-zoom-on-the-beat.mp4).
+Both flights share the same camera keys and RasterMoves model. The right
+camera pulses on each click and sways as the grid goes from 120 BPM to
+100 BPM.
+
+Use the project clock's BPM and source-time origin for a steady track, or
+its saved source-bound beat grid for a track that changes tempo. Set the
+camera timeline clock to `source_beat` to put camera keys on those beats
+and replay the same shot when the source repeats. Use `beat` for a flight
+that progresses across source repeats. Motion bindings can use either clock
+independently. A camera authored in seconds defaults its motions to
+`source_beat`.
+
+On a planned RasterMoves camera (`strategy: timeline`, or `auto` with
+absolute `center` keys), add up to three bindings to the timeline:
+
+```json
+{
+  "clock": "source_beat",
+  "keyframes": [
+    {"at": 0, "center": [0.44, 0.51], "zoom": 2},
+    {"at": 4, "center": [0.53, 0.49], "zoom": 4},
+    {"at": 8, "center": [0.58, 0.48], "zoom": 8}
+  ],
+  "motions": [
+    {"target": "zoom", "axis": "y", "amount": 0.25,
+     "motion": {"kind": "named", "pattern": "beat_four_floor_bounce"}},
+    {"target": "pan_x", "axis": "x", "amount": 0.08,
+     "motion": {"kind": "named", "pattern": "sway", "rate": 0.5}}
+  ]
+}
+```
+
+Choose `pan_x`, `pan_y` or `zoom` once each. The selected native axis
+is limited to ±1, then multiplied by the signed `amount` (−1 to +1).
+For zoom this is measured in stops, so a +1 sample at amount 0.25
+multiplies the base zoom by 2^0.25. Both pan axes use a fraction of the
+corresponding source dimension divided by the base zoom, keeping the
+excursion proportional to magnification. Interpolation between the
+native 64-pip samples is enabled by default. Use `origin_beat`,
+`phase_beats` and `rate` to align the pattern to the desired accent.
+
+The tile planner covers the full authored motion range, including depths
+just beyond the base flight. Keep the excursion small if prebuilding
+tiles, and leave room near the source boundary to avoid transparent edges.
+Model keyframes still take their parent depth from the base flight,
+so a zoom pulse cannot move a branch point or restart
+the strength ramp.
+
 ## Branch the depth tree with a model keyframe
 
 Use `depth_tree` inside `rastermoves_zoom` when a model change should affect
