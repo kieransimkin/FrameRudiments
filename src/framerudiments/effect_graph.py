@@ -233,6 +233,7 @@ class EffectGraph:
             if (kind == 'source' and inputs) or (kind in {'copy', 'opacity', 'chroma_key', 'chromatic_displacement', 'spectral_displacement', 'filter', 'layer_transition'} and len(inputs) != 1) or (kind == 'matte' and not 2 <= len(inputs) <= 9) or (kind == 'composite' and len(inputs) < 2) or (kind == 'transition' and len(inputs) != (3 if entry.get('transition_style') == 'matte' else 2)):
                 raise ValueError(f'wrong input count for {kind}')
             if kind == 'optical':
+                entry = {'optic': 'transform', **entry}
                 optics.validate(entry, len(inputs))
             if kind == 'layer_style':
                 validate_style_inputs(entry, len(inputs))

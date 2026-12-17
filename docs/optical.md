@@ -4,7 +4,7 @@
 
 ![Prism separation, left parallax, drawing blur and star iris](media/optical.png)
 
-Install the effect_graph extra. Add a CPU node to an effect graph.
+Install the effect_graph extra. Add a CPU node to an effect graph. Omitting optic selects an identity transform.
 
 ```json
 {"id":"lens","type":"optical","inputs":["background"],"optic":"directional",
