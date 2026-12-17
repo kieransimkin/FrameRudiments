@@ -24,6 +24,10 @@ DEFAULTS = dict(
     exposure=0,
     warmth=0,
     gamma=0,
+    pitch=0,
+    yaw=0,
+    shadows=0,
+    highlights=0,
 )
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))
 BOUNDS.update(
@@ -40,6 +44,10 @@ BOUNDS.update(
     exposure=(-3, 3),
     warmth=(-1, 1),
     gamma=(-2, 2),
+    pitch=(-3600, 3600),
+    yaw=(-3600, 3600),
+    shadows=(-1, 1),
+    highlights=(-1, 1),
 )
 FIELDS = {"optic", "optic_keys", *("optic_" + k for k in DEFAULTS)}
 MODES = {

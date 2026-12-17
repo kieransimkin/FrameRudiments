@@ -268,7 +268,7 @@ def graph_parameter_descriptors(graph, node_id, *, active_only=False):
         from . import optics
         rows = {k: _number(optics.base(node.config, k), optics.base({'optic': node.config['optic']}, k),
                           (0, 1) if k == 'opacity' else optics.BOUNDS[k[6:]],
-                          units='degrees' if k == 'optic_angle' else 'ratio')
+                          units='degrees' if k in ('optic_angle','optic_pitch','optic_yaw') else 'ratio')
                 for k in optics.targets(node.config['optic'])}
     elif node.kind == 'filter':
         rows = filter_parameter_descriptors(node.config)

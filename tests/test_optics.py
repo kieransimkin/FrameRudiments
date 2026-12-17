@@ -147,3 +147,15 @@ def test_cube_strip_interpolates_rgb_and_preserves_alpha():
     cube.putdata([(b, g, r, 255) for g in (0, 255) for b in (0, 255) for r in (0, 255)])
     pixel = graph.render({"background": im, "cube": cube}).getpixel((0, 0))
     assert pixel == pytest.approx((175, 70, 40, 255), abs=1)
+
+
+def test_plane_rotation_and_edge_on_view():
+    plate = Image.new("RGBA", (64, 48), "white")
+    graph = EffectGraph(spec("plane", optic_amount=1))
+
+    def at(yaw):
+        return graph.render({"background": plate}, parameter_values={("lens", "optic_yaw"): yaw})
+
+    assert at(0) == plate
+    assert at(90).getbbox() is None
+    assert at(45).getbbox() != plate.getbbox()

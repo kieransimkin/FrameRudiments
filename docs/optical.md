@@ -199,6 +199,16 @@ Prefix each control below with optic_. Unless specified, values use 0 to 1. Angl
 |ribbon|amount phase size angle|
 |scales|amount size angle|
 |smooth_skin|amount size softness|
+|engraving|amount size frequency angle|
+|frame_border|amount size angle|
+|light_balance|amount shadows highlights|
+|plane|amount pitch yaw angle size x y|
+|point_light|amount size x y softness warmth|
+|selective_colour|amount size x y softness|
+
+## Perspective and lighting
+
+The plane mode rotates a flat image in perspective around its centre. Pitch, yaw and angle are X, Y and Z in degrees. Size controls focal distance and amount scales the pose. Use a separate point_light node for each pool of light. Grade shadows and highlights independently from -1 to 1 with light_balance.
 
 ## Colour correction and lookup tables
 

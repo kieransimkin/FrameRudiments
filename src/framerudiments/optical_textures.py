@@ -4,6 +4,12 @@ import math
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 MODES = {
+    "plane": "pitch yaw angle size x y",
+    "point_light": "size x y softness warmth",
+    "frame_border": "size angle",
+    "engraving": "size frequency angle",
+    "selective_colour": "size x y softness",
+    "light_balance": "shadows highlights",
     "grade": "contrast saturation exposure warmth gamma",
     "cube_strip": "size",
     "auto_levels": "size",
@@ -272,6 +278,61 @@ def render(im, c, t):
         lit = ImageChops.multiply(planet, mask(0.25 + 0.7 * nz - 0.3 * nx - 0.3 * ny).convert("RGB"))
         lit.putalpha(mask((radius - r) * h + 0.5))
         return finish(Image.alpha_composite(im, lit))
+    if m == "plane":
+        # Intersect the viewing ray with the rotated image plane. Use a
+        # common physical unit on both axes so a square stays square.
+        pitch, yaw, roll = (math.radians(v(k) * v("amount")) for k in ("pitch", "yaw", "angle"))
+        cp, sp = math.cos(pitch), math.sin(pitch)
+        cy, sy = math.cos(yaw), math.sin(yaw)
+        cr, sr = math.cos(roll), math.sin(roll)
+        horizontal = np.array([cr * cy, sr * cy, -sy])
+        vertical = np.array([cr * sy * sp - sr * cp, sr * sy * sp + cr * cp, cy * sp])
+        normal = np.cross(horizontal, vertical)
+        focal = max(w, h) * (1 + s * 3)
+
+        def inverse(xx, yy, field):
+            dx = xx + 0.5 - w * (0.5 + v("x") * v("amount"))
+            dy = yy + 0.5 - h * (0.5 + v("y") * v("amount"))
+            den = normal[0] * dx + normal[1] * dy + normal[2] * focal
+            k = np.divide(normal[2] * focal, den, out=np.zeros_like(xx), where=abs(den) > 1e-8)
+
+            def project(axis, span):
+                point = k * (axis[0] * dx + axis[1] * dy) + axis[2] * focal * (k - 1)
+                return np.where(k > 0, point + span / 2 - 0.5, -10)
+
+            return project(horizontal, w), project(vertical, h)
+
+        return render_mapped_with_alpha(im, inverse, border="transparent", mix=v("mix"))[0]
+    if m == "point_light":
+        power = (1 + (r / (0.02 + s)) ** 2) ** (-1 - v("softness") * 3)
+        tint = tuple(int(255 * max(0, min(1, 1 + v("warmth") * k))) for k in (0.6, 0, -0.6))
+        light = Image.composite(Image.new("RGB", im.size, tint), Image.new("RGB", im.size), mask(power))
+        return finish(ImageChops.screen(rgb, light))
+    if m == "selective_colour":
+        return finish(
+            Image.composite(grey.convert("RGB"), rgb, mask((r - s * 0.6) / (0.001 + 0.3 * v("softness"))))
+        )
+    if m == "engraving":
+        field = np.asarray(grey, dtype="f") / 255
+        lines = 0.5 + 0.5 * np.sin(6.28 * (z * h / (2 + 10 * s) + field * v("frequency") * 0.2))
+        return finish(ImageOps.colorize(mask(field > lines), "#102f21", "#e3eccf"))
+    if m == "frame_border":
+        edge = np.maximum(abs(x) * w - w / 2, abs(y) * h - h / 2)
+        return finish(
+            Image.composite(
+                Image.new(
+                    "RGB", im.size, tuple(int(128 + 125 * math.cos(theta + k * 2.094)) for k in range(3))
+                ),
+                rgb,
+                mask(edge + 1 + s * h * 0.1),
+            )
+        )
+    if m == "light_balance":
+        levels = np.asarray(grey, dtype="f") / 255
+        gain = (1 - levels) ** 2 * v("shadows") + levels**2 * v("highlights")
+        return finish(
+            Image.fromarray(np.uint8(np.clip(np.asarray(rgb, dtype="f") + gain[..., None] * 125, 0, 255)))
+        )
     if m == "ink":
         q = grey.filter(ImageFilter.GaussianBlur(1 + 5 * s))
         return finish(
