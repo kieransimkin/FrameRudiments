@@ -8,6 +8,7 @@ from framerudiments.effect_graph_blend import BLEND_MODES, blend_rgb, composite_
 
 
 @pytest.mark.parametrize('mode,expected', [
+    ('linear_dodge', 1), ('vivid_light', .5),
     ('normal', .75), ('multiply', .1875), ('screen', .8125), ('overlay', .375),
     ('darken', .25), ('lighten', .75), ('hard_light', .625), ('soft_light', .375),
     ('difference', .5), ('exclusion', .625), ('color_dodge', 1), ('color_burn', 0),

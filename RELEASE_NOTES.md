@@ -1,3 +1,7 @@
+# FrameRudiments 1.7.0
+
+- Add CPU optical effects with output-time keys and motion bindings, sixteen two-source transitions and integrated playback speed ramps. See [the optical guide](docs/optical.md).
+
 # FrameRudiments 1.6.5
 
 - Modulate planned AI zoom flights with native DanceRudiments pan and zoom

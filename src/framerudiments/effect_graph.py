@@ -53,6 +53,7 @@ from .effect_graph_filter import (
     FILTER_FIELDS, FILTER_CONTROLS, FILTER_ENUMS, filter_capabilities,
     filter_control_apply, filter_control_base, render_filter, validate_filter,
 )
+from . import optics
 from .effect_graph_transitions import render_transition
 from .layer_transitions import (
     LAYER_TRANSITION_FIELDS, SHARD_CONTROL_RANGES, TEAR_CONTROL_RANGES,
@@ -89,11 +90,12 @@ from .effect_graph_spectral import (
 MAX_NODES = 256
 MAX_INPUTS = 32
 TRANSITION_KINDS = {'transition', 'gl_transition', 'layer_transition'}
-KINDS = {'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
+KINDS = {'optical', 'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
          'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter', 'viewport_camera', 'bitmap_camera', 'space_flight'}
-TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', *GEOMETRIC_STYLES}
+TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', *GEOMETRIC_STYLES, *optics.JOINS}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
+    'optical': {'optic_' + k for k in optics.DEFAULTS},
     'layer_transition': {'progress', *SHARD_CONTROL_RANGES, *TEAR_CONTROL_RANGES},
     'filter': set(FILTER_CONTROLS),
     'procedural_field': set(FIELD_CONTROLS),
@@ -180,7 +182,7 @@ class EffectGraph:
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
-                               'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
+                               'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *optics.FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
             if kind != 'transition' and METEOR_FIELDS.intersection(entry):
@@ -211,6 +213,8 @@ class EffectGraph:
                 raise ValueError('camera border requires a viewport_camera node')
             if kind != 'raster_effect' and RASTER_FIELDS & entry.keys():
                 raise ValueError('raster properties require a raster_effect node')
+            if kind != 'optical' and optics.FIELDS.intersection(entry):
+                raise ValueError('optic properties require optical node')
             if kind != 'filter' and FILTER_FIELDS & entry.keys():
                 raise ValueError('filter properties require a filter node')
             if 'shader' in entry and kind != 'gl_transition':
@@ -228,6 +232,9 @@ class EffectGraph:
                 raise ValueError('invalid inputs')
             if (kind == 'source' and inputs) or (kind in {'copy', 'opacity', 'chroma_key', 'chromatic_displacement', 'spectral_displacement', 'filter', 'layer_transition'} and len(inputs) != 1) or (kind == 'matte' and not 2 <= len(inputs) <= 9) or (kind == 'composite' and len(inputs) < 2) or (kind == 'transition' and len(inputs) != (3 if entry.get('transition_style') == 'matte' else 2)):
                 raise ValueError(f'wrong input count for {kind}')
+            if kind == 'optical':
+                entry = {'optic': 'transform', **entry}
+                optics.validate(entry, len(inputs))
             if kind == 'layer_style':
                 validate_style_inputs(entry, len(inputs))
             if kind == 'gl_transition':
@@ -366,6 +373,8 @@ class EffectGraph:
 
     def validate_control_target(self, node_id, property_name):
         node = self.nodes.get(node_id)
+        if node is not None and node.kind == 'optical' and property_name not in optics.targets(node.config['optic']):
+            raise ValueError('inactive optical control')
         if node_id in self.raster_depth_trees and isinstance(property_name, str) and (
                 property_name in CAMERA_RANGES or property_name.startswith(DETAIL_PREFIX)):
             raise ValueError('RasterMoves depth_tree requires authored camera and model settings')
@@ -650,6 +659,8 @@ class EffectGraph:
             return raster_control_base(config, property_name)
         if self.nodes[node_id].kind == 'spatial_warp' and property_name != 'opacity':
             return spatial_control_base(config, property_name)
+        if self.nodes[node_id].kind == 'optical':
+            return optics.base(config, property_name)
         if self.nodes[node_id].kind == 'filter' and property_name != 'opacity':
             return filter_control_base(config, property_name)
         if self.nodes[node_id].kind == 'layer_style' and property_name != 'opacity':
@@ -696,6 +707,9 @@ class EffectGraph:
             raise ValueError('parameter_values must be a mapping')
         configs = {}
         if context is not None:
+            for key, node in self.nodes.items():
+                if node.kind == 'optical' and 'optic_keys' in node.config:
+                    configs[key] = {**node.config, **optics.sample(node.config, context.output_seconds)}
             for key, program in self.field_choreography.items():
                 config = dict(self.nodes[key].config)
                 config.pop('field_choreography', None)
@@ -760,6 +774,9 @@ class EffectGraph:
                 continue
             if node.kind == 'spatial_warp' and property_name != 'opacity':
                 configs[node_id] = spatial_control_apply(configs.get(node_id, node.config), property_name, value)
+                continue
+            if node.kind == 'optical':
+                configs[node_id] = {**configs.get(node_id, node.config), property_name: optics.checked(property_name, value)}
                 continue
             if node.kind == 'filter' and property_name != 'opacity':
                 configs[node_id] = filter_control_apply(configs.get(node_id, node.config), property_name, value)
@@ -1129,6 +1146,13 @@ class EffectGraph:
                                 raise
                             gpu_backend.last_dispatch['cpu_fallbacks'] += 1
                             result = _chromatic_displacement(inputs[0], config)
+                elif kind == 'optical':
+                    if gpu_backend is not None:
+                        from .effect_graph_gpu import GPUUnsupported
+                        if gpu_strict:
+                            raise GPUUnsupported('optical effects require CPU')
+                        gpu_backend.last_dispatch['cpu_fallbacks'] += 1
+                    result = optics.render(inputs[0], config, context.output_seconds if context else 0)
                 elif kind == 'filter':
                     if (gpu_backend is None or config.get('filter_mix', 1) == 0
                             or config.get('filter_type', 'blur') == 'blur' and config.get('filter_radius', 1.5) == 0

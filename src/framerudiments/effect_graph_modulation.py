@@ -93,6 +93,10 @@ class EffectGraphControls:
                        for prop, value in timeline.values(ctx).items()})
         if hasattr(graph, "detail_timeline_values"):
             result.update(graph.detail_timeline_values(ctx))
+        from .optics import sample
+        for key, node in getattr(graph, 'nodes', {}).items():
+            if node.kind == 'optical' and 'optic_keys' in node.config:
+                result.update({(key, prop): value for prop, value in sample(node.config, ctx.output_seconds).items()})
         if base_values:
             result.update(base_values)
         indexed = list(enumerate(self.bindings))
