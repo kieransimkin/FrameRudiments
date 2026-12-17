@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import math
 
 from .io import fields, number
+from .motion import Motion
 
 
 CAMERA_DEFAULTS = {
@@ -68,7 +69,7 @@ class CameraTimeline:
 
     def __init__(self, config):
         authored = config["field_camera_timeline"]
-        fields(authored, {"clock", "mode", "pan_path", "easing", "keyframes"}, "fractal camera timeline")
+        fields(authored, {"clock", "mode", "pan_path", "easing", "keyframes", "motions"}, "fractal camera timeline")
         self.clock = authored.get("clock", "beat")
         if not isinstance(self.clock, str) or self.clock not in CAMERA_CLOCKS:
             raise ValueError("fractal camera clock must be beat, source_beat, source_seconds or output_seconds")
@@ -96,6 +97,33 @@ class CameraTimeline:
         pan = _pair(config.get("field_camera_pan", (0, 0)), "field_camera_pan")
         minimum, maximum = camera_zoom_bounds(config)
         zoom = number(config.get("field_camera_zoom", 1), "field_camera_zoom", minimum=minimum, maximum=maximum)
+        self.zoom_bounds = minimum, maximum
+        self.motions = {}
+        motions = authored.get("motions", [])
+        if not isinstance(motions, list) or len(motions) > 3:
+            raise ValueError("camera motions must be a list of up to three bindings")
+        if motions and ("rastermoves_zoom" not in config or not self.centered
+                        or config["rastermoves_zoom"].get("strategy", "auto") not in {"auto", "timeline"}):
+            raise ValueError("camera motions require a planned RasterMoves flight with center keyframes")
+        for row in motions:
+            fields(row, {"target", "axis", "amount", "clock", "motion"}, "camera motion")
+            target = row.get("target")
+            if target not in ("pan_x", "pan_y", "zoom") or target in self.motions:
+                raise ValueError("camera motion target must be unique and one of pan_x, pan_y or zoom")
+            axis = row.get("axis", "x")
+            clock = row.get("clock", self.clock if self.clock in ("beat", "source_beat") else "source_beat")
+            if axis not in ("x", "y", "z") or clock not in ("beat", "source_beat"):
+                raise ValueError("camera motion requires axis x/y/z and clock beat/source_beat")
+            amount = number(row.get("amount"), "camera motion amount", minimum=-1, maximum=1)
+            motion = row.get("motion")
+            fields(motion, {"kind", "pattern", "rate", "origin_beat", "phase_beats", "interpolate"}, "camera motion pattern")
+            if motion.get("kind", "named") != "named":
+                raise ValueError("camera motion requires a named DanceRudiments pattern")
+            sampler = Motion({"interpolate": True, **motion}, None, None)
+            self.motions[target] = (sampler, "xyz".index(axis), amount, clock)
+        self.pan_motion_bounds = tuple(self._motion_bound(target) for target in ("pan_x", "pan_y"))
+        stops = self._motion_bound("zoom")
+        self.zoom_motion_factors = (2 ** -stops, 2 ** stops)
         default_zoom = zoom
         center_keys, zoom_keys = [], []
         for row in rows:
@@ -134,6 +162,23 @@ class CameraTimeline:
                 return tuple(row[0] for row in rows), tuple(rows)
             self.center_track = track(center_keys, (.5, .5))
             self.zoom_track = track(zoom_keys, default_zoom)
+
+    def _motion_bound(self, target):
+        return abs(self.motions[target][2]) if target in self.motions else 0.
+
+    def zoom_with_motion(self, zoom, factor):
+        minimum, maximum = self.zoom_bounds
+        return min(maximum, max(minimum, zoom * factor))
+
+    def _modulated_pose(self, pan, zoom, context):
+        offsets = {}
+        for target, (motion, axis, amount, clock) in self.motions.items():
+            beat = number(getattr(context, clock, None), f"camera motion {clock}")
+            sample = motion._sample_beat(beat)[axis]
+            offsets[target] = max(-1., min(1., sample)) * amount
+        moved = tuple(offset + offsets.get(target, 0.) / zoom
+                      for offset, target in zip(pan, ("pan_x", "pan_y")))
+        return moved, self.zoom_with_motion(zoom, 2 ** offsets.get("zoom", 0.))
 
     @staticmethod
     def _track_at(track, when, left, logarithmic=False):
@@ -205,6 +250,8 @@ class CameraTimeline:
         if when is None:
             raise ValueError(f"fractal camera requires {self.clock} in the render context")
         pan, zoom = self._pose_at(number(when, "fractal camera time"))
+        if self.motions and context is not None:
+            pan, zoom = self._modulated_pose(pan, zoom, context)
         result = {}
         if "pan" in self.channels:
             result.update({"field_camera_pan.x": pan[0], "field_camera_pan.y": pan[1]})
@@ -213,7 +260,7 @@ class CameraTimeline:
             # offset it. Zeroing them also avoids giant compensating offsets.
             for prop in ("field_camera_anchor", "field_camera_drift"):
                 result[f"{prop}.x"] = result[f"{prop}.y"] = 0.
-        if "zoom" in self.channels:
+        if "zoom" in self.channels or "zoom" in self.motions:
             result["field_camera_zoom"] = zoom
         return result
 

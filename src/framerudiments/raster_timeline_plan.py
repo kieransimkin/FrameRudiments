@@ -47,7 +47,7 @@ class TimelineDepthPlan:
                 )
 
 
-def _depth_cuts(timeline, t0, t1, z0, z1, native, step):
+def _depth_cuts(timeline, t0, t1, z0, z1, native, step, factor):
     """Intersect a monotone continuous zoom segment with real depth boundaries."""
     if z0 == z1:
         return ()
@@ -64,7 +64,7 @@ def _depth_cuts(timeline, t0, t1, z0, z1, native, step):
             mid = (left + right) / 2
             if mid == left or mid == right:
                 break
-            z = timeline.path_at(mid)[1]
+            z = timeline.zoom_with_motion(timeline.path_at(mid)[1], factor)
             if (z < threshold) == rising:
                 left = mid
             else:
@@ -90,7 +90,12 @@ def compile_timeline_depth_plan(
     guard = max(W, H) * 2e-14
     output = {}
 
-    def record(a, b, max_depth):
+    low_factor, high_factor = timeline.zoom_motion_factors
+
+    def depth(zoom, factor):
+        return depth_for_zoom(timeline.zoom_with_motion(zoom, factor), native_zoom, depth_step)
+
+    def record(a, b, min_depth, max_depth):
         if max_depth == 0:
             return
         (p0, z0), (p1, z1) = a, b
@@ -107,9 +112,11 @@ def compile_timeline_depth_plan(
                 delta = timeline.drift[axis] - timeline.anchor[axis]
                 lo += origin + min(inv0 * delta, inv1 * delta)
                 hi += origin + max(inv0 * delta, inv1 * delta)
-            mid_lo.append(lo * dim)
-            mid_hi.append(hi * dim)
-        pad_x, pad_y = sw * native_zoom * inv1 / 2, sh * native_zoom * inv1 / 2
+            motion_margin = timeline.pan_motion_bounds[axis] * inv1
+            mid_lo.append((lo - motion_margin) * dim)
+            mid_hi.append((hi + motion_margin) * dim)
+        view_inv = 1 / timeline.zoom_with_motion(min(z0, z1), low_factor)
+        pad_x, pad_y = sw * native_zoom * view_inv / 2, sh * native_zoom * view_inv / 2
         rect = (
             max(0.0, mid_lo[0] - pad_x - guard),
             max(0.0, mid_lo[1] - pad_y - guard),
@@ -118,10 +125,10 @@ def compile_timeline_depth_plan(
         )
         if rect[0] >= rect[2] or rect[1] >= rect[3]:
             return
-        for i in range(1 if all_coarser else max(1, max_depth - 1), max_depth + 1):
+        for i in range(1 if all_coarser else max(1, min_depth - 1), max_depth + 1):
             output.setdefault(i, set()).add(rect)
 
-    def covering_span(t0, t1, a, b, depth):
+    def covering_span(t0, t1, a, b, min_depth, max_depth):
         # Tighten diagonal bounds without enumerating video frames or distant
         # tiles. At most 32 subregions per continuous visit/depth; the last
         # interval is still covered conservatively even for extreme zooms.
@@ -136,19 +143,27 @@ def compile_timeline_depth_plan(
                 mid = timeline.path_at(m)
                 todo.extend(((m, right, mid, q, n + 1), (left, m, p, mid, n + 1)))
             else:
-                record(p, q, depth)
+                record(p, q, min_depth, max_depth)
 
     for instant in timeline.times:
         pose = timeline.path_at(instant)
-        record(pose, pose, depth_for_zoom(pose[1], native_zoom, depth_step))
+        record(pose, pose, depth(pose[1], low_factor), depth(pose[1], high_factor))
     for first, last in zip(timeline.times, timeline.times[1:]):
         z0 = timeline.path_at(first)[1]
         z1 = timeline.path_at(last, left=True)[1]
-        stops = (first, *_depth_cuts(timeline, first, last, z0, z1, native_zoom, depth_step), last)
+        cuts = {
+            cut
+            for factor in {low_factor, high_factor}
+            for cut in _depth_cuts(timeline, first, last,
+                                   timeline.zoom_with_motion(z0, factor),
+                                   timeline.zoom_with_motion(z1, factor),
+                                   native_zoom, depth_step, factor)
+        }
+        stops = (first, *sorted(cuts), last)
         for a, b in zip(stops, stops[1:]):
             mid = timeline.path_at((a + b) / 2)
-            selected = depth_for_zoom(mid[1], native_zoom, depth_step)
-            covering_span(a, b, timeline.path_at(a), timeline.path_at(b, left=b == last), selected)
+            covering_span(a, b, timeline.path_at(a), timeline.path_at(b, left=b == last),
+                          depth(mid[1], low_factor), depth(mid[1], high_factor))
     return TimelineDepthPlan(
         native_zoom,
         depth_step,

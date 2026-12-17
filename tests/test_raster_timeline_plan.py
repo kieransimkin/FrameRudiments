@@ -10,6 +10,7 @@ from framerudiments.fractal_camera import CameraTimeline, render_viewport_camera
 from framerudiments.raster_detail import DetailPyramid, RasterMovesSession
 from framerudiments.raster_lod_fade import depth_for_zoom
 from framerudiments.raster_timeline_plan import compile_timeline_depth_plan
+from framerudiments.timeline import BeatClock
 
 
 def camera(rows, **options):
@@ -161,6 +162,78 @@ def test_planned_geometry_is_not_overridden_by_a_separate_motion():
             graph.render(
                 {"art": Image.new("RGBA", (8, 8))}, parameter_values={("camera", "field_camera_pan.x"): 0.3}
             )
+
+
+def test_native_camera_motion_follows_saved_beat_grid_and_continuous_clock(monkeypatch):
+    def fast_tile(self, parent, mask=None, **kwargs):
+        self.generated_tiles += 1
+        return parent.resize((parent.width * 2, parent.height * 2), Image.Resampling.BICUBIC)
+
+    monkeypatch.setattr(RasterMovesSession, "tile", fast_tile)
+    spec = _graph({"lod_prebuild": True, "tile_size": 64})
+    spec["nodes"][1].update(camera(
+        [{"at": 0, "center": [.5, .5], "zoom": 4}, {"at": 4, "zoom": 4}],
+        clock="source_beat",
+        motions=[
+            {"target": "pan_x", "amount": .2, "motion": {"pattern": "sway"}},
+            {"target": "zoom", "amount": .5, "axis": "y", "clock": "beat",
+             "motion": {"pattern": "beat_four_floor_bounce"}},
+        ],
+    ))
+    source = Image.fromarray(np.tile(np.arange(64, dtype=np.uint8) * 4, (64, 1))).convert("RGBA")
+    clock = BeatClock(beats=[.25, .75, 1.5, 2.])
+    with closing(EffectGraph(spec)) as graph:
+        timeline = graph.raster_camera_timelines["camera"]
+
+        def context(seconds, elapsed_beats=0):
+            beat = clock.beat_at(seconds)
+            return SimpleNamespace(source_beat=beat, beat=beat + elapsed_beats)
+
+        downbeat = context(.25)
+        offbeat = context(.5)
+        assert timeline.values(downbeat)["field_camera_zoom"] == pytest.approx(4 * 2 ** .275)
+        assert timeline.values(offbeat)["field_camera_zoom"] == 4
+        assert timeline.values(offbeat)["field_camera_pan.x"] == pytest.approx(.2 / 4)
+        # The next beat is longer, but the same source-beat fraction
+        # produces the opposite sway. Continuous zoom can advance separately.
+        assert timeline.values(context(1.125))["field_camera_pan.x"] == pytest.approx(-.2 / 4)
+        repeated = timeline.values(context(.5, elapsed_beats=.5))
+        assert repeated["field_camera_pan.x"] == pytest.approx(.2 / 4)
+        assert repeated["field_camera_zoom"] == pytest.approx(4 * 2 ** .275)
+
+        first = graph.render({"art": source}, context=downbeat)
+        later = graph.render({"art": source}, context=offbeat)
+        assert later.getpixel((32, 32))[0] > first.getpixel((32, 32))[0]
+        assert graph.render({"art": source}, context=downbeat).tobytes() == first.tobytes()
+        report = graph.rastermoves_reports()["camera"]
+        assert 3 in report["timeline_depth_coverage"]
+        assert report["model_calls"] == 0
+
+
+def test_modulated_depth_plan_contains_interpolated_pan_and_zoom():
+    timeline = CameraTimeline({
+        **camera(ROWS, motions=[
+            {"target": "pan_x", "amount": -.2, "motion": {"pattern": "sway", "rate": 1.7}},
+            {"target": "pan_y", "axis": "y", "amount": .1, "motion": {"pattern": "bounce"}},
+            {"target": "zoom", "amount": .4, "motion": {"pattern": "sway", "phase_beats": .2}},
+        ]),
+        "rastermoves_zoom": {},
+    })
+    size = (128, 128)
+    plan = compile_timeline_depth_plan(timeline, size, size, 1, 2)
+    regions = dict(plan.boxes_by_depth)
+    for frame in range(420):
+        ctx = SimpleNamespace(output_seconds=frame / 60, source_beat=frame / 31)
+        values = timeline.values(ctx)
+        z = values["field_camera_zoom"]
+        x = (.5 + values["field_camera_pan.x"]) * 128
+        y = (.5 + values["field_camera_pan.y"]) * 128
+        r = 64 / z
+        level = depth_for_zoom(z, 1, 2)
+        if level:
+            assert any(x0 <= max(0, x-r) and y0 <= max(0, y-r)
+                       and x1 >= min(128, x+r) and y1 >= min(128, y+r)
+                       for x0, y0, x1, y1 in regions[level])
 
 
 def test_parent_region_calculation_used_by_plan_includes_overlap_and_halo():

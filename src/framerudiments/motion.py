@@ -212,6 +212,9 @@ class Motion:
         beat = self.clock.beat_at(source_seconds)
         if self.kind in {"named", "table"} and self.config.get("repeat_clock", "continuous") == "continuous":
             beat = beat if continuous_beat is None else continuous_beat
+        return self._sample_beat(beat)
+
+    def _sample_beat(self, beat):
         position = ((beat - self.origin) * self.rate + self.phase) * 64
         pip = math.floor(position)
 

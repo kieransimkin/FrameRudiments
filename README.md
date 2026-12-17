@@ -6,6 +6,8 @@ through FrameRudiments' own authenticated local Socket.IO endpoint to
 workflow remains compatible with RasterMoves.
 [Depth-tree keyframes](docs/rastermoves-zoom.md#branch-the-depth-tree-with-a-model-keyframe)
 change RasterMoves settings for deeper zoom detail without replacing parent images.
+[Beat-synced AI camera flights](docs/rastermoves-zoom.md#choreograph-the-camera-to-the-beat)
+combine a keyframed flight with native DanceRudiments zoom pulses and pan.
 Each change restarts the strength ramp on the first new child depth.
 [Deep Plateau 75](docs/rastermoves-zoom.md#plan-a-plateau) pairs a 5–75%
 structure ramp with a 50–75% detail ramp and four more doublings at peak.
