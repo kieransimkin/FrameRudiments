@@ -22,8 +22,8 @@ class Refs:
         return file_ref(data, self.base)
 
 
-def estimate(cv2, previous, current):
-    """Return a backward field; suppress inconsistent or occluded estimates."""
+def checked_flow(cv2, previous, current):
+    """Keep valid stationary pixels distinct from rejected correspondences."""
     args = (None, 0.5, 3, 19, 4, 5, 1.2, 0)
     backward = cv2.calcOpticalFlowFarneback(current, previous, *args)
     forward = cv2.calcOpticalFlowFarneback(previous, current, *args)
@@ -40,6 +40,12 @@ def estimate(cv2, previous, current):
         & (py <= h - 1)
         & np.all(np.abs(backward) <= MAX_COMPONENT, axis=2)
     )
+    return backward, valid
+
+
+def estimate(cv2, previous, current):
+    """Return a backward field; suppress inconsistent or occluded estimates."""
+    backward, valid = checked_flow(cv2, previous, current)
     return np.where(valid[:, :, None], backward, 0).astype("<f2")
 
 

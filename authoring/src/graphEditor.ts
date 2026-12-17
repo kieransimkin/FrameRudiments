@@ -15,10 +15,10 @@ export interface PlacedNode {
 }
 export interface PlacedEdge { from:string; to:string; port:number; path:string; readOnly?:boolean; }
 export interface GraphCanvas { nodes:PlacedNode[]; edges:PlacedEdge[]; width:number; height:number; output:string; }
-export const ADDABLE_EFFECTS = ['copy','opacity','filter','composite','matte','transition','matte_transition'] as const;
+export const ADDABLE_EFFECTS = ['copy','opacity','filter','ai_redetail','composite','matte','transition','matte_transition'] as const;
 export type AddableEffect = typeof ADDABLE_EFFECTS[number];
 const WIDTH=196, X_STEP=244, LEFT=32, TOP=30, V_GAP=25;
-const UNARY=new Set(['copy','opacity','chroma_key','chromatic_displacement','spectral_displacement','filter','raster_effect','procedural_field']);
+const UNARY=new Set(['copy','opacity','chroma_key','chromatic_displacement','spectral_displacement','filter','raster_effect','procedural_field','ai_redetail']);
 const KINDS=new Set([...UNARY,'source','transition','composite','matte','spatial_warp','layer_style','transition_chain']);
 const SOURCE='source';
 // Python's native len(str) counts code points, not UTF-16 code units.
@@ -233,11 +233,13 @@ export function withEffectNode(project:Document,kind:AddableEffect,inputs?:strin
   let index=1;
   while(used.has(`editor-${kind}-${index}`))index++;
   const id=`editor-${kind}-${index}`;
-  if(inputs===undefined&&!['copy','opacity','filter'].includes(kind))
+  if(inputs===undefined&&!['copy','opacity','filter','ai_redetail'].includes(kind))
     throw Error(`${kind}: choose its ordered input connections before creating the node`);
   if(options.makeOutput!==undefined&&typeof options.makeOutput!=='boolean')throw Error('makeOutput must be boolean');
   const node:EffectNode={id,type:kind==='matte_transition'?'transition':kind,inputs:inputs??[graph.output]};
   if(kind==='filter')Object.assign(node,{filter_type:'blur',filter_radius:1.5});
+  if(kind==='ai_redetail')Object.assign(node,{ai_passes:1,ai_structure:1,ai_promote:.3,ai_stability:.86,
+    rastermoves:{depth_step:4,session:{model:'4x-SPANkendata',backend:'onnx',offline:true,strict_checksums:true}}});
   if(kind==='composite')node.mode='over';
   if(kind==='matte')Object.assign(node,{matte_channel:'alpha',mask_combine:'multiply'});
   if(kind==='transition'||kind==='matte_transition')Object.assign(node,{transition_style:kind==='matte_transition'?'matte':'dissolve',progress:.5});

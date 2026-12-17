@@ -1,0 +1,208 @@
+"""Whole-frame RasterMoves reconstruction with motion-compensated corrections."""
+
+from copy import deepcopy
+
+import numpy as np
+from PIL import Image, ImageFilter
+
+from .io import fields, integer, number
+from .raster_depth_generation import depth_settings, make_zoom_depth
+from .raster_detail import RasterMovesSession, validate_detail
+
+DEFAULTS = dict(ai_mix=1., ai_structure=.85, ai_detail=1., ai_promote=.6, ai_stability=.82)
+BOUNDS = {name: (0, 2 if name == "ai_detail" else 1) for name in DEFAULTS}
+FIELDS = frozenset(DEFAULTS) | {"rastermoves", "ai_passes", "ai_reset_frames"}
+MODEL_FIELDS = {
+    "session", "model_sha256", "upscale", "refinement", "mask_sha256", "residency",
+    "depth_step", "lod_structure_strength", "lod_detail_strength", "lod_depth_settings",
+    "lod_new_detail_gain",
+}
+
+
+def validate(config, count):
+    if count != 1:
+        raise ValueError("ai_redetail requires exactly one input")
+    fields(config, FIELDS | {"id", "inputs", "type", "opacity"}, "ai_redetail")
+    for name, (lo, hi) in BOUNDS.items():
+        number(config.get(name, DEFAULTS[name]), name, minimum=lo, maximum=hi)
+    passes = integer(config.get("ai_passes", 2), "ai_passes", minimum=1, maximum=4)
+    resets = config.get("ai_reset_frames", [])
+    if not isinstance(resets, list):
+        raise ValueError("ai_reset_frames must be a list of frame numbers")
+    for frame in resets:
+        integer(frame, "ai_reset_frames")
+    model = config.get("rastermoves", {})
+    fields(model, MODEL_FIELDS, "ai_redetail rastermoves")
+    validate_detail(model)
+    step = integer(model.get("depth_step", 2), "depth_step", minimum=2, maximum=4)
+    if step ** passes > 64:
+        raise ValueError("ai_redetail reduction exceeds 64x")
+    if model.get("upscale", {}).keys() & {"scale", "width", "height", "long_edge", "alpha"}:
+        raise ValueError("ai_redetail owns output dimensions and alpha")
+    if any(int(i) > passes for i in model.get("lod_depth_settings", {})):
+        raise ValueError("ai_redetail depth setting exceeds ai_passes")
+
+
+def _align(previous, current, correction, fresh, stability):
+    """Warp only added RGB. Reject cuts, disocclusions and unreliable flow."""
+    try:
+        import cv2
+    except ImportError as exc:
+        raise ValueError("ai_stability requires the motion_flow extra or set ai_stability to 0") from exc
+    from .sonic_motion_flow import checked_flow
+
+    h, w = current.shape[:2]
+    ratio = min(1., 768 / max(w, h))
+    size = max(1, round(w * ratio)), max(1, round(h * ratio))
+
+    def proxy(pixels):
+        return cv2.resize(pixels, size, interpolation=cv2.INTER_AREA) if ratio < 1 else pixels
+
+    a, b = proxy(previous), proxy(current)
+    # The proxy includes coverage. Hidden RGB must never drive either flow or a cut.
+    def guide(pixels):
+        grey = cv2.cvtColor(pixels, cv2.COLOR_RGBA2GRAY)
+        return cv2.addWeighted(grey, .8, pixels[..., 3], .2, 0)
+
+    flow, valid = checked_flow(cv2, guide(a), guide(b))
+    y, x = np.indices(valid.shape, dtype=np.float32)
+    aligned = cv2.remap(a, x + flow[..., 0], y + flow[..., 1], cv2.INTER_LINEAR)
+    mismatch = cv2.absdiff(aligned, b).max(axis=2)
+    visible = b[..., 3] > 0
+    if np.count_nonzero(valid & visible & (mismatch < 32)) < .35 * max(1, np.count_nonzero(visible)):
+        return fresh, "cut", 0.
+
+    # Expand the low-cost motion grid, but test the correspondence again at
+    # full resolution. A moving edge can be narrower than a single proxy pixel.
+    if ratio < 1:
+        flow *= (w / size[0], h / size[1])
+        flow = cv2.resize(flow, (w, h), interpolation=cv2.INTER_LINEAR)
+        valid = cv2.resize(valid.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
+    carried = 0.
+    for start in range(0, h, 128):
+        band = slice(start, min(start + 128, h))
+        px = flow[band, :, 0] + np.arange(w, dtype=np.float32)
+        py = flow[band, :, 1] + np.arange(start, band.stop, dtype=np.float32)[:, None]
+        prior = cv2.remap(previous, px, py, cv2.INTER_LINEAR)
+        error = cv2.absdiff(prior, current[band]).max(axis=2).astype(np.float32)
+        confidence = np.maximum(0, 1 - (error / 32) ** 2) ** 2
+        confidence *= valid[band] * ((px >= 0) & (px <= w-1) & (py >= 0) & (py <= h-1))
+        confidence *= current[band, :, 3] / 255.
+        weight = stability * confidence
+        inherited = cv2.remap(correction, px, py, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+        np.clip(inherited, -255, 255, out=inherited)
+        fresh[band] += weight[..., None] * (inherited - fresh[band])
+        carried += float(weight.sum())
+    return fresh, "tracked", carried / (w*h)
+
+
+def _compose(source, delta, reduced, controls):
+    """Keep output gains outside the history so a beat accent never trails."""
+    rgb = np.asarray(source)[..., :3].astype(np.float32)
+    structure, detail = controls["ai_structure"], controls["ai_detail"]
+    changed = detail * delta
+    if structure != detail:
+        # Low-pass the signed difference before applying separate band gains.
+        blur = ImageFilter.GaussianBlur(max(1., source.width / reduced.width * .5))
+        # Separate lobes keep an exactly zero correction neutral.
+        def smooth(values):
+            channel = Image.fromarray(np.uint8(np.rint(np.maximum(values, 0))))
+            return np.asarray(channel.filter(blur), dtype=np.float32)
+
+        for c in range(3):
+            low = smooth(delta[..., c]) - smooth(-delta[..., c])
+            changed[..., c] += (structure - detail) * low
+    if controls["ai_promote"] and detail:
+        # Recover source features lost to the reduction. Use this frame's
+        # texture, never the texture of a previous pose.
+        coarse = reduced.resize(source.size, Image.Resampling.LANCZOS)
+        changed += detail * controls["ai_promote"] * (rgb - np.asarray(coarse))
+    alpha = np.asarray(source)[..., 3:4]
+    rgb += controls["ai_mix"] * changed * (alpha.astype(np.float32) / 255)
+    result = Image.fromarray(np.uint8(np.rint(np.clip(rgb, 0, 255))))
+    result.putalpha(source.getchannel("A"))
+    return result
+
+
+class Redetail:
+    """One reusable session and one causal history per graph node."""
+
+    def __init__(self, config, base):
+        self.model = deepcopy(config.get("rastermoves", {}))
+        self.passes = config.get("ai_passes", 2)
+        self.factor = self.model.get("depth_step", 2) ** self.passes
+        self.resets = frozenset(config.get("ai_reset_frames", []))
+        self.engine = RasterMovesSession(self.model, base)
+        self.previous = None
+        self.sample = {}
+
+    def _generate(self, reduced, size):
+        def mask_at(target, mask):
+            if mask.size != size:
+                raise ValueError("RasterMoves protection mask must match the input frame")
+            return mask.resize(target, Image.Resampling.LANCZOS)
+
+        image = reduced
+        for index in range(self.passes):
+            if self.model.get("refinement"):
+                image = make_zoom_depth(
+                    self.engine, image, self.model, depth_settings(self.model, index),
+                    mask_at, None, gain=self.model.get("lod_new_detail_gain", 1.35),
+                )
+            else:
+                image = self.engine.tile(image, refine=False, full_frame=True)
+        if image.size != size:
+            image = image.resize(size, Image.Resampling.LANCZOS)
+        return image.convert("RGB")
+
+    def render(self, source, config, context):
+        frame = getattr(context, "frame", None)
+        seconds = getattr(context, "source_seconds", None)
+        controls = {k: config.get(k, default) for k, default in DEFAULTS.items()}
+        if frame is not None:
+            integer(frame, "ai_redetail frame")
+        if max(source.size) > 16384 or source.width * source.height > 33_177_600:
+            raise ValueError("ai_redetail exceeds the 8K raster budget")
+        if not controls["ai_mix"] or not (controls["ai_structure"] or controls["ai_detail"]) or not source.getbbox():
+            self.previous = None
+            self.sample = dict(frame=frame, history="bypass", model_calls=0)
+            return source.copy()
+
+        # Pillow resizes RGBA in premultiplied space. Never give hidden RGB
+        # or model-generated alpha ownership of the input silhouette.
+        small = tuple((n + self.factor - 1) // self.factor for n in source.size)
+        reduced = source.resize(small, Image.Resampling.LANCZOS).convert("RGB")
+        pixels = np.asarray(source.convert("RGBa"))
+        prior = self.previous
+        if prior is not None:
+            index, time, previous, correction, last_stability = prior
+            if (frame is None or frame not in (index, index + 1) or previous.shape != pixels.shape
+                    or frame != index and frame in self.resets
+                    or seconds is not None and time is not None and seconds < time):
+                prior = None
+        stability = controls["ai_stability"]
+        before = self.engine.generated_tiles
+        carried = 0.
+        if prior is not None and stability == last_stability and np.array_equal(pixels, previous):
+            delta, mode = correction, "held"
+        else:
+            generated = self._generate(reduced, source.size)
+            delta = np.asarray(generated, dtype=np.float32) - np.asarray(source)[..., :3]
+            delta[pixels[..., 3] == 0] = 0
+            mode = "fresh"
+            if prior is not None and frame == index + 1 and stability:
+                delta, mode, carried = _align(previous, pixels, correction, delta, stability)
+        result = _compose(source, delta, reduced, controls)
+        self.previous = (frame, seconds, pixels, delta, stability) if frame is not None else None
+        self.sample = dict(frame=frame, input_size=list(source.size), reduced_size=list(small),
+                           passes=self.passes, history=mode, mean_history_weight=carried,
+                           model_calls=self.engine.generated_tiles - before, **controls)
+        return result
+
+    def report(self):
+        return deepcopy(dict(self.sample, total_model_calls=self.engine.generated_tiles,
+                             rastermoves=self.engine.last_report))
+
+    def close(self):
+        self.previous = None
+        self.engine.close()

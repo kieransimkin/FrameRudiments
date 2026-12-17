@@ -1,3 +1,12 @@
+# FrameRudiments 1.9.0
+
+- Add **AI detail (no zoom)** to the graph editor and renderer. Reduce any
+  graph image, generate structure and detail with RasterMoves, and restore
+  the input framing and alpha.
+- Track generated changes through motion, reject unreliable correspondences,
+  reset at cuts and reuse held frames. Modulate the result with DanceRudiments.
+- [Setup, controls and 60 fps comparison](https://github.com/kieransimkin/FrameRudiments/blob/v1.9.0/docs/ai-redetail.md)
+
 # FrameRudiments 1.8.1
 
 - Let particle anticipation and expiry sample the original beat clock while

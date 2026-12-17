@@ -1,5 +1,8 @@
 # Project format v1
 
+The [`ai_redetail` graph node](ai-redetail.md) accepts one RGBA input and
+rebuilds detail at the original size. [Compare motion tracking on and off](media/ai-redetail.mp4).
+
 [Optical effects, transition examples and speed keyframes](optical.md)
 
 ## Motion-interpolated footage
