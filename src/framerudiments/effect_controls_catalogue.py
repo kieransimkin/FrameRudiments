@@ -10,6 +10,7 @@ from .bundled_gl_transitions import shader_catalogue
 from .effect_graph import EffectGraph, KINDS, TRANSITION_KINDS, TRANSITION_STYLES
 from .effect_graph_fields import FIELD_TYPES
 from .effect_graph_filter import FILTER_TYPES
+from .optics import MODES as OPTICAL_MODES
 from .effect_graph_layer_styles import STYLE_TYPES
 from .effect_graph_raster import RASTER_TYPES
 from .effect_graph_spatial import WARP_TYPES
@@ -69,6 +70,7 @@ def _graph_catalogue():
         'spatial_warp': ('warp_type', WARP_TYPES),
         'raster_effect': ('raster_type', RASTER_TYPES),
         'filter': ('filter_type', FILTER_TYPES),
+        'optical': ('optic', OPTICAL_MODES),
         'transition': ('transition_style', TRANSITION_STYLES - {'gl_transition'}),
         'layer_transition': ('transition_style', ('shatter', 'tear')),
     }
@@ -144,7 +146,7 @@ def effect_controls_catalogue(section=None):
             'native_fx': {'parameters': temporal_parameter_descriptors({
                 'motion_echoes': {}, 'directional_blur': {}, 'slit_scan': {}}),
                 'binding': 'post_effects.temporal_fx.modulations',
-                'fixed': ['time_remap rational clock/window/interpolation', 'repeat boundary'],
+                'fixed': ['time_remap rational rate or integrated rate_keys/window/interpolation', 'repeat boundary'],
                 'budget': '32-frame history; 48 native taps; 256 MiB RGB; joint count*delay <=32'},
             'feedback': {'parameters': {}, 'classification': 'fixed_recurrence',
                 'reason': 'delay/tap weights/reset/checkpoint identity define accumulated history',
