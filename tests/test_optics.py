@@ -1,0 +1,87 @@
+from contextlib import closing
+from types import SimpleNamespace
+import pytest
+from PIL import Image
+from framerudiments import Project, Compositor, optics
+from framerudiments.effect_graph import EffectGraph
+from test_effect_graph_fields_project import project
+from test_music_motion import record
+from test_temporal_fx_m11 import fx
+
+__all__ = ["project"]
+
+
+def spec(mode, **kwargs):
+    return dict(
+        nodes=[
+            dict(id="background", type="source"),
+            dict(id="lens", type="optical", inputs=["background"], optic=mode, **kwargs),
+        ],
+        output="lens",
+    )
+
+
+@pytest.mark.parametrize("mode", sorted(optics.MODES))
+def test_optic(mode):
+    g = EffectGraph(spec(mode))
+    im = Image.effect_mandelbrot((96, 64), (-2, -1, 1, 1), 32).convert("RGBA")
+    src = {"background": im}
+    assert g.render(src, parameter_values={("lens", "optic_mix"): 0}) == im
+    assert g.render(src).size == im.size
+    assert set(g.control_descriptors("lens")) == optics.targets(mode)
+    for name in optics.targets(mode):
+        g.render(src, parameter_values={("lens", name): g.base_control_value("lens", name)})
+
+
+@pytest.mark.parametrize("style", sorted(optics.JOINS))
+def test_join(style):
+    g = EffectGraph(
+        dict(
+            nodes=[dict(id=i, type="source") for i in "ab"]
+            + [dict(id="join", type="transition", inputs=["a", "b"], transition_style=style)],
+            output="join",
+        )
+    )
+    src = {i: Image.new("RGBA", (32, 24), colour) for i, colour in zip("ab", ["red", "blue"])}
+
+    def frame(p):
+        return g.render(src, parameter_values={("join", "progress"): p})
+
+    assert frame(0) == src["a"] and frame(1) == src["b"]
+    assert frame(0.4) not in src.values()
+
+
+def test_motion(project):
+    data = dict(project.data)
+    data["effect_graph"] = spec("directional", optic_keys={"optic_angle": [[0, 0], [1, 820]]})
+    data["effect_graph_controls"] = [
+        dict(
+            node="lens",
+            property="optic_amount",
+            axis="level",
+            range=[0, 1],
+            motion=dict(kind="analysis", file=record(project.base), axes=["peak"], interpolate=False),
+        ),
+        dict(
+            node="lens",
+            property="optic_mix",
+            axis="x",
+            range=[0, 1],
+            motion=dict(kind="named", pattern="sway"),
+        ),
+    ]
+    with closing(Compositor(Project(data, project.base))) as comp:
+        samples = [comp.effect_graph_controls.values(comp.context(i), comp.effect_graph) for i in (0, 15, 30)]
+        for name in ("optic_mix", "optic_amount", "optic_angle"):
+            assert len({s["lens", name] for s in samples}) > 1
+        comp.frame(15, apply_quality=False)
+    g = EffectGraph(data["effect_graph"])
+    assert g._resolved_configs(context=SimpleNamespace(output_seconds=0.5))["lens"]["optic_angle"] == 410
+
+
+def test_speed():
+    owner = fx(dict(time_remap=dict(output_end=10, rate_keys=[[0, 2], [10, 0]])))
+    assert owner._position(5) == 7.5
+    assert owner._position(10) == 10
+    with pytest.raises(ValueError):
+        fx(dict(time_remap=dict(output_end=10, rate_keys=[[0, 2], [0, 0]])))

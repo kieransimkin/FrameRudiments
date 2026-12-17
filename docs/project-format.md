@@ -1,5 +1,7 @@
 # Project format v1
 
+[Optical effects, transition examples and speed keyframes](optical.md)
+
 ## Motion-interpolated footage
 
 [Play the 60 fps comparison](media/video-interpolation.mp4). The upper ball holds each 15 fps source picture for four frames. The lower ball uses motion interpolation between those same pictures.
