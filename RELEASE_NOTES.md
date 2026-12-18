@@ -1,3 +1,7 @@
+# FrameRudiments 1.15.1
+
+- Link the Python package homepage to the FrameRudiments guide.
+
 # FrameRudiments 1.15.0
 
 - Generate each change of prompt blend in the diffusion model. Set two prompts, draw a curve or use a motion binding. A fixed background reuses the same reduced image through the transition.
