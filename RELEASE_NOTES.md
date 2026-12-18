@@ -1,3 +1,9 @@
+# FrameRudiments 1.16.0
+
+- Planned opaque 2× RasterMoves zooms with a fixed anchor now use integrated detail automatically, including rectangular output. Select `"lod_reveal": "coverage"` for the previous area blend, or `"integrated"` to require the new path.
+- Keep a shared opening with `AtlasCompositor.integrated_zoom(..., shared_depth=6)` for a 64× parent. Depth-tree cameras plan their own model changes before playback.
+- [Watch the 60 fps comparison and check the display mode](https://github.com/kieransimkin/FrameRudiments/blob/v1.16.0/docs/rastermoves-zoom.md#integrate-the-levels-of-a-fast-zoom)
+
 # FrameRudiments 1.15.0
 
 - Generate each change of prompt blend in the diffusion model. Set two prompts, draw a curve or use a motion binding. A fixed background reuses the same reduced image through the transition.
