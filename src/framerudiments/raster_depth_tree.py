@@ -32,6 +32,7 @@ class RasterDepthTree:
             raise ValueError("RasterMoves depth tree requires 1..256 keyframes")
         config = detail_profile(config)
         self.times, self.configs = [], []
+        self.branch_zooms = []
         for row in keys:
             fields(row, {"at", "set"}, "RasterMoves depth-tree keyframe")
             when = number(row.get("at"), "RasterMoves depth-tree key time", minimum=-1e6, maximum=1e6)
@@ -50,7 +51,10 @@ class RasterDepthTree:
                 values = dict(values)
                 values["lod_structure_strength"] = number(values.pop("prompt_strength"),
                                                           "depth-tree prompt strength", minimum=0, maximum=1)
+            previous = config
             config = _merge(config, values)
+            if camera is not None and previous != config:
+                self.branch_zooms.append(camera.path_at(when)[1])
             if validator is not None:
                 validator(config)
             self.times.append(when)

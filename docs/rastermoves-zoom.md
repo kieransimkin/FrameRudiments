@@ -2,9 +2,9 @@
 
 Enable `rastermoves_zoom` on a `viewport_camera` or `bitmap_camera` node.
 The camera, keyframes and DanceRudiments/peak bindings keep their existing
-timing. A fixed, in-image viewport now defaults to the coverage-composited
-chain below. The tile-streaming path remains available for unrestricted pans and existing
-projects with explicit tiled controls.
+timing. A planned, opaque 2× zoom with a fixed anchor uses integrated
+detail by default. Tile streaming remains available for unrestricted pans
+and projects with explicit tiled controls.
 
 The `raster_detail` extra supports RasterMoves 0.8, and the CPU release matrix
 installs 0.8.0 to test its
@@ -13,7 +13,9 @@ checks, supply the matching local weights through
 `FRAMERUDIMENTS_RASTERMOVES_TEST_MODEL` and select
 `pytest -m live_raster_weights`.
 
-## Default: locked, coverage-composited zoom
+<a id="default-locked-coverage-composited-zoom"></a>
+
+## Locked zoom defaults
 
 - **Whole frame first.** The original artwork is resized as a whole to the
   working parent size, then passes through a true RasterMoves upscale. Each
@@ -35,13 +37,22 @@ checks, supply the matching local weights through
   project-wide value or use FrameRudiments modulation. A stage-specific
   override takes precedence. Seeds are deterministic and can be authored
   per depth.
-- **Coverage, not a clock.** The base is opaque. A depth covering 25% of the
-  frame is 25% opaque, reaching 100% exactly at full coverage. Area weighting
-  works below one projected pixel without enlarging the asset. There are no
-  timed fades. A finite authored flight prepares its full stack at the start;
-  direct interactive use prepares one level ahead. Set `lod_depth_count` for
-  an explicit finite stack, including when the zoom is driven by modulations
-  rather than a fixed destination.
+- **Integrated display.** Leave `lod_reveal` unset to blend detail across
+  fixed-anchor `structure_detail` layers on eligible stacks. Supply a
+  camera timeline, a `lod_target_zoom` or a `lod_depth_count` including
+  the root. This fixes the final layer before the first frame. The
+  renderer supports one to forty doublings and rectangular outputs.
+- **Area coverage.** Set `"lod_reveal": "coverage"` to reproduce the
+  previous display. A depth covering 25% of the frame is 25% opaque,
+  reaching 100% exactly at full coverage. The renderer retains this
+  behaviour for transparent layers, custom depth targets, fixed pan
+  windows, other step sizes and interactive stacks with no planned end.
+  Cadence and tiled rendering keep their own display policies.
+- **Check the selected mode.** Read `graph.rastermoves_reports()[node_id]["lod_reveal"]`
+  for a locked camera. The `raster_detail` extra now includes OpenCV.
+  Older installations without it keep area coverage and report
+  `lod_reveal_fallback`. Use `"lod_reveal": "integrated"` to require
+  integration and receive an error for incompatible stacks.
 
 These properties go inside `rastermoves_zoom`. For example:
 
@@ -90,9 +101,10 @@ parent crop so the edge mask never feeds back into the model.
 
 ## Integrate the levels of a fast zoom
 
-Use `AtlasCompositor.integrated_zoom` when a fast push exposes a new layer
-of detail in a single frame. The left view uses `fixed_zoom`. The right view
-uses the same images and camera with integration enabled.
+The locked camera uses the same blend as `AtlasCompositor.integrated_zoom`.
+The left view below uses the standalone `fixed_zoom` atlas. The right view
+uses the same images and camera with integration enabled. The standalone
+comparison is separate from the renderer's `"coverage"` setting.
 
 ![Two amber ornaments at 6.98× with the smaller central petals established earlier on the right](media/integrated-zoom.png)
 
@@ -108,7 +120,7 @@ three stacks with synthetic artwork, so it needs no model weights.
 
 Install the `effect_graph` and `motion_flow` extras for NumPy and OpenCV.
 Pass the original 1× image followed by successive 2× crops, each upscaled
-back to the same square RGB dimensions. Generate every level from its
+back to the same RGB dimensions. Generate every level from its
 unblended parent. Keep the model inputs and cache keys separate from the
 display copies. The method accepts up to 40 doublings.
 
@@ -140,6 +152,14 @@ push, prepare a separate branch using the
 [depth tree](#branch-the-depth-tree-with-a-model-keyframe). Hold that branch
 for its entire return. Keep prompts, seeds and parent crops in the generation
 record. The atlas only needs the resulting images and anchor.
+
+For a longer shared opening, pass `shared_depth=6` to keep the supplied
+1× through 64× images byte-for-byte and start integrating at 128×. Use the
+same fixed anchor throughout those inputs. The first child is invisible
+through 64×. Prepare at least one child past the shared depth. When
+different visits select different points inside a shared 64× image, use
+that image as the new root, normalize each anchor to it and divide the
+camera zoom by 64.
 
 ### How the blend works
 
@@ -446,7 +466,9 @@ settings. A nested `null` clears an inherited option (for example an old
 The key uses the current depth required by the authored camera at `at`.
 That depth and its ancestors remain unchanged; each deeper crop takes the
 actual unblended pixels from its parent and uses the new model settings.
-While holding the same zoom, the key does not swap the picture. On the
+While holding the same zoom, the key does not swap the picture. Integrated
+zoom plans all shared depth boundaries before playback. Each section
+keeps its finer detail on its own side of the shared parent. On the
 fixed coverage path, already-visible lookahead detail blends into the new
 branch as the camera reaches the next depth. Once that blend completes,
 pulling back does not undo it. Seeking reconstructs the same tree for the

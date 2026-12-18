@@ -34,8 +34,10 @@ workflow uses the RasterMoves 0.8 Python package for its optional raster detail 
 change RasterMoves settings for deeper zoom detail without replacing parent images.
 [Beat-synced AI camera flights](docs/rastermoves-zoom.md#choreograph-the-camera-to-the-beat)
 combine a keyframed flight with native DanceRudiments zoom pulses and pan.
-[Integrate the levels of a fast zoom](docs/rastermoves-zoom.md#integrate-the-levels-of-a-fast-zoom)
-to bring in finer texture gradually and change branches at a shared wide view.
+[Integrated zoom](docs/rastermoves-zoom.md#integrate-the-levels-of-a-fast-zoom)
+is the default for planned, opaque 2× stacks with a fixed anchor. It reveals
+fine texture gradually and keeps the wide view steady between branches.
+Set `rastermoves_zoom.lod_reveal` to `"coverage"` for the previous area blend.
 [Watch the 60 fps comparison](docs/media/integrated-zoom.mp4).
 
 ![Fixed and integrated zoom showing the centre of a synthetic amber ornament](docs/media/integrated-zoom.png)

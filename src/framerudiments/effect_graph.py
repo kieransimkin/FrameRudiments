@@ -552,7 +552,10 @@ class EffectGraph:
             keys = authored.get("field_camera_timeline", {}).get("keyframes", ())
             max_zoom = max((k.get("zoom", authored.get("field_camera_zoom", 1)) for k in keys), default=None)
             return self._raster_detail(key, config).render_exact(
-                source, size, config, original, schedule=schedule, max_zoom=max_zoom, branches=branches)
+                source, size, config, original, schedule=schedule, max_zoom=max_zoom, branches=branches,
+                branch_zooms=tree.branch_zooms if tree is not None else ())
+        if config[DETAIL_KEY].get("lod_reveal") == "integrated":
+            raise ValueError("RasterMoves integrated reveal requires a locked viewport camera")
         frames = config[DETAIL_KEY].get("lod_blend_frames", self.lod_blend_frames)
         previous, feedback, regional_opacity = (), None, None
         region = config[DETAIL_KEY].get("lod_region_pixels")
