@@ -6,7 +6,8 @@ timing. A fixed, in-image viewport now defaults to the coverage-composited
 chain below. The tile-streaming path remains available for unrestricted pans and existing
 projects with explicit tiled controls.
 
-The CPU release matrix installs the pinned RasterMoves package and tests its
+The `raster_detail` extra supports RasterMoves 0.8, and the CPU release matrix
+installs 0.8.0 to test its
 model-independent integration. To run the separately marked `live_raster_weights`
 checks, supply the matching local weights through
 `FRAMERUDIMENTS_RASTERMOVES_TEST_MODEL` and select
