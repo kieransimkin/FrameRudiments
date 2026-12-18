@@ -7,7 +7,9 @@ Reuse its moving alpha mask on another layer or invert it to treat the backgroun
 [AI detail without zooming](docs/ai-redetail.md) takes an image and optional
 masks. [Reimagine a background](docs/ai-redetail.md#reimagine-a-background)
 with a prompt, keep the generated image fixed behind a moving subject and
-fade its strength, structure and detail at different rates. Use
+fade its strength, structure and detail at different rates.
+[Animate two prompts and control the seeds independently](docs/ai-redetail.md#generate-between-prompts)
+to keep large shapes still while the fine texture changes. Use
 [Crossfade](docs/ai-redetail.md#crossfade-two-masks-or-images) to blend any two
 images or masks with keyframes or DanceRudiments.
 [Watch the 60 fps texture comparison](docs/media/ai-redetail.mp4).

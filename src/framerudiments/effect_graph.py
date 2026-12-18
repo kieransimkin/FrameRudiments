@@ -55,7 +55,7 @@ from .effect_graph_filter import (
     filter_control_apply, filter_control_base, render_filter, validate_filter,
 )
 from . import optics
-from . import ai_redetail, sam_matte
+from . import ai_redetail, ai_seeds, sam_matte
 from .effect_graph_transitions import render_transition
 from .layer_transitions import (
     LAYER_TRANSITION_FIELDS, SHARD_CONTROL_RANGES, TEAR_CONTROL_RANGES,
@@ -98,7 +98,7 @@ TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_tran
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
     'sam_matte': set(),
-    'ai_redetail': set(ai_redetail.DEFAULTS) | ai_redetail.MASK_FIELDS,
+    'ai_redetail': set(ai_redetail.BOUNDS) | ai_redetail.MASK_FIELDS,
     'optical': {'optic_' + k for k in optics.DEFAULTS},
     'layer_transition': {'progress', *SHARD_CONTROL_RANGES, *TEAR_CONTROL_RANGES},
     'filter': set(FILTER_CONTROLS),
@@ -399,6 +399,11 @@ class EffectGraph:
 
     def validate_control_target(self, node_id, property_name):
         node = self.nodes.get(node_id)
+        if (node is not None and node.kind == 'ai_redetail' and isinstance(property_name, str)
+                and property_name in ai_seeds.CONTROLS):
+            ai_seeds.validate_target(node.config, property_name)
+        if node is not None and node.kind == 'ai_redetail' and property_name == 'ai_prompt_mix':
+            ai_redetail.prompt_base(node.config)
         if (node is not None and node.kind == 'ai_redetail' and len(node.inputs) == 1
                 and isinstance(property_name, str) and property_name in ai_redetail.MASK_FIELDS):
             raise ValueError('AI detail mask controls require a mask input')
@@ -682,6 +687,10 @@ class EffectGraph:
     def base_control_value(self, node_id, property_name, *, detail_profile=None, detail_prompt_mix=None):
         self.validate_control_target(node_id, property_name)
         config = self.nodes[node_id].config
+        if property_name in ai_seeds.CONTROLS:
+            return ai_seeds.base(config, property_name)
+        if property_name == 'ai_prompt_mix':
+            return ai_redetail.prompt_base(config)
         if property_name.startswith(DETAIL_PREFIX):
             return detail_base_value(config[DETAIL_KEY], property_name, detail_profile, prompt_mix=detail_prompt_mix)
         if self.nodes[node_id].kind == 'space_flight' and property_name in SPACE_DEFAULTS:
@@ -858,6 +867,8 @@ class EffectGraph:
             bounds = generic_control_bounds(node.kind, property_name)
             if not bounds[0] <= value <= bounds[1]:
                 raise ValueError('graph control out of range')
+            if property_name in ai_seeds.CONTROLS:
+                value = round(value)
             config = configs.setdefault(node_id, dict(node.config))
             if property_name.endswith(('.x', '.y')):
                 vector_name, axis = property_name.rsplit('.', 1)
@@ -896,6 +907,10 @@ class EffectGraph:
         # An explicit native progress binding takes priority over the timer.
         for key in self.order:
             node = self.nodes[key]
+            if node.kind == 'ai_redetail' and context is not None:
+                for name in ai_seeds.CONTROLS:
+                    if name + '_sequence' in node.config and (key, name) not in parameter_values:
+                        configs.setdefault(key, dict(node.config))[name] = ai_seeds.resolve(node.config, context, name)
             if key in self.progress_ramps and (key, 'progress') not in parameter_values:
                 progress = sample_envelope(self.progress_ramps[key], getattr(context, 'output_seconds', 0.))
                 configs.setdefault(key, dict(node.config))['progress'] = progress
