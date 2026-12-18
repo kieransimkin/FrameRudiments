@@ -184,7 +184,8 @@ def test_each_auto_fallback_and_strict_rejection():
 
 @pytest.mark.parametrize('kind,params', [('layer_style', {}), ('spatial_warp', {
     'warp_type': 'polar_wrap', 'warp_radius': 1}),
-                                      ('raster_effect', {}), ('ai_redetail', {}), ('procedural_field', {})])
+                                      ('raster_effect', {}), ('ai_redetail', {}), ('procedural_field', {}),
+                                      ('sam_matte', {'sam_target': 'guitar'})])
 def test_cpu_only_families_report_actual_legacy_policy(kind, params):
     g = unary(kind, **params)
     assert g.backend_plan({'s': (5, 5)}, mode='auto', gpu_backend=device())['eligible']

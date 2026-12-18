@@ -54,7 +54,7 @@ from .effect_graph_filter import (
     filter_control_apply, filter_control_base, render_filter, validate_filter,
 )
 from . import optics
-from . import ai_redetail
+from . import ai_redetail, sam_matte
 from .effect_graph_transitions import render_transition
 from .layer_transitions import (
     LAYER_TRANSITION_FIELDS, SHARD_CONTROL_RANGES, TEAR_CONTROL_RANGES,
@@ -91,12 +91,13 @@ from .effect_graph_spectral import (
 MAX_NODES = 256
 MAX_INPUTS = 32
 TRANSITION_KINDS = {'transition', 'gl_transition', 'layer_transition'}
-KINDS = {'ai_redetail', 'optical', 'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
+KINDS = {'ai_redetail', 'sam_matte', 'optical', 'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
          'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter', 'viewport_camera', 'bitmap_camera', 'space_flight'}
 TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', *GEOMETRIC_STYLES, *optics.JOINS}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
-    'ai_redetail': set(ai_redetail.DEFAULTS),
+    'sam_matte': set(),
+    'ai_redetail': set(ai_redetail.DEFAULTS) | ai_redetail.MASK_FIELDS,
     'optical': {'optic_' + k for k in optics.DEFAULTS},
     'layer_transition': {'progress', *SHARD_CONTROL_RANGES, *TEAR_CONTROL_RANGES},
     'filter': set(FILTER_CONTROLS),
@@ -127,6 +128,8 @@ CONTROL_TARGETS['source'] = {'opacity'}
 CONTROL_TARGETS['copy'] = {'opacity'}
 CONTROL_TARGETS['composite'] = {'opacity', 'mode'}
 ENUM_CONTROLS = {
+    'ai_redetail': {'mask_combine': MATTE_COMBINES, 'matte_channel': frozenset({'alpha', 'luminance'}),
+                    'invert': frozenset({True, False})},
     'filter': FILTER_ENUMS,
     'procedural_field': FIELD_ENUMS,
     'viewport_camera': {'field_camera_border': VIEWPORT_BORDERS},
@@ -170,6 +173,7 @@ class EffectGraph:
         self.bitmap_assets = {}
         self.raster_detail_assets = {}
         self.redetail_assets = {}
+        self.sam_assets = {}
         self.raster_lod_lineages = {}
         self.space_assets = {}
         spec, self.chain_expansions = expand_transition_chains(spec, max_nodes=MAX_NODES)
@@ -184,10 +188,13 @@ class EffectGraph:
                 raise ValueError('invalid node')
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
-                               'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma', *ai_redetail.FIELDS,
+                               'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
+                               *ai_redetail.FIELDS, *sam_matte.FIELDS,
                                'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *optics.FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
+            if kind != 'sam_matte' and sam_matte.FIELDS.intersection(entry):
+                raise ValueError('SAM properties require a sam_matte node')
             if kind != 'ai_redetail' and ai_redetail.FIELDS.intersection(entry):
                 raise ValueError('AI detail properties require an ai_redetail node')
             if kind != 'transition' and METEOR_FIELDS.intersection(entry):
@@ -258,6 +265,8 @@ class EffectGraph:
                 validate_raster(entry, len(inputs))
             if kind == 'ai_redetail':
                 ai_redetail.validate(entry, len(inputs))
+            if kind == 'sam_matte':
+                sam_matte.validate(entry, len(inputs))
             if kind == 'spatial_warp':
                 validate_spatial(entry, len(inputs))
             opacity = entry.get('opacity', 1.0)
@@ -384,6 +393,9 @@ class EffectGraph:
 
     def validate_control_target(self, node_id, property_name):
         node = self.nodes.get(node_id)
+        if (node is not None and node.kind == 'ai_redetail' and len(node.inputs) == 1
+                and isinstance(property_name, str) and property_name in ai_redetail.MASK_FIELDS):
+            raise ValueError('AI detail mask controls require a mask input')
         if node is not None and node.kind == 'optical' and property_name not in optics.targets(node.config['optic']):
             raise ValueError('inactive optical control')
         if node_id in self.raster_depth_trees and isinstance(property_name, str) and (
@@ -581,6 +593,9 @@ class EffectGraph:
                 for key, entry in assets.items()}
 
     def close(self):
+        for entry in self.sam_assets.values():
+            entry.close()
+        self.sam_assets.clear()
         for entry in self.redetail_assets.values():
             entry.close()
         self.redetail_assets.clear()
@@ -1043,6 +1058,15 @@ class EffectGraph:
                     result = render_procedural_field(
                         inputs[0], config, original_alpha=original_alphas[node.inputs[0]],
                     )
+                elif kind == 'sam_matte':
+                    if gpu_strict:
+                        from .effect_graph_gpu import GPUUnsupported
+                        raise GPUUnsupported('sam_matte requires a host surface; use cpu or auto')
+                    if gpu_backend is not None:
+                        gpu_backend.last_dispatch['cpu_fallbacks'] += 1
+                    if key not in self.sam_assets:
+                        self.sam_assets[key] = sam_matte.SamMatte(node.config, self.asset_base)
+                    result = self.sam_assets[key].render(inputs[0], context)
                 elif kind == 'ai_redetail':
                     if gpu_strict:
                         from .effect_graph_gpu import GPUUnsupported
@@ -1051,7 +1075,7 @@ class EffectGraph:
                         gpu_backend.last_dispatch['cpu_fallbacks'] += 1
                     if key not in self.redetail_assets:
                         self.redetail_assets[key] = ai_redetail.Redetail(node.config, self.asset_base)
-                    result = self.redetail_assets[key].render(inputs[0], config, context)
+                    result = self.redetail_assets[key].render(inputs[0], config, context, inputs[1:])
                 elif kind == 'raster_effect':
                     # CPU reference, including identity operations in strict mode.
                     # Never advertise a raster node as an executed GPU shader.
@@ -1297,7 +1321,7 @@ class EffectGraph:
                 original_alphas[key] = raster_alpha
             elif kind in {'spatial_warp', 'viewport_camera'}:
                 original_alphas[key] = warped_alpha
-            elif kind in {'source', 'composite', 'procedural_field', 'bitmap_camera', 'space_flight', 'transition', 'gl_transition'}:
+            elif kind in {'source', 'sam_matte', 'composite', 'procedural_field', 'bitmap_camera', 'space_flight', 'transition', 'gl_transition'}:
                 original_alphas[key] = result.getchannel('A')
             else:
                 original_alphas[key] = original_alphas[node.inputs[0]]

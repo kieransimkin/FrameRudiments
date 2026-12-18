@@ -3,7 +3,7 @@ import {useEffect,useMemo,useRef,useState,type MouseEvent,type PointerEvent} fro
 import './effect-graph-editor.css';
 import type {Document} from './model.ts';
 import {ADDABLE_EFFECTS,availableEffectSources,connectionIssue,effectInputContract,inspectEffectGraph,layoutEffectGraph,
-  type AddableEffect,type EffectNode} from './graphEditor.ts';
+  withTrackingTarget,type AddableEffect,type EffectNode} from './graphEditor.ts';
 import {pendingConnectionText,selectGraphPort,type GraphEndpoint,type PendingConnection} from './graphInteraction.ts';
 import {GraphParameterEditor} from './GraphParameterEditor.tsx';
 import {NativeFramePreview} from './NativeFramePreview.tsx';
@@ -15,7 +15,7 @@ interface PreviewSettings {frame:number;quality:PreviewQuality;enabled:boolean;b
 interface Props {
  project:Document;revision?:object;sidecars?:Record<string,unknown>;validation:GraphValidationDisplay;onValidate:()=>void;
  onInit:()=>void;onSource:(id:string)=>void;
- onAdd:(type:AddableEffect,inputs?:string[],options?:{makeOutput?:boolean})=>void;
+ onAdd:(type:AddableEffect,inputs?:string[],options?:{makeOutput?:boolean;samTarget?:string})=>void;
  onRewire:(target:string,index:number,source:string)=>void;onInputs:(target:string,inputs:string[])=>void;
  onNativeEdit?:(project:Document,revision:object)=>boolean;
  onOutput:(id:string)=>void;onRemove:(id:string)=>void;
@@ -23,7 +23,7 @@ interface Props {
 }
 const errorText=(error:unknown)=>error instanceof Error?error.message:'Graph operation failed';
 const names:Record<AddableEffect,string>={copy:'Copy / fork',opacity:'Opacity',filter:'Blur',composite:'Composite layers',
- ai_redetail:'AI detail (no zoom)',matte:'Image with matte',transition:'Dissolve transition',matte_transition:'Matte transition'};
+ sam_matte:'SAM matte',ai_redetail:'AI detail (no zoom)',matte:'Image with matte',transition:'Dissolve transition',matte_transition:'Matte transition'};
 const template=(kind:AddableEffect):EffectNode=>({id:'new-node',type:kind==='matte_transition'?'transition':kind,
  ...(kind==='matte_transition'?{transition_style:'matte'}:{})});
 
@@ -43,6 +43,7 @@ export function EffectGraphEditor({project,revision=project,sidecars,validation,
  onNativeEdit,onOutput,onRemove,preview}:Props){
  const [selected,setSelected]=useState(''),[adding,setAdding]=useState<AddableEffect>('opacity');
  const [createInputs,setCreateInputs]=useState<string[]>([]),[makeOutput,setMakeOutput]=useState(true);
+ const [samTarget,setSamTarget]=useState('');
  const [newSource,setNewSource]=useState(''),[appendSource,setAppendSource]=useState('');
  const [pending,setPending]=useState<PendingConnection|null>(null),[operationError,setOperationError]=useState('');
  const [selectedInput,setSelectedInput]=useState<{node:string;index:number}|null>(null);
@@ -149,11 +150,18 @@ export function EffectGraphEditor({project,revision=project,sidecars,validation,
    <div className="fr-fx-toolbar"><div><strong>Executable effect graph</strong><p>Ordered RGBA8 connections · output highlighted</p></div>
      {project.effect_graph===undefined&&<button className="primary" onClick={()=>act(()=>{onInit();setSelected('frame');})}>Create graph from final frame</button>}
      {graph&&<details className="fr-fx-create"><summary>Add a node or source</summary><div className="fr-fx-create-body">
-       <form onSubmit={event=>{event.preventDefault();act(()=>{onAdd(adding,inputs,{makeOutput});setCreateInputs([]);setSelected('');},`${names[adding]} node created.`);}}>
+       <form onSubmit={event=>{event.preventDefault();const menu=event.currentTarget.closest('details');act(()=>{
+         onAdd(adding,inputs,adding==='sam_matte'?{makeOutput,samTarget}:{makeOutput});
+         setCreateInputs([]);setSelected('');if(menu)menu.open=false;
+       },`${names[adding]} node created.`);}}>
          <label>Node template<select value={adding} onChange={event=>{setAdding(event.target.value as AddableEffect);setCreateInputs([]);}}>
            {ADDABLE_EFFECTS.map(kind=><option key={kind} value={kind}>{names[kind]}</option>)}</select></label>
          {adding==='ai_redetail'&&<p>Uses the cached RasterMoves 4x-SPANkendata ONNX model and OpenCV.
-           Check motion tracking in a sequential render.</p>}
+           Add a mask in Ordered input connections to limit the effect. Check tracking in a sequential render.</p>}
+         {adding==='sam_matte'&&<><label>Subject to track<input value={samTarget} required maxLength={160}
+           placeholder="e.g. squirrel or red guitar" onChange={event=>setSamTarget(event.target.value)}/></label>
+           <p>Track the strongest match in the connected image. Connect this alpha mask to any matte input.
+           Install the local tracking models before rendering.</p></>}
          {inputs.map((value,index)=><label key={index}>{addContract.labels[index]??`input ${index+1}`}<select required value={value}
            onChange={event=>setCreateInputs(inputs.map((entry,i)=>i===index?event.target.value:entry))}>
            <option value="">Choose a graph output</option>{graph.nodes.map(node=><option key={node.id} value={node.id}>{node.id}</option>)}</select></label>)}
@@ -215,6 +223,14 @@ export function EffectGraphEditor({project,revision=project,sidecars,validation,
            <button disabled={!active||graph!.nodes.length>=256} onClick={()=>active&&act(()=>onAdd('copy',[active.id],{makeOutput:false}),`Created a copy branch from ${active.id}.`)}>Fork copy</button>
            <button disabled={!canRemove} onClick={()=>active&&act(()=>{onRemove(active.id);setSelected('');})}>Remove terminal node</button></div>
          {active&&<>
+           {active.type==='sam_matte'&&onNativeEdit&&<form key={active.id+String(active.sam_target??'')} onSubmit={event=>{
+             event.preventDefault();
+             const name=String(new FormData(event.currentTarget).get('target')??'');
+             act(()=>{if(!onNativeEdit(withTrackingTarget(project,active.id,name),revision))throw Error('The graph changed. Select the tracker again.');},'Tracking target updated.');
+           }}>
+             <label>Subject to track<input name="target" required maxLength={160} defaultValue={String(active.sam_target??'')}/></label>
+             <button type="submit">Update target</button>
+           </form>}
            <GraphParameterEditor project={project} revision={revision} sidecars={sidecars} node={activeId} onApply={onNativeEdit}
              renderPreview={preview?catalog=><SelectedGraphPreview catalog={catalog} project={project} revision={revision}
                sidecars={sidecars} owner={activeId} preview={preview}/>:undefined}/>
@@ -232,9 +248,11 @@ export function EffectGraphEditor({project,revision=project,sidecars,validation,
                    onClick={()=>act(()=>onInputs(active.id,active.inputs!.filter((_,i)=>i!==index)),'Input removed.')}>Remove</button>}</div>
              </div>)}
              {contract?.variable&&<form className="fr-fx-add-input" onSubmit={event=>{event.preventDefault();if(appendSource)act(()=>{onInputs(active.id,[...active.inputs!,appendSource]);setAppendSource('');},'Input added.');}}>
-               <label>Add {active.type==='matte'?'mask':'layer'} input<select value={appendSource} onChange={event=>setAppendSource(event.target.value)}>
+               <label>Add {active.type==='matte'||active.type==='ai_redetail'?'mask':'layer'} input<select value={appendSource} onChange={event=>setAppendSource(event.target.value)}>
                  <option value="">Choose a graph output</option>{graph!.nodes.map(node=><option key={node.id} value={node.id} disabled={!!activeIssues.get(node.id)}>{node.id}</option>)}</select></label>
                <button type="submit" disabled={!appendSource||!!activeIssues.get(appendSource)||active.inputs!.length>=contract.max}>Add input</button></form>}
+             {active.type==='ai_redetail'&&<p>The first image stays in frame. Use alpha for a cutout or luminance for a black and white mask.
+               Invert a white subject mask to treat the background. Adjust ai_mix for intensity, ai_structure for shape and ai_detail for texture.</p>}
              {active.type==='transition_chain'&&<p>Nested stage matte wires are shown read-only. Top-level image connections remain editable.</p>}
            </div>
          </>}

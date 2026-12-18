@@ -5,13 +5,16 @@ from copy import deepcopy
 import numpy as np
 from PIL import Image, ImageFilter
 
+from .effect_graph_mattes import matte_coverage, validate_matte
 from .io import fields, integer, number
+from .keyframes import sample_envelope, validate_envelope
 from .raster_depth_generation import depth_settings, make_zoom_depth
 from .raster_detail import RasterMovesSession, validate_detail
 
 DEFAULTS = dict(ai_mix=1., ai_structure=.85, ai_detail=1., ai_promote=.6, ai_stability=.82)
 BOUNDS = {name: (0, 2 if name == "ai_detail" else 1) for name in DEFAULTS}
-FIELDS = frozenset(DEFAULTS) | {"rastermoves", "ai_passes", "ai_reset_frames"}
+FIELDS = frozenset(DEFAULTS) | {"rastermoves", "ai_passes", "ai_reset_frames", "ai_ramps"}
+MASK_FIELDS = frozenset({"matte_channel", "invert", "mask_combine", "expand", "feather", "mask_opacity"})
 MODEL_FIELDS = {
     "session", "model_sha256", "upscale", "refinement", "mask_sha256", "residency",
     "depth_step", "lod_structure_strength", "lod_detail_strength", "lod_depth_settings",
@@ -20,9 +23,17 @@ MODEL_FIELDS = {
 
 
 def validate(config, count):
-    if count != 1:
-        raise ValueError("ai_redetail requires exactly one input")
-    fields(config, FIELDS | {"id", "inputs", "type", "opacity"}, "ai_redetail")
+    if not count:
+        raise ValueError("ai_redetail requires an image input")
+    fields(config, FIELDS | MASK_FIELDS | {"id", "inputs", "type", "opacity"}, "ai_redetail")
+    if count > 1:
+        validate_matte(config, count)
+    elif MASK_FIELDS.intersection(config):
+        raise ValueError("ai_redetail mask settings require a mask input")
+    ramps = config.get("ai_ramps", {})
+    fields(ramps, set(DEFAULTS), "ai_ramps")
+    for envelope in ramps.values():
+        validate_envelope(envelope)
     for name, (lo, hi) in BOUNDS.items():
         number(config.get(name, DEFAULTS[name]), name, minimum=lo, maximum=hi)
     passes = integer(config.get("ai_passes", 2), "ai_passes", minimum=1, maximum=4)
@@ -43,7 +54,7 @@ def validate(config, count):
         raise ValueError("ai_redetail depth setting exceeds ai_passes")
 
 
-def _align(previous, current, correction, fresh, stability):
+def _align(previous, current, correction, fresh, stability, prior_mask=None):
     """Warp only added RGB. Reject cuts, disocclusions and unreliable flow."""
     try:
         import cv2
@@ -98,6 +109,10 @@ def _align(previous, current, correction, fresh, stability):
         confidence *= valid[band] * ((px >= 0) & (px <= w-1) & (py >= 0) & (py <= h-1))
         confidence *= current[band, :, 3] / 255.
         weight = stability * support[band] * confidence
+        if prior_mask is not None:
+            # A newly exposed background must not inherit the protected subject.
+            # Keep soft coverage out of the recurrence to avoid compounding fades.
+            weight *= cv2.remap(prior_mask, px, py, cv2.INTER_NEAREST) > 0
         inherited = cv2.remap(correction, px, py, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
         np.clip(inherited, -255, 255, out=inherited)
         fresh[band] += weight[..., None] * (inherited - fresh[band])
@@ -105,7 +120,7 @@ def _align(previous, current, correction, fresh, stability):
     return fresh, "tracked", carried / (w*h)
 
 
-def _compose(source, delta, reduced, controls):
+def _compose(source, delta, reduced, controls, mask=None):
     """Keep output gains outside the history so a beat accent never trails."""
     rgb = np.asarray(source)[..., :3].astype(np.float32)
     structure, detail = controls["ai_structure"], controls["ai_detail"]
@@ -127,7 +142,10 @@ def _compose(source, delta, reduced, controls):
         coarse = reduced.resize(source.size, Image.Resampling.LANCZOS)
         changed += detail * controls["ai_promote"] * (rgb - np.asarray(coarse))
     alpha = np.asarray(source)[..., 3:4]
-    rgb += controls["ai_mix"] * changed * (alpha.astype(np.float32) / 255)
+    coverage = alpha.astype(np.float32) / 255
+    if mask is not None:
+        coverage *= mask[..., None] / 255.
+    rgb += controls["ai_mix"] * changed * coverage
     result = Image.fromarray(np.uint8(np.rint(np.clip(rgb, 0, 255))))
     result.putalpha(source.getchannel("A"))
     return result
@@ -141,6 +159,7 @@ class Redetail:
         self.passes = config.get("ai_passes", 2)
         self.factor = self.model.get("depth_step", 2) ** self.passes
         self.resets = frozenset(config.get("ai_reset_frames", []))
+        self.ramps = {k: validate_envelope(v) for k, v in config.get("ai_ramps", {}).items()}
         self.engine = RasterMovesSession(self.model, base)
         self.previous = None
         self.sample = {}
@@ -164,17 +183,24 @@ class Redetail:
             image = image.resize(size, Image.Resampling.LANCZOS)
         return image.convert("RGB")
 
-    def render(self, source, config, context):
+    def render(self, source, config, context, masks=()):
         frame = getattr(context, "frame", None)
         seconds = getattr(context, "source_seconds", None)
         controls = {k: config.get(k, default) for k, default in DEFAULTS.items()}
+        for name, keys in self.ramps.items():
+            controls[name] *= sample_envelope(keys, getattr(context, "output_seconds", 0.))
         if frame is not None:
             integer(frame, "ai_redetail frame")
         if max(source.size) > 16384 or source.width * source.height > 33_177_600:
             raise ValueError("ai_redetail exceeds the 8K raster budget")
-        if not controls["ai_mix"] or not (controls["ai_structure"] or controls["ai_detail"]) or not source.getbbox():
+        if any(layer.size != source.size for layer in masks):
+            raise ValueError("ai_redetail masks must match the image dimensions")
+        mask = np.asarray(matte_coverage(masks, config)) if masks else None
+        info = dict(mask_inputs=len(masks), mask_coverage=float(mask.mean()) / 255 if masks else 1.)
+        if (not controls["ai_mix"] or not (controls["ai_structure"] or controls["ai_detail"])
+                or not source.getbbox() or (mask is not None and not mask.any())):
             self.previous = None
-            self.sample = dict(frame=frame, history="bypass", model_calls=0)
+            self.sample = dict(frame=frame, history="bypass", model_calls=0, **info, **controls)
             return source.copy()
 
         # Pillow resizes RGBA in premultiplied space. Never give hidden RGB
@@ -184,7 +210,7 @@ class Redetail:
         pixels = np.asarray(source.convert("RGBa"))
         prior = self.previous
         if prior is not None:
-            index, time, previous, correction, last_stability = prior
+            index, time, previous, correction, last_stability, prior_mask = prior
             if (frame is None or frame not in (index, index + 1) or previous.shape != pixels.shape
                     or frame != index and frame in self.resets
                     or seconds is not None and time is not None and seconds < time):
@@ -200,12 +226,12 @@ class Redetail:
             delta[pixels[..., 3] == 0] = 0
             mode = "fresh"
             if prior is not None and frame == index + 1 and stability:
-                delta, mode, carried = _align(previous, pixels, correction, delta, stability)
-        result = _compose(source, delta, reduced, controls)
-        self.previous = (frame, seconds, pixels, delta, stability) if frame is not None else None
+                delta, mode, carried = _align(previous, pixels, correction, delta, stability, prior_mask)
+        result = _compose(source, delta, reduced, controls, mask)
+        self.previous = (frame, seconds, pixels, delta, stability, mask) if frame is not None else None
         self.sample = dict(frame=frame, input_size=list(source.size), reduced_size=list(small),
                            passes=self.passes, history=mode, mean_history_weight=carried,
-                           model_calls=self.engine.generated_tiles - before, **controls)
+                           model_calls=self.engine.generated_tiles - before, **info, **controls)
         return result
 
     def report(self):

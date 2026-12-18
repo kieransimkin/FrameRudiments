@@ -33,6 +33,8 @@ def test_all_graph_kinds_have_detached_native_descriptors_and_editable_values(ki
     if kind == 'bitmap_camera':
         manifest, _, _ = make_pyramid(tmp_path)
         settings['bitmap_manifest'] = manifest.name
+    elif kind == 'sam_matte':
+        settings['sam_target'] = 'squirrel'
     elif kind == 'space_flight':
         settings['space_survey'] = make_survey(tmp_path)
     graph = make(kind, asset_base=tmp_path, **settings)

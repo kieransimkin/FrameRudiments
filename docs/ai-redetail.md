@@ -20,7 +20,7 @@ settings. Only the right view carries detail forward.
 Install the `raster_detail` and `motion_flow` extras plus the selected
 RasterMoves backend in the renderer's Python environment. For example, for
 the CPU ONNX comparison use
-`python -m pip install "framerudiments[raster_detail,motion_flow]==1.10.0" onnxruntime`.
+`python -m pip install "framerudiments[raster_detail,motion_flow]==1.12.0" onnxruntime`.
 Keep model files in the project's ignored models directory. The editor
 template expects the checksum-verified 4x-SPANkendata ONNX weights in the
 RasterMoves cache. The example below points directly to the same local file.
@@ -66,6 +66,66 @@ with integer steps of 2, 3 or 4 up to a total reduction of 64×. Choose
 a model with a native scale at least as large as the step. Keep the
 reduced dimensions large enough for your model and for recognisable faces
 or features. Do not set output sizes or alpha in `rastermoves.upscale`.
+
+## Limit the change to a moving region
+
+Connect the image first. Add one to eight mask inputs from any upstream graph
+outputs. A [SAM matte](sam-matte.md) can follow a named subject. Use
+`matte_channel: "alpha"` for cutouts and `"luminance"` for opaque greyscale
+images. Luminance is weighted by the mask's alpha. White applies the effect.
+Set `invert` to true to keep a white subject untouched.
+
+![Editor wiring with a shared scene, a SAM tracker and a masked AI detail node](media/sam-wiring.png)
+
+Use the existing [matte operations](effect-graph-m3-mattes-and-keying.md)
+to combine, expand, feather, invert and fade the selection. Modulate
+`expand` (−64 to 64 pixels), `feather` (0 to 128 pixels) or `mask_opacity`
+(0 to 1) through graph controls. At zero mask opacity the effect covers the
+whole image. Set `ai_mix` to zero to turn the effect off. A fully closed mask
+bypasses inference and clears history. Partial masks preserve scene context
+for reconstruction, so the model still sees the entire frame. Only the final
+RGB correction is masked. The original alpha survives, including soft edges.
+The next moving frame rejects history from fully protected pixels.
+
+## Ramp detail and structure
+
+On an AI detail node, these output-time envelopes bring up fine detail first.
+Values are multipliers from 0 to 1 on the current controls, including motion
+bindings. Each ramp accepts 1–128 increasing times in seconds. Use `linear`,
+`hold` or `smoothstep` on the starting key of each segment. The endpoints
+hold outside the interval. The first key is used without a frame clock.
+
+```json
+{
+  "ai_ramps": {
+    "ai_structure": {"keys": [
+      {"time": 0, "value": 0.12, "ease": "smoothstep"},
+      {"time": 0.4, "value": 1}
+    ]},
+    "ai_detail": {"keys": [
+      {"time": 0, "value": 0.3, "ease": "smoothstep"},
+      {"time": 0.2, "value": 1}
+    ]}
+  }
+}
+```
+
+The same envelope format works on `ai_promote`, `ai_mix` and `ai_stability`.
+Keep a fixed seed through the shot. To ramp actual diffusion strengths across
+successive enlargements, set `ai_passes: 2` and use the following fields inside
+`rastermoves` alongside a configured refiner. The first enlargement restores
+the source before diffusion sees the larger image. A nonzero structure strength
+below 0.20 blends in a proportion of a 0.20-strength inference.
+
+```json
+{
+  "depth_step": 2,
+  "lod_depth_settings": {
+    "1": {"structure_strength": 0, "detail_strength": 0, "seed": 2971},
+    "2": {"structure_strength": 0.05, "detail_strength": 0.51, "seed": 2972}
+  }
+}
+```
 
 ## Control the look
 

@@ -52,7 +52,10 @@ def calls(monkeypatch):
     {"rastermoves": {"depth_step": 2.5}}, {"rastermoves": {"upscale": {"scale": 4}}},
     {"rastermoves": {"lod_depth_settings": {"3": {"detail_strength": .5}}}},
     {"rastermoves": {"model_sha256": "bad"}}, {"rastermoves": {"lod_blend": .2}},
-    {"field_camera_zoom": 2}, {"inputs": []}, {"inputs": ["frame", "frame"]},
+    {"field_camera_zoom": 2}, {"inputs": []}, {"inputs": ["frame"] * 10},
+    {"invert": True}, {"ai_ramps": []}, {"ai_ramps": {"ai_passes": {"keys": []}}},
+    {"ai_ramps": {"ai_detail": {"keys": [{"time": 0, "value": 1.1}]}}},
+    {"ai_ramps": {"ai_mix": {"keys": [{"time": 0, "value": 1}, {"time": 0, "value": 0}]}}},
 ])
 def test_rejects_ambiguous_or_invalid_settings(settings):
     node = spec()
@@ -220,3 +223,106 @@ def test_real_project_and_native_controls_use_one_node_history(project, calls):
         assert first["ai_mix"] != second["ai_mix"]
         assert second["total_model_calls"] == 4
         assert second["input_size"] == [180, 320]
+
+
+def masked_graph(count=1, **settings):
+    data = spec(ai_structure=1, ai_promote=0, **settings)
+    node = data["nodes"].pop()
+    for index in range(count):
+        name = f"mask{index}"
+        node["inputs"].append(name)
+        data["nodes"].append(dict(id=name, type="source"))
+    data["nodes"].append(node)
+    return EffectGraph(data)
+
+
+def masked_draw(graph, image, *masks, frame=0, time=0., **changes):
+    return graph.render({"frame": image, **{f"mask{i}": m for i, m in enumerate(masks)}},
+                        context=SimpleNamespace(frame=frame, output_seconds=time),
+                        parameter_values={("art", k): v for k, v in changes.items()})
+
+
+def test_background_only_keeps_rgba_and_reuses_inference_when_matte_moves(calls):
+    im = Image.new("RGBA", (32, 20), (50, 80, 100, 255))
+    im.putpixel((12, 10), (16, 20, 35, 0))
+    im.putpixel((15, 10), (5, 10, 18, 140))
+    mask = Image.new("RGBA", im.size, "black")
+    mask.paste("white", (10, 0, 22, 20))
+    with closing(masked_graph(matte_channel="luminance", invert=True)) as g:
+        a = masked_draw(g, im, mask)
+        assert a.crop((10, 0, 22, 20)).tobytes() == im.crop((10, 0, 22, 20)).tobytes()
+        assert a.getchannel("A").tobytes() == im.getchannel("A").tobytes()
+        assert a.getpixel((0, 0))[0] == 70
+        mask.paste("black", (0, 0, *mask.size))
+        mask.paste("white", (0, 0, 8, 20))
+        b = masked_draw(g, im, mask, frame=1, ai_mix=.5, expand=1., feather=1.5)
+        assert b.getpixel((1, 5)) == im.getpixel((1, 5))
+        assert b.getpixel((29, 5))[0] == 60
+        assert 50 < b.getpixel((9, 5))[0] < 60
+        assert len(calls) == 2
+        assert g.rastermoves_reports()["art"]["history"] == "held"
+
+
+def test_mask_combine_and_dynamic_parameters_do_not_multiply_alpha_twice(calls):
+    im = Image.new("RGBA", (32, 32), (40, 40, 40, 128))
+    half = Image.new("RGBA", im.size, (0, 0, 0, 128))
+    white = Image.new("RGBA", im.size, "white")
+    with closing(masked_graph(count=2)) as g:
+        def red(**values):
+            return masked_draw(g, im, half, white, **values).getpixel((15, 15))
+        assert red() == (45, 45, 45, 128)
+        assert red(mask_combine="max") == (50, 50, 50, 128)
+        assert red(matte_channel="luminance") == (40, 40, 40, 128)
+        assert red(matte_channel="luminance", invert=True) == (50, 50, 50, 128)
+        assert red(matte_channel="luminance", mask_opacity=.5) == (45, 45, 45, 128)
+        with pytest.raises(ValueError):
+            red(feather=129.)
+        with pytest.raises(ValueError):
+            red(invert=1)
+
+
+def test_empty_mask_bypasses_and_clears_history(calls):
+    im = Image.new("RGBA", (32, 16), "black")
+    with closing(masked_graph()) as g:
+        assert masked_draw(g, im, Image.new("RGBA", im.size)).tobytes() == im.tobytes()
+        assert not calls
+        assert g.rastermoves_reports()["art"]["mask_coverage"] == 0
+        masked_draw(g, im, im, frame=1)
+        masked_draw(g, im, im, frame=2, invert=True)
+        masked_draw(g, im, im, frame=3)
+        assert len(calls) == 4
+        assert g.rastermoves_reports()["art"]["history"] == "fresh"
+    with closing(EffectGraph(spec())) as g, pytest.raises(ValueError, match="mask"):
+        g.validate_control_target("art", "feather")
+
+
+def test_independent_ramps_multiply_current_controls_on_holds_and_seeks(calls):
+    ramps = dict(ai_structure={"keys": [dict(time=0, value=.2, ease="smoothstep"), dict(time=1, value=1)]},
+                 ai_detail={"keys": [dict(time=0, value=.4), dict(time=2, value=1)]})
+    im = Image.new("RGBA", (48, 32), (20, 20, 20))
+    with closing(masked_graph(ai_ramps=ramps)) as g:
+        for frame, t, expected in [(0, 0., .1), (1, .25, .1625), (2, 1., .5), (0, 0., .1)]:
+            out = masked_draw(g, im, im, frame=frame, time=t, ai_structure=.5, ai_detail=1.5)
+            meta = g.rastermoves_reports()["art"]
+            assert meta["ai_structure"] == pytest.approx(expected)
+            assert meta["ai_detail"] == pytest.approx(1.5 * (.4 + .3*t))
+            assert out.getpixel((0, 0))[0] == round(20+20*expected)
+        assert len(calls) == 4
+
+
+def test_protected_subject_cannot_seed_history_after_reveal():
+    pytest.importorskip("cv2")
+    pixels = np.full((48, 64, 4), 255, dtype=np.uint8)
+    correction = np.full((48, 64, 3), 40., dtype=np.float32)
+    mask = np.full((48, 64), 255, np.uint8)
+    mask[:, :32] = 0
+    delta, mode, _ = _align(pixels, pixels, correction, np.zeros_like(correction), .8, mask)
+    assert mode == "tracked" and not delta[:, :32].any()
+    assert np.allclose(delta[:, 33:], 32.)
+
+
+@pytest.mark.parametrize("settings", [{"invert": 1}, {"mask_opacity": -1}, {"feather": 129},
+                                      {"matte_channel": "rgb"}, {"expand": 65}, {"mask_combine": "bad"}])
+def test_rejects_bad_mask_parameters(settings):
+    with pytest.raises(ValueError):
+        masked_graph(**settings)
