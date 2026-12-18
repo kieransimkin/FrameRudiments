@@ -197,10 +197,20 @@ Per-depth prompts still override the starting prompt for that stage.
 
 ## Change texture while keeping the shapes
 
-![The structure seed advances every four beats and the detail seed advances every frame](media/seed-ui.png)
+![A structure seed moving one unit per four beats and a detail seed starting at 1842.25 and moving one unit in 60 frames](media/seed-ui.png)
+
+The integer part of a seed selects the starting noise. The fractional
+part moves towards the next seed. At `1842.5` the two noise streams have
+equal weight. At `1843` the original integer seed is exact. RasterMoves
+0.8.1 uses cosine and sine weights to preserve expected noise variance
+during generation. [Watch a 60 fps demonstration of the noise](https://github.com/kieransimkin/RasterMoves/blob/v0.8.1/docs/noise-path.mp4).
+Diffusion is nonlinear. A tiny change in noise can still make a shape
+appear or disappear, particularly at high structure strength.
 
 In **Structure and detail seeds**, start with a fixed structure seed.
-Set the detail seed to **Every N frames**, interval 1 and step 1.
+Set the detail seed to **Every N frames**, interval 60 and step 1.
+This advances it by 1/60 per frame. Interval 1 with step 1 jumps a
+whole seed per frame and has no intermediate samples.
 With a fixed background and a constant prompt, only the final texture
 pass runs again. The renderer keeps the exact image fed into that pass
 and all its earlier levels. On **Each frame**, motion and the live image
@@ -209,42 +219,52 @@ can change the shapes even with a fixed seed.
 ```json
 {
   "ai_structure_seed": 1842,
-  "ai_detail_seed": 771,
-  "ai_detail_seed_sequence": {"every_frames": 1, "step": 1}
+  "ai_detail_seed": 1842.25,
+  "ai_detail_seed_sequence": {"every_frames": 60, "step": 1}
 }
 ```
 
 To vary only structure, remove the detail sequence and add
 `"ai_structure_seed_sequence": {"every_beats": 4}`. A changed shape
 also changes the input to the detail pass, even with the same detail
-seed. Use both sequences together for independent rhythms. To pick
-specific variations, replace an interval with a list of held keys.
+seed. Use both sequences together for independent rhythms. To change
+structure once over two beats at 120 BPM and 60 fps, use these keys.
+Frame 60 uses structure seed 1842.5. Detail stays at 1842 throughout.
 
 ```json
-{"ai_detail_seed_sequence": {"keys": [
-  {"frame": 30, "seed": 1843},
-  {"frame": 90, "seed": 1842}
-]}}
+{
+  "ai_structure_seed": 1842, "ai_detail_seed": 1842,
+  "ai_structure_seed_sequence": {"keys": [
+    {"frame": 30, "seed": 1842},
+    {"frame": 90, "seed": 1843}
+  ]}
+}
 ```
 
 * Use one interval or up to 1024 strictly increasing frame keys. Before
   the first key the starting seed applies. Intervals count from output
   frame zero or beat zero on the continuous project clock. Negative
-  beats hold the starting seed. Steps default to 1 and may be negative.
+  beats hold the starting seed. The final key holds. Steps default to 1
+  and can be fractional or negative. A move from 1842 to 1845 passes
+  through 1843 and 1844.
+* **Blend noise** (`"interpolation": "linear"`) is the default. Choose
+  `"smoothstep"` for an eased seed position or `"hold"` for a hard cut
+  at each interval or key. These settings control the seed timeline.
 * Each seed accepts a motion binding via `effect_graph_controls`. A
-  binding overrides its own sequence. Values round once after combining
-  motion. Native integers wrap at 2⁶³ on interval steps. In the editor
-  keep entered integers within JavaScript's exact range, up to 2⁵³ − 1.
+  binding overrides its own sequence. Fractional motion is retained.
+  Native integers wrap at 2⁶³ on interval steps. Keep decimals small
+  enough for floating-point precision. Above 2⁵² fractional positions
+  are unavailable. The editor accepts integers up to 2⁵³ − 1.
 * `ai_structure_seed` overrides every structure stage. `ai_detail_seed`
   overrides the final detail stage. For one shared pattern use `ai_seed`
   and `ai_seed_sequence` with `ai_seed_target` set to `both` (all passes,
   default), `structure` or `detail`. Stage-specific settings take priority.
   Omitting seed controls preserves authored model and per-depth seeds.
-* Changing structure on every frame can flicker sharply. For slower
-  seed changes, a plate can ease between generated results over
-  `ai_seed_fade_frames` (0–4096, default 0). A new seed interrupts that
-  fade from the last displayed image. Leave it at 0 to inspect each
-  generation. Prompt changes always take effect directly.
+* Each changed position requires diffusion. Keep `ai_seed_fade_frames`
+  at its default 0 for pure noise interpolation. On a fixed background
+  this separate option (0–4096 frames) dissolves between rendered
+  results, useful for deliberate holds. Prompt changes always take
+  effect directly.
 
 ## Crossfade two masks or images
 

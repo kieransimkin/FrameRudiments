@@ -9,6 +9,11 @@ Use `ai_ramps` for independent strength, structure, detail and prompt blend
 envelopes in seconds or beats. [Generate between prompts](ai-redetail.md#generate-between-prompts)
 with `ai_prompt_mix` and choose independent `ai_structure_seed` and
 `ai_detail_seed` values, sequences or motion bindings.
+All three seed inputs (including shared `ai_seed`) accept decimals.
+For example `1842.25` is a quarter of the way from 1842 to 1843 in noise space.
+Seed sequences use `"interpolation": "linear"` by default. Choose
+`"smoothstep"` or `"hold"` for easing or deliberate jumps.
+[See the examples](ai-redetail.md#change-texture-while-keeping-the-shapes).
 [Crossfade masks or images](ai-redetail.md#crossfade-two-masks-or-images)
 using a dissolve transition with `progress_ramp`, beat `timing` or a motion
 binding on `progress`. [Compare motion tracking on and off](media/ai-redetail.mp4).

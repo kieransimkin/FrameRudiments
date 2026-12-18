@@ -9,7 +9,10 @@ masks. [Reimagine a background](docs/ai-redetail.md#reimagine-a-background)
 with a prompt, keep the generated image fixed behind a moving subject and
 fade its strength, structure and detail at different rates.
 [Animate two prompts and control the seeds independently](docs/ai-redetail.md#generate-between-prompts)
-to keep large shapes still while the fine texture changes. Use
+to keep large shapes still while the fine texture changes. A
+[fractional seed](docs/ai-redetail.md#change-texture-while-keeping-the-shapes)
+such as `1842.5` generates a new image halfway along the noise path
+between seeds 1842 and 1843. Use
 [Crossfade](docs/ai-redetail.md#crossfade-two-masks-or-images) to blend any two
 images or masks with keyframes or DanceRudiments.
 [Watch the 60 fps texture comparison](docs/media/ai-redetail.mp4).
