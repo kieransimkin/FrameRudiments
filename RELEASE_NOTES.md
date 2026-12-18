@@ -1,3 +1,8 @@
+# FrameRudiments 1.14.0
+
+- Use `AtlasCompositor.integrated_zoom` to blend registered 2× detail layers during rapid zooms and pullbacks. The root image stays unchanged for a clean handoff between locations or prompt variants.
+- [Setup, synthetic 60 fps comparison and frame-by-frame checks](https://github.com/kieransimkin/FrameRudiments/blob/v1.14.0/docs/rastermoves-zoom.md#integrate-the-levels-of-a-fast-zoom)
+
 # FrameRudiments 1.13.1
 
 - Use RasterMoves 0.8 for optional raster detail and depth zoom. The CPU integration matrix checks the published 0.8.0 wheel.

@@ -217,6 +217,20 @@ class AtlasCompositor:
             self.levels[tile.zoom].append(tile)
 
     @classmethod
+    def integrated_zoom(cls, images, anchor, *, handoff_zoom=1.25):
+        """Build one display atlas for a fixed-anchor 2× zoom branch.
+
+        Supply square RGB source images from the 1× root through the deepest
+        crop, all at the same resolution. The normalized (x, y) anchor is the
+        point fixed at every doubling. Below or at handoff_zoom only the root
+        contributes. Reuse that root and camera pose to change branches.
+        """
+        from .raster_integrated_zoom import integrated_branch
+
+        tiles, opacity = integrated_branch(images, anchor, handoff_zoom)
+        return cls(tiles, opacity=opacity, continuous_sampling=True)
+
+    @classmethod
     def fixed_zoom(cls, tiles):
         """Use the smooth standalone-layer policy for the final camera render.
 
