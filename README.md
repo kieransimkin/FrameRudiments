@@ -5,8 +5,12 @@
 [Track a named subject with SAM](docs/sam-matte.md) anywhere in an effect graph.
 Reuse its moving alpha mask on another layer or invert it to treat the background.
 [AI detail without zooming](docs/ai-redetail.md) takes an image and optional
-masks. Ramp structure and texture independently as RasterMoves reconstructs
-the full frame. [Watch the 60 fps comparison](docs/media/ai-redetail.mp4).
+masks. [Reimagine a background](docs/ai-redetail.md#reimagine-a-background)
+with a prompt, keep the generated image fixed behind a moving subject and
+fade its strength, structure and detail at different rates. Use
+[Crossfade](docs/ai-redetail.md#crossfade-two-masks-or-images) to blend any two
+images or masks with keyframes or DanceRudiments.
+[Watch the 60 fps texture comparison](docs/media/ai-redetail.mp4).
 
 ![Graph editor showing the same scene connected to SAM and AI detail, with SAM driving the mask port](docs/media/sam-wiring.png)
 

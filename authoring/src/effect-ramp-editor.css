@@ -1,0 +1,14 @@
+.fr-ramp{margin:.55rem 0;padding:.5rem;background:#0e1d2e;border:1px solid #37526e;border-radius:.45rem}
+.fr-ramp summary{font-size:.78rem;cursor:pointer;font-weight:650}
+.fr-ramp svg{display:block;width:100%;margin-top:.5rem;overflow:visible}
+.fr-ramp-axis{display:flex;justify-content:space-between;color:#a7bcd3;font-size:.68rem}
+.fr-ramp-row{display:flex;flex-wrap:wrap;gap:.32rem;align-items:flex-end;margin:.4rem 0}
+.fr-ramp label{display:grid;flex:1;min-width:5rem;gap:.2rem;margin-top:.3rem}
+.fr-ramp fieldset{min-width:0;margin:.55rem 0 0;padding:.25rem .45rem;border:1px solid #34516f}
+.fr-ramp legend{font-size:.68rem;color:#adbed1}
+.fr-ramp .fr-ramp-key{display:grid;grid-template-columns:1fr 1fr 1.35fr 1.6rem;gap:.25rem;margin:.3rem 0;align-items:center}
+.fr-ramp input,.fr-ramp select,.fr-ramp textarea,.fr-ramp button{min-width:0;max-width:100%;padding:.28rem .32rem;font-size:.72rem}
+.fr-ramp input,.fr-ramp textarea,.fr-ramp select{width:100%;box-sizing:border-box;background:#182f47;color:#edf5fc;border-radius:.25rem;border:1px solid #3c6382}
+.fr-ramp button[aria-pressed=true]{background:#23435d;border-color:currentColor}
+.fr-ramp button:disabled{opacity:.5}
+.fr-ramp textarea{resize:vertical;font-family:inherit}

@@ -326,3 +326,127 @@ def test_protected_subject_cannot_seed_history_after_reveal():
 def test_rejects_bad_mask_parameters(settings):
     with pytest.raises(ValueError):
         masked_graph(**settings)
+
+
+@pytest.mark.parametrize("settings", [
+    dict(ai_reference="unknown"), dict(ai_mode="reimagine"), dict(ai_mode="rename"),
+    dict(ai_ramps=dict(ai_detail=dict(timing=dict(duration_beats=0)))),
+    dict(ai_ramps=dict(ai_structure=dict(timing={}, keys=[]))),
+])
+def test_rejects_ambiguous_generation_and_beat_settings(settings):
+    with pytest.raises(ValueError):
+        EffectGraph(spec(**settings))
+
+
+def test_plate_reuses_the_image_not_a_frozen_difference_and_resets(calls):
+    first = Image.new("RGBA", (32, 24), (40, 40, 40))
+    other = Image.new("RGBA", (32, 24), (120, 120, 120))
+    with closing(EffectGraph(spec(ai_reference="plate", ai_structure=1, ai_promote=0,
+                                  ai_reset_frames=[4]))) as g:
+        assert draw(g, first, 0, ai_mix=0).tobytes() == first.tobytes() and not calls
+        plate = draw(g, first, 1)
+        assert draw(g, other, 2, ai_mix=0).tobytes() == other.tobytes()
+        assert draw(g, other, 3).tobytes() == plate.tobytes()
+        assert g.rastermoves_reports()["art"]["history"] == "plate"
+        assert len(calls) == 2
+        for index, time in [(4, 1.), (5, 0.), (9, 2.), (0, 0.)]:
+            assert draw(g, other, index, seconds=time).getpixel((5, 5))[0] == 140
+            assert g.rastermoves_reports()["art"]["history"] == "fresh"
+        draw(g, first.resize((30, 30)), 1)
+        assert len(calls) == 12
+
+
+def test_plate_excludes_protected_actor_and_tracks_new_mask_on_every_frame(calls):
+    pytest.importorskip("cv2")
+    src = Image.new("RGBA", (64, 48), (10, 40, 50))
+    src.paste("red", (20, 0, 36, 48))
+    mask = Image.new("RGBA", src.size, "white")
+    mask.paste((0, 0, 0, 0), (20, 0, 36, 48))
+    with closing(masked_graph(ai_reference="plate")) as g:
+        out = masked_draw(g, src, mask)
+        assert out.getpixel((27, 18)) == (255, 0, 0, 255)
+        assert np.asarray(calls[0])[..., 0].max() < 30
+        src.paste("blue", (36, 0, 52, 48))
+        mask.paste("white", (20, 0, 36, 48))
+        mask.paste((0, 0, 0, 0), (36, 0, 52, 48))
+        out = masked_draw(g, src, mask, frame=1)
+        assert out.getpixel((27, 18))[0] < 55
+        assert out.getpixel((44, 18)) == (0, 0, 255, 255)
+        assert len(calls) == 2
+
+
+def test_reimagine_renders_full_resolution_shapes_and_keeps_depth_prompts(calls, monkeypatch):
+    stages = []
+
+    def paint(self, image, mask, *, coordinates):
+        options = self.config["refinement"]["options"]
+        stages.append((image.size, options["prompt"], options["strength"]))
+        return Image.new("RGB", image.size, "cyan")
+
+    monkeypatch.setattr(RasterMovesSession, "refine_stage", paint)
+    cfg = dict(refinement=dict(refiner="sd15-tile", options=dict(prompt="woodland")),
+               lod_depth_settings={"1": dict(structure_strength=.25, detail_strength=0),
+                                   "2": dict(structure_strength=.87, structure_prompt="glass",
+                                             detail_strength=.45, detail_prompt="leading")})
+    with closing(EffectGraph(spec(ai_mode="reimagine", rastermoves=cfg, ai_structure=1, ai_promote=0))) as g:
+        out = draw(g, Image.new("RGBA", (64, 48), "red"))
+        assert out.getpixel((1, 1)) == (0, 255, 255, 255)
+        assert stages == [((32, 24), "woodland", .25), ((64, 48), "glass", .87), ((64, 48), "leading", .45)]
+
+
+def test_three_clocks_and_live_motion_modulation_are_independent(calls):
+    ramp = dict(ai_mix=dict(timing=dict(duration_beats=4, preset="smoothstep")),
+                ai_structure=dict(timing=dict(clock="source", duration_beats=2, repeat="pingpong")),
+                ai_detail=dict(keys=[dict(time=0, value=0), dict(time=1, value=1)]))
+    with closing(EffectGraph(spec(ai_ramps=ramp, ai_structure=1))) as g:
+        image = Image.new("RGBA", (32, 32), "black")
+        ctx = SimpleNamespace(frame=1, beat=2., source_beat=3.5, output_seconds=.75)
+        g.render({"frame": image}, context=ctx, parameter_values={("art", "ai_mix"): .8})
+        info = g.rastermoves_reports()["art"]
+        assert (info["ai_mix"], info["ai_structure"], info["ai_detail"]) == pytest.approx((.4, .25, .75))
+        with pytest.raises(ValueError, match="beat"):
+            g.render({"frame": image})
+
+
+def test_crossfade_is_a_reusable_mask_with_exact_endpoints_and_motion_override(calls):
+    ramp = dict(keys=[dict(time=1, value=0, ease="smoothstep"), dict(time=3, value=1)])
+    nodes = [dict(id=k, type="source") for k in ("frame", "left", "right")]
+    nodes += [dict(id="fade", type="transition", inputs=["left", "right"], progress_ramp=ramp),
+              dict(id="art", type="ai_redetail", inputs=["frame", "fade"], ai_structure=1, ai_promote=0)]
+    left = Image.new("RGBA", (32, 24), (255, 0, 0, 0))
+    left.paste("white", (0, 0, 16, 24))
+    right = left.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    sources = dict(frame=Image.new("RGBA", left.size, "black"), left=left, right=right)
+    with closing(EffectGraph(dict(nodes=nodes, output="art"))) as g:
+        for i, (t, direct, expected) in enumerate([(1., None, (20, 0)), (2., None, (10, 10)),
+                                                    (3., None, (0, 20)), (0., .75, (5, 15))]):
+            out = g.render(sources, context=SimpleNamespace(frame=i, output_seconds=t),
+                           parameter_values={} if direct is None else {("fade", "progress"): direct})
+            assert tuple(out.getpixel((x, 3))[0] for x in (5, 22)) == expected
+        assert len(calls) == 2
+    with closing(EffectGraph(dict(nodes=nodes, output="fade"))) as g:
+        assert g.render(sources, context=SimpleNamespace(output_seconds=2.)).getpixel((5, 3)) == (255, 255, 255, 128)
+    nodes[-2]["timing"] = dict(duration_beats=2)
+    with pytest.raises(ValueError, match="progress_ramp"):
+        EffectGraph(dict(nodes=nodes, output="art"))
+    with pytest.raises(ValueError, match="progress_ramp"):
+        EffectGraph(spec(progress_ramp=ramp))
+
+
+def test_real_motion_drives_crossfade_from_clear_to_opaque_mask(project, calls):
+    data = deepcopy(project.data)
+    data["effect_graph"] = dict(nodes=[
+        dict(id="frame", type="source"),
+        dict(id="clear", type="opacity", inputs=["frame"], opacity=0),
+        dict(id="fade", type="transition", inputs=["clear", "frame"]),
+        dict(id="art", type="ai_redetail", inputs=["frame", "fade"], ai_stability=0),
+    ], output="art")
+    data["effect_graph_controls"] = [
+        dict(id="swing", node="fade", property="progress", motion={"kind": "named", "pattern": "circle"},
+             axis="x", range=[.1, .9])]
+    with closing(Compositor(Project(data, project.base))) as comp:
+        coverage = []
+        for i in (0, 11):
+            comp.frame(i, apply_quality=False)
+            coverage.append(comp.evidence()["ai_redetail"]["art"]["mask_coverage"])
+        assert abs(coverage[0] - coverage[1]) > .01
