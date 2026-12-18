@@ -867,8 +867,6 @@ class EffectGraph:
             bounds = generic_control_bounds(node.kind, property_name)
             if not bounds[0] <= value <= bounds[1]:
                 raise ValueError('graph control out of range')
-            if property_name in ai_seeds.CONTROLS:
-                value = round(value)
             config = configs.setdefault(node_id, dict(node.config))
             if property_name.endswith(('.x', '.y')):
                 vector_name, axis = property_name.rsplit('.', 1)

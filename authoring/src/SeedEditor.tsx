@@ -21,7 +21,7 @@ function SeedControls({label, value, change}: {
         <option value="beats">Every N beats</option>
         <option value="keys">Frame keys</option>
       </select></label>
-      {mode !== 'inherit' && <label>Start<input aria-label={label + ' start'} type="number" required
+      {mode !== 'inherit' && <label>Start<input aria-label={label + ' start'} type="number" step="any" required
         min={0} max={Number.MAX_SAFE_INTEGER} value={Number.isFinite(start) ? start : ''}
         onChange={e => update({start: e.target.valueAsNumber})}/></label>}
     </div>
@@ -30,11 +30,17 @@ function SeedControls({label, value, change}: {
         step={mode === 'frames' ? 1 : 'any'} min={mode === 'frames' ? 1 : 1/64}
         max={mode === 'beats' ? 4096 : Number.MAX_SAFE_INTEGER} value={Number.isFinite(interval) ? interval : ''}
         onChange={e => update({interval: e.target.valueAsNumber})}/></label>
-      <label>Step<input aria-label={label + ' step'} type="number" required value={Number.isFinite(step) ? step : ''}
+      <label>Step<input aria-label={label + ' step'} type="number" step="any" required value={Number.isFinite(step) ? step : ''}
         onChange={e => update({step: e.target.valueAsNumber})}/></label>
     </div>}
     {mode === 'keys' && <label>Frame and seed per line<textarea aria-label={label + ' keys'} required
       rows={3} value={keys} onChange={e => update({keys: e.target.value})}/></label>}
+    {mode !== 'fixed' && mode !== 'inherit' && <label>Between seeds
+      <select aria-label={label + ' interpolation'} value={value.interpolation}
+        onChange={e => update({interpolation:e.target.value as SeedEdit['interpolation']})}>
+        <option value="linear">Blend noise</option><option value="smoothstep">Ease noise in and out</option>
+        <option value="hold">Hold then jump</option>
+      </select></label>}
   </fieldset>;
 }
 
@@ -53,9 +59,11 @@ export function SeedEditor({project, node, save}: Props) {
         <SeedControls key={stage} label={stage === 'structure' ? 'Structure' : 'Detail'}
           value={changes[stage] ?? seedEdit(node, stage)}
           change={edit => setChanges({...changes, [stage]: edit})}/>)}
-      {fixed && <label>Crossfade new backgrounds (frames)<input type="number" name="fade" required
-        defaultValue={Number(node.ai_seed_fade_frames ?? 0)} min={0} max={4096}/></label>}
-      <p>Each change runs diffusion. Rapid structure changes can flicker. A motion binding overrides its own sequence.</p>
+      <p>1842.5 is halfway between seeds 1842 and 1843. Try a step of 1 over 60 frames for a slow change.</p>
+      {fixed && <details><summary>Optional image dissolve</summary><label>Frames<input type="number" name="fade" required
+        defaultValue={Number(node.ai_seed_fade_frames ?? 0)} min={0} max={4096}/></label>
+      <p>Leave at zero for pure noise interpolation.</p></details>}
+      <p>Each change runs diffusion. A motion binding overrides its own sequence.</p>
       <button type="submit">Apply seeds</button>
     </form>
   </details>;

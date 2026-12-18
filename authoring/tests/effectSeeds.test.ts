@@ -51,7 +51,21 @@ test('seed editor rejects invalid steps, duplicate frames and precision loss', (
     assert.throws(() => withSeeds(project,id,{detail:{...initial, mode:'keys', keys}}, 0));
   }
   assert.throws(() => withSeeds(project,id,{detail:{...initial, mode:'frames', interval:1.5}},0));
-  assert.throws(() => withSeeds(project,id,{detail:{...initial, mode:'beats', step:.7}},0));
+  assert.throws(() => withSeeds(project,id,{detail:{...initial, mode:'beats', step:NaN}},0));
   assert.throws(() => withSeeds(project,id,{structure:{...initial, mode:'fixed', start:NaN}},0));
   assert.throws(() => withSeeds(project,id,{},4097));
+});
+
+test('fractional starts, steps and keys preserve seed position on reopen', () => {
+  const {project, id, node} = setup();
+  const initial = seedEdit(node,'detail');
+  const edit = withSeeds(project,id,{
+    detail:{...initial, mode:'frames', start:1842.75, step:-.025},
+    structure:{...initial, mode:'keys', keys:'0 603.25\n60 604', interpolation:'smoothstep'},
+  },0).effect_graph.nodes[1];
+  assert.equal(seedEdit(edit,'detail').start,1842.75);
+  assert.equal(seedEdit(edit,'detail').step,-.025);
+  assert.equal(seedEdit(edit,'detail').interpolation,'linear');
+  assert.equal(seedEdit(edit,'structure').keys,'0 603.25\n60 604');
+  assert.equal(seedEdit(edit,'structure').interpolation,'smoothstep');
 });

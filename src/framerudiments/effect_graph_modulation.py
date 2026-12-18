@@ -142,9 +142,10 @@ class EffectGraphControls:
                     start = graph.base_control_value(node, prop)
                 if prop in GRAPH_SEEDS:
                     # A float combine would erase small motions against a
-                    # large 63-bit integer seed. Round once after all drivers.
+                    # large 63-bit integer seed. Resolve only after all drivers.
                     result[key] = _combine(Fraction(start),Fraction(value),driver.combine,Fraction(driver.weight))
                 else:
                     result[key] = _combine(start, value, driver.combine, driver.weight)
         # The graph validates the final numeric range at evaluation time.
-        return {k: round(v) if isinstance(v,Fraction) else v for k,v in result.items()}
+        return {k: (ai_seeds.sample_position(v) if k[1] in ai_seeds.CONTROLS else round(v))
+                if isinstance(v, Fraction) else v for k, v in result.items()}
