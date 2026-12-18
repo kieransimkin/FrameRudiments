@@ -55,7 +55,8 @@ def test_graph_prepares_entire_authored_stack_and_uses_unblended_crops(monkeypat
     monkeypatch.setattr("framerudiments.raster_detail.make_zoom_depth", stage)
     spec = {"nodes":[{"id":"src","type":"source"},
              {"id":"zoom","type":"viewport_camera","inputs":["src"],
-              "rastermoves_zoom":{"lod_depth_settings":{"1":{"structure_prompt":"whole cover","seed":17},
+              "rastermoves_zoom":{"lod_reveal":"coverage",
+                                  "lod_depth_settings":{"1":{"structure_prompt":"whole cover","seed":17},
                                                       "3":{"detail_strength":.73}}},
               "field_camera_timeline":{"clock":"output_seconds","keyframes":[{"at":0,"zoom":1},{"at":1,"zoom":8}]}}],
             "output":"zoom"}

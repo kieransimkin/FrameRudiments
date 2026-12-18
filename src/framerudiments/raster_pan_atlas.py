@@ -217,17 +217,19 @@ class AtlasCompositor:
             self.levels[tile.zoom].append(tile)
 
     @classmethod
-    def integrated_zoom(cls, images, anchor, *, handoff_zoom=1.25):
+    def integrated_zoom(cls, images, anchor, *, handoff_zoom=1.25, shared_depth=0):
         """Build one display atlas for a fixed-anchor 2× zoom branch.
 
-        Supply square RGB source images from the 1× root through the deepest
+        Supply RGB source images from the 1× root through the deepest
         crop, all at the same resolution. The normalized (x, y) anchor is the
         point fixed at every doubling. Below or at handoff_zoom only the root
         contributes. Reuse that root and camera pose to change branches.
+        Set shared_depth to keep a supplied prefix through 2**shared_depth
+        unchanged and hold its descendants invisible through that zoom.
         """
         from .raster_integrated_zoom import integrated_branch
 
-        tiles, opacity = integrated_branch(images, anchor, handoff_zoom)
+        tiles, opacity = integrated_branch(images, anchor, handoff_zoom, shared_depth=shared_depth)
         return cls(tiles, opacity=opacity, continuous_sampling=True)
 
     @classmethod
@@ -260,6 +262,10 @@ class AtlasCompositor:
             return None
         return fx, fy
 
+    def depth_opacities(self, zoom):
+        """Return the display weight at each registered tile zoom."""
+        return {depth: self._opacity(zoom, depth) for depth in self.levels}
+
     def draw(self, view, size, camera_zoom, background, *, join_strength=1.0, detail_zoom=None):
         """Blend each depth once. Clip spatially without changing its depth weight."""
         if not 0 <= join_strength <= 1:
@@ -268,7 +274,7 @@ class AtlasCompositor:
         projections = {}
         singleton_feathers = {}
         lod = camera_zoom if detail_zoom is None else detail_zoom
-        opacities = {depth: self._opacity(lod, depth) for depth in self.levels}
+        opacities = self.depth_opacities(lod)
         baseline = None
         base_depth = opaque_depth = 0
         for depth, tiles in sorted(self.levels.items()):
