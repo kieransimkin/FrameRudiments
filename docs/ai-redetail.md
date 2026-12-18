@@ -136,13 +136,115 @@ the general scene prompt. A rejected generation stops the render.
 * **Each frame** (`ai_reference: "frame"`) follows moving footage and uses
   `ai_stability` for motion compensation. **Fixed background** (`"plate"`)
   excludes protected pixels when preparing a reduced background, fills holes
-  with OpenCV and generates once on the first visible frame. The plate stays
-  in screen space. The mask, live input and gains continue changing. No flow
+  with OpenCV and generates on the first visible frame. A changed prompt
+  blend or seed generates again from that same input. The plate stays in
+  screen space. The mask, live input and gains continue changing. No flow
   or stability control moves this image. A fade to zero preserves the plate.
 * Render a plate shot sequentially from its start. Set `ai_reset_frames` at
   cuts. A seek, rewind, dimension change, explicit reset or new renderer
   starts a fresh reference. A single-frame preview or independent chunk can
   therefore use different scenery. Use Each frame for a moving camera.
+
+## Generate between prompts
+
+In **Generation and background**, choose **Reimagine shapes and colour**.
+For a stationary camera, choose **Fixed background**. Enter a scene and a
+second prompt, then **Apply generation**. Under **Strength, structure and
+detail**, select **Prompt blend**. Pick a start and duration, then **Blend
+prompts**. Edit the curve or apply a beat timer as for strength below.
+
+![Two scene prompts and a fixed input in the 1.15 graph editor](media/prompt-ui.png)
+
+![An orange prompt blend runs longer than the three strength curves](media/prompt-curve.png)
+
+For example, merge these fields into a prompted AI detail node, keeping
+the original model, seeds, negative prompt and offline settings.
+
+```json
+{
+  "ai_mode": "reimagine", "ai_reference": "plate",
+  "ai_structure_seed": 1842, "ai_detail_seed": 1842,
+  "rastermoves": {
+    "refinement": {
+      "refiner": "sd15-tile",
+      "options": {
+        "prompt": "a twilight forest of luminous mushrooms and blue ferns",
+        "prompt_to": "sunlight through stained glass with scarlet poppies and turquoise leaves"
+      }
+    }
+  },
+  "ai_ramps": {
+    "ai_prompt_mix": {"keys": [
+      {"time": 0, "value": 0, "ease": "smoothstep"},
+      {"time": 2, "value": 1}
+    ]}
+  }
+}
+```
+
+At 0 and 1 RasterMoves uses the original and destination text directly.
+Between them it interpolates the model's text embeddings and runs diffusion
+on each changed sample. Both passes get the same ratio. A change clears
+cached structure and skips any seed dissolve. Unchanged values can reuse
+a plate. Each distinct prompt blend costs a new generation. A fixed seed
+helps continuity but a changing prompt can still move or replace objects.
+
+`ai_prompt_mix` is also a 0–1 motion target. With a curve it acts as a
+multiplier, defaulting to 1. Without a curve it defaults to the model's
+`prompt_mix` or 0. Supply `prompt_to` or `negative_prompt_to` and omit
+explicit `prompt_strength` and `prompt_to_strength` when using this control.
+Per-depth prompts still override the starting prompt for that stage.
+
+## Change texture while keeping the shapes
+
+![The structure seed advances every four beats and the detail seed advances every frame](media/seed-ui.png)
+
+In **Structure and detail seeds**, start with a fixed structure seed.
+Set the detail seed to **Every N frames**, interval 1 and step 1.
+With a fixed background and a constant prompt, only the final texture
+pass runs again. The renderer keeps the exact image fed into that pass
+and all its earlier levels. On **Each frame**, motion and the live image
+can change the shapes even with a fixed seed.
+
+```json
+{
+  "ai_structure_seed": 1842,
+  "ai_detail_seed": 771,
+  "ai_detail_seed_sequence": {"every_frames": 1, "step": 1}
+}
+```
+
+To vary only structure, remove the detail sequence and add
+`"ai_structure_seed_sequence": {"every_beats": 4}`. A changed shape
+also changes the input to the detail pass, even with the same detail
+seed. Use both sequences together for independent rhythms. To pick
+specific variations, replace an interval with a list of held keys.
+
+```json
+{"ai_detail_seed_sequence": {"keys": [
+  {"frame": 30, "seed": 1843},
+  {"frame": 90, "seed": 1842}
+]}}
+```
+
+* Use one interval or up to 1024 strictly increasing frame keys. Before
+  the first key the starting seed applies. Intervals count from output
+  frame zero or beat zero on the continuous project clock. Negative
+  beats hold the starting seed. Steps default to 1 and may be negative.
+* Each seed accepts a motion binding via `effect_graph_controls`. A
+  binding overrides its own sequence. Values round once after combining
+  motion. Native integers wrap at 2⁶³ on interval steps. In the editor
+  keep entered integers within JavaScript's exact range, up to 2⁵³ − 1.
+* `ai_structure_seed` overrides every structure stage. `ai_detail_seed`
+  overrides the final detail stage. For one shared pattern use `ai_seed`
+  and `ai_seed_sequence` with `ai_seed_target` set to `both` (all passes,
+  default), `structure` or `detail`. Stage-specific settings take priority.
+  Omitting seed controls preserves authored model and per-depth seeds.
+* Changing structure on every frame can flicker sharply. For slower
+  seed changes, a plate can ease between generated results over
+  `ai_seed_fade_frames` (0–4096, default 0). A new seed interrupts that
+  fade from the last displayed image. Leave it at 0 to inspect each
+  generation. Prompt changes always take effect directly.
 
 ## Crossfade two masks or images
 

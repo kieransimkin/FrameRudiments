@@ -153,24 +153,34 @@ def retain_sample_limit_detail(parent, base, refined, *, gain=1.35):
     return _rgba_with_source_alpha(Image.fromarray(out),base)
 
 
-def make_zoom_depth(engine, parent, config, settings, source_mask, coordinates, *, gain, reimagine=False):
+def make_zoom_depth(engine, parent, config, settings, source_mask, coordinates, *, gain, reimagine=False,
+                    texture_cache=None):
     """Run a real model pass for every layer and feed the unblended image forward."""
+    def refine(image, label, strength):
+        stage = deepcopy(config)
+        opts = stage["refinement"].setdefault("options", {})
+        opts.update(strength=strength, prompt=settings[f"{label}_prompt"])
+        seed = settings.get(f"{label}_seed", settings.get("seed"))
+        if seed is not None:
+            opts["seed"] = seed
+        engine.configure(stage)
+        return engine.refine_stage(image, source_mask, coordinates=coordinates)
+
+    def add_texture(shaped):
+        detail = settings["detail_strength"]
+        if detail:
+            shaped = retain_sample_limit_detail(parent, shaped, refine(shaped, "detail", detail), gain=gain)
+        return shaped.convert("RGBA")
+
+    if texture_cache:
+        # Only the final refinement seed changed. Keep the exact image that
+        # was fed to that pass, never a previously textured output.
+        return add_texture(texture_cache["shape"])
     engine.configure(config)
     base = engine.tile(parent, refine=False, full_frame=True, coordinates=coordinates)
     if not config.get("refinement"):
         return exact_parent_detail(parent, base, base, gain=gain)
     structure = settings["structure_strength"]
-    detail = settings["detail_strength"]
-
-    def refine(image, label, strength):
-        stage = deepcopy(config)
-        opts = stage["refinement"].setdefault("options", {})
-        opts.update(strength=strength, prompt=settings[f"{label}_prompt"])
-        if "seed" in settings:
-            opts["seed"] = settings["seed"]
-        engine.configure(stage)
-        return engine.refine_stage(image, source_mask, coordinates=coordinates)
-
     if structure and reimagine:
         # AI detail can retain a complete new composition at the higher
         # resolution. A nested zoom still needs its parent to match.
@@ -188,6 +198,7 @@ def make_zoom_depth(engine, parent, config, settings, source_mask, coordinates, 
             shaped = Image.blend(base.convert("RGBA"), shaped, structure/.20)
     else:
         shaped = base
-    if detail:
-        shaped = retain_sample_limit_detail(parent, shaped, refine(shaped, "detail", detail), gain=gain)
-    return shaped.convert("RGBA")
+    result = add_texture(shaped)
+    if texture_cache is not None:
+        texture_cache.update(parent=parent, shape=shaped)
+    return result

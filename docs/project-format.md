@@ -5,8 +5,11 @@ any upstream node. Route its alpha to one or more downstream mask inputs.
 The [`ai_redetail` graph node](ai-redetail.md) accepts one RGBA image and
 up to eight optional masks. Choose [a full generated background](ai-redetail.md#reimagine-a-background)
 with `ai_mode: "reimagine"` and `ai_reference: "plate"` for a locked shot.
-Use `ai_ramps` for independent strength, structure and detail envelopes in
-seconds or beats. [Crossfade masks or images](ai-redetail.md#crossfade-two-masks-or-images)
+Use `ai_ramps` for independent strength, structure, detail and prompt blend
+envelopes in seconds or beats. [Generate between prompts](ai-redetail.md#generate-between-prompts)
+with `ai_prompt_mix` and choose independent `ai_structure_seed` and
+`ai_detail_seed` values, sequences or motion bindings.
+[Crossfade masks or images](ai-redetail.md#crossfade-two-masks-or-images)
 using a dissolve transition with `progress_ramp`, beat `timing` or a motion
 binding on `progress`. [Compare motion tracking on and off](media/ai-redetail.mp4).
 

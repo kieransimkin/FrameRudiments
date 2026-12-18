@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from . import ai_redetail
+from . import ai_redetail, ai_seeds
 
 from .effect_graph_fields import field_parameter_descriptors
 from .effect_graph_filter import filter_parameter_descriptors
@@ -144,7 +144,8 @@ def _generic_descriptors(graph, node):
             rows[name] = _categorical(value, ENUM_DEFAULTS[name], choices, active=active)
             continue
         bounds = generic_control_bounds(node.kind, name)
-        integer = name in {'segments', 'wash_seed'} or name.startswith(('key_color.', 'key_colors.'))
+        integer = (name in {'segments', 'wash_seed'} or name in ai_seeds.CONTROLS
+                   or name.startswith(('key_color.', 'key_colors.')))
         default = (None if name.startswith('key_colors.') else
                    int(name.endswith('.g')) * 255 if name.startswith('key_color.') else
                    .5 if name.startswith('center.') else 0 if name.endswith(('.x', '.y')) else

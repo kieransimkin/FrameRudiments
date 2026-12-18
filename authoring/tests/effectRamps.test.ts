@@ -51,3 +51,15 @@ test('prompted plate is opt-in, offline and retains existing depth settings',()=
   assert.equal(changed.effect_graph.nodes[1].rastermoves.lod_depth_settings['1'].detail_strength,.5);
   assert.throws(()=>withGeneration(p,n.id,'plate','reimagine',' '));
 });
+test('conditioning curve preserves strength curves and both prompts',()=>{
+  const p=ai(),id=p.effect_graph.nodes[1].id;
+  const prompt={ai_prompt_mix:rampPreset('fade',.5,2).progress};
+  assert.throws(()=>withRamps(p,id,prompt));
+  const next=withGeneration(p,id,'plate','reimagine','forest','  poppies  ');
+  const combined=withRamps(withRamps(next,id,prompt),id,rampPreset('detail',0,1));
+  const node=combined.effect_graph.nodes[1];
+  assert.equal(node.rastermoves.refinement.options.prompt_to,'poppies');
+  assert.equal(keysFor(node,'ai_prompt_mix')?.at(-1)?.time,2.5);
+  assert.ok(node.ai_ramps.ai_structure);
+  assert.throws(()=>withGeneration(combined,id,'plate','reimagine','forest',''));
+});

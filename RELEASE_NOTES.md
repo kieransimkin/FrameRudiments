@@ -1,3 +1,9 @@
+# FrameRudiments 1.15.0
+
+- Generate each change of prompt blend in the diffusion model. Set two prompts, draw a curve or use a motion binding. A fixed background reuses the same reduced image through the transition.
+- Choose separate structure and detail seeds. Change either on frames, beats, explicit keys or DanceRudiments motion. A detail-only change on a locked shot reuses the exact image made by the structure pass.
+- [See the controls, example settings and limitations](https://github.com/kieransimkin/FrameRudiments/blob/v1.15.0/docs/ai-redetail.md#generate-between-prompts)
+
 # FrameRudiments 1.14.0
 
 - Use `AtlasCompositor.integrated_zoom` to blend registered 2× detail layers during rapid zooms and pullbacks. The root image stays unchanged for a clean handoff between locations or prompt variants.

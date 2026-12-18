@@ -2,10 +2,10 @@ import type {Document} from './model.ts';
 import type {EffectNode} from './graphEditor.ts';
 
 export type RampKey={time:number;value:number;ease?:'linear'|'smoothstep'|'hold'};
-export type RampName='progress'|'ai_mix'|'ai_structure'|'ai_detail';
+export type RampName='progress'|'ai_mix'|'ai_structure'|'ai_detail'|'ai_prompt_mix';
 export type RampPreset='fade'|'detail'|'structure'|'plateau';
 export const rampLabels:Record<RampName,string>={
-  progress:'Crossfade',ai_mix:'Strength',ai_structure:'Structure',ai_detail:'Detail',
+  progress:'Crossfade',ai_mix:'Strength',ai_structure:'Structure',ai_detail:'Detail',ai_prompt_mix:'Prompt blend',
 };
 
 export function rampPreset(preset:RampPreset, start:number, duration:number):Partial<Record<RampName,RampKey[]>> {
@@ -34,8 +34,10 @@ export function withRamps(project:Document,id:string,changes:Partial<Record<Ramp
   if(!node)throw Error('Choose a graph output.');
   for(const [name,keys] of Object.entries(changes)) {
     if(name==='progress'?node.type!=='transition'||node.timing!==undefined:
-         node.type!=='ai_redetail'||!['ai_mix','ai_structure','ai_detail'].includes(name)||node.ai_ramps?.[name]?.timing!==undefined)
+         node.type!=='ai_redetail'||!['ai_mix','ai_structure','ai_detail','ai_prompt_mix'].includes(name)||node.ai_ramps?.[name]?.timing!==undefined)
       throw Error('Use a compatible node without an existing beat timer.');
+    if(name==='ai_prompt_mix'&&keys.length&&!node.rastermoves?.refinement?.options?.prompt_to)
+      throw Error('Save the second prompt in Generation and background first.');
     if(keys.length>128||keys.some((k,i)=>!Number.isFinite(k.time)||k.time<0||(i>0&&k.time<=keys[i-1].time)
         ||!Number.isFinite(k.value)||k.value<0||k.value>1||!['linear','smoothstep','hold'].includes(k.ease??'linear')))
       throw Error('Use increasing times, values from 0 to 100% and up to 128 keys.');
@@ -52,11 +54,12 @@ export function withRamps(project:Document,id:string,changes:Partial<Record<Ramp
   return copy;
 }
 
-export function withGeneration(project:Document,id:string,reference:string,mode:string,prompt:string):Document{
+export function withGeneration(project:Document,id:string,reference:string,mode:string,prompt:string,promptTo?:string):Document{
   const copy=structuredClone(project);
   const node=copy.effect_graph?.nodes.find((n:EffectNode)=>n.id===id);
   if(node?.type!=='ai_redetail'||!['frame','plate'].includes(reference)||!['enhance','reimagine'].includes(mode))
     throw Error('Choose valid AI generation settings.');
+  if(reference==='frame'&&node.ai_seed_fade_frames)throw Error('Set the background seed crossfade to zero before selecting Each frame.');
   node.ai_reference=reference;
   node.ai_mode=mode;
   if(mode==='reimagine'){
@@ -72,6 +75,16 @@ export function withGeneration(project:Document,id:string,reference:string,mode:
     }
     model.refinement.options??={};
     model.refinement.options.prompt=prompt.trim();
+    if(promptTo!==undefined){
+      const opts=model.refinement.options;
+      if(promptTo.trim())opts.prompt_to=promptTo.trim();
+      else if(opts.prompt_to){
+        if((node.ai_ramps?.ai_prompt_mix||node.ai_prompt_mix!==undefined||opts.prompt_mix||
+            copy.effect_graph_controls?.some((c:Document)=>c.node===id&&c.property==='ai_prompt_mix'))&&!opts.negative_prompt_to)
+          throw Error('Remove the prompt curve and mix controls before clearing the second prompt.');
+        delete opts.prompt_to;
+      }
+    }
   }
   return copy;
 }

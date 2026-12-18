@@ -7,11 +7,13 @@ from fractions import Fraction
 
 from .modulation import _Modulator, _combine
 from .effect_graph_style_contract import remap_style_driver, style_driver_interval
+from . import ai_seeds
 from .parameter_modulation import driver_interval
 from .raster_detail_controls import MAX_SEED, PROFILE, PREFIX, PROMPT_MIX, SEED_PROPERTIES
 
 
 MAX_GRAPH_CONTROLS = 64
+GRAPH_SEEDS = SEED_PROPERTIES | ai_seeds.CONTROLS
 
 
 class EffectGraphControls:
@@ -52,7 +54,7 @@ class EffectGraphControls:
             interval = None
             if choices is None and graph.nodes[node].kind == 'layer_style':
                 interval = style_driver_interval(row.get('range', [-1, 1]))
-            elif choices is None and prop in SEED_PROPERTIES:
+            elif choices is None and prop in GRAPH_SEEDS:
                 seed_range = row.get('range', [-1, 1])
                 driver_interval(seed_range, limit=MAX_SEED)
                 interval = tuple(seed_range)
@@ -117,7 +119,7 @@ class EffectGraphControls:
                 continue
             value, _ = sample
             interval = self._style_ranges.get(index)
-            if prop in SEED_PROPERTIES and interval is not None:
+            if prop in GRAPH_SEEDS and interval is not None:
                 lo, hi = map(Fraction, interval)
                 value = lo + Fraction(value) * (hi-lo)
             else:
@@ -138,7 +140,7 @@ class EffectGraphControls:
                     )
                 else:
                     start = graph.base_control_value(node, prop)
-                if prop in SEED_PROPERTIES:
+                if prop in GRAPH_SEEDS:
                     # A float combine would erase small motions against a
                     # large 63-bit integer seed. Round once after all drivers.
                     result[key] = _combine(Fraction(start),Fraction(value),driver.combine,Fraction(driver.weight))

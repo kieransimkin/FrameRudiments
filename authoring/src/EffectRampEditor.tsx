@@ -1,11 +1,12 @@
 import {useState} from 'react';
+import {SeedEditor} from './SeedEditor.tsx';
 import type {Document} from './model.ts';
 import type {EffectNode} from './graphEditor.ts';
 import {keysFor,rampLabels,rampPreset,withGeneration,withRamps,type RampKey,type RampName,type RampPreset} from './effectRamps.ts';
 import './effect-ramp-editor.css';
 
 type Props={project:Document;node:EffectNode;save:(edit:()=>Document)=>void};
-const colors={ai_mix:'#f9ce70',ai_structure:'#4ededc',ai_detail:'#e59efa',progress:'#4ededc'};
+const colors={ai_mix:'#f9ce70',ai_structure:'#4ededc',ai_detail:'#e59efa',ai_prompt_mix:'#ff926d',progress:'#4ededc'};
 function curve(keys:RampKey[],end:number){
   const x=(k:RampKey)=>k.time/end*300,y=(k:RampKey)=>(1-k.value)*70+4;
   let path='M0 '+y(keys[0])+' H'+x(keys[0]);
@@ -22,17 +23,20 @@ function Generation({project,node,save}:Props){
   const [mode,setMode]=useState(String(node.ai_mode??'enhance'));
   return <details className="fr-ramp"><summary>Generation and background</summary>
     <form onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);
-      save(()=>withGeneration(project,node.id,String(data.get('reference')),mode,String(data.get('prompt')??'')));}}>
+      save(()=>withGeneration(project,node.id,String(data.get('reference')),mode,String(data.get('prompt')??''),String(data.get('promptTo')??'')));}}>
       <label>Generation<select value={mode} onChange={e=>setMode(e.target.value)}>
         <option value="enhance">Enhance texture</option><option value="reimagine">Reimagine shapes and colour</option>
       </select></label>
       <label>Reference<select name="reference" defaultValue={String(node.ai_reference??'frame')}>
         <option value="frame">Each frame</option><option value="plate">Fixed background</option>
       </select></label>
-      <p>Fixed background draws once. Use it for a locked camera with a moving mask. Render from the start of the shot.</p>
+      <p>Fixed background keeps the input steady across seed and prompt changes. Use a locked camera and render from the start of the shot.</p>
       {mode==='reimagine'&&<>
         <label>Scene prompt<textarea name="prompt" required rows={3} placeholder="Glowing mushrooms and electric blue ferns"
            defaultValue={String(model?.refinement?.options?.prompt??'')}/></label>
+        <label>Second prompt (optional)<textarea name="promptTo" rows={3} placeholder="Sunlit stained glass with red poppies"
+           defaultValue={String(model?.refinement?.options?.prompt_to??'')}/></label>
+        <p>Apply both prompts, then select Prompt blend below. Each change generates a new image.</p>
         <p>{model?.refinement?'Keeps your existing model and strengths. Per-depth prompts take priority.':
         'Requires local SD 1.5 Tile models. Starts with 87% structure, 42% detail and no source texture promotion.'}</p>
       </>}
@@ -44,6 +48,7 @@ function Generation({project,node,save}:Props){
 export function EffectRampEditor({project,node,save}:Props){
   const ai=node.type==='ai_redetail';
   const names:RampName[]=ai?['ai_mix','ai_structure','ai_detail']:['progress'];
+  if(ai&&(node.rastermoves as Document|undefined)?.refinement?.options?.prompt_to)names.push('ai_prompt_mix');
   const [name,setName]=useState<RampName>(names[0]);
   const [start,setStart]=useState('0'),[duration,setDuration]=useState('1');
   const [keys,setKeys]=useState<RampKey[]>(()=>keysFor(node,names[0])??[]);
@@ -58,6 +63,7 @@ export function EffectRampEditor({project,node,save}:Props){
   const display=(v:number)=>Number.isFinite(v)?v:'';
   return <>
     {ai&&<Generation project={project} node={node} save={save}/>}
+    {ai&&(node.rastermoves as Document|undefined)?.refinement&&<SeedEditor project={project} node={node} save={save}/>}
     <details className="fr-ramp" open={lines.length>0}>
       <summary>{ai?'Strength, structure and detail':'Crossfade keyframes'}</summary>
       <p>{ai?'Each curve scales its own motion control. 100% uses the full current value.':
@@ -92,10 +98,15 @@ export function EffectRampEditor({project,node,save}:Props){
             <button disabled={!dirty} type="submit">{keys.length?'Apply curve':'Remove curve'}</button>
             {dirty&&<button type="button" onClick={()=>{setKeys(keysFor(node,name)??[]);setDirty(false)}}>Cancel</button>}</div>
         </form>
-        {!names.some(timed)&&<fieldset disabled={dirty}><legend>{ai?'Replace all three curves':'Set a smooth fade'}</legend>
+        {!(name==='ai_prompt_mix'?timed(name):names.filter(n=>n!=='ai_prompt_mix').some(timed))&&
+        <fieldset disabled={dirty}><legend>{name==='ai_prompt_mix'?'Generate between prompts':ai?'Replace the three strength curves':'Set a smooth fade'}</legend>
           <div className="fr-ramp-row"><label>Start (s)<input type="number" min="0" step="any" value={start} onChange={e=>setStart(e.target.value)}/></label>
             <label>Duration (s)<input type="number" min="0" step="any" value={duration} onChange={e=>setDuration(e.target.value)}/></label></div>
-          <div className="fr-ramp-row">{ai?<><button type="button" onClick={()=>preset('detail')}>Detail first</button>
+          <div className="fr-ramp-row">{name==='ai_prompt_mix'?<>
+            <p>0% uses the first prompt. 100% uses the second. Hold both seeds steady to isolate the prompt change.</p>
+            <button type="button" onClick={()=>save(()=>withRamps(project,node.id,{
+              ai_prompt_mix:rampPreset('fade',Number(start),Number(duration)).progress,
+            }))}>Blend prompts</button></>:ai?<><button type="button" onClick={()=>preset('detail')}>Detail first</button>
             <button type="button" onClick={()=>preset('structure')}>Structure first</button>
             <button type="button" onClick={()=>preset('plateau')}>Plateau 75</button></>:
             <button type="button" onClick={()=>preset('fade')}>Fade A to B</button>}</div>
