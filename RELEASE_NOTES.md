@@ -1,3 +1,8 @@
+# FrameRudiments 1.13.1
+
+- Use RasterMoves 0.8 for optional raster detail and depth zoom. The CPU integration matrix checks the published 0.8.0 wheel.
+- [Raster detail setup](https://github.com/kieransimkin/FrameRudiments/blob/v1.13.1/docs/rastermoves-zoom.md)
+
 # FrameRudiments 1.11.0
 
 - Animate wax inside arbitrary alpha masks with a seekable speed curve, adjustable globule size and colour intensity. Cast matching light onto selected parts of the room.
