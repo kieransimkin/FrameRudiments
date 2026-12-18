@@ -27,7 +27,7 @@ soft shape masks, title motion, lighting, colour looks and beat-timed joins.
 [Live asset monitoring](docs/asset-ipc.md) publishes generated frames and files
 through FrameRudiments' own authenticated local Socket.IO endpoint to
 [VibeFlow](https://github.com/kieransimkin/VibeFlow). The existing zoom-fragment
-workflow remains compatible with RasterMoves.
+workflow uses the RasterMoves 0.8 Python package for its optional raster detail integration.
 [Depth-tree keyframes](docs/rastermoves-zoom.md#branch-the-depth-tree-with-a-model-keyframe)
 change RasterMoves settings for deeper zoom detail without replacing parent images.
 [Beat-synced AI camera flights](docs/rastermoves-zoom.md#choreograph-the-camera-to-the-beat)
