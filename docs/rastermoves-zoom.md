@@ -88,6 +88,83 @@ The same rule applies when constructing an atlas with
 and explicit join feathers alone. Generate the next depth from the unblended
 parent crop so the edge mask never feeds back into the model.
 
+## Integrate the levels of a fast zoom
+
+Use `AtlasCompositor.integrated_zoom` when a fast push exposes a new layer
+of detail in a single frame. The left view uses `fixed_zoom`. The right view
+uses the same images and camera with integration enabled.
+
+![Two amber ornaments at 6.98× with the smaller central petals established earlier on the right](media/integrated-zoom.png)
+
+[Watch the silent 60 fps comparison](media/integrated-zoom.mp4).
+Follow the small petals in the centre as each ornament grows. The camera
+visits amber, jade and then rose at the original amber position. Each visit
+takes 0.8 seconds to reach 64× and another 0.8 seconds to return. The two
+locations share a wide image. The
+[example script](../scripts/render_integrated_zoom.py) constructs the
+three stacks with synthetic artwork, so it needs no model weights.
+
+### Prepare one stack per visit
+
+Install the `effect_graph` and `motion_flow` extras for NumPy and OpenCV.
+Pass the original 1× image followed by successive 2× crops, each upscaled
+back to the same square RGB dimensions. Generate every level from its
+unblended parent. Keep the model inputs and cache keys separate from the
+display copies. The method accepts up to 40 doublings.
+
+```python
+from framerudiments.raster_pan_atlas import AtlasCompositor, viewport
+
+# root, child_2x, child_4x and child_8x are equal-sized RGB Pillow images.
+anchor = (.29, .37)
+atlas = AtlasCompositor.integrated_zoom(
+    [root, child_2x, child_4x, child_8x], anchor, handoff_zoom=1.25
+)
+
+def draw(zoom, background):
+    center = tuple(a + (.5 - a) / zoom for a in anchor)
+    return atlas.draw(viewport(center, zoom), (512, 512), zoom, background)
+```
+
+The normalized anchor fixes one point of the source at every doubling. A
+child's upper left corner in parent coordinates is half the anchor. For
+independent pan use the camera's actual world centre in `viewport`. Keep
+the view inside the root and travel between distant anchors at low zoom.
+Use [continuous camera keys](#keep-the-flight-moving-through-a-tempo-change)
+for a beat-timed path.
+
+Set `handoff_zoom` to the wide turn, from 1 inclusive to 2 exclusive. Only
+the root contributes there or farther out. Swap atlases at the same world
+pose and reuse the **same root pixels**. For a different prompt on the next
+push, prepare a separate branch using the
+[depth tree](#branch-the-depth-tree-with-a-model-keyframe). Hold that branch
+for its entire return. Keep prompts, seeds and parent crops in the generation
+record. The atlas only needs the resulting images and anchor.
+
+### How the blend works
+
+At each child, colour eases into the parent's crop a little before fine
+texture does. The elliptical blend follows the off-centre anchor. A second
+pass works back from the finest image, filtering the new detail and
+projecting its difference into the coarser display images with fractional
+registration. This pass stops before the root. The native atlas samples
+continuous image coordinates and eases opacity in log zoom. The final
+level reaches full weight at the peak and follows the same curve in reverse.
+
+To isolate the appearance of new detail, render the **same** current view
+twice, with `detail_zoom` set first to the previous zoom and then to the
+current zoom. This holds camera sampling fixed. In the
+[checkerboard regression](../tests/test_raster_integrated_zoom.py), the
+largest mean one-frame change fell from 11.50 to 7.66 channel levels out of
+255. The test covers all 96 steps of a 1×–64×–1× move. It also probes both
+sides of each doubling, including the last. These measurements describe
+this synthetic test. Check the actual footage at the intended cadence too.
+
+Keep `fixed_zoom` for an existing shot that must reproduce its original
+appearance. For stitched regions, variable crop geometry or a moving
+source, use the [planned camera](#plan-depth-coverage-from-a-keyframed-camera)
+and check its coverage separately.
+
 ## Retarget depths and pan at a fixed zoom
 
 In a same-aspect `viewport_camera` using coverage and structure/detail

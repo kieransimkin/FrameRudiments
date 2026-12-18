@@ -32,6 +32,11 @@ workflow uses the RasterMoves 0.8 Python package for its optional raster detail 
 change RasterMoves settings for deeper zoom detail without replacing parent images.
 [Beat-synced AI camera flights](docs/rastermoves-zoom.md#choreograph-the-camera-to-the-beat)
 combine a keyframed flight with native DanceRudiments zoom pulses and pan.
+[Integrate the levels of a fast zoom](docs/rastermoves-zoom.md#integrate-the-levels-of-a-fast-zoom)
+to bring in finer texture gradually and change branches at a shared wide view.
+[Watch the 60 fps comparison](docs/media/integrated-zoom.mp4).
+
+![Fixed and integrated zoom showing the centre of a synthetic amber ornament](docs/media/integrated-zoom.png)
 Each change restarts the strength ramp on the first new child depth.
 [Deep Plateau 75](docs/rastermoves-zoom.md#plan-a-plateau) pairs a 5–75%
 structure ramp with a 50–75% detail ramp and four more doublings at peak.
