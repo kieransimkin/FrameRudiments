@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from math import isfinite
 from pathlib import Path
 from PIL import Image, ImageColor
+from .keyframes import sample_envelope, validate_envelope
 
 from .effect_graph_parameters import GENERIC_DEFAULTS, generic_control_bounds, graph_parameter_descriptors
 
@@ -173,6 +174,7 @@ class EffectGraph:
         self.bitmap_assets = {}
         self.raster_detail_assets = {}
         self.redetail_assets = {}
+        self.progress_ramps = {}
         self.sam_assets = {}
         self.raster_lod_lineages = {}
         self.space_assets = {}
@@ -189,7 +191,7 @@ class EffectGraph:
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
-                               *ai_redetail.FIELDS, *sam_matte.FIELDS,
+                               *ai_redetail.FIELDS, *sam_matte.FIELDS, 'progress_ramp',
                                'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *optics.FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
@@ -201,6 +203,10 @@ class EffectGraph:
                 raise ValueError('star parameters require a shooting_star transition')
             if not isinstance(key, str) or not key or len(key) > 128 or key in self.nodes:
                 raise ValueError('duplicate or invalid node id')
+            if 'progress_ramp' in entry:
+                if kind != 'transition' or 'timing' in entry:
+                    raise ValueError('progress_ramp requires a transition without beat timing')
+                self.progress_ramps[key] = validate_envelope(entry['progress_ramp'])
             if kind not in KINDS:
                 raise ValueError(f'unsupported node type: {kind}')
             if kind != 'transition' and GL_TRANSITION_FIELDS.intersection(entry):
@@ -890,6 +896,9 @@ class EffectGraph:
         # An explicit native progress binding takes priority over the timer.
         for key in self.order:
             node = self.nodes[key]
+            if key in self.progress_ramps and (key, 'progress') not in parameter_values:
+                progress = sample_envelope(self.progress_ramps[key], getattr(context, 'output_seconds', 0.))
+                configs.setdefault(key, dict(node.config))['progress'] = progress
             if node.kind not in TRANSITION_KINDS or 'timing' not in node.config:
                 continue
             effective = configs.get(key, node.config)

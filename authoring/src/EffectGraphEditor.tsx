@@ -6,6 +6,7 @@ import {ADDABLE_EFFECTS,availableEffectSources,connectionIssue,effectInputContra
   withTrackingTarget,type AddableEffect,type EffectNode} from './graphEditor.ts';
 import {pendingConnectionText,selectGraphPort,type GraphEndpoint,type PendingConnection} from './graphInteraction.ts';
 import {GraphParameterEditor} from './GraphParameterEditor.tsx';
+import {EffectRampEditor} from './EffectRampEditor.tsx';
 import {NativeFramePreview} from './NativeFramePreview.tsx';
 import type {PreviewQuality} from './graphPreview.ts';
 import type {GraphControlCatalog} from './graphControls.ts';
@@ -23,7 +24,7 @@ interface Props {
 }
 const errorText=(error:unknown)=>error instanceof Error?error.message:'Graph operation failed';
 const names:Record<AddableEffect,string>={copy:'Copy / fork',opacity:'Opacity',filter:'Blur',composite:'Composite layers',
- sam_matte:'SAM matte',ai_redetail:'AI detail (no zoom)',matte:'Image with matte',transition:'Dissolve transition',matte_transition:'Matte transition'};
+ sam_matte:'SAM matte',ai_redetail:'AI detail (no zoom)',matte:'Image with matte',transition:'Crossfade (images or masks)',matte_transition:'Matte transition'};
 const template=(kind:AddableEffect):EffectNode=>({id:'new-node',type:kind==='matte_transition'?'transition':kind,
  ...(kind==='matte_transition'?{transition_style:'matte'}:{})});
 
@@ -156,6 +157,7 @@ export function EffectGraphEditor({project,revision=project,sidecars,validation,
        },`${names[adding]} node created.`);}}>
          <label>Node template<select value={adding} onChange={event=>{setAdding(event.target.value as AddableEffect);setCreateInputs([]);}}>
            {ADDABLE_EFFECTS.map(kind=><option key={kind} value={kind}>{names[kind]}</option>)}</select></label>
+         {adding==='transition'&&<p>Blend any two outputs. Use a progress motion binding or add keyframes in the inspector.</p>}
          {adding==='ai_redetail'&&<p>Uses the cached RasterMoves 4x-SPANkendata ONNX model and OpenCV.
            Add a mask in Ordered input connections to limit the effect. Check tracking in a sequential render.</p>}
          {adding==='sam_matte'&&<><label>Subject to track<input value={samTarget} required maxLength={160}
@@ -231,6 +233,10 @@ export function EffectGraphEditor({project,revision=project,sidecars,validation,
              <label>Subject to track<input name="target" required maxLength={160} defaultValue={String(active.sam_target??'')}/></label>
              <button type="submit">Update target</button>
            </form>}
+           {onNativeEdit&&(active.type==='ai_redetail'||(active.type==='transition'&&(active.transition_style??'dissolve')==='dissolve'))&&
+             <EffectRampEditor key={JSON.stringify(active)} project={project} node={active} save={edit=>act(()=>{
+               if(!onNativeEdit(edit(),revision))throw Error('The graph changed. Select the effect again.');
+             },'Effect updated.')}/>}
            <GraphParameterEditor project={project} revision={revision} sidecars={sidecars} node={activeId} onApply={onNativeEdit}
              renderPreview={preview?catalog=><SelectedGraphPreview catalog={catalog} project={project} revision={revision}
                sidecars={sidecars} owner={activeId} preview={preview}/>:undefined}/>

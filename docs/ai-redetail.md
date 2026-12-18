@@ -20,7 +20,7 @@ settings. Only the right view carries detail forward.
 Install the `raster_detail` and `motion_flow` extras plus the selected
 RasterMoves backend in the renderer's Python environment. For example, for
 the CPU ONNX comparison use
-`python -m pip install "framerudiments[raster_detail,motion_flow]==1.12.0" onnxruntime`.
+`python -m pip install "framerudiments[raster_detail,motion_flow]==1.13.0" onnxruntime`.
 Keep model files in the project's ignored models directory. The editor
 template expects the checksum-verified 4x-SPANkendata ONNX weights in the
 RasterMoves cache. The example below points directly to the same local file.
@@ -87,7 +87,129 @@ for reconstruction, so the model still sees the entire frame. Only the final
 RGB correction is masked. The original alpha survives, including soft edges.
 The next moving frame rejects history from fully protected pixels.
 
+## Reimagine a background
+
+For a dramatic change on a locked camera, connect the scene and an inverted
+subject mask to AI detail. In **Generation and background**, choose
+**Reimagine shapes and colour** and **Fixed background**. Describe the
+scenery, then apply. Keep the subject on its own side of the matte. Check
+the fur or hair against both a bright and a dark background.
+
+![The editor set to reimagine a fixed forest background with a scene prompt](media/ai-generation.png)
+
+Add the following settings to the image node from the first example. A
+second input named `animal` here comes from a [SAM matte](sam-matte.md) with
+`sam_target` set to `squirrel`. Keep the original `rastermoves.session`
+and model checksum. Merge the new RasterMoves settings into that object.
+
+```json
+{
+  "inputs": ["frame", "animal"], "invert": true, "expand": 3, "feather": 0.85,
+  "ai_mode": "reimagine", "ai_reference": "plate",
+  "ai_mix": 1, "ai_structure": 1, "ai_detail": 1, "ai_promote": 0,
+  "rastermoves": {
+    "lod_structure_strength": 0.87, "lod_detail_strength": 0.42,
+    "refinement": {
+      "refiner": "sd15-tile", "offline": true, "strict_checksums": true,
+      "options": {
+        "prompt": "An enchanted forest with luminous mushrooms and blue ferns",
+        "seed": 1842, "steps": 24, "guidance": 7.5, "control_scale": 0.24,
+        "tile": 512, "overlap": 64
+      }
+    }
+  }
+}
+```
+
+Use a RasterMoves install with the selected diffusion backend and its
+verified local model cache. The editor adds offline SD 1.5 Tile settings
+when you first select Reimagine without a refiner. It preserves existing
+refiner, seed and per-depth settings. A depth's explicit prompt overrides
+the general scene prompt. A rejected generation stops the render.
+
+* **Enhance** (`ai_mode: "enhance"`) keeps the existing zoom reconstruction
+  behaviour. **Reimagine** runs the structure prompt on the enlarged image
+  and keeps its whole result. The detail pass can then add higher frequencies.
+  Use a nonzero structure strength for a visible change of scene. Equal
+  structure and detail gains of 1, full mix and zero promotion reveal the
+  complete generated RGB where the mask and source alpha are opaque.
+* **Each frame** (`ai_reference: "frame"`) follows moving footage and uses
+  `ai_stability` for motion compensation. **Fixed background** (`"plate"`)
+  excludes protected pixels when preparing a reduced background, fills holes
+  with OpenCV and generates once on the first visible frame. The plate stays
+  in screen space. The mask, live input and gains continue changing. No flow
+  or stability control moves this image. A fade to zero preserves the plate.
+* Render a plate shot sequentially from its start. Set `ai_reset_frames` at
+  cuts. A seek, rewind, dimension change, explicit reset or new renderer
+  starts a fresh reference. A single-frame preview or independent chunk can
+  therefore use different scenery. Use Each frame for a moving camera.
+
+## Crossfade two masks or images
+
+Choose **Crossfade (images or masks)**, connect any two equal-size graph
+outputs, then route the result to a downstream layer, mask or effect.
+For two tracked subjects, connect both SAM outputs and use alpha on the
+receiving node. For two opaque black and white images choose luminance.
+The same node blends two full-colour branches with premultiplied alpha.
+
+![Crossfade keyframes in seconds with a smooth rise from zero to 100 percent](media/crossfade-ui.png)
+
+```json
+{
+  "id": "selection", "type": "transition", "inputs": ["first", "second"],
+  "transition_style": "dissolve",
+  "progress_ramp": {"keys": [
+    {"time": 0, "value": 0, "ease": "smoothstep"},
+    {"time": 1, "value": 1}
+  ]}
+}
+```
+
+Zero returns the first input exactly and one returns the second. Halfway
+between disjoint masks each subject has 50% coverage. If a subject must
+always be protected, exclude it from both candidate masks or apply its
+holdout after the crossfade.
+
+Use either `progress_ramp` for output seconds or the usual transition
+`timing` for beats. A live `progress` binding takes precedence over both.
+For example, this entry in the project's `effect_graph_controls` uses the
+horizontal component of the native circle motion.
+
+```json
+{
+  "id": "swing", "node": "selection", "property": "progress",
+  "motion": {"kind": "named", "pattern": "circle", "interpolate": true},
+  "axis": "x", "range": [0, 1]
+}
+```
+
 ## Ramp detail and structure
+
+![Editor with gold strength, turquoise structure and purple detail curves](media/ai-curves.png)
+
+Set the start and duration and choose **Detail first**, **Structure first**
+or **Plateau 75**. The first two reach full gain on one band halfway through
+the fade. Plateau 75 uses the seven zoom strength pairs as time multipliers,
+holding the final 75% on each band. All three presets raise overall strength
+from zero to full. To adjust one curve, select it, edit the keys and apply.
+The percent values scale the current controls. Keep the underlying gains
+at 1 for the indicated percentages.
+
+Give each control its own clock if needed. The following node fragment uses
+a four-beat strength fade, a slower structure fade and a quick detail rise.
+Beat ramps use the renderer's clock and the same presets, keys, repeat and
+source-clock rules as transition timing. Supply the appropriate beat clock
+when calling the graph directly.
+
+```json
+{
+  "ai_ramps": {
+    "ai_mix": {"timing": {"duration_beats": 4, "preset": "smoothstep"}},
+    "ai_structure": {"timing": {"duration_beats": 6, "preset": "smoothstep"}},
+    "ai_detail": {"timing": {"duration_beats": 2, "preset": "smoothstep"}}
+  }
+}
+```
 
 On an AI detail node, these output-time envelopes bring up fine detail first.
 Values are multipliers from 0 to 1 on the current controls, including motion

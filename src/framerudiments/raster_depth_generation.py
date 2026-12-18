@@ -153,7 +153,7 @@ def retain_sample_limit_detail(parent, base, refined, *, gain=1.35):
     return _rgba_with_source_alpha(Image.fromarray(out),base)
 
 
-def make_zoom_depth(engine, parent, config, settings, source_mask, coordinates, *, gain):
+def make_zoom_depth(engine, parent, config, settings, source_mask, coordinates, *, gain, reimagine=False):
     """Run a real model pass for every layer and feed the unblended image forward."""
     engine.configure(config)
     base = engine.tile(parent, refine=False, full_frame=True, coordinates=coordinates)
@@ -171,7 +171,14 @@ def make_zoom_depth(engine, parent, config, settings, source_mask, coordinates, 
         engine.configure(stage)
         return engine.refine_stage(image, source_mask, coordinates=coordinates)
 
-    if structure:
+    if structure and reimagine:
+        # AI detail can retain a complete new composition at the higher
+        # resolution. A nested zoom still needs its parent to match.
+        changed = refine(base, "structure", max(.20, structure))
+        shaped = _rgba_with_source_alpha(changed, base)
+        if structure < .20:
+            shaped = Image.blend(base.convert("RGBA"), shaped, structure/.20)
+    elif structure:
         shape_input = parent.copy()
         shape_input.thumbnail((512,512),Image.Resampling.LANCZOS)
         changed = refine(shape_input, "structure", max(.20,structure))

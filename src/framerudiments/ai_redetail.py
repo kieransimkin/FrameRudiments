@@ -6,6 +6,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from .effect_graph_mattes import matte_coverage, validate_matte
+from .effect_graph_transition_timing import transition_timing_progress, validate_transition_timing
 from .io import fields, integer, number
 from .keyframes import sample_envelope, validate_envelope
 from .raster_depth_generation import depth_settings, make_zoom_depth
@@ -13,7 +14,9 @@ from .raster_detail import RasterMovesSession, validate_detail
 
 DEFAULTS = dict(ai_mix=1., ai_structure=.85, ai_detail=1., ai_promote=.6, ai_stability=.82)
 BOUNDS = {name: (0, 2 if name == "ai_detail" else 1) for name in DEFAULTS}
-FIELDS = frozenset(DEFAULTS) | {"rastermoves", "ai_passes", "ai_reset_frames", "ai_ramps"}
+FIELDS = frozenset(DEFAULTS) | {
+    "rastermoves", "ai_passes", "ai_reset_frames", "ai_ramps", "ai_mode", "ai_reference",
+}
 MASK_FIELDS = frozenset({"matte_channel", "invert", "mask_combine", "expand", "feather", "mask_opacity"})
 MODEL_FIELDS = {
     "session", "model_sha256", "upscale", "refinement", "mask_sha256", "residency",
@@ -33,7 +36,10 @@ def validate(config, count):
     ramps = config.get("ai_ramps", {})
     fields(ramps, set(DEFAULTS), "ai_ramps")
     for envelope in ramps.values():
-        validate_envelope(envelope)
+        if isinstance(envelope, dict) and set(envelope) == {"timing"}:
+            validate_transition_timing(envelope["timing"])
+        else:
+            validate_envelope(envelope)
     for name, (lo, hi) in BOUNDS.items():
         number(config.get(name, DEFAULTS[name]), name, minimum=lo, maximum=hi)
     passes = integer(config.get("ai_passes", 2), "ai_passes", minimum=1, maximum=4)
@@ -45,6 +51,12 @@ def validate(config, count):
     model = config.get("rastermoves", {})
     fields(model, MODEL_FIELDS, "ai_redetail rastermoves")
     validate_detail(model)
+    if config.get("ai_mode", "enhance") not in ("enhance", "reimagine"):
+        raise ValueError("ai_mode must be enhance or reimagine")
+    if config.get("ai_mode") == "reimagine" and not model.get("refinement"):
+        raise ValueError("reimagine requires rastermoves.refinement")
+    if config.get("ai_reference", "frame") not in ("frame", "plate"):
+        raise ValueError("ai_reference must be frame or plate")
     step = integer(model.get("depth_step", 2), "depth_step", minimum=2, maximum=4)
     if step ** passes > 64:
         raise ValueError("ai_redetail reduction exceeds 64x")
@@ -151,6 +163,29 @@ def _compose(source, delta, reduced, controls, mask=None):
     return result
 
 
+def _plate_input(source, reduced, mask):
+    """Remove the protected subject before drawing a fixed background.
+
+    Reduce in premultiplied space to exclude even thin protected strands.
+    Fill the holes only for model context. The live mask owns the final edge.
+    """
+    if mask is None or mask.min() == 255:
+        return reduced
+    try:
+        import cv2
+    except ImportError as exc:
+        raise ValueError("a masked AI plate requires the motion_flow extra") from exc
+    from PIL import ImageChops
+
+    visible = source.copy()
+    visible.putalpha(ImageChops.multiply(source.getchannel("A"), Image.fromarray(mask)))
+    small = visible.resize(reduced.size, Image.Resampling.BOX)
+    holes = np.uint8(np.asarray(small)[..., 3] == 0)
+    if holes.all():
+        return reduced
+    return Image.fromarray(cv2.inpaint(np.asarray(small.convert("RGB")), holes, 3, cv2.INPAINT_TELEA))
+
+
 class Redetail:
     """One reusable session and one causal history per graph node."""
 
@@ -158,8 +193,12 @@ class Redetail:
         self.model = deepcopy(config.get("rastermoves", {}))
         self.passes = config.get("ai_passes", 2)
         self.factor = self.model.get("depth_step", 2) ** self.passes
+        self.mode = config.get("ai_mode", "enhance")
+        self.reference = config.get("ai_reference", "frame")
+        self.plate = None
         self.resets = frozenset(config.get("ai_reset_frames", []))
-        self.ramps = {k: validate_envelope(v) for k, v in config.get("ai_ramps", {}).items()}
+        self.ramps = {k: validate_envelope(v) for k, v in config.get("ai_ramps", {}).items() if "keys" in v}
+        self.beat_ramps = {k: deepcopy(v["timing"]) for k, v in config.get("ai_ramps", {}).items() if "timing" in v}
         self.engine = RasterMovesSession(self.model, base)
         self.previous = None
         self.sample = {}
@@ -176,6 +215,7 @@ class Redetail:
                 image = make_zoom_depth(
                     self.engine, image, self.model, depth_settings(self.model, index),
                     mask_at, None, gain=self.model.get("lod_new_detail_gain", 1.35),
+                    reimagine=self.mode == "reimagine",
                 )
             else:
                 image = self.engine.tile(image, refine=False, full_frame=True)
@@ -189,6 +229,11 @@ class Redetail:
         controls = {k: config.get(k, default) for k, default in DEFAULTS.items()}
         for name, keys in self.ramps.items():
             controls[name] *= sample_envelope(keys, getattr(context, "output_seconds", 0.))
+        for name, timing in self.beat_ramps.items():
+            controls[name] *= transition_timing_progress(
+                timing, continuous_beat=getattr(context, "beat", None),
+                source_beat=getattr(context, "source_beat", None),
+            )
         if frame is not None:
             integer(frame, "ai_redetail frame")
         if max(source.size) > 16384 or source.width * source.height > 33_177_600:
@@ -196,7 +241,18 @@ class Redetail:
         if any(layer.size != source.size for layer in masks):
             raise ValueError("ai_redetail masks must match the image dimensions")
         mask = np.asarray(matte_coverage(masks, config)) if masks else None
-        info = dict(mask_inputs=len(masks), mask_coverage=float(mask.mean()) / 255 if masks else 1.)
+        info = dict(mask_inputs=len(masks), mask_coverage=float(mask.mean()) / 255 if masks else 1.,
+                    ai_mode=self.mode, ai_reference=self.reference)
+        if self.plate is not None:
+            index, time, image = self.plate
+            if (frame is None or frame not in (index, index + 1) or image.size != source.size
+                    or frame != index and frame in self.resets
+                    or seconds is not None and time is not None and seconds < time):
+                self.plate = None
+            else:
+                # A zero-strength key or a closed matte should not change the
+                # scenery on the next beat. Retain no moving-frame history.
+                self.plate = (frame, seconds, image)
         if (not controls["ai_mix"] or not (controls["ai_structure"] or controls["ai_detail"])
                 or not source.getbbox() or (mask is not None and not mask.any())):
             self.previous = None
@@ -207,6 +263,20 @@ class Redetail:
         # or model-generated alpha ownership of the input silhouette.
         small = tuple((n + self.factor - 1) // self.factor for n in source.size)
         reduced = source.resize(small, Image.Resampling.LANCZOS).convert("RGB")
+        if self.reference == "plate":
+            before = self.engine.generated_tiles
+            if self.plate is None:
+                generated = self._generate(_plate_input(source, reduced, mask), source.size)
+                if frame is not None:
+                    self.plate = (frame, seconds, generated)
+                mode = "fresh"
+            else:
+                generated, mode = self.plate[-1], "plate"
+            delta = np.asarray(generated, dtype=np.float32) - np.asarray(source)[..., :3]
+            self.sample = dict(frame=frame, input_size=list(source.size), reduced_size=list(small),
+                               passes=self.passes, history=mode, mean_history_weight=0.,
+                               model_calls=self.engine.generated_tiles - before, **info, **controls)
+            return _compose(source, delta, reduced, controls, mask)
         pixels = np.asarray(source.convert("RGBa"))
         prior = self.previous
         if prior is not None:
@@ -240,4 +310,5 @@ class Redetail:
 
     def close(self):
         self.previous = None
+        self.plate = None
         self.engine.close()

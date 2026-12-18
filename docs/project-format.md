@@ -3,8 +3,12 @@
 The [`sam_matte` node](sam-matte.md) tracks a named subject on the output of
 any upstream node. Route its alpha to one or more downstream mask inputs.
 The [`ai_redetail` graph node](ai-redetail.md) accepts one RGBA image and
-up to eight optional masks. Use `ai_ramps` for separate structure and detail
-envelopes. [Compare motion tracking on and off](media/ai-redetail.mp4).
+up to eight optional masks. Choose [a full generated background](ai-redetail.md#reimagine-a-background)
+with `ai_mode: "reimagine"` and `ai_reference: "plate"` for a locked shot.
+Use `ai_ramps` for independent strength, structure and detail envelopes in
+seconds or beats. [Crossfade masks or images](ai-redetail.md#crossfade-two-masks-or-images)
+using a dissolve transition with `progress_ramp`, beat `timing` or a motion
+binding on `progress`. [Compare motion tracking on and off](media/ai-redetail.mp4).
 
 [Optical effects, transition examples and speed keyframes](optical.md)
 
