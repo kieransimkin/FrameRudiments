@@ -6,8 +6,8 @@ timing. A planned, opaque 2× zoom with a fixed anchor uses integrated
 detail by default. Tile streaming remains available for unrestricted pans
 and projects with explicit tiled controls.
 
-The `raster_detail` extra supports RasterMoves 0.8, and the CPU release matrix
-installs 0.8.0 to test its
+The `raster_detail` extra supports RasterMoves 0.8.1 or later in the
+0.8 series. The CPU release matrix installs 0.8.1 to test its
 model-independent integration. To run the separately marked `live_raster_weights`
 checks, supply the matching local weights through
 `FRAMERUDIMENTS_RASTERMOVES_TEST_MODEL` and select

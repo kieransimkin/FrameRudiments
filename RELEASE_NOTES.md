@@ -8,6 +8,7 @@
 
 - Generate each change of prompt blend in the diffusion model. Set two prompts, draw a curve or use a motion binding. A fixed background reuses the same reduced image through the transition.
 - Choose separate structure and detail seeds. Change either on frames, beats, explicit keys or DanceRudiments motion. A detail-only change on a locked shot reuses the exact image made by the structure pass.
+- Fractional seeds blend adjacent noise streams before diffusion with RasterMoves 0.8.1. Intervals and keys interpolate by default. Choose **Hold then jump** for hard changes.
 - [See the controls, example settings and limitations](https://github.com/kieransimkin/FrameRudiments/blob/v1.15.0/docs/ai-redetail.md#generate-between-prompts)
 
 # FrameRudiments 1.14.0

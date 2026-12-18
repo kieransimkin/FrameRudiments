@@ -3,7 +3,8 @@ import type {EffectNode} from './graphEditor.ts';
 
 type SeedMode = 'inherit' | 'fixed' | 'frames' | 'beats' | 'keys';
 export type Stage = 'structure' | 'detail';
-export type SeedEdit = {mode: SeedMode; start: number; interval: number; step: number; keys: string};
+export type SeedEdit = {mode: SeedMode; start: number; interval: number; step: number; keys: string;
+  interpolation: 'linear' | 'smoothstep' | 'hold'};
 
 export function seedEdit(node: EffectNode, stage: Stage): SeedEdit {
   const name = 'ai_' + stage + '_seed';
@@ -20,32 +21,35 @@ export function seedEdit(node: EffectNode, stage: Stage): SeedEdit {
     start: Number(start),
     interval: sequence?.every_frames ?? sequence?.every_beats ?? 1,
     step: sequence?.step ?? 1,
+    interpolation: sequence?.interpolation ?? 'linear',
     keys: sequence?.keys?.map((k: Document) => k.frame + ' ' + k.seed).join('\n') ?? '0 ' + start,
   };
 }
 
 function sequenceFor(edit: SeedEdit) {
-  if (!Number.isSafeInteger(edit.start) || edit.start < 0)
-    throw Error('Choose a non-negative integer seed within the editor’s precision.');
+  if (!Number.isFinite(edit.start) || edit.start > Number.MAX_SAFE_INTEGER || edit.start < 0)
+    throw Error('Choose a non-negative seed within the editor’s precision.');
   if (edit.mode === 'fixed') return;
+  if (!['linear','smoothstep','hold'].includes(edit.interpolation)) throw Error('Choose a seed interpolation.');
+  const timing = edit.interpolation === 'linear' ? {} : {interpolation: edit.interpolation};
   if (edit.mode === 'keys') {
     let previous = -1;
     const keys = edit.keys.trim().split(/\r?\n/).map(line => {
-      if (!/^\d+\s+\d+$/.test(line.trim())) throw Error('Enter a frame and seed on each line.');
+      if (!/^\d+\s+(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(line.trim())) throw Error('Enter a frame and seed on each line.');
       const [frame, seed] = line.trim().split(/\s+/).map(Number);
-      if (!Number.isSafeInteger(frame) || frame <= previous || !Number.isSafeInteger(seed))
-        throw Error('Choose increasing frames and whole seeds within the editor’s precision.');
+      if (!Number.isSafeInteger(frame) || frame <= previous || !Number.isFinite(seed) || seed > Number.MAX_SAFE_INTEGER)
+        throw Error('Choose increasing frames and seeds within the editor’s precision.');
       previous = frame;
       return {frame, seed};
     });
     if (keys.length > 1024) throw Error('Use at most 1024 seed changes.');
-    return {keys};
+    return {keys, ...timing};
   }
-  if (!Number.isSafeInteger(edit.step)) throw Error('Use a whole number for the seed step.');
+  if (!Number.isFinite(edit.step) || Math.abs(edit.step)>Number.MAX_SAFE_INTEGER) throw Error('Use a finite seed step.');
   if (edit.mode === 'frames' && Number.isSafeInteger(edit.interval) && edit.interval >= 1)
-    return {every_frames: edit.interval, step: edit.step};
+    return {every_frames: edit.interval, step: edit.step, ...timing};
   if (edit.mode === 'beats' && edit.interval >= 1/64 && edit.interval <= 4096)
-    return {every_beats: edit.interval, step: edit.step};
+    return {every_beats: edit.interval, step: edit.step, ...timing};
   throw Error('Use whole frames or a beat interval between 1/64 and 4096.');
 }
 
