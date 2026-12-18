@@ -97,6 +97,8 @@ def _ports(node):
         lower, upper = 2, MAX_INPUTS
     elif kind == 'matte':
         lower, upper = 2, 9
+    elif kind == 'ai_redetail':
+        lower, upper = 1, 9
     elif kind == 'transition_chain':
         lower, upper = 2, 8
     else:
@@ -105,7 +107,7 @@ def _ports(node):
         roles = ['from', 'to', 'mask'][:count]
     elif kind == 'transition_chain':
         roles = ['from', *['to'] * (count-1)]
-    elif kind == 'matte':
+    elif kind in {'matte', 'ai_redetail'}:
         roles = ['image', *['mask'] * (count-1)]
     elif kind == 'composite':
         roles = ['layer'] * count

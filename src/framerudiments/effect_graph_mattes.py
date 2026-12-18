@@ -127,11 +127,10 @@ def _combine(a, b, method):
     return ImageChops.invert(ImageChops.multiply(ImageChops.invert(a), ImageChops.invert(b)))
 
 
-def apply_matte(images: list[Image.Image], config: dict, *, original_alpha=None) -> Image.Image:
-    """Apply 1..8 track masks to one foreground, preserving its straight RGB."""
-    result = images[0].copy()
-    mask = _mask(images[1], config.get("matte_channel", "alpha"))
-    for layer in images[2:]:
+def matte_coverage(masks, config: dict) -> Image.Image:
+    """Resolve the ordered masks before applying any foreground alpha."""
+    mask = _mask(masks[0], config.get("matte_channel", "alpha"))
+    for layer in masks[1:]:
         mask = _combine(mask, _mask(layer, config.get("matte_channel", "alpha")),
                         config.get("mask_combine", "multiply"))
     mask = _morph(mask, config.get("expand", 0))
@@ -142,6 +141,13 @@ def apply_matte(images: list[Image.Image], config: dict, *, original_alpha=None)
     weight = config.get("mask_opacity", 1)
     if weight != 1:
         mask = Image.blend(Image.new("L", mask.size, 255), mask, weight)
+    return mask
+
+
+def apply_matte(images: list[Image.Image], config: dict, *, original_alpha=None) -> Image.Image:
+    """Apply 1..8 track masks to one foreground, preserving its straight RGB."""
+    result = images[0].copy()
+    mask = matte_coverage(images[1:], config)
     # "original" deliberately restores the inherited unfiltered source silhouette;
     # "current" masks the processed input. Both are clamped by the matte.
     alpha = _base_alpha(result, original_alpha if config.get("alpha_source", "current") == "original" else None)

@@ -75,6 +75,8 @@ def test_native_project_and_named_controls_validate_without_pixels_or_gpu(native
     ({'type': 'copy'}, ['frame'], ['image'], (1, 1)),
     ({'type': 'matte'}, ['frame', 'background', 'layer:square'], ['image', 'mask', 'mask'], (2, 9)),
     ({'type': 'transition'}, ['frame', 'background'], ['from', 'to'], (2, 2)),
+    ({'type': 'sam_matte', 'sam_target': 'tree'}, ['frame'], ['image'], (1, 1)),
+    ({'type': 'ai_redetail'}, ['frame', 'layer:square'], ['image', 'mask'], (1, 9)),
     ({'type': 'transition', 'transition_style': 'matte'},
      ['frame', 'background', 'layer:square'], ['from', 'to', 'mask'], (3, 3)),
     ({'type': 'spatial_warp', 'warp_type': 'displacement'},

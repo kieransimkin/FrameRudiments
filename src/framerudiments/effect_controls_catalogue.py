@@ -27,10 +27,12 @@ SECTIONS = ('renderers', 'graph', 'materials', 'visual', 'temporal', 'particles'
 # These references satisfy the graph's schema checks. Discovery never renders
 # the graph, resolves the references or includes them in the returned config.
 DISCOVERY_ASSETS = {
+    'sam_matte': {'sam_target': 'squirrel'},
     'bitmap_camera': {'bitmap_manifest': 'catalogue.dzi'},
     'space_flight': {'space_survey': {'path': 'catalogue.json', 'sha256': '0' * 64}},
 }
 ASSET_REQUIREMENTS = {
+    'sam_matte': 'Local SAM 2.1 Tiny and Grounding DINO Tiny for named targets',
     'ai_redetail': 'Offline RasterMoves upscaler, optional refiner and OpenCV for temporal stability',
     'bitmap_camera': 'local Deep Zoom .dzi manifest',
     'space_flight': 'local SHA-256-pinned space survey manifest',

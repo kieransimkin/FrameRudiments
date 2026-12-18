@@ -2,9 +2,13 @@
 
 [Simulate a lava lamp in any alpha mask and cast its light onto a room](docs/lava-lamp.md).
 
-[AI detail without zooming](docs/ai-redetail.md) takes one graph input,
-reduces it and reconstructs the full frame with RasterMoves. Motion tracking
-helps new texture follow the subject. [Watch the 60 fps comparison](docs/media/ai-redetail.mp4).
+[Track a named subject with SAM](docs/sam-matte.md) anywhere in an effect graph.
+Reuse its moving alpha mask on another layer or invert it to treat the background.
+[AI detail without zooming](docs/ai-redetail.md) takes an image and optional
+masks. Ramp structure and texture independently as RasterMoves reconstructs
+the full frame. [Watch the 60 fps comparison](docs/media/ai-redetail.mp4).
+
+![Graph editor showing the same scene connected to SAM and AI detail, with SAM driving the mask port](docs/media/sam-wiring.png)
 
 ![Input, independent upscaling and motion-tracked reconstruction of the same skyline](docs/media/ai-redetail.png)
 

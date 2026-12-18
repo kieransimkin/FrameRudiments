@@ -1052,6 +1052,8 @@ class Compositor:
         controls = (virtual or self).effect_graph_controls
         graph = (virtual or self).effect_graph
         return dict(
+            **({"sam_matte": {k: v.report() for k, v in graph.sam_assets.items()}}
+               if graph is not None and graph.sam_assets else {}),
             **({"ai_redetail": {k: v.report() for k, v in graph.redetail_assets.items()}}
                if graph is not None and graph.redetail_assets else {}),
             **({"performance_score": controls.performance_evidence}

@@ -15,11 +15,11 @@ export interface PlacedNode {
 }
 export interface PlacedEdge { from:string; to:string; port:number; path:string; readOnly?:boolean; }
 export interface GraphCanvas { nodes:PlacedNode[]; edges:PlacedEdge[]; width:number; height:number; output:string; }
-export const ADDABLE_EFFECTS = ['copy','opacity','filter','ai_redetail','composite','matte','transition','matte_transition'] as const;
+export const ADDABLE_EFFECTS = ['copy','opacity','filter','sam_matte','ai_redetail','composite','matte','transition','matte_transition'] as const;
 export type AddableEffect = typeof ADDABLE_EFFECTS[number];
 const WIDTH=196, X_STEP=244, LEFT=32, TOP=30, V_GAP=25;
 const UNARY=new Set(['copy','opacity','chroma_key','chromatic_displacement','spectral_displacement','filter','raster_effect','procedural_field','ai_redetail']);
-const KINDS=new Set([...UNARY,'source','transition','composite','matte','spatial_warp','layer_style','transition_chain']);
+const KINDS=new Set([...UNARY,'sam_matte','source','transition','composite','matte','spatial_warp','layer_style','transition_chain']);
 const SOURCE='source';
 // Python's native len(str) counts code points, not UTF-16 code units.
 const nativeIdLength=(value:string):number=>Array.from(value).length;
@@ -48,7 +48,7 @@ export function availableEffectSources(project:Document):string[] {
 }
 
 function role(node:EffectNode,index:number):PortRole {
-  if(node.type==='matte')return index===0?'image':'mask';
+  if(node.type==='matte'||node.type==='ai_redetail')return index===0?'image':'mask';
   if(node.type==='transition'&&index===2)return 'mask';
   if(node.type==='spatial_warp'&&index===1)return 'displacement';
   if(node.type==='layer_style'&&index===1)return 'texture';
@@ -58,7 +58,7 @@ function role(node:EffectNode,index:number):PortRole {
 function portLabel(node:EffectNode,index:number):string {
   if(node.type==='transition')return ['from','to','matte'][index]??`image ${index+1}`;
   if(node.type==='transition_chain')return `image ${index+1}`;
-  if(node.type==='matte')return index===0?'image':`mask ${index}`;
+  if(node.type==='matte'||node.type==='ai_redetail')return index===0?'image':`mask ${index}`;
   if(node.type==='spatial_warp')return index===0?'image':'displacement';
   if(node.type==='composite')return `layer ${index+1}`;
   if(node.type==='layer_style')return index===0?'image':'texture';
@@ -74,6 +74,7 @@ export function effectInputContract(node:EffectNode):InputContract {
   else if(node.type==='transition')min=max=node.transition_style==='matte'?3:2;
   else if(node.type==='composite'){min=2;max=32;variable=true;}
   else if(node.type==='matte'){min=2;max=9;variable=true;}
+  else if(node.type==='ai_redetail'){max=9;variable=true;}
   else if(node.type==='transition_chain'){min=2;max=8;}
   else if(node.type==='spatial_warp')min=max=node.warp_type==='displacement'?2:1;
   else if(node.type==='layer_style')min=max=node.style_type==='pattern_overlay'&&node.pattern_kind==='texture'?2:1;
@@ -224,7 +225,19 @@ export function withInitialEffectGraph(project:Document):Document {
   copy.effect_graph={nodes:[{id:'frame',type:'source'}],output:'frame'};
   return copy;
 }
-export function withEffectNode(project:Document,kind:AddableEffect,inputs?:string[],options:{makeOutput?:boolean}={}):Document {
+function trackingTarget(text?:string):string {
+  const value=text?.trim();
+  if(!value||value.length>160)throw Error('Enter a visible SAM target up to 160 characters');
+  return value;
+}
+export function withTrackingTarget(project:Document,id:string,text:string):Document {
+  const copy=structuredClone(project);
+  const node=copy.effect_graph?.nodes.find((n:EffectNode)=>n.id===id);
+  if(node?.type!=='sam_matte')throw Error('Choose a SAM matte node');
+  node.sam_target=trackingTarget(text);
+  return copy;
+}
+export function withEffectNode(project:Document,kind:AddableEffect,inputs?:string[],options:{makeOutput?:boolean;samTarget?:string}={}):Document {
   if(!ADDABLE_EFFECTS.includes(kind))throw Error('Unsupported effect graph node template');
   const graph=inspectEffectGraph(project);
   if(!graph)throw Error('Create an effect graph first');
@@ -233,11 +246,12 @@ export function withEffectNode(project:Document,kind:AddableEffect,inputs?:strin
   let index=1;
   while(used.has(`editor-${kind}-${index}`))index++;
   const id=`editor-${kind}-${index}`;
-  if(inputs===undefined&&!['copy','opacity','filter','ai_redetail'].includes(kind))
+  if(inputs===undefined&&!['copy','opacity','filter','ai_redetail','sam_matte'].includes(kind))
     throw Error(`${kind}: choose its ordered input connections before creating the node`);
   if(options.makeOutput!==undefined&&typeof options.makeOutput!=='boolean')throw Error('makeOutput must be boolean');
   const node:EffectNode={id,type:kind==='matte_transition'?'transition':kind,inputs:inputs??[graph.output]};
   if(kind==='filter')Object.assign(node,{filter_type:'blur',filter_radius:1.5});
+  if(kind==='sam_matte')node.sam_target=trackingTarget(options.samTarget);
   if(kind==='ai_redetail')Object.assign(node,{ai_passes:1,ai_structure:1,ai_promote:.3,ai_stability:.86,
     rastermoves:{depth_step:4,session:{model:'4x-SPANkendata',backend:'onnx',offline:true,strict_checksums:true}}});
   if(kind==='composite')node.mode='over';
@@ -270,7 +284,14 @@ export function withEffectInputs(project:Document,targetId:string,inputs:string[
   if(node.type===SOURCE)throw Error('A source has no input ports');
   if(!Array.isArray(inputs))throw Error('Ordered input connections must be an array');
   const copy=structuredClone(project);
-  copy.effect_graph.nodes.find((row:EffectNode)=>row.id===targetId).inputs=structuredClone(inputs);
+  const target=copy.effect_graph.nodes.find((row:EffectNode)=>row.id===targetId);
+  target.inputs=structuredClone(inputs);
+  if(node.type==='ai_redetail'&&inputs.length===1&&(node.inputs?.length??0)>1){
+    const fields=['invert','matte_channel','mask_combine','expand','feather','mask_opacity'];
+    if(project.effect_graph_controls?.some((c:Document)=>c.node===targetId&&fields.includes(c.property)))
+      throw Error('Remove mask control bindings before disconnecting the last AI detail mask');
+    for(const field of fields)delete target[field];
+  }
   inspectEffectGraph(copy);
   return copy;
 }

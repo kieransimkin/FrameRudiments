@@ -60,7 +60,7 @@ def generic_control_bounds(kind, name):
         return (0, 255)
     if name in {'expand', 'edge_expand'}:
         return (-64, 64)
-    if name == 'feather' and kind == 'matte' or name == 'edge_feather':
+    if name == 'feather' and kind in {'matte', 'ai_redetail'} or name == 'edge_feather':
         return (0, 128)
     if name == 'edge_radius':
         return (.5, 16)
@@ -154,7 +154,7 @@ def _generic_descriptors(graph, node):
                  'normalized' if name.startswith('center.') else
                  'pixels' if name.endswith(('.x', '.y')) or name in {
                      'expand', 'edge_expand', 'edge_feather', 'edge_radius', 'amplitude'}
-                 or name == 'feather' and node.kind == 'matte' else
+                 or name == 'feather' and node.kind in {'matte', 'ai_redetail'} else
                  'seconds' if name in {'time_seconds', 'time_delta_seconds', 'shard_duration', 'tear_duration'} else
                  'canvas_heights_per_second_squared' if name in {'shard_gravity', 'tear_gravity'} else
                  'canvas_extents_per_second' if name in {'shard_scatter', 'tear_separation'} else
