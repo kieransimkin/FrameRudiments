@@ -178,12 +178,18 @@ def _validate_effective(config, *, branching=False):
         raise ValueError("RasterMoves strategy must be auto, exact, tiled or timeline")
     if "lod_prebuild" in config and type(config["lod_prebuild"]) is not bool:
         raise ValueError("RasterMoves lod_prebuild must be a boolean")
-    if config.get("lod_reveal", "coverage") not in ("coverage", "cadence"):
-        raise ValueError("RasterMoves lod_reveal must be coverage or cadence")
-    if config.get("lod_generation", "structure_detail") not in ("structure_detail", "exact_parent"):
-        raise ValueError("RasterMoves lod_generation must be structure_detail or exact_parent")
+    if config.get("lod_reveal", "coverage") not in ("integrated", "coverage", "cadence"):
+        raise ValueError("RasterMoves lod_reveal must be integrated, coverage or cadence")
     if "lod_depth_count" in config:
         integer(config["lod_depth_count"], "RasterMoves lod_depth_count", minimum=1)
+    if config.get("lod_reveal") == "integrated" and (
+            config.get("depth_step", DEFAULT_DEPTH_STEP) != 2 or config.get("lod_first_zoom", 2) != 2
+            or config.get("lod_generation", "structure_detail") != "structure_detail"
+            or config.keys() & {"lod_depth_targets", "lod_pan_window"}
+            or not 2 <= config.get("lod_depth_count", 2) <= 41):
+        raise ValueError("RasterMoves integrated reveal requires a fixed 2× structure_detail stack")
+    if config.get("lod_generation", "structure_detail") not in ("structure_detail", "exact_parent"):
+        raise ValueError("RasterMoves lod_generation must be structure_detail or exact_parent")
     if "lod_generated_size" in config:
         dims = config["lod_generated_size"]
         if not isinstance(dims, (list, tuple)) or len(dims) != 2:
@@ -196,7 +202,7 @@ def _validate_effective(config, *, branching=False):
     validate_depth_settings(config.get("lod_depth_settings", {}), MAX_SEED)
     validate_pan_options(config)
     if PAN_KEYS & config.keys() and (
-            config.get("strategy") == "tiled" or config.get("lod_reveal", "coverage") != "coverage"
+            config.get("strategy") == "tiled" or config.get("lod_reveal") == "cadence"
             or config.get("lod_generation", "structure_detail") != "structure_detail"):
         raise ValueError("RasterMoves depth targets and pan windows require structure_detail with coverage")
     if "lod_target_zoom" in config and "lod_depth_count" in config:
@@ -209,7 +215,7 @@ def _validate_effective(config, *, branching=False):
             raise ValueError("RasterMoves locked depth options require a locked camera")
     if "lod_first_zoom" in config:
         first = number(config["lod_first_zoom"], "RasterMoves lod_first_zoom", minimum=1)
-        if first == 1 and config.get("lod_reveal", "coverage") == "coverage":
+        if first == 1 and config.get("lod_reveal") != "cadence":
             raise ValueError("RasterMoves coverage requires lod_first_zoom above one")
     if "lod_new_detail_gain" in config:
         number(config["lod_new_detail_gain"], "RasterMoves lod_new_detail_gain", minimum=0, maximum=4)
@@ -1035,6 +1041,7 @@ class RasterDetail:
         self.sample = {}
         self._coverage_key = None
         self._coverage_textures = {}
+        self._integrated_atlas = None
         self._pan_cache = None
         self._timeline_plan = None
         self._timeline_prebuilt = None
@@ -1144,7 +1151,8 @@ class RasterDetail:
                 self.sample.update(visible_depth_weights=weights)
         return out
 
-    def render_exact(self, source, size, camera, original_render, *, schedule=None, max_zoom=None, branches=None):
+    def render_exact(self, source, size, camera, original_render, *, schedule=None, max_zoom=None,
+                     branches=None, branch_zooms=()):
         """Preserve each parent pixel while rendering a full-frame, fixed-anchor chain."""
         config = detail_profile(camera[DETAIL_KEY])
         zoom = camera.get("field_camera_zoom", 1)
@@ -1153,7 +1161,8 @@ class RasterDetail:
             return original_render()
         step = int(config.get("depth_step", DEFAULT_DEPTH_STEP))
         gain = config.get("lod_new_detail_gain", 1.35)
-        coverage = config.get("lod_reveal", "coverage") == "coverage"
+        reveal = config.get("lod_reveal")
+        coverage = reveal != "cadence"
         modern = config.get("lod_generation", "structure_detail" if coverage else "exact_parent") == "structure_detail"
         first = config.get("lod_first_zoom", step) if coverage else first_handoff(source, size, config)
         if coverage and first <= 1:
@@ -1224,6 +1233,15 @@ class RasterDetail:
                 raise ValueError("RasterMoves depth target lies beyond the configured depth stack")
             last = max(int(k) for k in targets)-1
         births = [layer_zoom(i) for i in range(last+1)]
+        # An implicit stack that grows with every frame has no stable last
+        # level. Integrating that moving boundary would change older frames.
+        planned_end = max_zoom is not None or target_zoom is not None or "lod_depth_count" in config
+        use_atlas = (reveal in (None, "integrated") and modern and first == step == 2
+                     and planned_end and 1 <= last <= 40 and not targets and "lod_pan_window" not in config)
+        if reveal == "integrated" and not use_atlas:
+            raise ValueError("RasterMoves integrated reveal needs 1–40 planned doublings. "
+                             "Set a zoom timeline, lod_depth_count or lod_target_zoom.")
+        branch_depths = tuple(layer_for_zoom(z, first, step) for z in branch_zooms) if use_atlas else ()
         trees = None
         if branches is not None:
             trees = DepthLineage(config, branches, lambda z: layer_for_zoom(z, first, step),
@@ -1363,9 +1381,11 @@ class RasterDetail:
                 blended = Image.blend(blended, pixels, weight / total)
             return blended.convert("RGBA")
 
+        atlas = fallback = None
         if coverage:
             layers = [display_layer(i) for i in range(last+1)]
-            texture_key = source_key, branch_stack, generation_key, tuple(size), anchor, first, gain, layout
+            texture_key = (source_key, branch_stack, generation_key, tuple(size), anchor,
+                           first, gain, last, use_atlas, branch_depths, layout)
             if trees is not None:
                 texture_key += (tuple(tuple(trees.visible(i)) for i in range(last+1)),)
             canvas = None
@@ -1399,11 +1419,22 @@ class RasterDetail:
             if texture_key != self._coverage_key:
                 self._coverage_key = texture_key
                 self._coverage_textures.clear()
-            if canvas is not None and isclose(zoom, target_zoom, rel_tol=1e-12):
+                self._integrated_atlas = None
+            point = tuple(.5+a for a in anchor)
+            if use_atlas:
+                from .raster_integrated_zoom import draw_locked, locked_atlas
+                if self._integrated_atlas is None:
+                    self._integrated_atlas = locked_atlas(layers, point, branch_depths)
+                atlas, fallback = self._integrated_atlas
+                if fallback and reveal == "integrated":
+                    raise ValueError(f"RasterMoves integrated reveal unavailable ({fallback})")
+            if atlas is not None:
+                top, strengths = draw_locked(atlas, point, zoom, size)
+            elif canvas is not None and isclose(zoom, target_zoom, rel_tol=1e-12):
                 top = canvas.render(size, offset)
                 strengths = {i:1. for i in range(last+1)}
             else:
-                projector = RasterCoverage(layers, births, size, tuple(.5+a for a in anchor),
+                projector = RasterCoverage(layers, births, size, point,
                                            texture_cache=self._coverage_textures)
                 geom = {}
                 if layout:
@@ -1433,13 +1464,15 @@ class RasterDetail:
         self.sample = dict(strategy="exact", stack_sha256=branch_stack, depth_step=step,
                            lod_feedback_mode="full", lod_composite="replace", lod_first_zoom=first,
                            lod_blend_frames=interval, visible_depth_opacity=strengths,
-                           lod_reveal="coverage" if coverage else "cadence",
+                           lod_reveal="integrated" if atlas is not None else ("coverage" if coverage else "cadence"),
                            parent_recovery="structure and fine detail" if modern and config.get("refinement")
                            else "exact area", visible_depth=level,
                            whole_frame_size=list(configured_size) if modern else [source.width*step, source.height*step],
                            generated_depth_size=list(configured_size),
                            model_calls=self.engine.generated_tiles-before, new_tiles=sum(new.values()),
                            new_tiles_by_depth=dict(new), reused_tiles=hits)
+        if fallback:
+            self.sample["lod_reveal_fallback"] = fallback
         if trees is not None:
             self.sample["depth_tree"] = trees.report()
         if layout:
@@ -1468,6 +1501,7 @@ class RasterDetail:
         self.stack_reports.clear()
         self.refined_by_depth.clear()
         self._coverage_textures.clear()
+        self._integrated_atlas = None
         self._pan_cache = None
         self._timeline_plan = None
         self._timeline_prebuilt = None

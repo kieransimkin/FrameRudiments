@@ -34,7 +34,7 @@ def draw(atlas, z, anchor=ANCHOR, center=None):
 def test_input_contract():
     images = stack()
     for bad in (images[:1], [*images, images[1].convert("RGBA")],
-                [*images, images[1].resize((100, 100))], [Image.new("RGB", (12, 10))] * 2):
+                [*images, images[1].resize((100, 100))], [Image.new("RGB", (0, 10))] * 2):
         with pytest.raises(ValueError):
             AtlasCompositor.integrated_zoom(bad, ANCHOR)
     for bad in (None, (1.1, 0), (-1, 0), (0,), (float("nan"), .5)):
@@ -43,6 +43,9 @@ def test_input_contract():
     for bad in (.99, 2, True, float("nan")):
         with pytest.raises(ValueError, match="handoff"):
             AtlasCompositor.integrated_zoom(images, ANCHOR, handoff_zoom=bad)
+    for bad in (-1, 1.5, True, len(images) - 1):
+        with pytest.raises(ValueError, match="shared_depth"):
+            AtlasCompositor.integrated_zoom(images, ANCHOR, shared_depth=bad)
 
 
 def test_alternating_locations_and_prompt_changes_share_only_the_wide_view():
@@ -120,6 +123,22 @@ def test_eighteenth_doubling_stays_registered_and_reaches_the_final_image():
     np.testing.assert_allclose(output, np.asarray(tile.image), atol=2)
     assert output[103, 37, 0] == 255
     assert np.abs(draw(atlas, peak * .999999, anchor) - output).max() <= 3
+
+
+def test_supplied_64x_prefix_stays_exact_on_both_branches():
+    pytest.importorskip("cv2")
+    prefix = stack()
+    a, b = (AtlasCompositor.integrated_zoom(
+        [*prefix, *[Image.new("RGB", prefix[0].size, colour)] * 2], ANCHOR, shared_depth=6,
+    ) for colour in ("red", "blue"))
+    for depth, source in enumerate(prefix):
+        assert a.levels[2**depth][0].image.tobytes() == source.tobytes()
+    for zoom in (1, 1.25, 2, 16, 48, 63.99, 64):
+        np.testing.assert_array_equal(draw(a, zoom), draw(b, zoom))
+    assert a.depth_opacities(64)[64] == 1
+    assert a.depth_opacities(64)[128] == 0
+    assert np.abs(draw(a, 64.00001) - draw(b, 64.00001)).max() < .01
+    assert np.mean(np.abs(draw(a, 256) - draw(b, 256))) > 20
 
 
 def test_rapid_push_and_pullback_bound_camera_compensated_detail_changes():

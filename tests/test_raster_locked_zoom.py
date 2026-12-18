@@ -1,6 +1,7 @@
 """Default locked zoom keeps exact parents, full coverage and frame cadence."""
 
 from contextlib import closing
+from importlib.util import find_spec
 from types import SimpleNamespace
 
 import numpy as np
@@ -162,5 +163,7 @@ def test_real_rastermoves_exact_default_if_span_weights_available(monkeypatch):
         assert im.size == src.size
         report = g.rastermoves_reports()["camera"]
         assert report["model_calls"] == 2 and report["strategy"] == "exact"
+        if find_spec("cv2") is not None:
+            assert report["lod_reveal"] == "integrated"
         assert report["upscale"]["native_scale"] == 4
         assert report["parent_recovery"] == "exact area"
