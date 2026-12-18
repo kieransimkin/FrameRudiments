@@ -1,3 +1,7 @@
+# FrameRudiments 1.16.1
+
+- Link the Python package homepage to the FrameRudiments guide.
+
 # FrameRudiments 1.16.0
 
 - Planned opaque 2× RasterMoves zooms with a fixed anchor now use integrated detail automatically, including rectangular output. Select `"lod_reveal": "coverage"` for the previous area blend, or `"integrated"` to require the new path.
