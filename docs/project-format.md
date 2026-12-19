@@ -10,6 +10,12 @@ envelopes in seconds or beats. [Generate between prompts](ai-redetail.md#generat
 with `ai_prompt_mix` and choose independent `ai_structure_seed` and
 `ai_detail_seed` values, sequences or motion bindings.
 All three seed inputs (including shared `ai_seed`) accept decimals.
+Both AI detail and `rastermoves_zoom` can use source-derived ControlNet guidance
+under `refinement.options.controlnets`; see
+[source structure guidance](rastermoves-zoom.md#keep-the-existing-image-structure).
+The ordered selections carry model, strength, denoising window and Canny
+thresholds. They do not add or repurpose graph input ports: optional AI effect
+inputs remain masks. Existing structure/detail controls retain their meanings.
 For example `1842.25` is a quarter of the way from 1842 to 1843 in noise space.
 Seed sequences use `"interpolation": "linear"` by default. Choose
 `"smoothstep"` or `"hold"` for easing or deliberate jumps.

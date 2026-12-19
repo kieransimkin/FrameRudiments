@@ -1,3 +1,10 @@
+# FrameRudiments 1.17.0 — source update
+
+- Add source structure guidance to AI zoom and AI detail through RasterMoves 0.9.1's reusable tiled refiner. Use one source-edge ControlNet, or combine Tile and Canny, with independent strength and denoising windows.
+- Expose shared guide controls in the graph editor for AI detail and configured bitmap/viewport cameras. Source guides follow the actual structure and detail pass geometry; existing mask inputs, seed interpolation and depth ramps retain their meaning.
+- Changing guidance invalidates generated caches. Model changes rebuild the resident refiner; scale and timing changes reuse its weights. Old projects remain compatible with RasterMoves 0.8.1; new guidance requires the new API and fails clearly if it is unavailable.
+- [Configuration and limits](docs/rastermoves-zoom.md#keep-the-existing-image-structure). Source changes and model-free validation do not establish pretrained output quality or Dragon GPU performance.
+
 # FrameRudiments 1.16.0
 
 - Planned opaque 2× RasterMoves zooms with a fixed anchor now use integrated detail automatically, including rectangular output. Select `"lod_reveal": "coverage"` for the previous area blend, or `"integrated"` to require the new path.

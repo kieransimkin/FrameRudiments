@@ -5,6 +5,17 @@ Connect the image you want to change, such as a scene, a layer, a composite
 or the whole frame. The effect keeps the input dimensions, framing and alpha.
 For legible text, put captions on a separate branch after this effect.
 
+To keep the existing shapes while changing texture or appearance, open
+**Keep source structure** on a node with a configured refiner. Choose
+**Source edges (Canny)** for one ControlNet or **Tile + source edges** for two.
+The guide follows the image entering each structure/detail pass, including a
+fixed background and the cached structure image used for detail-only reseeding.
+Weights and denoising windows are independent of `ai_structure` (the final
+broad-shape mix) and of the generation denoise ramp. The optional image inputs
+still act as masks. See [settings, example JSON and limits](rastermoves-zoom.md#keep-the-existing-image-structure).
+This source feature requires RasterMoves 0.9.1's tiled-refiner API and already
+provisioned matching model weights. Existing recipes keep their Tile default.
+
 [Watch the four-second 60 fps comparison](media/ai-redetail.mp4)
 
 ![Original skyline on the left, a separate AI pass on each frame in the middle and motion-tracked detail on the right](media/ai-redetail.png)

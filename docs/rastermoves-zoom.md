@@ -6,12 +6,104 @@ timing. A planned, opaque 2× zoom with a fixed anchor uses integrated
 detail by default. Tile streaming remains available for unrestricted pans
 and projects with explicit tiled controls.
 
-The `raster_detail` extra supports RasterMoves 0.8.1 or later in the
-0.8 series. The CPU release matrix installs 0.8.1 to test its
-model-independent integration. To run the separately marked `live_raster_weights`
+The `raster_detail` extra supports RasterMoves 0.8.1 through the 0.9 series.
+Source-derived ControlNet selection requires **RasterMoves 0.9.1's tiled-refiner
+API**; a runtime missing that API fails before inference. Check the matching
+release before requesting a new source version from a package registry.
+The legacy CPU release matrix retains 0.8.1 compatibility coverage; the new
+guidance integration uses a pinned source revision until its stable release.
+To run the separately marked `live_raster_weights`
 checks, supply the matching local weights through
 `FRAMERUDIMENTS_RASTERMOVES_TEST_MODEL` and select
 `pytest -m live_raster_weights`.
+
+## Keep the existing image structure
+
+In the graph editor select an AI zoom camera with a configured refiner, then
+open **Keep source structure**. The same panel is available on **AI detail
+(no zoom)**. Choose **Source edges (Canny)** to condition denoising on edges from
+the existing image. **Tile + source edges** adds a second ControlNet for RGB
+detail guidance. **Existing Tile** restores the previous implicit Tile route.
+Enabling guidance is explicit; old saved projects retain their original recipe.
+
+The source-edge preset starts with weight **0.75**, denoising window **0–85%**,
+and Canny thresholds **100/200**. The dual preset keeps an existing valid Tile
+weight, or uses 0.5, through the full window. These are starting settings for
+evaluation, not a visual-quality guarantee. Tile and Canny weights are separate;
+the legacy `control_scale` does not multiply explicit guide weights.
+
+Add this to a zoom's `rastermoves_zoom.refinement`, or an AI effect's
+`rastermoves.refinement`, keeping the project's existing model, prompts, seeds
+and other settings:
+
+```json
+{
+  "refiner": "sd15-tile",
+  "offline": true,
+  "options": {
+    "tile": 512,
+    "overlap": 64,
+    "controlnets": [
+      {"model": "sd15-canny", "scale": 0.75, "start": 0, "end": 0.85,
+       "preprocessor": "canny", "canny_low": 100, "canny_high": 200}
+    ]
+  }
+}
+```
+
+`refiner` chooses the base family. Explicit `controlnets` replaces its default
+Tile network; the example loads one Canny ControlNet. For SDXL use `sdxl-tile`
+with `sdxl-canny`. To combine controls, insert
+`{"model":"sd15-tile","scale":0.5,"start":0,"end":1,"preprocessor":"none"}`
+before the Canny entry. Each selection uses weight 0–2 and
+`0 <= start < end <= 1`. Thresholds are integers satisfying
+`0 <= canny_low < canny_high <= 255`.
+
+The guide follows the current image at each stage:
+
+| Stage | Source used to derive the guide |
+| --- | --- |
+| Zoom structure | The current inherited parent crop, reduced to the structure pass size |
+| AI reimagine structure | The complete upscaled base entering that pass |
+| Fine detail | The shaped image entering the detail pass |
+| Detail-only reseeding on a fixed plate | The same cached clean structure image used by the original detail pass |
+
+RasterMoves computes Canny once over that complete working image, before
+splitting it into overlapping diffusion tiles. Guide crops and edge padding
+match source crops exactly. Source alpha, protection-mask polarity, prompt
+interpolation and fractional noise seeds stay on the existing tiled path.
+Changing a guide model rebuilds the resident model session; changing a guide
+weight, timing or threshold invalidates generated pixels while retaining
+compatible model weights.
+
+The existing **5–75% structure ramp is denoising/change strength**. A larger
+value permits more change. Guide weight is an independent constraint on the
+shapes produced by that change. The 50–75% detail ramp and four extra peak
+doublings stay as configured. A depth-tree keyframe that changes refinement
+settings creates a new child branch and restarts its ramp as before. Include
+the full desired selector list in that branch's refinement options. The guide
+window is measured within denoising, not seconds, beats or zoom depth.
+
+This anchors each generation to its immediate source. It cannot recover the
+original geometry after an earlier level has already drifted. Strong edges
+can restrict newly imagined forms; lower their weight or shorten their window
+when the desired change is being suppressed. Source guidance does not guarantee
+stable colour: keep or explicitly enable the existing colour-match/structure-lock
+controls when appropriate.
+
+Only source-derived Tile or explicit Canny preprocessing is accepted by this
+bridge. Depth, pose and segmentation need prepared semantic maps; raw source
+RGB is not such a map. The general RasterMoves API accepts those maps, but these
+nodes do not introduce guide ports or repurpose mask inputs. Custom editor
+recipes and active named profiles remain visible without being overwritten by
+the preset form.
+
+Use already provisioned model weights under the owning project's `models/`.
+For an 8 GB device, one SD1.5 guide at 512 pixels with explicit CUDA CPU offload
+is a useful initial qualification case. Tile + Canny loads two ControlNets;
+SDXL and larger tiles need more memory. Automated checks cover geometry,
+validation, caches and tiny CPU pipelines. They do not measure pretrained
+image quality, render speed or GPU memory on Dragon.
 
 <a id="default-locked-coverage-composited-zoom"></a>
 

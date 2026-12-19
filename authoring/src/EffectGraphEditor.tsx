@@ -7,6 +7,7 @@ import {ADDABLE_EFFECTS,availableEffectSources,connectionIssue,effectInputContra
 import {pendingConnectionText,selectGraphPort,type GraphEndpoint,type PendingConnection} from './graphInteraction.ts';
 import {GraphParameterEditor} from './GraphParameterEditor.tsx';
 import {EffectRampEditor} from './EffectRampEditor.tsx';
+import {StructureGuidanceEditor} from './StructureGuidanceEditor.tsx';
 import {NativeFramePreview} from './NativeFramePreview.tsx';
 import type {PreviewQuality} from './graphPreview.ts';
 import type {GraphControlCatalog} from './graphControls.ts';
@@ -237,6 +238,9 @@ export function EffectGraphEditor({project,revision=project,sidecars,validation,
              <EffectRampEditor key={JSON.stringify(active)} project={project} node={active} save={edit=>act(()=>{
                if(!onNativeEdit(edit(),revision))throw Error('The graph changed. Select the effect again.');
              },'Effect updated.')}/>}
+           {onNativeEdit&&<StructureGuidanceEditor project={project} node={active} save={edit=>act(()=>{
+             if(!onNativeEdit(edit(),revision))throw Error('The graph changed. Select the effect again.');
+           },'Structure guidance updated.')}/>}
            <GraphParameterEditor project={project} revision={revision} sidecars={sidecars} node={activeId} onApply={onNativeEdit}
              renderPreview={preview?catalog=><SelectedGraphPreview catalog={catalog} project={project} revision={revision}
                sidecars={sidecars} owner={activeId} preview={preview}/>:undefined}/>

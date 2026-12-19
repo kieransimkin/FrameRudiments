@@ -19,7 +19,8 @@ export const ADDABLE_EFFECTS = ['copy','opacity','filter','sam_matte','ai_redeta
 export type AddableEffect = typeof ADDABLE_EFFECTS[number];
 const WIDTH=196, X_STEP=244, LEFT=32, TOP=30, V_GAP=25;
 const UNARY=new Set(['copy','opacity','chroma_key','chromatic_displacement','spectral_displacement','filter','raster_effect','procedural_field','ai_redetail']);
-const KINDS=new Set([...UNARY,'sam_matte','source','transition','composite','matte','spatial_warp','layer_style','transition_chain']);
+const KINDS=new Set([...UNARY,'sam_matte','source','transition','composite','matte','spatial_warp','layer_style','transition_chain',
+  'viewport_camera','bitmap_camera']);
 const SOURCE='source';
 // Python's native len(str) counts code points, not UTF-16 code units.
 const nativeIdLength=(value:string):number=>Array.from(value).length;
