@@ -5,7 +5,13 @@
 [Track a named subject with SAM](docs/sam-matte.md) anywhere in an effect graph.
 Reuse its moving alpha mask on another layer or invert it to treat the background.
 [AI detail without zooming](docs/ai-redetail.md) takes an image and optional
-masks. [Reimagine a background](docs/ai-redetail.md#reimagine-a-background)
+masks. [Source structure guidance](docs/rastermoves-zoom.md#keep-the-existing-image-structure)
+uses Canny edges, or Tile plus Canny, in both AI detail and AI zoom. The
+**Keep source structure** editor lets you choose independent guide weights
+and denoising windows. Guides follow each pass's actual image and crop, including
+fixed backgrounds and deeper zoom levels. This source feature requires the
+RasterMoves 0.9.1 tiled-refiner update; existing projects retain their Tile route.
+[Reimagine a background](docs/ai-redetail.md#reimagine-a-background)
 with a prompt, keep the generated image fixed behind a moving subject and
 fade its strength, structure and detail at different rates.
 [Animate two prompts and control the seeds independently](docs/ai-redetail.md#generate-between-prompts)
@@ -32,7 +38,7 @@ soft shape masks, title motion, lighting, colour looks and beat-timed joins.
 [Live asset monitoring](docs/asset-ipc.md) publishes generated frames and files
 through FrameRudiments' own authenticated local Socket.IO endpoint to
 [VibeFlow](https://github.com/kieransimkin/VibeFlow). The existing zoom-fragment
-workflow uses the RasterMoves 0.8 Python package for its optional raster detail integration.
+workflow uses the RasterMoves Python package for its optional raster detail integration.
 [Depth-tree keyframes](docs/rastermoves-zoom.md#branch-the-depth-tree-with-a-model-keyframe)
 change RasterMoves settings for deeper zoom detail without replacing parent images.
 [Beat-synced AI camera flights](docs/rastermoves-zoom.md#choreograph-the-camera-to-the-beat)

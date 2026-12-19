@@ -209,6 +209,8 @@ class Redetail:
 
     def __init__(self, config, base):
         self.model = deepcopy(config.get("rastermoves", {}))
+        self.authored_model = deepcopy(self.model)
+        self.model_dirty = False
         self.passes = config.get("ai_passes", 2)
         self.factor = self.model.get("depth_step", 2) ** self.passes
         self.mode = config.get("ai_mode", "enhance")
@@ -263,16 +265,40 @@ class Redetail:
         self.plate = self.plate_input = self.fade = None
         self.texture_cache.clear()
 
-    def _plate_sample(self, source, reduced, mask, frame, seconds, seed, prompt_changed):
+    def _refresh_model(self, config, input_count):
+        model = config.get("rastermoves", {})
+        if model == self.authored_model:
+            return False
+        validate(config, input_count)
+        factor = model.get("depth_step", 2) ** self.passes
+        if factor != self.factor:
+            self._clear_plate()
+        else:
+            # Regenerate from the same clean held input when only the model or
+            # its guidance changes. A textured result is never a new guide.
+            self.texture_cache.clear()
+            self.fade = None
+        self.factor = factor
+        self.authored_model = deepcopy(model)
+        self.model = deepcopy(model)
+        self.default_mix = (model.get("refinement") or {}).get("options", {}).get("prompt_mix", 0.)
+        self.last_prompt_mix = self.default_mix
+        self.previous = None
+        self.engine.configure(model)
+        self.model_dirty = True
+        return True
+
+    def _plate_sample(self, source, reduced, mask, frame, seconds, seed, prompt_changed, model_changed=False):
         if self.plate is None:
             self._clear_plate()
             self.plate_input = _plate_input(source, reduced, mask)
         mode = "plate"
-        if self.plate is None or prompt_changed or seed != self.last_seed:
+        if self.plate is None or model_changed or prompt_changed or seed != self.last_seed:
             target = self._generate(self.plate_input, source.size, seed=seed)
-            mode = "fresh" if self.plate is None else "reprompted" if prompt_changed else "reseeded"
+            mode = ("fresh" if self.plate is None else "reconfigured" if model_changed
+                    else "reprompted" if prompt_changed else "reseeded")
             self.fade = ((frame, self.plate[-1], target)
-                         if self.plate and not prompt_changed and self.fade_frames > 1 else None)
+                         if self.plate and not (prompt_changed or model_changed) and self.fade_frames > 1 else None)
             self.last_seed = seed
         else:
             target = self.plate[-1]
@@ -293,6 +319,7 @@ class Redetail:
         return target, mode, progress
 
     def render(self, source, config, context, masks=()):
+        model_changed = self._refresh_model(config, 1 + len(masks)) or self.model_dirty
         frame = getattr(context, "frame", None)
         seconds = getattr(context, "source_seconds", None)
         controls = {k: config.get(k, default) for k, default in DEFAULTS.items()}
@@ -351,7 +378,8 @@ class Redetail:
                 self.texture_cache.clear()
             locked = bool(self.texture_cache)
             generated, mode, progress = self._plate_sample(
-                source, reduced, mask, frame, seconds, seed, prompt_changed)
+                source, reduced, mask, frame, seconds, seed, prompt_changed, model_changed)
+            self.model_dirty = False
             self.last_prompt_mix = mix
             delta = np.asarray(generated, dtype=np.float32) - np.asarray(source)[..., :3]
             self.sample = dict(frame=frame, input_size=list(source.size), reduced_size=list(small),
@@ -382,6 +410,7 @@ class Redetail:
             if prior is not None and frame == index + 1 and stability and seed[:2] == self.last_seed[:2]:
                 delta, mode, carried = _align(previous, pixels, correction, delta, stability, prior_mask)
         result = _compose(source, delta, reduced, controls, mask)
+        self.model_dirty = False
         self.last_seed = seed
         self.last_prompt_mix = mix
         self.previous = (frame, seconds, pixels, delta, stability, mask) if frame is not None else None

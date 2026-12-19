@@ -139,6 +139,9 @@ def validate_detail_motion(config, base_validator):
 
 
 def _active(config, prop):
+    if prop == "refinement.options.control_scale" and _lookup(config, "refinement.options.controlnets"):
+        # Explicit selections carry their own scales; this is the legacy Tile scale.
+        return False
     if prop in ("lod_structure_strength", "lod_detail_strength"):
         return bool(config.get("refinement")) and config.get("strategy") != "tiled" and (
             config.get("lod_generation", "structure_detail" if config.get("lod_reveal") != "cadence"

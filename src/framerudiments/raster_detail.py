@@ -21,6 +21,7 @@ from .raster_lod_fade import (
     blend_depth_views, depth_fade_weight, depth_for_zoom, frame_depth_weights,
 )
 from .raster_detail_controls import MAX_SEED, META, detail_profile, validate_detail_motion
+from .raster_conditioning import normalize_source_controlnets, source_controlnets
 from .raster_depth_tree import BRANCH_KEY, DepthLineage, RasterDepthTree
 from .raster_detail_composite import add_detail, detail_plane, overlay_colour
 from .raster_locked_zoom import crop_view, distance_fallback, first_handoff, layer_for_zoom
@@ -88,6 +89,7 @@ REF_OPTIONS = frozenset(
         "steps",
         "guidance",
         "control_scale",
+        "controlnets",
         "seed",
         "prompt",
         "negative_prompt",
@@ -237,6 +239,7 @@ def _validate_effective(config, *, branching=False):
             raise ValueError("RasterMoves refinement requires a refiner ID")
         fields(refiner.get("options", {}), REF_OPTIONS, "RasterMoves refinement options")
         ref_opts = refiner.get("options", {})
+        source_controlnets(refiner)
         for key in ("prompt", "negative_prompt", "prompt_to", "negative_prompt_to"):
             if key in ref_opts and not isinstance(ref_opts[key], str):
                 raise ValueError(f"RasterMoves {key} must be text")
@@ -367,7 +370,7 @@ class RasterMovesSession:
         self.make_refiner = config_refiner
         self.session = dict(self.config.get("session", {}))
         self.session.setdefault("offline", True)
-        self.refinement = dict(self.config.get("refinement") or {})
+        self.refinement = normalize_source_controlnets(deepcopy(self.config.get("refinement") or {}))
         self.depth_step = self.config.get("depth_step", DEFAULT_DEPTH_STEP)
         self.options = dict(self.config.get("upscale", {}))
         if not self.options.keys() & {"scale", "width", "height", "long_edge"}:
@@ -410,7 +413,13 @@ class RasterMovesSession:
             if mask_identity != self._mask_identity:
                 self.mask = read_mask(mask_path)
                 self._mask_identity = mask_identity
-            refiner_identity = {k: v for k, v in self.refinement.items() if k != "options"}
+            # A different ordered model stack requires new resident weights.
+            # Scale, guidance windows and preprocessing still reuse those weights.
+            controls = self.refinement.get("options", {}).get("controlnets", ())
+            refiner_identity = (
+                {k: v for k, v in self.refinement.items() if k != "options"},
+                tuple(selection["model"] for selection in controls),
+            )
             if self.refiner is not None and refiner_identity == self._refiner_identity:
                 # Native options are validated against the chosen spec without
                 # discarding resident weights when only strength/seed etc move.
@@ -961,6 +970,7 @@ def _stack_identity(config):
         upscale["scale"] = config.get("depth_step", DEFAULT_DEPTH_STEP)
     refinement = deepcopy(config.get("refinement"))
     if refinement:
+        normalize_source_controlnets(refinement)
         options = dict(
             strength=0.22,
             steps=40,
