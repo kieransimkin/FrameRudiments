@@ -1,0 +1,230 @@
+diff --git a/examples/prompted-cover-flight/README.md b/examples/prompted-cover-flight/README.md
+index 996837f..8ce50ec 100644
+--- a/examples/prompted-cover-flight/README.md
++++ b/examples/prompted-cover-flight/README.md
+@@ -9,3 +9,5 @@ python examples/prompted-cover-flight/render.py --source cover.png --recipe exam
+ Install FrameRudiments with its raster detail dependencies and install FFmpeg on PATH. Point the recipe at your provisioned RasterMoves model cache. The supplied recipe assumes an opaque square cover, a CUDA device, Real-ESRGAN and SD 1.5 Tile. Use an empty output filename; the script does not overwrite a prior export. This example uses an estimated 140 BPM and does not add a soundtrack. Author keyframe times in seconds, or derive them from the song's verified beat grid before creating the recipe.
+ 
+ Use absolute centre positions in the range 0–1 and a single camera timeline. Prompt switches at 1× leave the original cover unchanged and apply to descendants only. Keep any moving viewport inside the image. Use adjacent full-view depth blending over one scale octave; no in-frame regional fade and no unrelated patch overlays. At each return, check the decoded video for coverage and visible joins. Inspect the JSON receipt for the chosen strategy, per-depth coverage, and real tile generation.
++
++Before starting the encoder, the script checks the native dependencies, the requested CUDA device and the FFmpeg encoder. Follow `<output stem>.status.json` for preflight, generation, encoding and verification. A rejected tile stops the export; it is never replaced with an unrefined tile or passed to an encoder as a finished render. Dependent steps can use `wait_for_render(output, timeout=...)` from the example to get a verified file, a terminal error, or a bounded timeout. Do not poll the working MP4. Use a new output name after failure so the previous receipt remains available.
+diff --git a/examples/prompted-cover-flight/render.py b/examples/prompted-cover-flight/render.py
+index 3a70be5..0bef061 100644
+--- a/examples/prompted-cover-flight/render.py
++++ b/examples/prompted-cover-flight/render.py
+@@ -2,9 +2,13 @@
+ 
+ import argparse
+ from contextlib import closing
++from importlib import import_module
+ import json
++import os
+ from pathlib import Path
++import shutil
+ import subprocess
++import time as wall_clock
+ from types import SimpleNamespace
+ 
+ from PIL import Image, ImageOps
+@@ -40,8 +44,91 @@ def graph_spec(camera, rastermoves):
+     }
+ 
+ 
++def status_path(output):
++    return output.with_suffix(".status.json")
++
++
++def write_status(output, state, stage, **details):
++    path = status_path(output)
++    temporary = path.with_suffix(".tmp")
++    temporary.write_text(json.dumps({"state": state, "stage": stage, **details}), encoding="utf-8")
++    temporary.replace(path)
++
++
++def wait_for_render(output, *, timeout=1800, interval=1):
++    """Wait for a verified render without interpreting stdout or a partial MP4."""
++    if timeout <= 0 or interval <= 0:
++        raise ValueError("Render wait timeout and poll interval must be positive")
++    deadline = wall_clock.monotonic() + timeout
++    last_stage = "not started"
++    while True:
++        path = status_path(output)
++        try:
++            receipt = json.loads(path.read_text(encoding="utf-8"))
++        except FileNotFoundError:
++            receipt = {}
++        last_stage = receipt.get("stage", last_stage)
++        if receipt.get("state") == "failed":
++            raise RuntimeError(
++                f"Render failed during {last_stage}: {receipt.get('error', 'unknown failure')}"
++            )
++        if receipt.get("state") == "complete":
++            if not output.is_file():
++                raise RuntimeError("Render reported completion but its output is missing")
++            return output
++        remaining = deadline - wall_clock.monotonic()
++        if remaining <= 0:
++            raise TimeoutError(f"Render did not complete in {timeout:g}s (last stage: {last_stage})")
++        wall_clock.sleep(min(interval, remaining))
++
++
++def preflight(spec):
++    required = {
++        "numpy": "NumPy",
++        "scipy.ndimage": "SciPy (required for continuous depth)",
++        "rastermoves.refinement.api": "RasterMoves and its refinement runtime",
++    }
++    for module, label in required.items():
++        try:
++            import_module(module)
++        except ImportError as exc:
++            raise RuntimeError(f"Missing {label}: {exc}") from exc
++    ffmpeg = shutil.which("ffmpeg")
++    if ffmpeg is None:
++        raise RuntimeError("FFmpeg is not on PATH")
++    encoders = subprocess.run(
++        [ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, check=True, timeout=15
++    ).stdout
++    if not any("libx264" in row.split() for row in encoders.splitlines()):
++        raise RuntimeError("FFmpeg does not provide the libx264 encoder")
++    settings = spec["nodes"][1]["rastermoves_zoom"]
++    for group in ("session", "refinement"):
++        device = settings.get(group, {}).get("device", "")
++        if device.startswith("cuda"):
++            torch = import_module("torch")
++            if not torch.cuda.is_available():
++                raise RuntimeError(f"CUDA requested for {group}, but not available")
++    return ffmpeg
++
++
+ def render(source, recipe, output, *, size, fps):
+-    """Render at the authored sample times and publish only a fully decoded file."""
++    """Record an explicit terminal outcome for downstream jobs."""
++    partial = output.with_name(output.stem + ".working.mp4")
++    if partial.exists() or output.exists() or status_path(output).exists():
++        raise FileExistsError("Choose a fresh output filename")
++    with output.with_suffix(".claim").open("x", encoding="utf-8") as claim:
++        claim.write(str(os.getpid()))
++    status = {"stage": "preflight"}
++    write_status(output, "running", status["stage"])
++    try:
++        _render(source, recipe, output, partial, size=size, fps=fps, status=status)
++    except BaseException as exc:
++        write_status(output, "failed", status["stage"], error=str(exc) or type(exc).__name__)
++        raise
++    write_status(output, "complete", "verified")
++
++
++def _render(source, recipe, output, partial, *, size, fps, status):
+     spec = graph_spec(recipe["camera"], recipe["rastermoves"])
+     duration = float(recipe["duration"])
+     count = round(fps * duration)
+@@ -53,11 +140,11 @@ def render(source, recipe, output, *, size, fps):
+         base = ImageOps.fit(image.convert("RGBA"), (size, size), method=Image.Resampling.LANCZOS)
+     if base.getchannel("A").getextrema() != (255, 255):
+         raise ValueError("Supply opaque cover artwork")
+-    partial = output.with_name(output.stem + ".working.mp4")
+-    if partial.exists() or output.exists():
+-        raise FileExistsError("Choose a fresh output filename")
++    ffmpeg = preflight(spec)
++    status["stage"] = "generating"
++    write_status(output, "running", status["stage"], frame=0, frame_count=count)
+     command = [
+-        "ffmpeg",
++        ffmpeg,
+         "-nostdin",
+         "-v",
+         "error",
+@@ -103,20 +190,28 @@ def render(source, recipe, output, *, size, fps):
+                 encoder.stdin.write(view.convert("RGB").tobytes())
+                 report = graph.rastermoves_reports().get("flight", {})
+                 if report.get("new_tiles") or frame % fps == 0 or frame == count - 1:
++                    write_status(output, "running", status["stage"], frame=frame + 1, frame_count=count)
+                     receipts.append({"frame": frame, "seconds": time, **report})
+                     print(f"Frame {frame + 1}/{count}: {report.get('generated_tiles', 0)} tiles", flush=True)
+                 if report.get("strategy") == "timeline":
+                     newest = report
+             encoder.stdin.close()
+-            if encoder.wait():
++            status["stage"] = "encoding"
++            write_status(output, "running", status["stage"], frame=count, frame_count=count)
++            if encoder.wait(timeout=60):
+                 raise RuntimeError("Video encoder failed")
+         except BaseException:
+-            encoder.kill()
++            if encoder.poll() is None:
++                encoder.kill()
+             raise
+     if not newest.get("generated_tiles"):
+         raise RuntimeError("The authored flight never generated any detail")
++    status["stage"] = "decoding for verification"
++    write_status(output, "running", status["stage"])
+     subprocess.run(
+-        ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(partial), "-f", "null", "-"], check=True
++        [ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", str(partial), "-f", "null", "-"],
++        check=True,
++        timeout=max(60, duration * 4),
+     )
+     output.with_suffix(".report.json").write_text(
+         json.dumps(
+diff --git a/tests/test_prompted_cover_flight.py b/tests/test_prompted_cover_flight.py
+index 2cbae9a..c9e228b 100644
+--- a/tests/test_prompted_cover_flight.py
++++ b/tests/test_prompted_cover_flight.py
+@@ -53,3 +53,56 @@ def test_prompted_flight_rejects_single_patch_reveal(recipe):
+     mod = runpy.run_path(str(EXAMPLE / "render.py"))
+     with pytest.raises(ValueError, match="scale-based"):
+         mod["graph_spec"](recipe["camera"], dict(recipe["rastermoves"], lod_region_pixels=100))
++
++
++def test_preflight_failure_reaches_dependent_job_without_partial_file(recipe, tmp_path, monkeypatch):
++    mod = runpy.run_path(str(EXAMPLE / "render.py"))
++    source = tmp_path / "source.png"
++    Image.new("RGB", (64, 64), "#a35c18").save(source)
++    output = tmp_path / "flight.mp4"
++
++    def missing(_):
++        raise RuntimeError("Missing SciPy")
++
++    monkeypatch.setitem(mod["render"].__globals__, "preflight", missing)
++    with pytest.raises(RuntimeError, match="Missing SciPy"):
++        mod["render"](source, recipe, output, size=64, fps=24)
++    with pytest.raises(RuntimeError, match="failed during preflight: Missing SciPy"):
++        mod["wait_for_render"](output)
++    assert not output.exists()
++    assert not (tmp_path / "flight.working.mp4").exists()
++
++
++def test_dependent_job_times_out_instead_of_accepting_partial(tmp_path):
++    mod = runpy.run_path(str(EXAMPLE / "render.py"))
++    output = tmp_path / "flight.mp4"
++    (tmp_path / "flight.working.mp4").write_bytes(b"incomplete")
++    mod["write_status"](output, "running", "generating")
++    with pytest.raises(TimeoutError, match="last stage: generating"):
++        mod["wait_for_render"](output, timeout=0.02, interval=0.005)
++
++
++def test_rejected_tile_is_a_terminal_failure_not_a_success(recipe, tmp_path, monkeypatch):
++    mod = runpy.run_path(str(EXAMPLE / "render.py"))
++    output = tmp_path / "flight.mp4"
++
++    def reject(*args, status, **kwargs):
++        status["stage"] = "generating"
++        raise RuntimeError("Safety checker flagged a tile")
++
++    monkeypatch.setitem(mod["render"].__globals__, "_render", reject)
++    with pytest.raises(RuntimeError, match="flagged a tile"):
++        mod["render"](tmp_path / "source.png", recipe, output, size=64, fps=24)
++    with pytest.raises(RuntimeError, match="failed during generating: Safety checker"):
++        mod["wait_for_render"](output)
++    assert not output.exists()
++
++
++def test_consumer_gets_only_verified_output(tmp_path):
++    mod = runpy.run_path(str(EXAMPLE / "render.py"))
++    output = tmp_path / "flight.mp4"
++    mod["write_status"](output, "complete", "verified")
++    with pytest.raises(RuntimeError, match="output is missing"):
++        mod["wait_for_render"](output)
++    output.write_bytes(b"verified fixture")
++    assert mod["wait_for_render"](output) == output

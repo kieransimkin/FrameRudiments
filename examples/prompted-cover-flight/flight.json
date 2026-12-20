@@ -1,4 +1,5 @@
 {
+  "generation_contract": {"geometry":"timeline_tiles","detail_control":"denoise_strength","tile_core_pixels":[512,512]},
   "duration": 10.285714285714285,
   "camera": {
     "clock": "output_seconds",
