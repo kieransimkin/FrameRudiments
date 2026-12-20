@@ -8,7 +8,7 @@ from PIL import Image
 import pytest
 
 from framerudiments import Compositor, Project
-from framerudiments.ai_redetail import _align
+from framerudiments.ai_redetail import _align, _working_geometry
 from framerudiments.effect_graph import EffectGraph
 from framerudiments.effect_graph_gpu import GPUUnsupported
 from framerudiments.raster_detail import RasterMovesSession
@@ -46,6 +46,7 @@ def calls(monkeypatch):
 
 
 @pytest.mark.parametrize("settings", [
+    {"ai_supersample": 0}, {"ai_supersample": 3}, {"ai_supersample": True}, {"ai_supersample": 1.5},
     {"ai_passes": 0}, {"ai_passes": True}, {"ai_stability": -1}, {"ai_detail": float("nan")},
     {"ai_structure": 1.1}, {"ai_promote": -1}, {"ai_mix": 3}, {"ai_reset_frames": [1, -1]},
     {"ai_reset_frames": "3"}, {"ai_passes": 4, "rastermoves": {"depth_step": 4}},
@@ -69,7 +70,7 @@ def test_reduces_whole_frame_and_promotes_each_pass_without_moving_corners(calls
     image.paste((140, 65, 80, 255), (0, 0, 20, 20))
     image.paste((20, 110, 80, 255), (80, 43, 101, 63))
     saved = image.tobytes()
-    g = EffectGraph(spec(ai_promote=0, ai_structure=1))
+    g = EffectGraph(spec(ai_promote=0, ai_structure=1, ai_supersample=1))
     out = draw(g, image)
     assert image.tobytes() == saved and image.size == out.size
     assert [x.size for x in calls] == [(26, 16), (52, 32)]
@@ -375,7 +376,8 @@ def test_plate_excludes_protected_actor_and_tracks_new_mask_on_every_frame(calls
         assert len(calls) == 2
 
 
-def test_reimagine_renders_full_resolution_shapes_and_keeps_depth_prompts(calls, monkeypatch):
+@pytest.mark.parametrize("supersample, expected_scale", [(None, 2), (1, 1)])
+def test_reimagine_renders_full_resolution_shapes_and_keeps_depth_prompts(calls, monkeypatch, supersample, expected_scale):
     stages = []
 
     def paint(self, image, mask, *, coordinates):
@@ -388,10 +390,13 @@ def test_reimagine_renders_full_resolution_shapes_and_keeps_depth_prompts(calls,
                lod_depth_settings={"1": dict(structure_strength=.25, detail_strength=0),
                                    "2": dict(structure_strength=.87, structure_prompt="glass",
                                              detail_strength=.45, detail_prompt="leading")})
-    with closing(EffectGraph(spec(ai_mode="reimagine", rastermoves=cfg, ai_structure=1, ai_promote=0))) as g:
+    override = {} if supersample is None else {"ai_supersample": supersample}
+    with closing(EffectGraph(spec(ai_mode="reimagine", rastermoves=cfg, ai_structure=1, ai_promote=0, **override))) as g:
         out = draw(g, Image.new("RGBA", (64, 48), "red"))
         assert out.getpixel((1, 1)) == (0, 255, 255, 255)
-        assert stages == [((32, 24), "woodland", .25), ((64, 48), "glass", .87), ((64, 48), "leading", .45)]
+        half = (32*expected_scale, 24*expected_scale)
+        full = (64*expected_scale, 48*expected_scale)
+        assert stages == [(half, "woodland", .25), (full, "glass", .87), (full, "leading", .45)]
 
 
 def test_three_clocks_and_live_motion_modulation_are_independent(calls):
@@ -450,3 +455,72 @@ def test_real_motion_drives_crossfade_from_clear_to_opaque_mask(project, calls):
             comp.frame(i, apply_quality=False)
             coverage.append(comp.evidence()["ai_redetail"]["art"]["mask_coverage"])
         assert abs(coverage[0] - coverage[1]) > .01
+
+
+
+@pytest.mark.parametrize("reference", ["frame", "plate"])
+@pytest.mark.parametrize("scale", [None, 1, 2])
+def test_reimagine_supersamples_before_compositing(monkeypatch, reference, scale):
+    pytest.importorskip("cv2")
+    sizes = []
+    def generate(self, reduced, size, *, seed):
+        sizes.append((reduced.size, size))
+        # Planar ramps makes it possible to exercise real downsampling and
+        # catch accidental changes to protected pixels independently.
+        result = Image.new("RGB", size, (189, 127, 91))
+        result.paste((180, 240, 94), (size[0]//2, 0, size[0], size[1]))
+        self.engine.generated_tiles += 1
+        return result
+    monkeypatch.setattr("framerudiments.ai_redetail.Redetail._generate", generate)
+    model = {"refinement": {"refiner": "sd15-tile", "options": {"prompt": "forest"}}}
+    opts = dict(ai_passes=2, ai_stability=0, ai_reference=reference, ai_mode="reimagine", rastermoves=model)
+    if scale is not None:
+        opts["ai_supersample"] = scale
+    want = scale or 2
+    im = Image.new("RGBA", (101, 63), (56, 80, 123, 255))
+    im.putpixel((1, 1), (33, 44, 55, 0))
+    im.putpixel((2, 1), (33, 44, 55, 115))
+    matte = Image.new("RGBA", im.size, "white")
+    matte.paste("black", (8, 0, 13, 63))
+    with closing(masked_graph(matte_channel="luminance", **opts)) as graph:
+        a = masked_draw(graph, im, matte, frame=0)
+        b = masked_draw(graph, im, matte, frame=1)
+        report = graph.rastermoves_reports()["art"]
+        working = (101*want, 63*want)
+        assert sizes == [((51,32) if want == 2 else (26,16), working)]
+        assert tuple(report["working_size"]) == working
+        assert report["ai_supersample"] == report["ai_supersample_requested"] == want
+        assert a.tobytes() == b.tobytes()
+        assert a.size == im.size and a.getchannel("A").tobytes() == im.getchannel("A").tobytes()
+        assert a.crop((8,0,13,63)).tobytes() == im.crop((8,0,13,63)).tobytes()
+        assert a.getpixel((1,1)) == im.getpixel((1,1))
+        assert a.getpixel((30,20)) != im.getpixel((30,20))
+        if reference == "plate":
+            assert graph.redetail_assets["art"].plate[-1].size == im.size
+
+
+def test_2x_budget_accounts_for_padding_and_keeps_output_geometry():
+    assert _working_geometry((3840,2160), 4, 2) == ((7680,4320),(1920,1080),2)
+    assert _working_geometry((3840,2160), 64, 2) == ((3840,2160),(60,34),1)
+    assert _working_geometry((7680,4320), 2, 2) == ((7680,4320),(3840,2160),1)
+
+
+
+@pytest.mark.parametrize("sampling", [None, 1])
+def test_enhance_still_defaults_to_2x_and_keeps_output_canvas(calls, sampling):
+    still = Image.new("RGBA", (101, 63), (60, 65, 80, 255))
+    still.paste((17, 43, 75, 0), (9, 9, 16, 16))
+    still.paste((32, 64, 82, 120), (41, 29, 45, 35))
+    override = {} if sampling is None else dict(ai_supersample=sampling)
+    fx = spec(ai_mode="enhance", ai_passes=1, ai_promote=0, ai_structure=1, **override)
+    with closing(EffectGraph(fx)) as graph:
+        out = graph.render({"frame": still})  # Still image: no temporal context.
+        scale = sampling or 2
+        info = graph.rastermoves_reports()["art"]
+        assert info["ai_supersample"] == info["ai_supersample_requested"] == scale
+        assert info["working_size"] == [101 * scale, 63 * scale]
+        assert [x.size for x in calls] == [(101,63) if scale == 2 else (51,32)]
+        assert out.size == still.size
+        assert out.getchannel("A").tobytes() == still.getchannel("A").tobytes()
+        assert out.getpixel((11,11)) == still.getpixel((11,11))
+        assert out.getpixel((60,60)) != still.getpixel((60,60))

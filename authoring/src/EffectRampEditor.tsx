@@ -23,10 +23,15 @@ function Generation({project,node,save}:Props){
   const [mode,setMode]=useState(String(node.ai_mode??'enhance'));
   return <details className="fr-ramp"><summary>Generation and background</summary>
     <form onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);
-      save(()=>withGeneration(project,node.id,String(data.get('reference')),mode,String(data.get('prompt')??''),String(data.get('promptTo')??'')));}}>
+      save(()=>withGeneration(project,node.id,String(data.get('reference')),mode,String(data.get('prompt')??''),String(data.get('promptTo')??''),String(data.get('sampling')??'auto')));}}>
       <label>Generation<select value={mode} onChange={e=>setMode(e.target.value)}>
         <option value="enhance">Enhance texture</option><option value="reimagine">Reimagine shapes and colour</option>
       </select></label>
+      <label>Internal render resolution<select name="sampling" defaultValue={String(node.ai_supersample??'auto')}>
+        <option value="auto">Default (2×)</option>
+        <option value="1">1× (faster)</option><option value="2">2× (more detail)</option>
+      </select></label>
+      <p>2× renders at double width and height, then downsamples to the same canvas. Large canvases can fall back to 1× to stay within the raster budget.</p>
       <label>Reference<select name="reference" defaultValue={String(node.ai_reference??'frame')}>
         <option value="frame">Each frame</option><option value="plate">Fixed background</option>
       </select></label>

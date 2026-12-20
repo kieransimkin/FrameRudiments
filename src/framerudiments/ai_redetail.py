@@ -14,12 +14,15 @@ from .raster_depth_generation import depth_settings, make_zoom_depth
 from .raster_detail import RasterMovesSession, validate_detail
 from .raster_detail_controls import MAX_SEED
 
+MAX_RASTER_SIDE = 16_384
+MAX_RASTER_PIXELS = 33_177_600
+
 DEFAULTS = dict(ai_mix=1., ai_structure=.85, ai_detail=1., ai_promote=.6, ai_stability=.82)
 BOUNDS = {name: (0, 2 if name == "ai_detail" else 1) for name in DEFAULTS}
 BOUNDS.update(dict.fromkeys(ai_seeds.CONTROLS, (0, MAX_SEED)))
 BOUNDS["ai_prompt_mix"] = (0, 1)
 FIELDS = frozenset(DEFAULTS) | ai_seeds.FIELDS | {
-    "rastermoves", "ai_passes", "ai_reset_frames", "ai_ramps", "ai_mode", "ai_reference", "ai_prompt_mix",
+    "rastermoves", "ai_passes", "ai_reset_frames", "ai_ramps", "ai_mode", "ai_reference", "ai_prompt_mix", "ai_supersample",
 }
 MASK_FIELDS = frozenset({"matte_channel", "invert", "mask_combine", "expand", "feather", "mask_opacity"})
 MODEL_FIELDS = {
@@ -57,6 +60,8 @@ def validate(config, count):
     for name, default in DEFAULTS.items():
         lo, hi = BOUNDS[name]
         number(config.get(name, default), name, minimum=lo, maximum=hi)
+    if "ai_supersample" in config:
+        integer(config["ai_supersample"], "ai_supersample", minimum=1, maximum=2)
     passes = integer(config.get("ai_passes", 2), "ai_passes", minimum=1, maximum=4)
     resets = config.get("ai_reset_frames", [])
     if not isinstance(resets, list):
@@ -82,6 +87,21 @@ def validate(config, count):
     ai_seeds.validate(config)
     if "ai_prompt_mix" in config or "ai_prompt_mix" in ramps:
         prompt_base(config)
+
+
+def _reduced_size(size, factor):
+    return tuple((n + factor - 1) // factor for n in size)
+
+
+def _working_geometry(size, factor, supersample):
+    """Bound the real padded generation raster, not just the final canvas."""
+    if supersample == 2:
+        working = tuple(n * 2 for n in size)
+        reduced = _reduced_size(working, factor)
+        w, h = (n * factor for n in reduced)
+        if max(w, h) <= MAX_RASTER_SIDE and w * h <= MAX_RASTER_PIXELS:
+            return working, reduced, 2
+    return size, _reduced_size(size, factor), 1
 
 
 def _align(previous, current, correction, fresh, stability, prior_mask=None):
@@ -214,6 +234,7 @@ class Redetail:
         self.passes = config.get("ai_passes", 2)
         self.factor = self.model.get("depth_step", 2) ** self.passes
         self.mode = config.get("ai_mode", "enhance")
+        self.supersample = config.get("ai_supersample", 2)
         self.reference = config.get("ai_reference", "frame")
         self.seed_target = config.get("ai_seed_target", "both")
         self.fade_frames = config.get("ai_seed_fade_frames", 0)
@@ -261,6 +282,12 @@ class Redetail:
             image = image.resize(size, Image.Resampling.LANCZOS)
         return image.convert("RGB")
 
+    def _generate_output(self, reduced, output_size, working_size, seed):
+        generated = self._generate(reduced, working_size, seed=seed)
+        if generated.size != output_size:
+            generated = generated.resize(output_size, Image.Resampling.LANCZOS)
+        return generated
+
     def _clear_plate(self):
         self.plate = self.plate_input = self.fade = None
         self.texture_cache.clear()
@@ -288,13 +315,14 @@ class Redetail:
         self.model_dirty = True
         return True
 
-    def _plate_sample(self, source, reduced, mask, frame, seconds, seed, prompt_changed, model_changed=False):
+    def _plate_sample(self, source, reduced, working_size, mask, frame, seconds, seed,
+                      prompt_changed, model_changed=False):
         if self.plate is None:
             self._clear_plate()
             self.plate_input = _plate_input(source, reduced, mask)
         mode = "plate"
         if self.plate is None or model_changed or prompt_changed or seed != self.last_seed:
-            target = self._generate(self.plate_input, source.size, seed=seed)
+            target = self._generate_output(self.plate_input, source.size, working_size, seed)
             mode = ("fresh" if self.plate is None else "reconfigured" if model_changed
                     else "reprompted" if prompt_changed else "reseeded")
             self.fade = ((frame, self.plate[-1], target)
@@ -334,13 +362,16 @@ class Redetail:
             )
         if frame is not None:
             integer(frame, "ai_redetail frame")
-        if max(source.size) > 16384 or source.width * source.height > 33_177_600:
+        if max(source.size) > MAX_RASTER_SIDE or source.width * source.height > MAX_RASTER_PIXELS:
             raise ValueError("ai_redetail exceeds the 8K raster budget")
         if any(layer.size != source.size for layer in masks):
             raise ValueError("ai_redetail masks must match the image dimensions")
         mask = np.asarray(matte_coverage(masks, config)) if masks else None
         seed = ai_seeds.stages(config)
-        info = dict(ai_seed=config.get("ai_seed"), ai_seed_target=self.seed_target,
+        working_size, small, scale = _working_geometry(source.size, self.factor, self.supersample)
+        info = dict(ai_supersample=scale, ai_supersample_requested=self.supersample,
+                    ai_supersample_limited=scale != self.supersample, working_size=list(working_size),
+                    ai_seed=config.get("ai_seed"), ai_seed_target=self.seed_target,
                     ai_structure_seed=seed[0], ai_detail_seed=seed[2],
                     mask_inputs=len(masks), mask_coverage=float(mask.mean()) / 255 if masks else 1.,
                     ai_mode=self.mode, ai_reference=self.reference)
@@ -362,8 +393,11 @@ class Redetail:
 
         # Pillow resizes RGBA in premultiplied space. Never give hidden RGB
         # or model-generated alpha ownership of the input silhouette.
-        small = tuple((n + self.factor - 1) // self.factor for n in source.size)
         reduced = source.resize(small, Image.Resampling.LANCZOS).convert("RGB")
+        # Compositing and the authored structure/texture bands stay in final
+        # canvas units. Only the generative reconstruction gets more samples.
+        compose_reference = reduced if scale == 1 else source.resize(
+            _reduced_size(source.size, self.factor), Image.Resampling.LANCZOS).convert("RGB")
         # Interpolate the model's text conditioning. Each changed sample starts
         # from the same clean plate input, never a blend of generated pixels.
         mix = controls.get("ai_prompt_mix", self.default_mix)
@@ -378,7 +412,7 @@ class Redetail:
                 self.texture_cache.clear()
             locked = bool(self.texture_cache)
             generated, mode, progress = self._plate_sample(
-                source, reduced, mask, frame, seconds, seed, prompt_changed, model_changed)
+                source, reduced, working_size, mask, frame, seconds, seed, prompt_changed, model_changed)
             self.model_dirty = False
             self.last_prompt_mix = mix
             delta = np.asarray(generated, dtype=np.float32) - np.asarray(source)[..., :3]
@@ -387,7 +421,7 @@ class Redetail:
                                seed_fade_progress=progress, reused_structure=locked,
                                detail_refresh=locked and mode == "reseeded",
                                model_calls=self.engine.generated_tiles - before, **info, **controls)
-            return _compose(source, delta, reduced, controls, mask)
+            return _compose(source, delta, compose_reference, controls, mask)
         pixels = np.asarray(source.convert("RGBa"))
         prior = self.previous
         if prior is not None:
@@ -403,13 +437,13 @@ class Redetail:
         if prior is not None and not changed_seed and stability == last_stability and np.array_equal(pixels, previous):
             delta, mode = correction, "held"
         else:
-            generated = self._generate(reduced, source.size, seed=seed)
+            generated = self._generate_output(reduced, source.size, working_size, seed)
             delta = np.asarray(generated, dtype=np.float32) - np.asarray(source)[..., :3]
             delta[pixels[..., 3] == 0] = 0
             mode = "fresh"
             if prior is not None and frame == index + 1 and stability and seed[:2] == self.last_seed[:2]:
                 delta, mode, carried = _align(previous, pixels, correction, delta, stability, prior_mask)
-        result = _compose(source, delta, reduced, controls, mask)
+        result = _compose(source, delta, compose_reference, controls, mask)
         self.model_dirty = False
         self.last_seed = seed
         self.last_prompt_mix = mix

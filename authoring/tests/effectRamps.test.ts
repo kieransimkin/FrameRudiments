@@ -63,3 +63,15 @@ test('conditioning curve preserves strength curves and both prompts',()=>{
   assert.ok(node.ai_ramps.ai_structure);
   assert.throws(()=>withGeneration(combined,id,'plate','reimagine','forest',''));
 });
+
+test('internal sampling override round-trips and auto restores the default',()=>{
+  const p=ai(),id=p.effect_graph.nodes[1].id;
+  const fast=withGeneration(p,id,'plate','reimagine','forest',undefined,'1');
+  assert.equal(fast.effect_graph.nodes[1].ai_supersample,1);
+  assert.equal(p.effect_graph.nodes[1].ai_supersample,undefined);
+  const unchanged=withGeneration(fast,id,'plate','reimagine','moss');
+  assert.equal(unchanged.effect_graph.nodes[1].ai_supersample,1);
+  const normal=withGeneration(fast,id,'plate','reimagine','forest',undefined,'auto');
+  assert.equal(normal.effect_graph.nodes[1].ai_supersample,undefined);
+  assert.throws(()=>withGeneration(p,id,'plate','reimagine','forest',undefined,'3'));
+});

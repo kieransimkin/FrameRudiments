@@ -54,7 +54,7 @@ export function withRamps(project:Document,id:string,changes:Partial<Record<Ramp
   return copy;
 }
 
-export function withGeneration(project:Document,id:string,reference:string,mode:string,prompt:string,promptTo?:string):Document{
+export function withGeneration(project:Document,id:string,reference:string,mode:string,prompt:string,promptTo?:string,sampling?:string):Document{
   const copy=structuredClone(project);
   const node=copy.effect_graph?.nodes.find((n:EffectNode)=>n.id===id);
   if(node?.type!=='ai_redetail'||!['frame','plate'].includes(reference)||!['enhance','reimagine'].includes(mode))
@@ -62,6 +62,9 @@ export function withGeneration(project:Document,id:string,reference:string,mode:
   if(reference==='frame'&&node.ai_seed_fade_frames)throw Error('Set the background seed crossfade to zero before selecting Each frame.');
   node.ai_reference=reference;
   node.ai_mode=mode;
+  if(sampling==='auto')delete node.ai_supersample;
+  else if(sampling==='1'||sampling==='2')node.ai_supersample=Number(sampling);
+  else if(sampling!==undefined)throw Error('Choose default, 1× or 2× internal rendering.');
   if(mode==='reimagine'){
     const model=node.rastermoves??={};
     if(!prompt.trim())throw Error('Describe the new scene before generating.');

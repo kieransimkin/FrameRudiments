@@ -98,6 +98,22 @@ for reconstruction, so the model still sees the entire frame. Only the final
 RGB correction is masked. The original alpha survives, including soft edges.
 The next moving frame rejects history from fully protected pixels.
 
+## Internal render resolution
+
+**Enhance** and **Reimagine** both render at **2× width and height** by default, for stills and video,
+downsampling with Lanczos before compositing. The exported dimensions,
+input alpha, and protected foreground pixels do not change. This works with
+**Each frame** and **Fixed background**; prompt/seed motion, ControlNet
+guidance and the normal temporal controls still use the same timeline.
+
+Under **Generation and background → Internal render resolution**, choose
+**1× (faster)** to skip supersampling. In JSON use `"ai_supersample": 1`.
+The override applies to either mode. Authored model and tile settings are unchanged. 2× may take longer
+and use more VRAM. If the padded 2× work image would exceed the 8K pixel
+budget, the effect uses 1× and reports this in
+`ai_supersample_requested`, `ai_supersample` and
+`ai_supersample_limited`; `working_size` records the actual canvas.
+
 ## Reimagine a background
 
 For a dramatic change on a locked camera, connect the scene and an inverted

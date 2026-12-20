@@ -33,3 +33,5 @@ Benchmark: 48 native prompt+guide samples, 9 native structure-seed samples (1842
 | Structure seed | Guide-aware multiband | 8.31 | 8.12 | 89% |
 
 Design references: [Burt and Adelson, multiresolution spline](https://persci.mit.edu/pub_abstracts/spline83_abs.html); [Ruder et al., temporal consistency with flow/occlusion](https://arxiv.org/abs/1604.08610); [Bonneel et al., Blind Video Temporal Consistency](https://perso.liris.cnrs.fr/nbonneel/consistency/). These options are lightweight adaptations, not reproductions of the papers.
+
+For an end-to-end shot (morphed guides, 2x diffusion, native intermediates, and detail-preserving finishing), see [WORKFLOW.md](WORKFLOW.md).
