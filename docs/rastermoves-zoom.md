@@ -504,6 +504,14 @@ camera can reverse or revisit that boundary without a sudden drop in detail.
 Existing projects use `"frames"` unless they opt in. With no frame fade,
 the renderer already uses the current zoom to blend neighbouring depths.
 
+## Standard workflow for prompted camera flights
+
+Use the [native prompted cover flight](../examples/prompted-cover-flight/) for
+prompt changes during zoom and pan. Its centred camera timeline plans swept
+coverage, and its depth tree changes only new child detail. Do not composite
+separate prompt crops over the base layer. Use the integrated renderer for a
+locked camera and planned timeline coverage for a moving camera.
+
 ## Branch the depth tree with a model keyframe
 
 Use `depth_tree` inside `rastermoves_zoom` when a model change should affect

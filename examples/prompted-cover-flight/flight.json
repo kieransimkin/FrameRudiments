@@ -1,0 +1,202 @@
+{
+  "duration": 10.285714285714285,
+  "camera": {
+    "clock": "output_seconds",
+    "mode": "hold",
+    "easing": "continuous",
+    "keyframes": [
+      {
+        "at": 0,
+        "zoom": 1,
+        "center": [
+          0.5,
+          0.5
+        ],
+        "easing": "smoothstep"
+      },
+      {
+        "at": 0.8571428571428571,
+        "zoom": 2.82842712474619,
+        "center": [
+          0.582460729495922,
+          0.47866726188957803
+        ]
+      },
+      {
+        "at": 1.7142857142857142,
+        "zoom": 8,
+        "center": [
+          0.605,
+          0.486875
+        ]
+      },
+      {
+        "at": 2.571428571428571,
+        "zoom": 2.82842712474619,
+        "center": [
+          0.5726864567616923,
+          0.5019393398282201
+        ]
+      },
+      {
+        "at": 3.4285714285714284,
+        "zoom": 1,
+        "center": [
+          0.5,
+          0.5
+        ],
+        "easing": "smoothstep"
+      },
+      {
+        "at": 4.285714285714286,
+        "zoom": 2.82842712474619,
+        "center": [
+          0.7129653710029519,
+          0.5827451660040609
+        ]
+      },
+      {
+        "at": 5.142857142857142,
+        "zoom": 8,
+        "center": [
+          0.794875,
+          0.59625
+        ]
+      },
+      {
+        "at": 6,
+        "zoom": 2.82842712474619,
+        "center": [
+          0.7227396437371816,
+          0.5594730880654188
+        ]
+      },
+      {
+        "at": 6.857142857142857,
+        "zoom": 1,
+        "center": [
+          0.5,
+          0.5
+        ],
+        "easing": "smoothstep"
+      },
+      {
+        "at": 7.7142857142857135,
+        "zoom": 2.82842712474619,
+        "center": [
+          0.34004325096839966,
+          0.5297365440327094
+        ]
+      },
+      {
+        "at": 8.571428571428571,
+        "zoom": 8,
+        "center": [
+          0.276875,
+          0.5559999999999999
+        ]
+      },
+      {
+        "at": 9.428571428571429,
+        "zoom": 2.82842712474619,
+        "center": [
+          0.33026897823416995,
+          0.5530086219713515
+        ]
+      },
+      {
+        "at": 10.285714285714285,
+        "zoom": 1,
+        "center": [
+          0.5,
+          0.5
+        ]
+      }
+    ]
+  },
+  "rastermoves": {
+    "session": {
+      "model": "4x-realesr-general-x4v3",
+      "native_scale": 4,
+      "backend": "spandrel",
+      "precision": "fp16",
+      "device": "cuda",
+      "offline": true
+    },
+    "upscale": {
+      "tile": 192,
+      "overlap": 20,
+      "tile_pad": 16
+    },
+    "refinement": {
+      "refiner": "sd15-tile",
+      "offline": true,
+      "device": "cuda",
+      "precision": "fp16",
+      "offload": "model",
+      "options": {
+        "steps": 10,
+        "guidance": 6,
+        "control_scale": 0.55,
+        "seed": 19412,
+        "tile": 512,
+        "overlap": 64,
+        "color_match": true
+      }
+    },
+    "residency": "resident",
+    "tile_size": 512,
+    "context_pad": 32,
+    "seam_blend": 32,
+    "cache_tiles": 192,
+    "lod_depth_settings": {
+      "1": {
+        "structure_strength": 0.12,
+        "detail_strength": 0.28
+      },
+      "2": {
+        "structure_strength": 0.3,
+        "detail_strength": 0.38
+      },
+      "3": {
+        "structure_strength": 0.46,
+        "detail_strength": 0.47
+      }
+    },
+    "depth_tree": {
+      "clock": "output_seconds",
+      "keyframes": [
+        {
+          "at": 0,
+          "set": {
+            "refinement": {
+              "options": {
+                "prompt": "Recursive copper fractal engravings, branching Mandelbrot spirals carved into the cybernetic iris, nested Fibonacci curls, gold filigree, dark teal channels"
+              }
+            }
+          }
+        },
+        {
+          "at": 3.4285714285714284,
+          "set": {
+            "refinement": {
+              "options": {
+                "prompt": "Glowing neural network, amber synapse nodes and branched luminous filaments, copper circuitry, fine cyan sparks, black-blue shadows"
+              }
+            }
+          }
+        },
+        {
+          "at": 6.857142857142857,
+          "set": {
+            "refinement": {
+              "options": {
+                "prompt": "Human soul reflected in the cybernetic iris, luminous living human eye, an ethereal face in warm golden light, delicate smoky amber ribbons, copper and dark teal"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
