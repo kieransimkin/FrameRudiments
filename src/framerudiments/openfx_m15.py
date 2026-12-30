@@ -20,6 +20,8 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
+from .asset_ipc import asset_file, asset_job
+
 SCHEMA = "framerudiments.openfx-filter.v1"
 RECEIPT_SCHEMA = "framerudiments.openfx-render.v1"
 MAX_PIXELS = 4096 * 4096
@@ -300,6 +302,7 @@ def _execute_worker(r, staging):
             process.close()
 
 
+@asset_job("openfx-render")
 def render(manifest, output):
     """Bounded, transactionally published offline OpenFX single-frame filter."""
     r = inspect(manifest)
@@ -347,6 +350,8 @@ def render(manifest, output):
                     raise ValueError("OpenFX output appeared while publishing")
                 os.link(source, destination)  # atomically publish no-overwrite
                 created.append(destination)
+            asset_file(target, kind="image")
+            asset_file(receipt_path, kind="data")
             return receipt
         except BaseException:
             for item in reversed(created):

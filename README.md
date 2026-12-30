@@ -39,6 +39,11 @@ soft shape masks, title motion, lighting, colour looks and beat-timed joins.
 through FrameRudiments' own authenticated local Socket.IO endpoint to
 [VibeFlow](https://github.com/kieransimkin/VibeFlow). The existing zoom-fragment
 workflow uses the RasterMoves Python package for its optional raster detail integration.
+Use matching VibeFlow producer/tray versions (0.3.4+ for stable progress cards);
+headless production retains the producer socket with `VIBEFLOW_AUTOSTART=0`.
+An older running tray may have a different local registry; upgrading source code
+alone does not verify desktop delivery. Notifications are best-effort and never
+replace output verification.
 [Depth-tree keyframes](docs/rastermoves-zoom.md#branch-the-depth-tree-with-a-model-keyframe)
 change RasterMoves settings for deeper zoom detail without replacing parent images.
 [Beat-synced AI camera flights](docs/rastermoves-zoom.md#choreograph-the-camera-to-the-beat)

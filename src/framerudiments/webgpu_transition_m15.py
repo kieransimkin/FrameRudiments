@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
+from .asset_ipc import asset_job
 from .gpu_dissolve_fixture import wire_parameters
 from .gstreamer_ingest_m15 import _probe_capture_parent, _publish_directory, _target_directory
 from .io import write_json
@@ -16,6 +17,7 @@ SCHEMA = LEGACY_SCHEMA
 RECEIPT = 'framerudiments.webgpu-transition-receipt.v1'
 
 
+@asset_job("webgpu-transition")
 def render_transition_batch(manifest, output, *, browser, runtime, mode, node=None):
     """Render a finite, pinned transition batch. No implicit CPU or GL fallback."""
     request = TransitionRequest.load(manifest)

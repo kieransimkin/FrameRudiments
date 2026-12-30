@@ -20,6 +20,8 @@ import tempfile
 
 from PIL import Image
 
+from .asset_ipc import asset_directory, asset_job
+
 REQUEST_SCHEMA = "framerudiments.vision-request.v1"
 RESULT_SCHEMA = "framerudiments.vision-estimate.v1"
 TASKS = frozenset({"segmentation", "relative_depth", "optical_flow"})
@@ -341,6 +343,7 @@ def _run_worker(command, *, timeout, cancelled):
         process.communicate()
 
 
+@asset_job("vision-inference")
 def infer(manifest, output, *, cancelled=None):
     """Time-limited subprocess; new-directory publication after independent checks."""
     import numpy as np
@@ -390,6 +393,7 @@ def infer(manifest, output, *, cancelled=None):
         # A directory rename is atomic on supported local filesystems, but not
         # a no-replace primitive; concurrent writers must use separate outputs.
         staging.rename(target)
+        asset_directory(target)
         return data
     finally:
         if staging.exists():

@@ -27,6 +27,7 @@ import wave
 
 from PIL import Image, ImageDraw
 
+from .asset_ipc import asset_file, asset_job
 from .compositor import Compositor
 from .effect_graph_gpu_memory import is_software_renderer
 from .preview_adaptive import AdaptiveController
@@ -627,6 +628,7 @@ Decode acknowledgements come from this Python harness; no browser paint or physi
 GPU mode records the actual native graph route and available driver memory hints; unavailable values remain unavailable. Software EGL does not qualify a physical adapter. External feedback-engine, encoded-output and human perceptual acceptance remain separate gates.</p></main></html>'''
 
 
+@asset_job("preview-profile")
 def run_profile(output, *, preset='standard', size='small', backend='cpu', revision=None,
                 max_seconds=180):
     if preset not in PRESETS or size not in SIZES or backend not in ('cpu', 'gpu'):
@@ -683,10 +685,12 @@ def run_profile(output, *, preset='standard', size='small', backend='cpu', revis
                                'rss_and_driver_memory': 'see per-session resources and gpu samples; unavailable is not zero'}
         report['receipt_sha256'] = canonical_digest(report)
         _atomic_json(output/'qualification.json', report)
+        asset_file(output/'qualification.json', kind='data')
         if report['status'] == 'passed':
             temporary = output/'index.html.tmp'
             temporary.write_text(gallery_html(report, frames), encoding='utf-8')
             os.replace(temporary, output/'index.html')
+            asset_file(output/'index.html', kind='data')
     if error:
         raise ProfileFailure(report['failure']['code']) from error
     return report

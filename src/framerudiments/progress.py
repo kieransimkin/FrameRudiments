@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from .storage_wait import storage_message
+from .asset_ipc import ProgressCue
 
 
 class ProgressReporter:
@@ -59,6 +60,7 @@ class ProgressReporter:
         self._pause_started = None
         self._paused_seconds = 0.0
         self._resume_phase = None
+        self._cue = ProgressCue("FrameRudiments render")
 
     def start(self, phase, *, completed_frames=0, finalized_frames=0):
         if self._thread is not None:
@@ -202,6 +204,8 @@ class ProgressReporter:
                     raise
                 # A Windows monitor can briefly hold the previous snapshot open.
                 time.sleep(0.05)
+        self._cue.report("running" if value["state"] == "paused" else value["state"],
+                         value["completed_frames"], value["total_frames"])
         eta = value["estimated_remaining_seconds"]
         eta_text = "unknown" if eta is None else f"{eta:.1f}s"
         storage_message(

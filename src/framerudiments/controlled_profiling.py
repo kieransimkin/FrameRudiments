@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 from PIL import Image
 
+from .asset_ipc import asset_file, asset_job
 from .audio_probes import DURATION, PROTOCOL, load_pcm, pcm_window
 from .io import sha256, write_json
 
@@ -73,6 +74,7 @@ def validate_job(job: dict) -> None:
         raise ValueError("Stimulus and trial disagree")
 
 
+@asset_job("profile-capture")
 def capture_condition(job: dict, *, factory=None) -> dict:
     validate_job(job)
     signature = job_signature(job)
@@ -158,6 +160,9 @@ def capture_condition(job: dict, *, factory=None) -> dict:
         if prior_profile_root is None:
             os.environ.pop("FRAMERUDIMENTS_BROWSER_PROFILE_ROOT", None)
         write_json(receipt_path, result)
+    if result["state"] == "captured":
+        for capture in result["captures"]:
+            asset_file(capture["output"]["path"], kind="image")
     return result
 
 

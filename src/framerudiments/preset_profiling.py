@@ -12,6 +12,7 @@ import subprocess
 from PIL import Image, ImageDraw, ImageFont
 
 from . import __version__, encoding
+from .asset_ipc import asset_file, asset_job
 from .compositor import Compositor
 from .io import file_ref, sha256, write_json
 from .preset_library import load_library
@@ -95,6 +96,7 @@ def _saved_job(path, signature):
     return data
 
 
+@asset_job("preset-profile")
 def profile_presets(
     suite_path,
     catalogue,
@@ -371,6 +373,9 @@ def profile_presets(
                     )
                     result["conditions"].append(receipt)
                     write_json(manifest_path, result)
+                    if receipt["state"] == "captured":
+                        for capture in receipt["captures"]:
+                            asset_file(capture["output"]["path"], kind="image")
                 result["complete"] = True
                 write_json(manifest_path, result)
             if prism_python:

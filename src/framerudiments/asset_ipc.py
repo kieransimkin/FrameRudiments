@@ -12,10 +12,12 @@ import mimetypes
 import os
 from pathlib import Path
 import stat
+from uuid import uuid4
 
 PRODUCER = "FrameRudiments"
 log = logging.getLogger(__name__)
 _seen = ContextVar("framerudiments_published_assets", default=None)
+_progress_unavailable = False
 
 
 def _moves():
@@ -26,12 +28,18 @@ def _moves():
         # A development checkout can still diagnose/render without telemetry.
         # The released FrameRudiments package requires VibeFlow.
         return None
+    except Exception as exc:
+        log.warning("VibeFlow unavailable (%s); output retained", type(exc).__name__)
+        return None
 
 
 def start():
     moves = _moves()
     if moves is not None:
-        return moves.ensure_service(producer=PRODUCER)
+        try:
+            return moves.ensure_service(producer=PRODUCER)
+        except Exception as exc:
+            log.warning("Producer monitoring failed (%s); output retained", type(exc).__name__)
     return None
 
 
@@ -95,7 +103,7 @@ def asset_file(path, *, kind=None, stage="final", name=None):
             return False
         path = Path(path).absolute()
         # Never expose private staging paths or temporary partial outputs.
-        if any(part.startswith((".fr-", ".pending-")) for part in path.parts) or path.name.startswith("."):
+        if any(part.startswith(".") for part in path.parts):
             return False
         if path.suffix.lower() in {".part", ".partial", ".tmp", ".lock"}:
             return False
@@ -187,3 +195,49 @@ def asset_directory(directory):
                     asset_file(path)
     except Exception as exc:
         log.warning("Asset directory monitoring failed (%s)", type(exc).__name__)
+
+
+class ProgressCue:
+    """Stable measured CUE updates; never make telemetry a render prerequisite.
+
+    VibeFlow 0.3.4 supports progress cards. Older producer/tray versions keep
+    their bitmap/asset transport; do not simulate progress or start a new tray.
+    """
+    def __init__(self, subject):
+        self.subject = subject
+        self.update_id = uuid4().hex
+        self.revision = 0
+
+    def report(self, state, value, maximum):
+        global _progress_unavailable
+        try:
+            from danceflow_vibeflow.cues import publish_cue
+            publish_cue(producer=PRODUCER, kind="render.progress",
+                        subject=self.subject, summary=f"{value}/{maximum} frames · {state}",
+                        evidence="measurement", progress={
+                            "update_id": self.update_id, "revision": self.revision,
+                            "state": state, "value": value, "maximum": maximum})
+        except (ImportError, TypeError):
+            if not _progress_unavailable:
+                log.warning("VibeFlow progress cards unavailable; use a matching 0.3.4+ producer and tray.")
+                _progress_unavailable = True
+        except Exception as exc:
+            log.warning("Progress monitoring failed (%s); rendering continues", type(exc).__name__)
+        finally:
+            self.revision += 1
+
+
+def generated_frame_array(pixels, frame):
+    """Convert a completed native float RGB frame for a live subscriber only."""
+    moves = _moves()
+    if moves is None:
+        return
+    try:
+        moves.ensure_service(producer=PRODUCER)
+        if moves.has_subscribers(producer=PRODUCER):
+            import numpy as np
+            from PIL import Image
+            with Image.fromarray(np.clip(np.rint(pixels), 0, 255).astype(np.uint8)) as image:
+                frame_output(image, frame)
+    except Exception as exc:
+        log.warning("Native frame monitoring failed (%s); output retained", type(exc).__name__)

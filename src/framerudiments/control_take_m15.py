@@ -11,6 +11,7 @@ from pathlib import Path
 import tempfile
 
 from .effect_graph_modulation import MAX_GRAPH_CONTROLS
+from .asset_ipc import asset_file
 from .io import fields, integer, number, parse_json
 from .preview_stream_contract import canonical_digest
 
@@ -226,6 +227,7 @@ class FiniteControlTake:
             os.link(pending, path)  # Atomic no-overwrite, as in the other M15 adapters.
         finally:
             Path(pending).unlink(missing_ok=True)
+        asset_file(path, kind="data")
         return {'path': str(path), 'sha256': self.sha256}
 
     @classmethod

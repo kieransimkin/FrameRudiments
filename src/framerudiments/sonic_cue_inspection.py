@@ -5,6 +5,7 @@ from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
+from .asset_ipc import asset_directory, asset_file, asset_job
 from .particle_timing import EPSILON
 from .project import Project
 from .sonic_pack_impact import PULSE_IMPACT_MODES
@@ -171,6 +172,7 @@ def _attach_video_clock(report, video, video_sha256, ffprobe):
     return spec
 
 
+@asset_job("cue-stills")
 def _write_cue_stills(report, spec, folder, names, ffmpeg):
     from .io import sha256
     from .preview_stream_profile import temporary_preflight
@@ -215,13 +217,14 @@ def _write_cue_stills(report, spec, folder, names, ffmpeg):
         index = dict(schema="framerudiments.artwork-cue-stills.v1", video_sha256=spec.sha256,
                      time_base=str(spec.time_base), cycle=report["cycle"], frames=frames)
         path = folder / "stills.json"
-        write_artwork_cues(path, index)
+        write_artwork_cues(path, index, _publish=False)
         owned.append(path)
     except BaseException:
         for path in reversed(owned):
             path.unlink(missing_ok=True)
         folder.rmdir()
         raise
+    asset_directory(folder)
     return index
 
 
@@ -265,7 +268,7 @@ def inspect_artwork_cues(path, *, cycle=1, layer_id=None, video=None, video_sha2
     return report
 
 
-def write_artwork_cues(path, document):
+def write_artwork_cues(path, document, *, _publish=True):
     import json
 
     path = Path(path)
@@ -277,3 +280,6 @@ def write_artwork_cues(path, document):
     except BaseException:
         path.unlink(missing_ok=True)
         raise
+
+    if _publish:
+        asset_file(path, kind="data")

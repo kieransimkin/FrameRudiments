@@ -8,6 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
 
+from .asset_ipc import asset_job
 from .gpu_dissolve_fixture import VULKAN_CASE_FORMAT, wire_parameters
 from .gstreamer_ingest_m15 import _probe_capture_parent, _publish_directory, _run, _target_directory
 from .gstreamer_m15 import _executable
@@ -256,6 +257,7 @@ def native_frames(parent, size, a, b, cases, *, device_index, device_class, comp
                         'compiler': compiler_version[0], 'shader_compiler': shader_version[0], **pins, **telemetry}
 
 
+@asset_job("vulkan-transition")
 def render_transition_batch(manifest, output, *, device_index, device_class, compiler=None,
                             shader_compiler=None, sdk_root=None, memory_budget=False, device_uuid=None):
     request = TransitionRequest.load(manifest)

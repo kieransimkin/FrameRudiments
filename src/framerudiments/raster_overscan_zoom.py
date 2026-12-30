@@ -13,12 +13,15 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from threading import Lock
+from time import monotonic
 from typing import Callable, Iterable
 
 import numpy as np
 from PIL import Image
 
 from .raster_pan_atlas import Rect, RegisteredTile
+from .asset_ipc import ProgressCue, generated_frame_array, start
 
 PLAN_SCHEMA = "framerudiments.registered-overscan-plan/1"
 CAMERA_SCHEMA = "framerudiments.registered-overscan-camera/1"
@@ -349,6 +352,8 @@ class OverscanCompositor:
                 raise ValueError("Expected real opaque RGB data at exact registered image dimensions.")
             tiles.append(RegisteredTile(depth.full_bounds, depth.zoom, image))
         self.tiles = tuple(tiles)
+        self._monitor_lock = Lock()
+        self._monitor = None
 
     def draw(self, view: Rect, size: tuple[int, int], camera_zoom: float):
         """Proof precedes every whole-image sample; a clipped child cannot be painted."""
@@ -387,6 +392,36 @@ class OverscanCompositor:
         """Sample an accepted geometry proof, with squared-RGB exposure integration."""
         if proof.geometry_sha256 != self.plan.sha256 or not 0 <= frame_index < len(proof.frames):
             raise ValueError("Coverage proof is for another geometry or frame range.")
+        with self._monitor_lock:
+            monitor = self._monitor
+            if monitor is None or monitor["proof"] is not proof or monitor["size"] != tuple(size):
+                monitor = {"proof": proof, "size": tuple(size), "done": set(),
+                           "cue": ProgressCue("FrameRudiments registered overscan"),
+                           "last": float("-inf"), "failed": False}
+                self._monitor = monitor
+                start()
+                monitor["cue"].report("running", 0, len(proof.frames))
+        try:
+            pixels = self._render_frame(proof, frame_index, size)
+        except BaseException:
+            with self._monitor_lock:
+                if not monitor["failed"] and len(monitor["done"]) < len(proof.frames):
+                    monitor["failed"] = True
+                    monitor["cue"].report("failed", len(monitor["done"]), len(proof.frames))
+            raise
+        with self._monitor_lock:
+            if not monitor["failed"] and frame_index not in monitor["done"]:
+                monitor["done"].add(frame_index)
+                count = len(monitor["done"])
+                now = monotonic()
+                complete = count == len(proof.frames)
+                if complete or count == 1 or now - monitor["last"] >= 1.0:
+                    generated_frame_array(pixels, proof.frames[frame_index].frame)
+                    monitor["cue"].report("completed" if complete else "running", count, len(proof.frames))
+                    monitor["last"] = now
+        return pixels
+
+    def _render_frame(self, proof, frame_index, size):
         frame = proof.frames[frame_index]
         # Revalidate all contributions first, including a forged/stale proof,
         # before any sample is rendered.

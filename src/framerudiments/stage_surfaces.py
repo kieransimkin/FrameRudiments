@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
+from .asset_ipc import asset_directory, asset_job
 from .encoding import binaries, probe
 from .io import fields, file_ref, integer, number, parse_json, sha256 as file_hash
 from .preview_stream_profile import temporary_preflight
@@ -259,6 +260,7 @@ def encode(ffmpeg, path, size, rate, source=None):
     return subprocess.Popen(args, stdin=subprocess.PIPE)
 
 
+@asset_job("stage-export")
 def export(layout_path, output, *, ffmpeg=None, ffprobe=None):
     layout_path, output = Path(layout_path).resolve(), Path(output).resolve()
     if output.exists():
@@ -396,6 +398,7 @@ def export(layout_path, output, *, ffmpeg=None, ffprobe=None):
         if output.exists():
             raise FileExistsError(output)
         work.rename(output)
+    asset_directory(output)
     return receipt
 
 

@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import tempfile
 
+from .asset_ipc import asset_file
 from .io import fields, integer, number, read_json, sha256
 
 SCHEMA = "framerudiments.note-timeline.v1"
@@ -167,4 +168,5 @@ class NoteTimeline:
             os.link(temporary, path)  # Atomic exclusive admission; never overwrite.
         finally:
             Path(temporary).unlink(missing_ok=True)
+        asset_file(path, kind="data")
         return {"path": str(path.resolve()), "sha256": sha256(path)}

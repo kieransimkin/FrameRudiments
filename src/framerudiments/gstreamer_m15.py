@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
+from .asset_ipc import asset_file, asset_job
 from .encoding import X264_PRESETS, binaries
 from .video_adapters import _digest, _json_file, _manifest, _pinned, _verify_export, _new_output
 
@@ -155,6 +156,7 @@ def pipeline(fps, width, height, *, bitrate_kbps=4000, preset="fast"):
             "faststart=true", "!", "filesink", "location=video.mp4"]
 
 
+@asset_job("gstreamer-encode")
 def encode_video(manifest, output, *, gst_launch=None, gst_inspect=None,
                  ffmpeg=None, ffprobe=None, bitrate_kbps=4000, preset="fast"):
     """Encode trusted local GStreamer pipeline, independently verify, atomically publish.
@@ -217,4 +219,6 @@ def encode_video(manifest, output, *, gst_launch=None, gst_inspect=None,
             if published:
                 target.unlink(missing_ok=True)
             raise
+        asset_file(target, kind="video")
+        asset_file(receipt_target, kind="data")
         return receipt

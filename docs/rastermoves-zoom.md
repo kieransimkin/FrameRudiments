@@ -1298,3 +1298,25 @@ To reproduce the previous implicit schedule on an older project, set
 one-based `lod_depth_settings` structure values of 0.05, 0.175, 0.30,
 0.425, 0.55 and 0.60. Keep any original overrides and refiner settings.
 Rebuild implicitly configured stacks when moving between versions.
+
+
+### Native output monitoring
+
+RasterMoves publishes accepted generated depth crops; FrameRudiments does not
+republish these source images. The native compositor publishes completed
+rendered camera previews (first, at most once per second thereafter, and last)
+using its own producer socket. Each prepared coverage proof and output size
+tracks distinct successfully rendered frame indices in one measured progress
+card. Repeated indices are not counted twice; partial sequences remain partial.
+A failed frame does not emit a completed preview or advance the count.
+Geometry `plan` and `prove` commands do no model or image work and do not
+publish generated-output notifications.
+
+VibeFlow 0.3.4+ provides native progress cards; older source environments retain
+bitmap/file delivery and log a clear missing-progress diagnostic. Producer
+and running tray must use a compatible local registry and version: an older
+0.3.0 tray does not discover a newer producer simply because both run on the
+same desktop. In headless environments set `VIBEFLOW_AUTOSTART=0` to suppress
+tray startup without disabling the producer socket. No workflow automatically
+installs or restarts the tray. Notifications are best-effort and not evidence
+of delivery, rendering correctness, encoding completion or artist approval.
