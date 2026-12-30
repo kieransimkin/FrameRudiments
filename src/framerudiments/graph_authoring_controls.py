@@ -17,6 +17,7 @@ from .effect_graph_style_contract import STYLE_DRIVER_LIMIT
 from .graph_authoring import _INVALID_NATIVE_INPUT, validate_authoring_graph
 from .modulation import modulation_descriptors
 from .motion import Motion, named_motion_descriptors, native_motion_names
+from .musical_timing import unit_value
 from .preview_native_renderer import NativePreviewRenderer
 from .preview_stream_contract import canonical_digest
 from .project import Project
@@ -292,10 +293,22 @@ def authoring_control_catalog(project, document, original, node, *, request_sha2
     controls = document.get('effect_graph_controls', [])
     fields = modulation_descriptors()
     fields['choices'] = {'type': 'choices', 'default': [], 'min_items': 2, 'max_items': 32}
+    parameters = _parameter_descriptors(graph, node)
+    authored = document
+    for segment in locations[node].path:
+        authored = authored[segment]
+    for row in parameters:
+        prop = row["property"]
+        if prop in {"timing.start_beat", "timing.duration_beats", "timing.period_beats", "timing.phase_beats"}:
+            value = authored.get("timing", {}).get(prop.split(".", 1)[1])
+            row["timing_units"] = ["beats", "ticks", "pips", "seconds", "frames"]
+            if isinstance(value, dict):
+                row["authored_value"] = deepcopy(value)
+                row["requires_unit_choice"] = True
     result = {
         'schema': CATALOG_SCHEMA, 'request_sha256': request_sha256,
         'node': next(row for row in targets if row['id'] == node),
-        'targets': targets, 'parameters': _parameter_descriptors(graph, node),
+        'targets': targets, 'parameters': parameters,
         'bindings': [{'index': index, 'config': deepcopy(row)} for index, row in enumerate(controls)
                      if row['node'] == node],
         'motions': _motion_catalog(project, original, document),
@@ -331,7 +344,7 @@ def _prepared(project_file, document, sidecars, validate_draft, temp_parent):
 def control_catalog_draft(project_file, draft, *, sidecars, node, validate_draft, temp_parent):
     """Read-only catalogue with the preview's pinned input/owned sidecar guard."""
     try:
-        original = Project.load(project_file).data
+        original = Project.load(project_file).authored_data
         with _prepared(project_file, draft, sidecars, validate_draft, temp_parent) as (project, report):
             result = authoring_control_catalog(project, draft, original, node,
                                                request_sha256=report['request_sha256'])
@@ -355,18 +368,39 @@ def _apply_parameter(document, graph, locations, node, operation, parameters):
     descriptor = next((row for row in parameters if row['property'] == prop), None)
     if descriptor is None or not descriptor['editable']:
         raise AuthoringControlError('parameter_readonly')
-    updated = graph.apply_control_values({(node, prop): operation['value']})
-    before, after = graph.nodes[node].config, updated.nodes[node].config
     location = locations[node]
     authored = document
     for segment in location.path:
         authored = authored[segment]
+    if prop in {"timing.start_beat", "timing.duration_beats", "timing.period_beats", "timing.phase_beats"}:
+        name = prop.split(".", 1)[1]
+        prior = authored.get("timing", {}).get(name)
+        value = operation['value']
+        if isinstance(value, dict):
+            unit_value(value, allow_anchor=name != "start_beat")
+            authored.setdefault("timing", {})[name] = deepcopy(value)
+            return  # Complete native candidate validation follows this edit.
+        if isinstance(prior, dict):
+            # Older numeric-only authoring clients must not flatten a unit
+            # merely by re-submitting the displayed resolved numeric value.
+            if value == graph.base_control_value(node, prop):
+                return
+            raise AuthoringControlError('parameter_readonly')
+    updated = graph.apply_control_values({(node, prop): operation['value']})
+    before, after = graph.nodes[node].config, updated.nodes[node].config
     for key in set(before) | set(after):
         if before.get(key) == after.get(key) and (key in before) == (key in after):
             continue
         if key in {'id', 'type', 'inputs'} or location.chain_output and key != 'opacity':
             raise AuthoringControlError('parameter_readonly')
-        if key in after:
+        if key == 'timing' and prop.startswith('timing.'):
+            # Preserve all neighbouring authored units when editing one key.
+            name = prop.split('.', 1)[1]
+            if name in after.get('timing', {}):
+                authored.setdefault('timing', {})[name] = deepcopy(after['timing'][name])
+            elif isinstance(authored.get('timing'), dict):
+                authored['timing'].pop(name, None)
+        elif key in after:
             authored[key] = deepcopy(after[key])
         else:
             authored.pop(key, None)
@@ -441,7 +475,7 @@ def edit_graph_draft(project_file, draft, *, sidecars, node, operation, validate
     try:
         if not isinstance(operation, dict) or not isinstance(operation.get('kind'), str):
             raise AuthoringControlError('edit_rejected')
-        original = Project.load(project_file).data
+        original = Project.load(project_file).authored_data
         identity = canonical_digest({'project': draft, 'sidecars': sidecars})
         candidate = deepcopy(draft)
         with _prepared(project_file, draft, sidecars, validate_draft, temp_parent) as (project, _report):

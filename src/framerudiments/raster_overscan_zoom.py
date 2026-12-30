@@ -22,6 +22,7 @@ from PIL import Image
 
 from .raster_pan_atlas import Rect, RegisteredTile
 from .asset_ipc import ProgressCue, generated_frame_array, start
+from .timeline import half_up
 
 PLAN_SCHEMA = "framerudiments.registered-overscan-plan/1"
 CAMERA_SCHEMA = "framerudiments.registered-overscan-camera/1"
@@ -313,8 +314,29 @@ def prove_coverage(plan: OverscanPlan, frames: Iterable[ExposureFrame]) -> Cover
 def prepare_camera_exposure(plan: OverscanPlan, pose_at: Callable[[float], CameraPose], *,
                             fps: float, first_frame: int, last_frame: int, apex_frame: int,
                             hold_end_frame: int | None = None, samples_per_interval: int = 3,
-                            wide_turns: tuple[int, ...] | None = None) -> CoverageProof:
-    """Freeze every physical fractional camera sample and prove full shot coverage first."""
+                            wide_turns: tuple[int, ...] | None = None,
+                            timing=None, hold_duration=None) -> CoverageProof:
+    """Freeze every physical fractional camera sample and prove full shot coverage first.
+
+    Authored boundary positions can use explicit musical unit objects with the
+    project's MusicalTiming; physical exposure still samples actual frame time.
+    """
+    def position(value):
+        if isinstance(value, dict):
+            if timing is None or timing.fps != fps:
+                raise ValueError("Musical camera boundaries require the matching project clock/FPS")
+            return half_up(timing.position(value) * timing.fps)
+        return value
+
+    first_frame, last_frame, apex_frame = map(position, (first_frame, last_frame, apex_frame))
+    hold_end_frame = position(hold_end_frame)
+    if wide_turns is not None:
+        wide_turns = tuple(map(position, wide_turns))
+    if hold_duration is not None:
+        if hold_end_frame is not None or timing is None or timing.fps != fps:
+            raise ValueError("Choose one hold boundary or duration with matching project clock/FPS")
+        from fractions import Fraction
+        hold_end_frame = apex_frame + timing.frames(hold_duration, start=Fraction(apex_frame) / Fraction(str(fps)))
     if type(first_frame) is not int or type(last_frame) is not int or last_frame < first_frame:
         raise ValueError("Invalid camera frame range.")
     if last_frame-first_frame > 120000:

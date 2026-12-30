@@ -11,6 +11,7 @@ from .beat_alignment import beat_alignment
 from .beat_timeline import load_beat_timeline
 from .word_timing import parse_word_lrc, word_frame_ledger, assign_words_to_lines
 from .output_quality import OutputQuality
+from .musical_timing import MusicalTiming, compile_project_timing
 
 
 class Project:
@@ -21,6 +22,7 @@ class Project:
 
     def __init__(self, data, base, *, project_path=None):
         self.base, self.path, self.data = Path(base), project_path, data
+        self.authored_data = data
         fields(
             data,
             {
@@ -78,10 +80,12 @@ class Project:
             if "effect_graph" not in data:
                 raise ValueError("effect_graph_backend requires effect_graph")
         from .raster_lod_fade import MAX_LOD_BLEND_FRAMES
-        self.rastermoves_lod_blend_frames = integer(data.get("rastermoves_lod_blend_frames", 0),
-                                                   "rastermoves_lod_blend_frames", maximum=MAX_LOD_BLEND_FRAMES)
-        if self.rastermoves_lod_blend_frames and "effect_graph" not in data:
-            raise ValueError("rastermoves_lod_blend_frames requires effect_graph")
+        authored_lod = data.get("rastermoves_lod_blend_frames", 0)
+        if not isinstance(authored_lod, dict):
+            self.rastermoves_lod_blend_frames = integer(authored_lod,
+                                                       "rastermoves_lod_blend_frames", maximum=MAX_LOD_BLEND_FRAMES)
+            if self.rastermoves_lod_blend_frames and "effect_graph" not in data:
+                raise ValueError("rastermoves_lod_blend_frames requires effect_graph")
         self.width = integer(data.get("width", 1080), "width", minimum=16, maximum=7680)
         self.height = integer(data.get("height", 1920), "height", minimum=16, maximum=7680)
         if self.width % 2 or self.height % 2:
@@ -145,12 +149,10 @@ class Project:
         self.frame_count = math.ceil(self.duration * self.fps)
         if self.frame_count > 10_000_000:
             raise ValueError("Render exceeds ten million frames")
-        self.fade = number(
-            self.audio.get("fade_seconds", 0.12 if self.purpose == "short" else 0),
-            "fade seconds",
-            minimum=0,
-            maximum=float(self.duration) / 2,
-        )
+        fade = self.audio.get("fade_seconds", 0.12 if self.purpose == "short" else 0)
+        if not isinstance(fade, dict):
+            self.fade = number(fade, "fade seconds", minimum=0, maximum=float(self.duration) / 2)
+            self.fade_out = self.fade
         cfg = data["clock"]
         fields(
             cfg,
@@ -209,6 +211,31 @@ class Project:
             grid = (beat_grid(self.ref(cfg["beat_grid"])["path"], source_sha256=self.audio_ref["sha256"])
                     if "beat_grid" in cfg else None)
             self.clock = BeatClock(bpm=cfg.get("bpm"), origin=cfg.get("origin", 0), beats=grid)
+        self.timing = MusicalTiming(self.clock, self.fps,
+                                    Fraction(self.start_sample, self.sample_rate),
+                                    Fraction(self.end_sample, self.sample_rate))
+        if isinstance(fade, dict):
+            # The two ends may have different measured local tempos. The
+            # authored beat span is the same, not the number of seconds.
+            self.fade = number(float(self.timing.duration(fade, start=0)), "fade in seconds",
+                               minimum=0, maximum=float(self.duration))
+            self.fade_out = number(float(self.timing.duration(fade, start=self.duration, backwards=True)),
+                                   "fade out seconds", minimum=0, maximum=float(self.duration))
+            if self.fade + self.fade_out > float(self.duration) + 1e-12:
+                raise ValueError("Endpoint fades exceed the selected programme")
+        data = compile_project_timing(data, self.timing)
+        if data is not self.data:
+            self.data = data
+            # Re-register the same pins, but resolve the actual authored timing.
+            if "effect_graph" in data:
+                self.effect_graph_spec = prepare_project_gl_transitions(self)
+                register_space_assets(self, self.effect_graph_spec)
+            self.stem_sources = {name: dict(motion) for name, motion in data.get("stem_sources", {}).items()}
+        if isinstance(authored_lod, dict):
+            self.rastermoves_lod_blend_frames = integer(data["rastermoves_lod_blend_frames"],
+                                                       "rastermoves_lod_blend_frames", maximum=MAX_LOD_BLEND_FRAMES)
+            if self.rastermoves_lod_blend_frames and "effect_graph" not in data:
+                raise ValueError("rastermoves_lod_blend_frames requires effect_graph")
         self.font_ref = self.ref(data["font"]) if "font" in data else None
         if (
             data.get("lyrics")
@@ -346,6 +373,7 @@ class Project:
                 ),
             },
             endpoint_fade_seconds=self.fade,
+            **({"endpoint_fade_out_seconds": self.fade_out} if isinstance(self.audio.get("fade_seconds"), dict) else {}),
             endpoint_fade_curve="qsin",
             lyrics=self.lyrics,
             cues=self.cues,

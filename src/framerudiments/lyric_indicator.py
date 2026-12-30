@@ -15,6 +15,7 @@ import random
 
 from PIL import Image, ImageDraw, ImageFilter
 
+from .musical_timing import resolve_event_frames, validate_event_span
 from .sprite_animation import SpriteSheet
 from .io import fields, integer, number
 from .motion import Motion
@@ -71,8 +72,8 @@ def _profile(row, label, time_factor=1):
         indicator_scale=number(
             row.get("indicator_scale", 1), f"{label} indicator scale", minimum=0.2, maximum=4
         ),
-        duration_frames=integer(
-            row.get("duration_frames", 12), f"{label} duration", minimum=1, maximum=240 * time_factor
+        duration_frames=validate_event_span(
+            row.get("duration_frames", 12), minimum=1, maximum=240 * time_factor
         ),
     )
     result["colour"] = rgba(row["colour"], f"{label} particle colour") if "colour" in row else None
@@ -80,6 +81,7 @@ def _profile(row, label, time_factor=1):
         rgba(row["indicator_colour"], f"{label} indicator colour") if "indicator_colour" in row else None
     )
     result["specified"] = set(row)
+    result["duration_spec"] = row.get("duration_frames", 12)
     return result
 
 
@@ -148,9 +150,9 @@ class WordIndicator:
         if self.position not in {"above", "below", "on"}:
             raise ValueError("Indicator position must be above, below or on")
         time_factor = getattr(project, "_time_sampling_factor", 1)
-        self.travel = integer(
-            config.get("travel_frames", 8), "indicator transition frames", maximum=120 * time_factor
-        )
+        self.travel_spec = config.get("travel_frames", 8)
+        self.travel = validate_event_span(self.travel_spec, maximum=120 * time_factor)
+        self._time_factor = time_factor
         self.travel_mode = config.get("travel_mode", "after_hit")
         if self.travel_mode not in {"after_hit", "between_words"}:
             raise ValueError("Indicator travel_mode must be after_hit or between_words")
@@ -267,11 +269,9 @@ class WordIndicator:
         self.rate = number(particle.get("rate", 12), "indicator particle rate", minimum=0, maximum=120)
         self.burst = integer(particle.get("burst_count", 14), "indicator particle burst", maximum=128)
         self.particle_size = number(particle.get("size", 5), "indicator particle size", minimum=1, maximum=30)
-        self.particle_lifetime = integer(
-            particle.get("lifetime_frames", 35),
-            "indicator particle lifetime",
-            minimum=1,
-            maximum=240 * time_factor,
+        self.particle_lifetime_spec = particle.get("lifetime_frames", 35)
+        self.particle_lifetime = validate_event_span(
+            self.particle_lifetime_spec, minimum=1, maximum=240 * time_factor
         )
         self.particle_speed = number(
             particle.get("speed", 1.7), "indicator particle speed", minimum=0, maximum=12
@@ -338,6 +338,8 @@ class WordIndicator:
             travel={
                 "mode": self.travel_mode,
                 "frames": self.travel,
+                **({"authored_span": self.travel_spec, "frames_is_history_bound": True}
+                   if isinstance(self.travel_spec, dict) else {}),
                 "arc_pixels": self.travel_arc,
                 "gap_policy": self.gap_policy,
                 "landing_authority": "next encoded word frame" if self.travel_mode == "between_words" else None,
@@ -410,7 +412,9 @@ class WordIndicator:
             following = self._next_words.get(key)
             if following is not None:
                 target_index = following["word_index"]
-                start = max(word["frame"], following["frame"] - self.travel)
+                travel = resolve_event_frames(self.project, self.travel_spec, following["frame"],
+                                              maximum=120 * self._time_factor, backwards=True)
+                start = max(word["frame"], following["frame"] - travel)
                 if frame >= start and 0 <= target_index < len(positions):
                     u = _unit((frame - start) / max(1, following["frame"] - start))
                     smooth = u * u * (3 - 2 * u)
@@ -419,7 +423,9 @@ class WordIndicator:
                     y = y + (target[1] - y) * smooth
                     arc = math.sin(math.pi * u) * self.travel_arc
         elif self.travel and i:
-            u = _unit((frame - word["frame"]) / self.travel)
+            travel = resolve_event_frames(self.project, self.travel_spec, word["frame"],
+                                          maximum=120 * self._time_factor)
+            u = _unit((frame - word["frame"]) / max(1, travel))
             smooth = u * u * (3 - 2 * u)
             before = positions[i - 1]
             x = before[0] + (x - before[0]) * smooth
@@ -439,10 +445,14 @@ class WordIndicator:
         return x + style["offset_x"], y, style
 
     def _recent(self, frame, kind):
-        duration = (self.on_word if kind == "word" else self.on_cue)["duration_frames"]
+        profile = self.on_word if kind == "word" else self.on_cue
         frames = self._event_frames[kind]
         index = bisect_right(frames, frame) - 1
-        if index < 0 or frame - frames[index] >= duration:
+        if index < 0:
+            return None
+        duration = resolve_event_frames(self.project, profile.get("duration_spec", profile["duration_frames"]), frames[index],
+                                        minimum=1, maximum=240 * self._time_factor)
+        if frame - frames[index] >= duration:
             return None
         return frames[index]
 
@@ -510,6 +520,10 @@ class WordIndicator:
         born, count = 0, 0
         first = max(0, frame - self.particle_lifetime + 1)
         for n in range(first, frame + 1):
+            lifetime = resolve_event_frames(self.project, self.particle_lifetime_spec, n,
+                                            minimum=1, maximum=240 * self._time_factor)
+            if frame - n >= lifetime:
+                continue
             centre = self._centre(n)
             if centre is None:
                 continue
@@ -545,7 +559,7 @@ class WordIndicator:
                     return born, count
                 rng = _sig(self.seed, n, ident)
                 age = frame - n
-                fade = (1 - age / self.particle_lifetime) ** 1.5
+                fade = (1 - age / lifetime) ** 1.5
                 theta = math.radians(-90 + (rng.random() - 0.5) * self.particle_spread)
                 velocity = self.particle_speed * (0.5 + rng.random())
                 px = x + math.cos(theta) * velocity * age + self.particle_wind * age * age * 0.5

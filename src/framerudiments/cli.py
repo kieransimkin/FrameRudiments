@@ -122,6 +122,11 @@ def main(argv=None):
     plan = commands.add_parser("plan", help="Validate pinned inputs and export the frame ledger")
     plan.add_argument("project")
     plan.add_argument("--output", required=True)
+    timing = commands.add_parser("timing", help="Resolve explicit musical or clock timing against a pinned project")
+    timing.add_argument("project")
+    timing.add_argument("--position", required=True, help='JSON time, e.g. {"beats":"3/2"}')
+    timing.add_argument("--duration", help='JSON span, e.g. {"ticks":24} or {"pips":96}')
+    timing.add_argument("--domain", choices=("source", "output"), default="output")
     artwork = commands.add_parser("inspect-artwork-cues", help="Find the native output frames for artwork cues")
     artwork.add_argument("project")
     artwork.add_argument("--cycle", type=int, default=1, help="One-based excerpt repeat; defaults to 1")
@@ -357,6 +362,22 @@ def main(argv=None):
                 print(json.dumps(result, indent=2, allow_nan=False))
             if args.require_video_match and not result["exported_video"]["exact_frame_grid"]:
                 raise ValueError("Exported video does not match the native frame grid; see the cue report")
+        elif args.command == "timing":
+            from .io import parse_json
+            from .musical_timing import TICKS_PER_BEAT, PIPS_PER_BEAT
+            from .timeline import half_up
+
+            project = Project.load(args.project)
+            value = project.timing.position(parse_json(args.position), domain=args.domain)
+            report = {"domain": args.domain, "seconds": float(value),
+                      "exact_seconds": str(value), "frame": half_up(value * project.fps),
+                      "ticks_per_beat": TICKS_PER_BEAT, "pips_per_beat": PIPS_PER_BEAT}
+            if args.duration is not None:
+                duration = parse_json(args.duration)
+                exact_span = project.timing.duration(duration, start=value, domain=args.domain)
+                report.update(duration_seconds=float(exact_span), exact_duration_seconds=str(exact_span),
+                              duration_frames=project.timing.frames(duration, start=value, domain=args.domain))
+            print(json.dumps(report, indent=2, allow_nan=False))
         elif args.command == "plan":
             output = __import__("pathlib").Path(args.output)
             if output.exists():

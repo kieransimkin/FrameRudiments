@@ -1320,3 +1320,15 @@ same desktop. In headless environments set `VIBEFLOW_AUTOSTART=0` to suppress
 tray startup without disabling the producer socket. No workflow automatically
 installs or restarts the tray. Notifications are best-effort and not evidence
 of delivery, rendering correctness, encoding completion or artist approval.
+
+
+For authored camera holds and push/pull boundaries, prefer beats when BPM
+or an actual beat map is available. The native compositor accepts
+`timing=project.timing` in `prepare_camera`, explicit unit objects at
+`first_frame`, `apex_frame`, `last_frame`, `hold_end_frame`, and optional
+`hold_duration={"beats":"1/2"}` in place of `hold_end_frame`. Explicit
+positions round once at the actual output clock; the hold span resolves at
+the apex. Keep the physical shutter at its specified frame/exposure
+interval. Native proof manifests retain the resolved integer boundary clock
+and actual fractional camera samples. Use the timing CLI to derive and
+record those resolved boundaries when authoring standalone proof JSON.

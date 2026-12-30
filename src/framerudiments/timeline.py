@@ -153,6 +153,23 @@ class BeatClock:
         index = max(0, min(len(self.beats) - 2, bisect_right(self.beats, source_seconds) - 1))
         return index + (source_seconds - self.beats[index]) / (self.beats[index + 1] - self.beats[index])
 
+    def beat_at_exact(self, source_seconds):
+        """Exact rational inverse of the established linear beat clock."""
+        value = Fraction(str(source_seconds))
+        if not self.beats:
+            return (value - Fraction(str(self.origin))) * Fraction(str(self.bpm)) / 60
+        beats = tuple(Fraction(str(t)) for t in self.beats)
+        index = max(0, min(len(beats) - 2, bisect_right(beats, value) - 1))
+        return index + (value - beats[index]) / (beats[index + 1] - beats[index])
+
+    def seconds_at_beat_exact(self, beat):
+        beat = Fraction(str(beat))
+        if not self.beats:
+            return Fraction(str(self.origin)) + beat * 60 / Fraction(str(self.bpm))
+        beats = tuple(Fraction(str(t)) for t in self.beats)
+        i = max(0, min(len(beats) - 2, math.floor(beat)))
+        return beats[i] + (beat - i) * (beats[i + 1] - beats[i])
+
     def smooth_beat_at(self, source_seconds):
         """Motion phase through the same anchors with continuous beat velocity."""
         if not self.beats:

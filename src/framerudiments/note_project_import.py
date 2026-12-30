@@ -97,7 +97,7 @@ def generate_midi_views(
     file = take.write(note_path)
     created_output = False
     try:
-        data = deepcopy(project.data)
+        data = deepcopy(project.authored_data)
         original = data.setdefault("layers", [])
         # Keep existing project instructions, soundtrack, and compositing; overlay a pin-verified view.
         common = dict(

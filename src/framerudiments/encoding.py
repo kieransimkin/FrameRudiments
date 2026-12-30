@@ -62,10 +62,10 @@ def audio_filters(project):
     if p.repeats > 1:
         filters += [f"aloop=loop={p.repeats - 1}:size={p.end_sample - p.start_sample}"]
     if p.fade:
-        filters += [
-            f"afade=t=in:st=0:d={p.fade:.12f}:curve=qsin",
-            f"afade=t=out:st={float(p.duration) - p.fade:.12f}:d={p.fade:.12f}:curve=qsin",
-        ]
+        filters.append(f"afade=t=in:st=0:d={p.fade:.12f}:curve=qsin")
+    fade_out = getattr(p, "fade_out", p.fade)
+    if fade_out:
+        filters.append(f"afade=t=out:st={float(p.duration) - fade_out:.12f}:d={fade_out:.12f}:curve=qsin")
     return ",".join(filters)
 
 

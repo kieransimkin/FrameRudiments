@@ -141,10 +141,11 @@ def validate_authoring_graph(project, *, request_sha256=None):
     """
     document = project.data
     present = 'effect_graph' in document
-    graph_hash = canonical_digest({'effect_graph': document.get('effect_graph'),
-                                   'effect_graph_controls': document.get('effect_graph_controls', [])}) if present else None
+    authored_document = getattr(project, 'authored_data', document)
+    graph_hash = canonical_digest({'effect_graph': authored_document.get('effect_graph'),
+                                   'effect_graph_controls': authored_document.get('effect_graph_controls', [])}) if present else None
     report = {'schema': SCHEMA, 'valid': True, 'graph_present': present,
-              'request_sha256': request_sha256 or canonical_digest({'project': document, 'sidecars': {}}),
+              'request_sha256': request_sha256 or canonical_digest({'project': authored_document, 'sidecars': {}}),
               'graph_sha256': graph_hash, 'sources': [], 'nodes': [], 'errors': [],
               'scope': {'rendered': False, 'gpu_context_opened': False, 'all_nodes': True,
                         'source_names': True, 'control_bindings': True}}

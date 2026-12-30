@@ -202,6 +202,15 @@ class BeatTimelineClock:
         source_frame = self._source_frame(source_seconds)
         return float(self.phase_pips_at_frame(source_frame) / 64)
 
+    def beat_at_exact(self, source_seconds):
+        return self.phase_pips_at_frame(Fraction(str(source_seconds)) * self.sample_rate) / 64
+
+    def seconds_at_beat_exact(self, beat):
+        ordinal = Fraction(str(beat)) + self.origin
+        i = max(0, min(len(self.anchors) - 2, bisect_right(self.beat_ordinals, ordinal) - 1))
+        a, b = self.anchors[i : i + 2]
+        return (a[1] + (ordinal - a[0]) * Fraction(b[1] - a[1], b[0] - a[0])) / self.sample_rate
+
     def smooth_beat_at(self, source_seconds):
         return self._smooth_phase.at(self._source_frame(source_seconds))
 

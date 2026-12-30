@@ -239,15 +239,18 @@ def _virtual_project(original, factor):
     # scale the time durations to keep the original seconds per transition.
     indicator = virtual.data.get("word_indicator")
     if isinstance(indicator, dict):
-        indicator["travel_frames"] = indicator.get("travel_frames", 8) * factor
+        if not isinstance(indicator.get("travel_frames"), dict):
+            indicator["travel_frames"] = indicator.get("travel_frames", 8) * factor
         particles = indicator.setdefault("particles", {})
-        particles["lifetime_frames"] = particles.get("lifetime_frames", 35) * factor
+        if not isinstance(particles.get("lifetime_frames"), dict):
+            particles["lifetime_frames"] = particles.get("lifetime_frames", 35) * factor
         particles["speed"] = particles.get("speed", 1.7) / factor
         particles["wind"] = particles.get("wind", 0) / (factor * factor)
         particles["gravity"] = particles.get("gravity", 0) / (factor * factor)
         for kind in ("on_word", "on_cue"):
             profile = particles.setdefault(kind, {})
-            profile["duration_frames"] = profile.get("duration_frames", 12) * factor
+            if not isinstance(profile.get("duration_frames"), dict):
+                profile["duration_frames"] = profile.get("duration_frames", 12) * factor
     for layer in virtual.data.get("layers", []):
         if layer.get("type") == "rudiment":
             layer["history_stride"] = min(120, layer.get("history_stride", 1) * factor)

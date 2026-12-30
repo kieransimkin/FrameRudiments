@@ -578,3 +578,105 @@ Fixed viewport and eligible bitmap cameras with RasterMoves zoom enabled
 default to coverage opacity and whole-frame-first depth generation. See the
 [RasterMoves controls](rastermoves-zoom.md) for one-based per-depth settings
 and compatibility modes.
+
+
+## Explicit musical timing
+
+Prefer musical timing whenever a justified BPM or pinned variable beat map
+exists. Numeric values in existing projects keep exactly their original
+seconds, frames, beats or pips. In supported authored timing fields, use a
+single explicit unit object:
+
+```json
+{"beats": "3/2"}
+{"ticks": 24}
+{"pips": 96}
+{"seconds": "3/4"}
+{"frames": 45}
+```
+
+The first three values are exactly 1.5 beats. Fractional beats, seconds and
+frames accept rational strings or finite numbers. Ticks and pips require
+integral counts; their sign is governed by the existing destination field.
+A position maps to an exact source or repeated-output clock, and a duration
+maps from the actual start through the **whole** pinned tempo interval.
+Encoded positions use the existing half-up endpoint rounding; duration in
+frames is the difference of the rounded endpoints.
+
+The ecosystem clocks are not interchangeable with MIDI PPQ:
+[DanceRudiments native 64 pips/beat](https://github.com/kieransimkin/DanceRudiments/blob/c6ae7ce2e02a010a70d9128f2449e13fdc7c9e98/README.md)
+exposes `PIPS_PER_BEAT` in its native Python binding;
+[DanceMoves 16 ticks/beat](https://github.com/kieransimkin/DanceMoves/blob/0811fcdc80e4e9816aa0c74124cbca0642ad6aa2/README.md)
+uses 4 pips per browser tick;
+[StemLab](https://github.com/kieransimkin/StemLab/blob/5160fd5c2d1029d209afdb7432b697007771034d/README.md)
+exports signed 64-pip phase and documented DanceMoves conversions;
+[TuneMoves](https://github.com/kieransimkin/TuneMoves/blob/d9c107edac5b9dfdc78d7d1e02063a1580f35f91/README.md)
+owns MIDI ticks separately. Explicit FrameRudiments ticks keep their exact
+integer duration or position (24 ticks = 1.5 beats); the separate browser
+DanceMoves CSS duration-rounding convention is not silently applied.
+
+Examples in a project:
+
+```json
+{
+  "audio": {"fade_seconds": {"beats": "1/2"}},
+  "rastermoves_lod_blend_frames": {"ticks": 8, "at": {"beats": 24}}
+}
+```
+
+Endpoint audio fades use the same specified musical span at both ends, so
+the two measured clock durations may differ on variable tempo. The LOD
+renderer uses a fixed encoded-frame history window: on a variable map,
+specify its explicit representative event anchor (here output beat 24).
+For a fixed-time preset transition, the event itself provides the anchor:
+
+```json
+{
+  "at_source_seconds": {"pips": 256},
+  "transition_seconds": {"ticks": 8},
+  "preset": "reviewed-preset"
+}
+```
+
+Source-position beat zero refers to the pinned grid's origin, while output
+positions use the selected excerpt start, including an exact concatenation
+of beat spans across repeats. ISF transition windows are excerpt-relative.
+Layer windows, sprite facing/variant keys, layer animation envelopes, score
+page windows, camera keyframes with a declared clock, visualiser preset
+switches, supported creative second/frame duration fields and native beat
+transition fields resolve explicit units using that established domain.
+For example, a native transition `"duration_beats":{"pips":96}` retains
+native beat-phase interpolation. Existing seconds/frames values continue
+to use their own interpolation and rounding rules. A musical duration with
+a known event/position needs no extra anchor. A variable-tempo fixed-span
+parameter without such a boundary must provide `"at":{"beats": ...}` (or
+one explicit clock position); it never silently uses the average BPM.
+Word indicator travel, trigger profiles and particle lifetime instead
+resolve at each actual word/cue/birth event (landing-bound travel backwards
+from the next word). Existing bounds remain enforced.
+
+```text
+framerudiments timing project.json --position '{"ticks":16}' --duration '{"pips":64}'
+framerudiments plan project.json --output plan.json
+```
+
+The timing CLI reports exact rational seconds and rounded encoded endpoints;
+`--domain source` selects the pinned source grid rather than output time.
+The plan uses the same actual project admission and preserves its original
+authored document. Native authoring control catalogues expose the allowed
+units and original tagged value for transition start/duration/period/phase;
+the draft editor avoids flattening other tagged fields when editing a
+numeric parameter. Numeric-only graphical clients may need an explicit
+unit editor before changing an existing tagged value; the API rejects an
+ambiguous overwrite rather than changing it silently.
+
+Use numeric clock time or frame counts for physical shutter/exposure,
+sample rates, imported measured analysis/MIDI/OTIO frame ledgers,
+technical timeouts, cache/chunk budgets and backend physics sampling
+intervals. Low-level APIs without a project clock cannot infer musical
+time; pass resolved values or the native MusicalTiming API. Fixed
+historical-frame filters such as LOD blending do not become per-trigger
+beat-phase filters just because their span is authored in beats. Their
+resolved interval is fixed at the explicit anchor. Existing native beat
+controls remain native. No already-authored numeric values, external timing
+receipts or immutable render jobs are rewritten.

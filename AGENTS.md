@@ -24,6 +24,18 @@ Future v* tags publish automatically after CI. Keep the pypi environment free
 of human reviewer gates; preserve tests, source/tag identity, checksum validation
 and immutable assets. New publication destinations still require user authority.
 
+## Prefer musical timing when BPM is known
+
+For authored blend, transition, fade, hold, cue, animation and camera durations
+prefer beat-based timing whenever a justified BPM or pinned beat map exists.
+Use explicit beats (including rational fractions), DanceMoves ticks (16/beat)
+or DanceRudiments pips (64/beat), not assumed MIDI ticks. Resolve variable tempo
+at the event boundary on the existing source/output clock; preserve already
+authored numeric seconds/frames, exact sample clocks and immutable jobs. Use
+clock time for genuinely physical shutter, analysis or resource timing, or when
+there is no justified musical grid. Do not infer a BPM or replace a known map
+with a constant average. See `docs/project-format.md#explicit-musical-timing`.
+
 ## Full ecosystem and release preflight
 
 Before every new workflow run, check the latest stable official release and observe the actual runtime used by the job. Follow [the shared preflight](https://github.com/kieransimkin/DanceFlow/blob/main/docs/workflows/release-preflight.md) and this project's [people-and-agent guide](docs/ECOSYSTEM.md). Review the complete relevant capability inventory rather than only a familiar command. Consider every DanceFlow component against the actual task; use and compose all applicable supported capabilities, and improve a concrete reusable gap in its canonical repository. Record why existing capabilities suffice when no change is justified. No catalogue checklist expands the task, authorises model downloads/training, or proves integration. Preserve exact source/package identity, clocks, model-local storage, privacy, costs, immutable releases and separate deployment gates.

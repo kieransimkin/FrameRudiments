@@ -587,3 +587,11 @@ The renderer keeps source time and authored frame identity separate. It supports
 **[All documentation](docs/)** · **[Issue tracker](https://github.com/kieransimkin/FrameRudiments/issues)** · **[DanceFlow project](https://kieransimkin.co.uk/danceflow/)**
 
 MIT licensed. Demo visuals are illustrative renderer evidence; third-party character and media assets retain their own rights and attribution.
+
+
+For new creative blend, transition, fade, hold and keyframe timing, always
+prefer musical units when BPM is known or a pinned tempo map is available.
+[Explicit musical timing](docs/project-format.md#explicit-musical-timing)
+supports beats, DanceMoves ticks (16/beat), DanceRudiments pips (64/beat),
+seconds and frames without changing existing numeric clock-timed projects.
+Use physical clock units for shutters and other non-musical operations.
