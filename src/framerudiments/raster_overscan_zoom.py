@@ -1,0 +1,469 @@
+"""Registered, full-viewport overscan zooms and continuous camera exposure.
+
+Geometry and coverage are decided before sampling a pixel. Generation is
+separate: supply real full-field RGB images and accepted parent crops from
+the owning image workflow. This path has no spatial feather or look-ahead
+feedback, and existing atlas modes and saved projects retain their recipes.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+from pathlib import Path
+from typing import Callable, Iterable
+
+import numpy as np
+from PIL import Image
+
+from .raster_pan_atlas import Rect, RegisteredTile
+
+PLAN_SCHEMA = "framerudiments.registered-overscan-plan/1"
+CAMERA_SCHEMA = "framerudiments.registered-overscan-camera/1"
+COVERAGE_SCHEMA = "framerudiments.registered-overscan-coverage/1"
+SHUTTER_DEGREES = 216
+INTERVAL_WEIGHTS = (.26, .48, .26)
+MAX_DOUBLINGS = 40
+
+
+def _finite(x):
+    return type(x) in (int, float) and math.isfinite(x)
+
+
+def _valid_rect(rect: Rect):
+    if (not isinstance(rect, Rect) or not all(_finite(i) for i in rect.xywh())
+            or rect.width <= 0 or rect.height <= 0):
+        raise ValueError("Expected a finite, nonempty world rectangle.")
+    return rect
+
+
+def _from_xywh(values):
+    if not isinstance(values, (list, tuple)) or len(values) != 4 or not all(_finite(i) for i in values):
+        raise ValueError("Expected world rectangle [x,y,width,height].")
+    x, y, w, h = values
+    return _valid_rect(Rect(x, y, x+w, y+h))
+
+
+def _size(size, *, even=False):
+    if (not isinstance(size, (tuple, list)) or len(size) != 2
+            or any(type(n) is not int or n <= 0 or (even and n % 2) for n in size)):
+        raise ValueError("Expected positive integer size (even dimensions for nominal crops).")
+    return tuple(size)
+
+
+def _smoother(x):
+    q = min(1., max(0., x))
+    return q*q*q*(10+q*(-15+6*q))
+
+
+def _covers(outer: Rect, inner: Rect):
+    # Geometry is computed in normalized world coordinates. Allow rounding
+    # at the exact shared edge only; unlike atlas Rect.contains's default
+    # absolute tolerance this never expands a very deep tile materially.
+    _valid_rect(outer)
+    _valid_rect(inner)
+    for a, b in ((outer.x0, inner.x0), (outer.y0, inner.y0),
+                 (inner.x1, outer.x1), (inner.y1, outer.y1)):
+        tolerance = max(math.ulp(a), math.ulp(b)) * 2
+        if a > b + tolerance:
+            return False
+    return True
+
+
+def _same_rect(a, b):
+    return _covers(a, b) and _covers(b, a)
+
+
+@dataclass(frozen=True)
+class OverscanDepth:
+    """One physical depth: nominal content and actual generated coverage."""
+
+    ordinal: int
+    zoom: int
+    nominal_bounds: Rect
+    full_bounds: Rect
+    output_size: tuple[int, int]
+    nominal_crop: tuple[int, int, int, int]
+
+    def manifest(self):
+        return {
+            "ordinal": self.ordinal, "zoom": self.zoom,
+            "nominal_bounds": list(self.nominal_bounds.xywh()),
+            "full_bounds": list(self.full_bounds.xywh()),
+            "output_size": list(self.output_size), "nominal_crop": list(self.nominal_crop),
+            "parent_ordinal": self.ordinal-1 if self.ordinal else None,
+            "parent_source": "previous_accepted_unblended_nominal_crop" if self.ordinal else None,
+        }
+
+
+@dataclass(frozen=True)
+class OverscanPlan:
+    depths: tuple[OverscanDepth, ...]
+
+    def __post_init__(self):
+        if not self.depths or len(self.depths) < 2 or len(self.depths) > MAX_DOUBLINGS+1:
+            raise ValueError("Expected one real root and 1..40 overscan depths.")
+        root = self.depths[0]
+        w, h = _size(root.output_size, even=True)
+        if (root.ordinal != 0 or type(root.zoom) is not int or root.zoom < 1
+                or not _same_rect(root.full_bounds, root.nominal_bounds)
+                or root.nominal_crop != (0, 0, w, h)):
+            raise ValueError("Invalid overscan root geometry.")
+        for i, (parent, child) in enumerate(zip(self.depths, self.depths[1:]), 1):
+            b = parent.nominal_bounds
+            nominal = Rect(b.x0+b.width/4, b.y0+b.height/4, b.x1-b.width/4, b.y1-b.height/4)
+            if (child.ordinal != i or child.zoom != parent.zoom*2
+                    or not _same_rect(child.full_bounds, b) or not _same_rect(child.nominal_bounds, nominal)
+                    or child.output_size != (2*w, 2*h) or child.nominal_crop != (w//2, h//2, 3*w//2, 3*h//2)):
+                raise ValueError("Invalid actual overscan child geometry.")
+
+    def manifest(self):
+        return {"schema": PLAN_SCHEMA, "overscan_linear": 2,
+                "geometry_only": True, "depths": [d.manifest() for d in self.depths]}
+
+    @property
+    def sha256(self):
+        return _digest(self.manifest())
+
+    def weights(self, view: Rect, zoom: float) -> tuple[tuple[int, float], ...]:
+        """Pure scale-driven weights; no alpha is returned for clipped views."""
+        _valid_rect(view)
+        lo, hi = self.depths[0].zoom, self.depths[-1].zoom
+        if not _finite(zoom) or not lo <= zoom <= hi:
+            raise ValueError("Camera zoom is outside the physical registered depth plan.")
+        # At a child's birth (previous nominal zoom), the child contributes
+        # zero. At its own nominal zoom it is fully opaque. No future depth
+        # can enter early, and push and pull use the identical scalar curve.
+        active = [(len(self.depths)-1, 1.)]
+        for i in range(1, len(self.depths)):
+            if zoom < self.depths[i].zoom:
+                ramp = _smoother(math.log2(zoom/self.depths[i-1].zoom))
+                active = [(i-1, 1-ramp), (i, ramp)]
+                break
+        result = tuple((i, alpha) for i, alpha in active if alpha > 0.)
+        for i, _ in result:
+            if not _covers(self.depths[i].full_bounds, view):
+                raise ValueError(
+                    f"Full viewport is not covered by registered depth {self.depths[i].zoom}x; "
+                    "positive alpha prohibited. Replan or provide a real complete overscan field."
+                )
+        return result
+
+
+def plan_overscan_branch(parent_zoom: int, parent_nominal_bounds: Rect,
+                         nominal_size: tuple[int, int], doublings: int) -> OverscanPlan:
+    """Plan a fixed-centre 2× branch, independent of generation or camera FPS.
+
+    The existing parent is an accepted nominal crop, not a composited frame.
+    A child covers that entire parent rectangle and its central crop has
+    half the world width/height but the same nominal pixel dimensions.
+    """
+    root = _valid_rect(parent_nominal_bounds)
+    if type(parent_zoom) is not int or parent_zoom < 1:
+        raise ValueError("Parent nominal zoom must be a positive integer.")
+    if type(doublings) is not int or not 1 <= doublings <= MAX_DOUBLINGS:
+        raise ValueError("Overscan branch requires 1..40 successive doublings.")
+    w, h = _size(nominal_size, even=True)
+    if not math.isclose(root.width/root.height, w/h, rel_tol=1e-8):
+        raise ValueError("Parent geometry and native pixel aspect ratio differ.")
+    rows = [OverscanDepth(0, parent_zoom, root, root, (w, h), (0, 0, w, h))]
+    for i in range(1, doublings+1):
+        parent = rows[-1]
+        b = parent.nominal_bounds
+        nominal = _valid_rect(Rect(b.x0+b.width/4, b.y0+b.height/4,
+                                   b.x1-b.width/4, b.y1-b.height/4))
+        if not (0 < nominal.width < b.width and 0 < nominal.height < b.height):
+            raise ValueError("World precision is exhausted before requested depth.")
+        rows.append(OverscanDepth(i, parent.zoom*2, nominal, b, (2*w, 2*h),
+                                  (w//2, h//2, 3*w//2, 3*h//2)))
+    return OverscanPlan(tuple(rows))
+
+
+def accepted_nominal_crop(image: Image.Image, depth: OverscanDepth) -> Image.Image:
+    """Extract the central unblended crop after external generation QA passes."""
+    if image.size != depth.output_size:
+        raise ValueError("Real generated output dimensions differ from planned overscan.")
+    return image.crop(depth.nominal_crop)
+
+
+def camera_viewport(center: tuple[float, float], zoom: float, *, aspect: float = 1.) -> Rect:
+    """World viewport of an unwarped source: width=1/zoom, height=width/aspect."""
+    if (not isinstance(center, (tuple, list)) or len(center) != 2
+            or not all(_finite(c) for c in center) or not _finite(zoom) or zoom <= 0
+            or not _finite(aspect) or aspect <= 0):
+        raise ValueError("Invalid camera centre, zoom or viewport aspect.")
+    x, y = center
+    w, h = .5/zoom, .5/(zoom*aspect)
+    return _valid_rect(Rect(x-w, y-h, x+w, y+h))
+
+
+@dataclass(frozen=True)
+class CameraPose:
+    view: Rect
+    zoom: float
+
+    def __post_init__(self):
+        _valid_rect(self.view)
+        if not _finite(self.zoom) or self.zoom <= 0:
+            raise ValueError("Camera zoom must be finite and positive.")
+
+
+@dataclass(frozen=True)
+class ExposureSample:
+    time_frames: float
+    weight: float
+    pose: CameraPose
+    interval: int | None
+
+
+@dataclass(frozen=True)
+class ExposureFrame:
+    frame: int
+    samples: tuple[ExposureSample, ...]
+
+
+def sample_exposure(frame: int, pose_at: Callable[[float], CameraPose], *, fps: float,
+                    first_frame: int, last_frame: int, apex_frame: int,
+                    hold_end_frame: int | None = None, samples_per_interval: int = 3,
+                    wide_turns: tuple[int, ...] | None = None) -> ExposureFrame:
+    """Physically evaluate the authored fractional camera path, not nearby rendered frames.
+
+    Time is in frame units, interval centres span the 0.60-frame shutter.
+    At the exact apex and any specified hold use only the sharp camera pose.
+    The gradual focus return keeps the 9/60-second and 6/60-second durations.
+    Exposure beyond the authored endpoints samples the held endpoint.
+    """
+    end = apex_frame if hold_end_frame is None else hold_end_frame
+    wide_turns = (first_frame, last_frame) if wide_turns is None else wide_turns
+    if (not _finite(fps) or fps <= 0 or any(type(i) is not int for i in
+            (frame, first_frame, last_frame, apex_frame, end))
+            or not first_frame <= frame <= last_frame
+            or not first_frame <= apex_frame <= end <= last_frame
+            or type(samples_per_interval) is not int or not 2 <= samples_per_interval <= 16
+            or any(type(t) is not int or not first_frame <= t <= last_frame for t in wide_turns)):
+        raise ValueError("Invalid authored exposure clock or shutter subdivisions.")
+    radius = max(1, round(9*fps/60))
+    wide_radius = max(1, round(6*fps/60))
+    distance = max(apex_frame-frame, frame-end, 0)
+    sharp = 1-_smoother(distance/radius)
+    wide = max((.16*(1-_smoother(abs(frame-turn)/wide_radius)) for turn in wide_turns), default=0.)
+    sharp = max(sharp, wide)
+    work = []
+    if sharp < 1:
+        # Equal duration intervals, calibrated interval weights. Midpoint
+        # quadrature evaluates the real scale and lateral pose in each.
+        for interval, weight in enumerate(INTERVAL_WEIGHTS):
+            for j in range(samples_per_interval):
+                offset = -.3 + .2*(interval+(j+.5)/samples_per_interval)
+                t = min(float(last_frame), max(float(first_frame), frame+offset))
+                work.append(ExposureSample(t, (1-sharp)*weight/samples_per_interval, pose_at(t), interval))
+    if sharp > 0:
+        work.append(ExposureSample(float(frame), sharp, pose_at(float(frame)), None))
+    return ExposureFrame(frame, tuple(work))
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class CoverageProof:
+    geometry_sha256: str
+    frames: tuple[ExposureFrame, ...]
+    weights: tuple[tuple[tuple[tuple[int, float], ...], ...], ...]
+
+    def manifest(self):
+        rows = []
+        for frame, weights in zip(self.frames, self.weights, strict=True):
+            rows.append({"frame": frame.frame, "samples": [
+                {"time_frames": s.time_frames, "weight": s.weight, "interval": s.interval,
+                 "viewport": list(s.pose.view.xywh()), "zoom": s.pose.zoom,
+                 "alpha": {str(i): a for i, a in w}}
+                for s, w in zip(frame.samples, weights, strict=True)]})
+        result = {"schema": COVERAGE_SCHEMA, "geometry_sha256": self.geometry_sha256,
+                  "geometry_only": True, "full_viewport_coverage": True,
+                  "frames": rows}
+        return {**result, "coverage_sha256": _digest(result)}
+
+
+def prove_coverage(plan: OverscanPlan, frames: Iterable[ExposureFrame]) -> CoverageProof:
+    """Validate every actual contributing pose in the supplied contiguous range before drawing."""
+    frames = tuple(frames)
+    if (not frames or any(type(f.frame) is not int for f in frames)
+            or any(b.frame != a.frame+1 for a, b in zip(frames, frames[1:]))):
+        raise ValueError("Coverage requires a nonempty contiguous authored frame range.")
+    all_weights = []
+    for frame in frames:
+        if (not frame.samples or any(not _finite(s.time_frames) or not _finite(s.weight)
+                or s.weight <= 0 or not isinstance(s.pose, CameraPose)
+                or (s.interval is not None and (type(s.interval) is not int or s.interval not in (0, 1, 2)))
+                for s in frame.samples)
+                or not math.isclose(sum(s.weight for s in frame.samples), 1, rel_tol=1e-10)):
+            raise ValueError("Invalid exposure sample weights or poses.")
+        all_weights.append(tuple(plan.weights(s.pose.view, s.pose.zoom) for s in frame.samples))
+    return CoverageProof(plan.sha256, frames, tuple(all_weights))
+
+
+def prepare_camera_exposure(plan: OverscanPlan, pose_at: Callable[[float], CameraPose], *,
+                            fps: float, first_frame: int, last_frame: int, apex_frame: int,
+                            hold_end_frame: int | None = None, samples_per_interval: int = 3,
+                            wide_turns: tuple[int, ...] | None = None) -> CoverageProof:
+    """Freeze every physical fractional camera sample and prove full shot coverage first."""
+    if type(first_frame) is not int or type(last_frame) is not int or last_frame < first_frame:
+        raise ValueError("Invalid camera frame range.")
+    if last_frame-first_frame > 120000:
+        raise ValueError("Prepare bounded camera ranges of at most 120001 frames.")
+    frames = (sample_exposure(f, pose_at, fps=fps, first_frame=first_frame, last_frame=last_frame,
+                              apex_frame=apex_frame, hold_end_frame=hold_end_frame,
+                              samples_per_interval=samples_per_interval, wide_turns=wide_turns)
+              for f in range(first_frame, last_frame+1))
+    return prove_coverage(plan, frames)
+
+
+class OverscanCompositor:
+    """One real opaque registered image per depth; full-viewport blend by scale.
+
+    New fast-zoom branches use this path. The caller supplies actual output
+    images in plan order; geometry-only planning does not generate imagery.
+    """
+
+    def __init__(self, plan: OverscanPlan, images: Iterable[Image.Image | RegisteredTile]):
+        self.plan = plan
+        tiles = []
+        images = tuple(images)
+        if len(images) != len(plan.depths):
+            raise ValueError("A real image is required for every planned physical depth.")
+        for depth, item in zip(plan.depths, images, strict=True):
+            if isinstance(item, RegisteredTile):
+                if (item.zoom != depth.zoom or not _same_rect(item.bounds, depth.full_bounds)
+                        or item.join_feather or item.core):
+                    raise ValueError("Actual registered tile is not the planned unfeathered full field.")
+                image = item.image
+            else:
+                image = item
+            if (image.size != depth.output_size or image.mode not in ("RGB", "RGBA")
+                    or (image.mode == "RGBA" and image.getchannel("A").getextrema() != (255, 255))):
+                raise ValueError("Expected real opaque RGB data at exact registered image dimensions.")
+            tiles.append(RegisteredTile(depth.full_bounds, depth.zoom, image))
+        self.tiles = tuple(tiles)
+
+    def draw(self, view: Rect, size: tuple[int, int], camera_zoom: float):
+        """Proof precedes every whole-image sample; a clipped child cannot be painted."""
+        width, height = _size(size)
+        _valid_rect(view)
+        if not math.isclose(view.width/view.height, width/height, rel_tol=1e-7):
+            raise ValueError("Viewport and output aspect differ; use camera_viewport for native geometry.")
+        weights = self.plan.weights(view, camera_zoom)
+        # Recheck actual tile metadata, not just the declared plan, before
+        # ANY sample. An externally mutated tile must never create clipping.
+        for i, _ in weights:
+            t, d = self.tiles[i], self.plan.depths[i]
+            if (t.zoom != d.zoom or t.image.size != d.output_size or t.join_feather or t.core
+                    or not _same_rect(t.bounds, d.full_bounds) or not _covers(t.bounds, view)):
+                raise ValueError("Actual registered image differs from proven depth geometry.")
+        result = None
+        for i, alpha in weights:
+            tile = self.tiles[i]
+            pixels = tile.sample_continuous(tile.projected(view, width, height),
+                                            (0, 0, width, height)).astype(np.float32)
+            if len(weights) == 1:
+                return pixels
+            if result is None:
+                result = pixels * alpha
+            else:
+                result += pixels * alpha
+        return result
+
+    def prepare(self, frames: Iterable[ExposureFrame]) -> CoverageProof:
+        return prove_coverage(self.plan, frames)
+
+    def prepare_camera(self, pose_at: Callable[[float], CameraPose], **clock) -> CoverageProof:
+        return prepare_camera_exposure(self.plan, pose_at, **clock)
+
+    def render_prepared(self, proof: CoverageProof, frame_index: int, size: tuple[int, int]):
+        """Sample an accepted geometry proof, with squared-RGB exposure integration."""
+        if proof.geometry_sha256 != self.plan.sha256 or not 0 <= frame_index < len(proof.frames):
+            raise ValueError("Coverage proof is for another geometry or frame range.")
+        frame = proof.frames[frame_index]
+        # Revalidate all contributions first, including a forged/stale proof,
+        # before any sample is rendered.
+        current = prove_coverage(self.plan, (frame,))
+        if current.weights[0] != proof.weights[frame_index]:
+            raise ValueError("Coverage proof weights differ from actual geometry.")
+        if len(frame.samples) == 1:
+            s = frame.samples[0]
+            return self.draw(s.pose.view, size, s.pose.zoom)
+        energy = None
+        for s in frame.samples:
+            pixels = self.draw(s.pose.view, size, s.pose.zoom)
+            part = np.square(pixels) * s.weight
+            if energy is None:
+                energy = part
+            else:
+                energy += part
+        return np.sqrt(energy)
+
+
+def _read_camera(path):
+    with Path(path).open("rb") as stream:
+        raw = stream.read(16*1024*1024+1)
+    if len(raw) > 16*1024*1024:
+        raise ValueError("Camera proof manifest exceeds 16 MiB.")
+    def unique(pairs):
+        out = {}
+        for k, v in pairs:
+            if k in out:
+                raise ValueError("Duplicate camera proof key.")
+            out[k] = v
+        return out
+    def nonfinite(_):
+        raise ValueError("Nonfinite camera proof value.")
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
+
+
+def main(argv=None):
+    """No-model command for depth plans and actual fractional geometry proof."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    plan = sub.add_parser("plan")
+    plan.add_argument("--parent-zoom", type=int, required=True)
+    plan.add_argument("--parent-bounds", type=float, nargs=4, required=True, metavar=("X","Y","W","H"))
+    plan.add_argument("--nominal-size", type=int, nargs=2, required=True)
+    plan.add_argument("--doublings", type=int, required=True)
+    proof = sub.add_parser("prove")
+    proof.add_argument("camera_manifest", help="Actual authored fractional camera poses and geometry")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "plan":
+            result = plan_overscan_branch(args.parent_zoom, _from_xywh(args.parent_bounds),
+                                          args.nominal_size, args.doublings).manifest()
+        else:
+            data = _read_camera(args.camera_manifest)
+            if data.get("schema") != CAMERA_SCHEMA:
+                raise ValueError("Unsupported camera proof manifest.")
+            p = plan_overscan_branch(data["parent_zoom"], _from_xywh(data["parent_bounds"]),
+                                     data["nominal_size"], data["doublings"])
+            frames = [ExposureFrame(f["frame"], tuple(ExposureSample(
+                s["time_frames"], s["weight"], CameraPose(_from_xywh(s["viewport"]), s["zoom"]),
+                s["interval"]) for s in f["samples"])) for f in data["frames"]]
+            # Require the complete authored clock and exact canonical shutter
+            # schedule; a partial or integer-only frame trace is not proof.
+            clock = data["clock"]
+            expected = prepare_camera_exposure(p, lambda _: CameraPose(
+                p.depths[0].full_bounds, p.depths[0].zoom), **clock)
+            def signatures(fs):
+                return tuple((f.frame, tuple((s.time_frames, s.weight, s.interval)
+                                             for s in f.samples)) for f in fs)
+            if signatures(frames) != signatures(expected.frames):
+                raise ValueError("Actual poses do not cover the complete fractional exposure schedule.")
+            result = prove_coverage(p, frames).manifest()
+        print(json.dumps(result, indent=2, allow_nan=False))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

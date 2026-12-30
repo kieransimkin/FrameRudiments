@@ -17,6 +17,119 @@ checks, supply the matching local weights through
 `FRAMERUDIMENTS_RASTERMOVES_TEST_MODEL` and select
 `pytest -m live_raster_weights`.
 
+## Registered overscan fast zoom
+
+For a new fast AI zoom with actual generated overscan images, use the new
+`AtlasCompositor.fast_zoom(plan, images)` (alias `overscan_zoom`) rather than
+the old spatial/integrated stack. These native functions accept already-generated
+registered images. They do not load weights or perform diffusion, and the
+old graph-based renderer, integrated/tiled modes, and frozen jobs keep their
+existing behavior. The compositor accepts actual `RegisteredTile` geometry as well as accepted
+RGB images and rejects mismatched tile bounds or viewport aspect rather than
+resampling a square camera as a rectangle. Use `camera_viewport` for the actual
+output aspect. Use `RasterMoves` separately for actual generation; retain
+the generation receipts, crop and model identities, and artist review.
+
+The geometry planner doubles each nominal child's **linear world extent**
+and native output size, not merely displayed pixels. Its full child world
+bounds equal the previous accepted nominal rectangle. The new child nominal
+rectangle is its centred half-width/half-height. Only extract the accepted
+central crop after the generation/registration/quality gate and pass that
+unblended image to the next depth. No recursive future-detail feedback or
+partial child patch is permitted. The contract applies to the same centred
+branch; a pan or shifted branch outside the real footprint must be replanned
+with actual coverage, never silently clipped or faded.
+
+For a reference 64× parent nominal 1536² (normalized world rectangle
+`[.4921875,.4921875,.015625,.015625]` as x,y,width,height), the generated 128×
+child has the same full bounds, 3072² pixels and nominal crop
+`[768,768,2304,2304]` as left,top,right,bottom. A 256× child's full bounds
+then equal the accepted 128× nominal rectangle. For a rectangular 16:9
+display derivative the same geometry applies with actual rectangular world
+bounds and doubled native width/height. Do not treat an unregistered legacy
+crop as overscan.
+
+```sh
+framerudiments-overscan plan --parent-zoom 64 --parent-bounds .4921875 .4921875 .015625 .015625 --nominal-size 1536 1536 --doublings 1
+```
+
+The command emits JSON geometry only with explicit parent source dependency.
+The equivalent module entrypoint is `python -m framerudiments.raster_overscan_zoom`.
+The Python API uses the existing `Rect` type (x0,y0,x1,y1, not xywh):
+
+```python
+from framerudiments.raster_pan_atlas import AtlasCompositor, Rect
+from framerudiments.raster_overscan_zoom import CameraPose, camera_viewport, plan_overscan_branch
+
+plan = plan_overscan_branch(64, Rect(.4921875, .4921875, .5078125, .5078125),
+                            (1536, 1536), 1)
+# images is the accepted opaque root crop and actual accepted full-field
+# child, both with the exact dimensions specified by plan.depths.
+compositor = AtlasCompositor.fast_zoom(plan, images)
+
+# The originating adapter supplies the authored continuous camera at any
+# fractional frame time, including both scale and lateral position.
+def pose_at(t):
+    center, zoom = authored_camera(t)
+    return CameraPose(camera_viewport(center, zoom, aspect=16/9), zoom)
+
+proof = compositor.prepare_camera(pose_at, fps=60, first_frame=0, last_frame=252,
+                                  apex_frame=120, hold_end_frame=132)
+# Every contributing fractional viewport has now passed full-extent geometry
+# checks. Render one frame at a time. Native 2× composite/downsample remains
+# the owning adapter's output choice and doesn't change the camera clock.
+for index in range(len(proof.frames)):
+    frame = compositor.render_prepared(proof, index, (7680,4320))
+    # stream the single planned high-quality 2× downsample to your encoder
+```
+
+The example clock is inclusive: 120-frame push, 12 additional held frames,
+120-frame return; 253 endpoint-inclusive poses. Keep the actual authored
+clock and use consistent camera paths with identical scale weights on both
+directions. Weights are a single quintic ramp over the octave between
+previous nominal zoom and child nominal zoom: no child enters earlier than
+its parent zoom; it has full weight at its own nominal zoom. At most two
+depths contribute, no spatial edge masks. **Before any nonzero alpha** each
+contributing image's real bounds must contain the entire viewport, including
+every fractional exposure sample. A missing or clipped layer fails closed
+instead of falling back to an invisible patch or background.
+
+The exposure sampler applies 216° shutter (0.60 frame, 10 ms at 60fps),
+three temporal subinterval weights 0.26/0.48/0.26, default three midpoint
+quadrature evaluations per interval on the actual camera function, and
+squared-RGB integration (an approximation, not calibrated colour management).
+Gradual quintic sharp restoration takes nine frames at 60fps, rescaled at
+other rates; at the exact apex and through the explicit hold only the exact
+sharp pose is used. A subtle 16% wide-turn restoration lasts six frames at
+60fps; by default it applies to the first/last frame, explicitly pass
+`wide_turns=()` to turn that off for an authored alternate. At the first or
+last frame, exposure outside the timeline samples the held endpoint. It never
+averages already rendered neighboring frames, truncates a depth or adds a
+hold. The same proof also validates still-frame draws before any sample.
+
+Machine-readable coverage can be recorded from `proof.manifest()` (JSON
+with exact normalized viewport, zoom, shutter times, weights, depth alphas,
+geometry and coverage SHA-256). For external camera adapters, construct
+`framerudiments.registered-overscan-camera/1` JSON with
+`parent_zoom`, `parent_bounds` (xywh), `nominal_size`, `doublings`,
+`clock` (fps, first_frame, last_frame, apex_frame, optional hold_end_frame,
+samples_per_interval, wide_turns) and `frames` from actual authored poses:
+each frame has `frame`, `samples` containing `time_frames`, `weight`,
+`interval` (0–2 or null for sharp), `zoom`, `viewport` (xywh).
+Run `framerudiments-overscan prove camera.json` to reject incomplete schedules,
+wrong weights, or any uncovered positive-alpha view before encoding. This
+is geometry-only preflight, not proof that an image generation run succeeded
+or every rendered pixel is artist-approved. Bind exact generated assets and
+actual native receipts in the owning workflow; verify representative encoded
+crossings, apex and reversal afterwards.
+
+For the separately approved generation recipe, use compatible whole-field
+SD1.5 Canny structure conditioning with the native checker, registered
+learned CPU SPAN and independent SD Turbo filtered-detail output. The model
+parameters and generation gates belong to RasterMoves/WorkflowMoves; this
+FrameRudiments module only plans and composes their accepted output. No
+download, inference, model authorization or media distribution is implied.
+
 ## Keep the existing image structure
 
 In the graph editor select an AI zoom camera with a configured refiner, then

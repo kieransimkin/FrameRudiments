@@ -233,6 +233,23 @@ class AtlasCompositor:
         return cls(tiles, opacity=opacity, continuous_sampling=True)
 
     @classmethod
+    def overscan_zoom(cls, plan, images):
+        """Default strict full-view compositor for a new registered overscan branch.
+
+        The legacy integrated/fixed/tiled modes remain unchanged. This
+        returns an OverscanCompositor with actual geometry proof and exposure
+        methods, not the spatially clipped AtlasCompositor draw path.
+        """
+        from .raster_overscan_zoom import OverscanCompositor
+
+        return OverscanCompositor(plan, images)
+
+    @classmethod
+    def fast_zoom(cls, plan, images):
+        """New fast zooms with real overscan data default to strict full-viewport blending."""
+        return cls.overscan_zoom(plan, images)
+
+    @classmethod
     def fixed_zoom(cls, tiles):
         """Use the smooth standalone-layer policy for the final camera render.
 

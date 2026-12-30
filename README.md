@@ -43,6 +43,11 @@ workflow uses the RasterMoves Python package for its optional raster detail inte
 change RasterMoves settings for deeper zoom detail without replacing parent images.
 [Beat-synced AI camera flights](docs/rastermoves-zoom.md#choreograph-the-camera-to-the-beat)
 combine a keyframed flight with native DanceRudiments zoom pulses and pan.
+[Registered overscan fast zoom](docs/rastermoves-zoom.md#registered-overscan-fast-zoom)
+is the native path for new fast AI zooms with real 2× world-overscan depth
+images. It preflights every fractional camera viewport before whole-view
+scale blending and integrates continuous 216° exposure with gradual sharp
+apex/hold recovery. Existing integrated, tiled and frozen projects are unchanged.
 [Integrated zoom](docs/rastermoves-zoom.md#integrate-the-levels-of-a-fast-zoom)
 is the default for planned, opaque 2× stacks with a fixed anchor. It reveals
 fine texture gradually and keeps the wide view steady between branches.

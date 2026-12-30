@@ -39,6 +39,7 @@ Documentation = "https://github.com/kieransimkin/FrameRudiments#readme"
 [project.scripts]
 framerudiments = "framerudiments.cli:main"
 framerudiments-zoom-tray = "framerudiments.zoom_tray:main"
+framerudiments-overscan = "framerudiments.raster_overscan_zoom:main"
 framerudiments-colour = "framerudiments.colour_aov_cli:main"
 framerudiments-timeline = "framerudiments.timeline_otio_cli:main"
 framerudiments-gstreamer = "framerudiments.gstreamer_m15_cli:main"
