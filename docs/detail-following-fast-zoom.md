@@ -46,3 +46,14 @@ API for large chains. Run unchanged calibrated direct-world clean temporal
 checks, actual visual motif review and final encoded proof. The geometric
 planner is not a guarantee that stochastic generation or the heuristic
 candidate is aesthetically suitable.
+
+For panned plans the historic static broad/fine parent-match taper is centered
+on **each field's own declared nominal crop center** in that field's full
+pixel grid. It is not a single root-world target clipped to subsequent fields.
+Preserve the exact actual backward residual crop and fixed historical taper
+constants. Both in-memory and disk-backed routes record this distinct display
+profile and each normalized field anchor, preventing old derivative reuse.
+Centered historical plans stay pixel-identical. An explicit legacy display
+anchor override remains separate from a locked authored crop (whose actual
+registered target is used without optimization). Keep source images immutable;
+review actual panned crossings before accepting the render.
