@@ -292,6 +292,7 @@ class CoverageProof:
     geometry_sha256: str
     frames: tuple[ExposureFrame, ...]
     weights: tuple[tuple[tuple[tuple[int, float], ...], ...], ...]
+    recipe_profile: str | None = None
 
     def manifest(self):
         rows = []
@@ -304,6 +305,8 @@ class CoverageProof:
         result = {"schema": COVERAGE_SCHEMA, "geometry_sha256": self.geometry_sha256,
                   "geometry_only": True, "full_viewport_coverage": True,
                   "frames": rows}
+        if self.recipe_profile is not None:
+            result["recipe_profile"] = self.recipe_profile
         return {**result, "coverage_sha256": _digest(result)}
 
 
@@ -359,7 +362,8 @@ def prepare_camera_exposure(plan: OverscanPlan, pose_at: Callable[[float], Camer
                               apex_frame=apex_frame, hold_end_frame=hold_end_frame,
                               samples_per_interval=samples_per_interval, wide_turns=wide_turns, recipe_profile=recipe_profile)
               for f in range(first_frame, last_frame+1))
-    return prove_coverage(plan, frames)
+    proof = prove_coverage(plan, frames)
+    return CoverageProof(proof.geometry_sha256, proof.frames, proof.weights, recipe_profile)
 
 
 def fast_zoom_clock(*, fps=60, first_frame=0, push_duration=None,
@@ -599,15 +603,16 @@ class OverscanCompositor:
         if len(frame.samples) == 1:
             s = frame.samples[0]
             return self.draw(s.pose.view, size, s.pose.zoom)
+        linear = proof.recipe_profile == EASED_TWO_BEAT
         energy = None
         for s in frame.samples:
             pixels = self.draw(s.pose.view, size, s.pose.zoom)
-            part = np.square(pixels) * s.weight
+            part = (pixels if linear else np.square(pixels)) * s.weight
             if energy is None:
                 energy = part
             else:
                 energy += part
-        return np.sqrt(energy)
+        return energy if linear else np.sqrt(energy)
 
 
 def _read_camera(path):
@@ -705,7 +710,8 @@ def main(argv=None):
                                              for s in f.samples)) for f in fs)
             if signatures(frames) != signatures(expected.frames):
                 raise ValueError("Actual poses do not cover the complete fractional exposure schedule.")
-            result = prove_coverage(p, frames).manifest()
+            actual = prove_coverage(p, frames)
+            result = CoverageProof(actual.geometry_sha256, actual.frames, actual.weights, clock.get("recipe_profile")).manifest()
         print(json.dumps(result, indent=2, allow_nan=False))
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         parser.error(str(exc))
