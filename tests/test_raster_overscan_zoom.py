@@ -51,6 +51,14 @@ class NativeOverscanTests(unittest.TestCase):
         clock=fast_zoom_clock(fps=30,first_frame=9,timing=t,push_duration={"frames":15},hold_duration={"frames":0},pull_duration={"seconds":1})
         self.assertEqual([clock[k] for k in ("first_frame","apex_frame","hold_end_frame","last_frame")],[9,24,24,54])
         from framerudiments.timeline import BeatClock
+        fixed = MusicalTiming(BeatClock(bpm=120),60)
+        self.assertEqual([fast_zoom_clock(timing=fixed)[k] for k in ("first_frame","apex_frame","hold_end_frame","last_frame")],[0,120,135,255])
+        faster = MusicalTiming(BeatClock(bpm=150),60)
+        self.assertEqual([fast_zoom_clock(timing=faster)[k] for k in ("first_frame","apex_frame","hold_end_frame","last_frame")],[0,96,108,204])
+        grid = MusicalTiming(BeatClock(beats=[0,.5,1.5,2,3,3.5,4.5,5,6,6.5]),60)
+        from framerudiments.timeline import half_up
+        expected = [half_up(grid.position({"pips":p})*60) for p in (0,256,288,544)]
+        self.assertEqual([fast_zoom_clock(timing=grid)[k] for k in ("first_frame","apex_frame","hold_end_frame","last_frame")],expected)
         musical=MusicalTiming(BeatClock(beats=[0,.5,1.5,2,3,3.5]),60)
         musical_clock=fast_zoom_clock(timing=musical,first_frame={"beats":1},push_duration={"beats":1},hold_duration={"ticks":8},pull_duration={"pips":64})
         self.assertEqual([musical_clock[k] for k in ("first_frame","apex_frame","hold_end_frame","last_frame")],[30,90,105,150])
@@ -60,6 +68,8 @@ class NativeOverscanTests(unittest.TestCase):
     def test_fast_plan_actual_cli_default(self):
         tool=[sys.executable,"-m","framerudiments.raster_overscan_zoom","fast-plan","--parent-zoom","1","--parent-bounds","0","0","1","1","--nominal-size","64","64","--doublings","2","--output-size","384","216"]
         data=json.loads(subprocess.check_output(tool));self.assertEqual(data["composite_size"],[768,432]);self.assertEqual(data["clock"]["last_frame"],252);self.assertEqual(len(data["proof"]["frames"]),253)
+        data=json.loads(subprocess.check_output(tool+["--bpm","150"]));self.assertEqual(data["clock"]["last_frame"],204)
+        data=json.loads(subprocess.check_output(tool+["--bpm","120","--push-ticks","32","--hold-pips","0","--pull-beats","2"]));self.assertEqual(data["clock"]["last_frame"],120)
 
     def test_actual_reference_geometry_and_central_crop(self):
         plan = plan_overscan_branch(64, Rect(.4921875, .4921875, .5078125, .5078125), (1536, 1536), 2)

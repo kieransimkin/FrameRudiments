@@ -31,6 +31,10 @@ COVERAGE_SCHEMA = "framerudiments.registered-overscan-coverage/1"
 SHUTTER_DEGREES = 216
 INTERVAL_WEIGHTS = (.26, .48, .26)
 MAX_DOUBLINGS = 40
+# Musical defaults use DanceFlow's native 16 ticks / 64 pips per beat.
+FAST_LEG_BEATS = 4  # 64 ticks, 256 pips
+FAST_HOLD_PIPS = 32  # half beat, 8 ticks
+# Only used when no justified BPM/beat grid is supplied.
 FAST_LEG_SECONDS = 2
 FAST_HOLD_SECONDS = .2
 FAST_SUPERSAMPLE = 2
@@ -355,10 +359,11 @@ def prepare_camera_exposure(plan: OverscanPlan, pose_at: Callable[[float], Camer
 
 def fast_zoom_clock(*, fps=60, first_frame=0, push_duration=None,
                     hold_duration=None, pull_duration=None, timing=None):
-    """Default 2s push, .2s hold, 2s pull; explicit authored units take precedence.
+    """Default four beats push/pull and half-beat hold on a verified musical clock.
 
-    For music-synchronised work pass the verified MusicalTiming and authored
-    beats/ticks/pips (including a unit-valued first frame if appropriate).
+    Pass the verified MusicalTiming (including a unit-valued first frame if
+    appropriate). Authored beats/ticks/pips, frames or seconds override
+    musical defaults. Only with no justified beat clock use 2s/.2s/2s.
     Round exact cumulative endpoints, not separate approximate durations.
     """
     from .musical_timing import MusicalTiming, rational
@@ -376,9 +381,12 @@ def fast_zoom_clock(*, fps=60, first_frame=0, push_duration=None,
         raise ValueError("Choose a nonnegative first frame or explicit musical position")
     if start < 0:
         raise ValueError("Fast zoom start must be nonnegative")
-    spans = (push_duration if push_duration is not None else {"seconds": FAST_LEG_SECONDS},
-             hold_duration if hold_duration is not None else {"seconds": FAST_HOLD_SECONDS},
-             pull_duration if pull_duration is not None else {"seconds": FAST_LEG_SECONDS})
+    musical = timing.clock is not None
+    leg = {"beats": FAST_LEG_BEATS} if musical else {"seconds": FAST_LEG_SECONDS}
+    dwell = {"pips": FAST_HOLD_PIPS} if musical else {"seconds": FAST_HOLD_SECONDS}
+    spans = (push_duration if push_duration is not None else leg,
+             hold_duration if hold_duration is not None else dwell,
+             pull_duration if pull_duration is not None else leg)
     exact = [start]
     for duration in spans:
         delta = timing.duration(duration, start=exact[-1])
@@ -609,11 +617,16 @@ def main(argv=None):
     fast.add_argument("--doublings", type=int, required=True)
     fast.add_argument("--output-size", type=int, nargs=2, required=True)
     fast.add_argument("--fps", type=float, default=60)
-    fast.add_argument("--first-frame", type=int, default=0)
+    first = fast.add_mutually_exclusive_group()
+    first.add_argument("--first-frame", type=int)
+    for unit in ("beats", "ticks", "pips"):
+        first.add_argument(f"--start-{unit}")
+    fast.add_argument("--bpm", type=float, help="Explicit justified BPM; musical defaults when supplied")
     fast.add_argument("--peak-zoom", type=float)
-    fast.add_argument("--push-seconds", type=float, default=FAST_LEG_SECONDS)
-    fast.add_argument("--hold-seconds", type=float, default=FAST_HOLD_SECONDS)
-    fast.add_argument("--pull-seconds", type=float, default=FAST_LEG_SECONDS)
+    for stage in ("push", "hold", "pull"):
+        group = fast.add_mutually_exclusive_group()
+        for unit in ("beats", "ticks", "pips", "frames", "seconds"):
+            group.add_argument(f"--{stage}-{unit}")
     proof = sub.add_parser("prove")
     proof.add_argument("camera_manifest", help="Actual authored fractional camera poses and geometry")
     args = parser.parse_args(argv)
@@ -624,10 +637,21 @@ def main(argv=None):
         elif args.command == "fast-plan":
             p = plan_overscan_branch(args.parent_zoom, _from_xywh(args.parent_bounds), args.nominal_size, args.doublings)
             w, h = _size(args.output_size)
-            clock = fast_zoom_clock(fps=args.fps, first_frame=args.first_frame,
-                                    push_duration={"seconds": args.push_seconds},
-                                    hold_duration={"seconds": args.hold_seconds},
-                                    pull_duration={"seconds": args.pull_seconds})
+            from .musical_timing import MusicalTiming
+            from .timeline import BeatClock
+            timing = MusicalTiming(BeatClock(bpm=args.bpm), args.fps) if args.bpm is not None else None
+            def explicit(stage, units):
+                for unit in units:
+                    value = getattr(args, f"{stage}_{unit}")
+                    if value is not None:
+                        return {unit:value}
+                return None
+            start = explicit("start", ("beats","ticks","pips"))
+            units = ("beats","ticks","pips","frames","seconds")
+            clock = fast_zoom_clock(fps=args.fps, timing=timing,
+                                    first_frame=start if start is not None else (args.first_frame or 0),
+                                    push_duration=explicit("push",units), hold_duration=explicit("hold",units),
+                                    pull_duration=explicit("pull",units))
             proof = prepare_camera_exposure(p, lambda t: fast_zoom_pose(p, clock, t, aspect=w/h,
                                                peak_zoom=args.peak_zoom), **clock)
             result = {"geometry": p.manifest(), "clock": clock, "output_size": [w,h],

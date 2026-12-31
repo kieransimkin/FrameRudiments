@@ -86,8 +86,13 @@ for index in range(len(proof.frames)):
 For a new fast shot without authored boundaries, the native default entry
 points are `compositor.prepare_fast_camera(output_size)` and
 `compositor.render_fast_prepared(proof, index, output_size)`. The first uses
-2-second push, 200 ms hold and 2-second pull, eased in log depth with an
-8/60-second raised-cosine acceleration/deceleration per leg. Fractional
+four beats push, half beat hold (32 pips, 8 ticks), and four beats pull
+when a justified BPM or verified beat grid is available. A 120 BPM clock at
+60 fps resolves to 120/15/120 frame intervals; only without a musical clock
+it falls back to 2-second / 200 ms / 2-second intervals. At unusually slow
+BPM a half-beat hold can exceed 500 ms; author an explicit shorter hold when
+needed rather than silently truncating the beat clock. Easing uses an 8/60-second
+raised-cosine acceleration/deceleration in log depth per leg. Fractional
 exposure interpolates the sampled log-depth path. It uses the same strict
 full-viewport coverage and scale-only registered joins, no spin or spatial
 fade. The second renders the actual complete viewport at twice the requested
@@ -98,8 +103,7 @@ pose and supersample factor override these defaults. Use `MusicalTiming`
 and explicit beats/ticks/pips for music-synchronised boundaries. Existing
 `prepare_camera` and `render_prepared` calls retain authored clocks and their
 original size contract. The model-free CLI `framerudiments-overscan fast-plan`
-accepts the same geometry arguments plus `--output-size W H` and proves the
-new default camera. It does not generate detail or qualify a new model.
+accepts the same geometry arguments plus `--output-size W H`, explicit justified `--bpm`, and optional native unit overrides such as `--push-beats`, `--hold-pips` and `--pull-ticks`; it proves the new default camera. For a variable beat grid use the source-bound `MusicalTiming` API. It does not generate detail or qualify a new model.
 
 The example clock is inclusive: 120-frame push, 12 additional held frames,
 120-frame return; 253 endpoint-inclusive poses. Keep the actual authored
