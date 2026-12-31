@@ -1,0 +1,48 @@
+# Raised-cosine two-beat fast zoom replay
+
+Named profile: `raised-cosine-2beat-v1`. New un-authored fast zooms with a
+justified musical clock default to **2 beats push, zero hold, 2 beats pull**.
+Use the existing clock's cumulative rounding, including variable tempo; no
+extra endpoint frame is added to elapsed clock time (both endpoints sampled).
+Unknown tempo retains the existing clock-time fallback. Explicit authored
+clock durations and camera poses are preserved; may request named profile
+explicitly to use its analytic easing with separately authored durations.
+Select `legacy-fast-v1` to retain the prior four-beat/half-beat/four-beat
+timing when tempo is known. No spiral or independent opacity transition.
+
+For push length L frames, ramp r=min(L/2,max(1,round(7*fps/60))).
+Integrate raised-cosine velocity for the first/last ramp and constant velocity
+between: area A(t)=t/2-r*sin(pi*t/r)/(2*pi) first ramp; t-r/2 in
+the middle; L-r-A(L-t) at the end. The independent analytic depth mass is
+base*logdepth + 4*fps/60 times each actual panned octave's quintic smoother
+progress. Base chosen so total mass equals L. Invert monotonically with
+55 bisection steps. Pull evaluates the same push coordinate in exact reverse
+at its own cumulative rounded frame duration. No integer sample interpolation.
+Unsupported pan budget or physical coverage holds.
+
+Use the existing unlocked detail-following proposal from real accepted field,
+review motif, retain exact authored crop/lock, and generate each next actual
+full child from registered accepted nominal crop. Never regenerate an
+incompatible suffix from old pixels or reinterpret a held native result.
+The existing squared-quintic spatial pan and field-specific registered taper
+remain unchanged. Actual positive contributor world coverage must pass at
+all fractional exposure samples. Fixed 216-degree shutter / three weighted
+subintervals, prior gradual sharp apex return, and one explicit sharp sample
+at wide start, apex, and wide end. Render real 2x internal, then downsample
+once. Older inherited integrated contributions retain their real densities.
+
+RasterMoves native model, independent structure/detail prompt and strength
+ramp, native grid, learned-detail method and source lineage remain explicit
+caller settings. Do not force the proof project's artistic motif, model
+parameters, or absolute temporal limits onto unrelated content. A human
+creative approval for the exact reference is not generic automated temporal
+qualification. Keep the original diagnostic failure evidence. Freeze exact
+geometry/recipes/clock, actual source and native receipts, creative review,
+and source/encoder/output SHA-256 for replay. See the companion
+`examples/fast-zoom-replay/raised-cosine-2beat-v1.json` for the observed
+reference metadata (no source assets are distributed).
+
+Source tests verify known BPM/FPS endpoints, no hold, fractional analytic
+velocity and continuity, preserved old authored path, explicit budget failure
+and full positive geometry. Reference 142 BPM/60 fps has frames0/51/51/101,
+102 samples including endpoints; production size is not the preview size.

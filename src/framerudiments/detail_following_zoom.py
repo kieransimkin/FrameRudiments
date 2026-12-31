@@ -247,6 +247,8 @@ def prepare_detail_following_camera(
 ):
     """Preflight actual positive integrated contributions at all shutter samples."""
     w, h = _size(output_size)
+    if authored_pose is not None and "recipe_profile" not in clock_options:
+        clock_options["recipe_profile"] = "legacy-fast-v1"
     clock = fast_zoom_clock(**clock_options)
     integrated = IntegratedFieldPlan(plan, handoff_zoom, declared_final_zoom)
 

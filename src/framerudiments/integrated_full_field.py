@@ -286,6 +286,7 @@ def _prepare_integrated_camera(
     pull_duration=None,
     timing=None,
     samples_per_interval=3,
+    recipe_profile=None,
 ):
     from .raster_overscan_zoom import fast_zoom_clock, fast_zoom_pose, prepare_camera_exposure, CameraPose
     from .raster_pan_atlas import Rect
@@ -298,6 +299,7 @@ def _prepare_integrated_camera(
         hold_duration=hold_duration,
         pull_duration=pull_duration,
         timing=timing,
+        recipe_profile="legacy-fast-v1" if pose_at is not None and recipe_profile is None else recipe_profile,
     )
     if pose_at is None:
         from .detail_following_zoom import PannedOverscanPlan, detail_following_pose

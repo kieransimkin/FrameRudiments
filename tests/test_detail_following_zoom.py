@@ -82,7 +82,7 @@ def test_exact_registered_panned_child_and_beat_clock_push_pull():
         musical = prepare_detail_following_camera(
             plan, (w // 2, h // 2), fps=60, timing=timing, handoff_zoom=1.0
         )
-        assert len(musical.frames) == 205
+        assert len(musical.frames) == 97
 
         # Unknown-tempo fallback above; authored clock/pose is explicitly preserved.
         fixed = CameraPose(root_bounds, 1)

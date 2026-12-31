@@ -1,0 +1,71 @@
+{
+  "schema": "framerudiments.fast-zoom-replay-profile/1",
+  "profile": "raised-cosine-2beat-v1",
+  "defaults": {
+    "push": {
+      "beats": 2
+    },
+    "hold": {
+      "beats": 0
+    },
+    "pull": {
+      "beats": 2
+    },
+    "ramp_seconds": 0.11666666666666667,
+    "pan_bonus_seconds": 0.06666666666666667,
+    "depth_curve": "analytic-raised-cosine-inverse-quintic-mass",
+    "pan_curve": "squared-quintic-log-octave",
+    "sharp_wide_endpoints": true,
+    "sharp_apex": true,
+    "shutter_degrees": 216,
+    "exposure_interval_weights": [
+      0.26,
+      0.48,
+      0.26
+    ],
+    "subsamples_per_interval": 3,
+    "supersample": 2,
+    "linear_world_overscan": 2,
+    "display_profile": "historic-parent-matched-registered-target-taper-v2",
+    "target_policy": "detail-following-unless-authored-or-locked"
+  },
+  "observed_reference": {
+    "bpm": 142,
+    "fps": 60,
+    "frames": [
+      0,
+      51,
+      51,
+      101
+    ],
+    "endpoint_inclusive_frames": 102,
+    "octaves": 17,
+    "actual_pan_starts": [
+      12,
+      14
+    ],
+    "push_ramp_frames": 7,
+    "pull_ramp_frames": 6.862745098039215,
+    "pan_bonus_mass_frames": 4,
+    "internal_size": [
+      768,
+      432
+    ],
+    "preview_size": [
+      384,
+      216
+    ],
+    "positive_fractional_samples": 920,
+    "exact_wide_return": true,
+    "first_push_increment": 0.0076145729221683695,
+    "max_absolute_log_increment": 0.46741014799154534,
+    "source_camera_driver_sha256": "a9d29071c9b86705a642d2c460c22c377848543179e0a3353f8f03a3a40d5c39",
+    "source_temporal_receipt_sha256": "2123e2fff35c93f91724b780a15a8117f411d2222d962e437e0440eaabbe332a",
+    "encoder_plan_sha256": "b04870011321abf26e64ea09e569054a733247c190e9710f73e5173a12858b8e",
+    "encoder_driver_sha256": "c6e486273e329d9e0eae8793acedb9d46b12d83e8a26ea1eaa50eff29d66f916",
+    "output_sha256": "a2467019c433f833dc00ab81c298c1322ae2d0cc11782ba3a42db46b2812bbf0",
+    "creative_approval_exact_output": true,
+    "automated_temporal_pass": false,
+    "reference_only_not_production_default": true
+  }
+}
