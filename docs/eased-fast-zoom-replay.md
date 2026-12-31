@@ -1,6 +1,14 @@
 # Raised-cosine two-beat fast zoom replay
 
-Named profile: `raised-cosine-2beat-v1`. New un-authored fast zooms with a
+Canonical starting point for every newly authored AI fast zoom: resolve
+`raised-cosine-2beat-v1` with the paired
+[RasterMoves native generation recipe](https://github.com/kieransimkin/RasterMoves/blob/main/docs/fast-native-full-field-recipe.md).
+Discover the complete pair through
+[WorkflowMoves fast AI zoom guidance](https://github.com/kieransimkin/WorkflowMoves/blob/main/workflows/framerudiments-fast-ai-zoom.md)
+before setting up a new shot. Clone the resolved defaults, supply actual
+project inputs, and record intentional deviations and their reason in the
+project manifest with fresh bounded review. Do not silently migrate existing
+authored, frozen or explicit legacy projects. New un-authored fast zooms with a
 justified musical clock default to **2 beats push, zero hold, 2 beats pull**.
 Use the existing clock's cumulative rounding, including variable tempo; no
 extra endpoint frame is added to elapsed clock time (both endpoints sampled).
