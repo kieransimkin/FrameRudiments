@@ -271,6 +271,18 @@ def _prepare_integrated_camera(
         timing=timing,
     )
     if pose_at is None:
+        from .detail_following_zoom import PannedOverscanPlan, detail_following_pose
+
+        if isinstance(self.plan.source_plan, PannedOverscanPlan):
+
+            def panned_pose(t):
+                return detail_following_pose(
+                    self.plan.source_plan, clock, t, aspect=w / h, peak_zoom=peak_zoom
+                )
+
+            return prepare_camera_exposure(
+                self.plan, panned_pose, **clock, samples_per_interval=samples_per_interval
+            )
 
         def pose_at(t):
             pose = fast_zoom_pose(self.plan, clock, t, aspect=w / h, peak_zoom=peak_zoom)
