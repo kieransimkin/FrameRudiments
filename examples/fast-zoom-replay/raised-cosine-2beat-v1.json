@@ -27,7 +27,8 @@
     "supersample": 2,
     "linear_world_overscan": 2,
     "display_profile": "historic-parent-matched-registered-target-taper-v2",
-    "target_policy": "detail-following-unless-authored-or-locked"
+    "target_policy": "detail-following-unless-authored-or-locked",
+    "exposure_blend": "linear-weighted-rgb"
   },
   "observed_reference": {
     "bpm": 142,

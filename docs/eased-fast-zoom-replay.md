@@ -54,3 +54,18 @@ Source tests verify known BPM/FPS endpoints, no hold, fractional analytic
 velocity and continuity, preserved old authored path, explicit budget failure
 and full positive geometry. Reference 142 BPM/60 fps has frames0/51/51/101,
 102 samples including endpoints; production size is not the preview size.
+
+For actual large native fields use the bounded integrated display compiler
+`framerudiments.bounded_integrated.prepare_bounded_integrated_display` with
+explicit source SHA vector, real guard, disk and working-array budgets. It
+uses stripe-wise parent matching with global Lanczos support, reduced
+global INTER_AREA/inter-cubic filtering, field-local taper, and exact
+backward Gaussian/cubic residual. It writes immutable uint8 raw fields
+and receipts. Avoid the monolithic full-float display path for UHD.
+The named approved exposure is **linear weighted RGB**, matching the
+actual approved encoder; legacy explicit profiles keep their historical
+squared-RGB integration. The recipe ID is recorded in the coverage proof
+so these paths cannot be silently interchanged. Use the bounded provider's
+actual `render_output` with genuine 2x internal frame then one Lanczos
+downsample. Actual full-source registration, native/visual/temporal review
+and encoded output still need separate proof, never inferred from a cache.
