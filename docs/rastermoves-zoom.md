@@ -1354,3 +1354,45 @@ the apex. Keep the physical shutter at its specified frame/exposure
 interval. Native proof manifests retain the resolved integer boundary clock
 and actual fractional camera samples. Use the timing CLI to derive and
 record those resolved boundaries when authoring standalone proof JSON.
+
+
+## Generic reviewed recursive image pyramid
+
+For arbitrary images and new recognizable structures at each deeper level,
+use RasterMoves' `semantic-pyramid-*` planner, bounded native layer and review
+entry points. Each whole-field child is generated from its exact previous
+accepted unblended nominal crop with authored semantic prompts and explicit
+structure/detail settings, not an accumulated UV texture or localized image
+patch. A technical receipt alone is insufficient; actual semantic and
+registration review is required before the next depth.
+
+Validate a complete reviewed chain and prove the camera without generation:
+
+```
+python -m framerudiments.semantic_pyramid --root accepted-root.png --workspace reviewed-pyramid --output-size W H --bpm KNOWN_BPM
+```
+
+Use the public `framerudiments.semantic_pyramid.open_reviewed_pyramid`
+context manager to render the same actual reviewed registered images:
+
+```python
+from framerudiments.semantic_pyramid import open_reviewed_pyramid
+with open_reviewed_pyramid(root_path, workspace) as compositor:
+    proof = compositor.prepare_fast_camera(final_output_size, timing=verified_timing)
+    for index in range(len(proof.frames)):
+        frame = compositor.render_fast_prepared(proof, index, final_output_size)
+        # deliver/encode the frame using the owning renderer and its notifications
+```
+
+The consumer verifies exact root, native layer/plan/structure/tile receipt
+hashes, reviewed motif acceptance, full/nominal pixel identity and immediate
+parent lineage. A bounded two-layer cache loads actual RGB overscan images,
+not all deep layers at once. Existing strict full-viewport scale-driven
+weights and physical exposure remain authoritative: no independent patch
+masks or temporal alpha fades. The beat-first fast clock, actual 2x composite
+and single downsample apply; explicit authored clocks, output size and camera
+pose can instead use existing native preparation APIs. Missing/rejected
+layers, changed bytes, clipped geometry or a forged review fail closed. This
+is a verified source contract, not a claim that native generation produced
+recognizable structures or that full-resolution production resources permit
+any requested depth.
