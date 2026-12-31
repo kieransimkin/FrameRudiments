@@ -24,6 +24,7 @@ from PIL import Image
 from .raster_pan_atlas import Rect, RegisteredTile
 from .asset_ipc import ProgressCue, generated_frame_array, start
 from .timeline import half_up
+from .eased_fast_zoom import EASED_TWO_BEAT, LEGACY_FAST, eased_depth_at, eased_curve
 
 PLAN_SCHEMA = "framerudiments.registered-overscan-plan/1"
 CAMERA_SCHEMA = "framerudiments.registered-overscan-camera/1"
@@ -240,7 +241,7 @@ class ExposureFrame:
 def sample_exposure(frame: int, pose_at: Callable[[float], CameraPose], *, fps: float,
                     first_frame: int, last_frame: int, apex_frame: int,
                     hold_end_frame: int | None = None, samples_per_interval: int = 3,
-                    wide_turns: tuple[int, ...] | None = None) -> ExposureFrame:
+                    wide_turns: tuple[int, ...] | None = None, recipe_profile=None) -> ExposureFrame:
     """Physically evaluate the authored fractional camera path, not nearby rendered frames.
 
     Time is in frame units, interval centres span the 0.60-frame shutter.
@@ -257,6 +258,10 @@ def sample_exposure(frame: int, pose_at: Callable[[float], CameraPose], *, fps: 
             or type(samples_per_interval) is not int or not 2 <= samples_per_interval <= 16
             or any(type(t) is not int or not first_frame <= t <= last_frame for t in wide_turns)):
         raise ValueError("Invalid authored exposure clock or shutter subdivisions.")
+    if recipe_profile not in (None, LEGACY_FAST, EASED_TWO_BEAT):
+        raise ValueError("Unknown fast zoom recipe profile")
+    if recipe_profile == EASED_TWO_BEAT and frame in (first_frame, last_frame):
+        return ExposureFrame(frame, (ExposureSample(float(frame), 1., pose_at(float(frame)), None),))
     radius = max(1, round(9*fps/60))
     wide_radius = max(1, round(6*fps/60))
     distance = max(apex_frame-frame, frame-end, 0)
@@ -324,7 +329,7 @@ def prepare_camera_exposure(plan: OverscanPlan, pose_at: Callable[[float], Camer
                             fps: float, first_frame: int, last_frame: int, apex_frame: int,
                             hold_end_frame: int | None = None, samples_per_interval: int = 3,
                             wide_turns: tuple[int, ...] | None = None,
-                            timing=None, hold_duration=None) -> CoverageProof:
+                            timing=None, hold_duration=None, recipe_profile=None) -> CoverageProof:
     """Freeze every physical fractional camera sample and prove full shot coverage first.
 
     Authored boundary positions can use explicit musical unit objects with the
@@ -352,14 +357,14 @@ def prepare_camera_exposure(plan: OverscanPlan, pose_at: Callable[[float], Camer
         raise ValueError("Prepare bounded camera ranges of at most 120001 frames.")
     frames = (sample_exposure(f, pose_at, fps=fps, first_frame=first_frame, last_frame=last_frame,
                               apex_frame=apex_frame, hold_end_frame=hold_end_frame,
-                              samples_per_interval=samples_per_interval, wide_turns=wide_turns)
+                              samples_per_interval=samples_per_interval, wide_turns=wide_turns, recipe_profile=recipe_profile)
               for f in range(first_frame, last_frame+1))
     return prove_coverage(plan, frames)
 
 
 def fast_zoom_clock(*, fps=60, first_frame=0, push_duration=None,
-                    hold_duration=None, pull_duration=None, timing=None):
-    """Default four beats push/pull and half-beat hold on a verified musical clock.
+                    hold_duration=None, pull_duration=None, timing=None, recipe_profile=None):
+    """Default eased two beats push/pull and zero hold on a verified musical clock.
 
     Pass the verified MusicalTiming (including a unit-valued first frame if
     appropriate). Authored beats/ticks/pips, frames or seconds override
@@ -382,8 +387,19 @@ def fast_zoom_clock(*, fps=60, first_frame=0, push_duration=None,
     if start < 0:
         raise ValueError("Fast zoom start must be nonnegative")
     musical = timing.clock is not None
-    leg = {"beats": FAST_LEG_BEATS} if musical else {"seconds": FAST_LEG_SECONDS}
-    dwell = {"pips": FAST_HOLD_PIPS} if musical else {"seconds": FAST_HOLD_SECONDS}
+    if recipe_profile is None:
+        recipe_profile = (EASED_TWO_BEAT if musical and
+                          all(x is None for x in (push_duration,hold_duration,pull_duration)) else LEGACY_FAST)
+    if recipe_profile not in (EASED_TWO_BEAT, LEGACY_FAST):
+        raise ValueError("Unknown fast zoom recipe profile")
+    if recipe_profile == EASED_TWO_BEAT:
+        if not musical and (push_duration is None or pull_duration is None):
+            raise ValueError("Eased two-beat default requires known tempo or explicit leg durations")
+        leg = {"beats": 2}
+        dwell = {"frames": 0}
+    else:
+        leg = {"beats": FAST_LEG_BEATS} if musical else {"seconds": FAST_LEG_SECONDS}
+        dwell = {"pips": FAST_HOLD_PIPS} if musical else {"seconds": FAST_HOLD_SECONDS}
     spans = (push_duration if push_duration is not None else leg,
              hold_duration if hold_duration is not None else dwell,
              pull_duration if pull_duration is not None else leg)
@@ -396,8 +412,11 @@ def fast_zoom_clock(*, fps=60, first_frame=0, push_duration=None,
     first, apex, hold_end, last = (half_up(value * rate) for value in exact)
     if not first < apex <= hold_end < last:
         raise ValueError("Fast zoom legs need at least one frame each")
-    return {"fps": float(rate), "first_frame": first, "apex_frame": apex,
-            "hold_end_frame": hold_end, "last_frame": last}
+    clock = {"fps": float(rate), "first_frame": first, "apex_frame": apex,
+             "hold_end_frame": hold_end, "last_frame": last}
+    if recipe_profile == EASED_TWO_BEAT:
+        clock["recipe_profile"] = recipe_profile
+    return clock
 
 
 def _fast_travel(t, length, fps):
@@ -428,14 +447,19 @@ def fast_zoom_pose(plan, clock, t, *, aspect, peak_zoom=None):
     first, apex, hold, last = (clock[k] for k in ("first_frame", "apex_frame", "hold_end_frame", "last_frame"))
     if not first < apex <= hold < last:
         raise ValueError("Invalid fast zoom clock")
-    if t <= apex:
+    if clock.get("recipe_profile") == EASED_TWO_BEAT:
+        depth = eased_depth_at(plan, clock, t, peak_zoom)
+        fraction = depth/math.log2(peak_zoom/root.zoom)
+    elif t <= apex:
         fraction = _fast_travel(t-first, apex-first, clock["fps"])
     elif t <= hold:
         fraction = 1.
     else:
         fraction = 1-_fast_travel(t-hold, last-hold, clock["fps"])
     # Explicit endpoint values avoid tiny rounding excursions beyond coverage.
-    zoom = root.zoom if fraction == 0 else peak_zoom if fraction == 1 else root.zoom*(peak_zoom/root.zoom)**fraction
+    zoom = root.zoom if fraction == 0 else peak_zoom if fraction == 1 else (
+        root.zoom*2**depth if clock.get("recipe_profile") == EASED_TWO_BEAT
+        else root.zoom*(peak_zoom/root.zoom)**fraction)
     b = root.nominal_bounds
     width = min(b.width, b.height*aspect)*(root.zoom/zoom)
     height = width/aspect
@@ -508,13 +532,15 @@ class OverscanCompositor:
     def prepare_fast_camera(self, output_size, *, pose_at=None, peak_zoom=None,
                             fps=60, first_frame=0, push_duration=None,
                             hold_duration=None, pull_duration=None, timing=None,
-                            samples_per_interval=3):
+                            samples_per_interval=3, recipe_profile=None):
         """New fast-shot path with proven timing, unchanged strict coverage."""
         w, h = _size(output_size)
         clock = fast_zoom_clock(fps=fps, first_frame=first_frame, push_duration=push_duration,
-                                hold_duration=hold_duration, pull_duration=pull_duration, timing=timing)
+                                hold_duration=hold_duration, pull_duration=pull_duration, timing=timing,
+                                recipe_profile=LEGACY_FAST if pose_at is not None and recipe_profile is None else recipe_profile)
         if pose_at is None:
-            pose_at = lambda t: fast_zoom_pose(self.plan, clock, t, aspect=w/h, peak_zoom=peak_zoom)
+            def pose_at(t):
+                return fast_zoom_pose(self.plan, clock, t, aspect=w/h, peak_zoom=peak_zoom)
         return prepare_camera_exposure(self.plan, pose_at, **clock, samples_per_interval=samples_per_interval)
 
     def render_fast_prepared(self, proof, frame_index, output_size, *, supersample=FAST_SUPERSAMPLE):
@@ -623,6 +649,7 @@ def main(argv=None):
         first.add_argument(f"--start-{unit}")
     fast.add_argument("--bpm", type=float, help="Explicit justified BPM; musical defaults when supplied")
     fast.add_argument("--peak-zoom", type=float)
+    fast.add_argument("--recipe-profile", choices=(EASED_TWO_BEAT, LEGACY_FAST))
     for stage in ("push", "hold", "pull"):
         group = fast.add_mutually_exclusive_group()
         for unit in ("beats", "ticks", "pips", "frames", "seconds"):
@@ -651,12 +678,14 @@ def main(argv=None):
             clock = fast_zoom_clock(fps=args.fps, timing=timing,
                                     first_frame=start if start is not None else (args.first_frame or 0),
                                     push_duration=explicit("push",units), hold_duration=explicit("hold",units),
-                                    pull_duration=explicit("pull",units))
+                                    pull_duration=explicit("pull",units),recipe_profile=args.recipe_profile)
             proof = prepare_camera_exposure(p, lambda t: fast_zoom_pose(p, clock, t, aspect=w/h,
                                                peak_zoom=args.peak_zoom), **clock)
             result = {"geometry": p.manifest(), "clock": clock, "output_size": [w,h],
                       "composite_size": [w*FAST_SUPERSAMPLE,h*FAST_SUPERSAMPLE],
                       "supersample": FAST_SUPERSAMPLE, "proof": proof.manifest()}
+            if clock.get("recipe_profile") == EASED_TWO_BEAT:
+                result["recipe"] = eased_curve(p,clock,args.peak_zoom or p.depths[-1].zoom).manifest()
         else:
             data = _read_camera(args.camera_manifest)
             if data.get("schema") != CAMERA_SCHEMA:

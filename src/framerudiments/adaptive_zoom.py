@@ -194,6 +194,7 @@ class AdaptiveCompositor(OverscanCompositor):
         pull_duration=None,
         timing=None,
         samples_per_interval=3,
+        recipe_profile=None,
     ):
         w, h = _size(output_size)
         clock = fast_zoom_clock(
@@ -203,6 +204,7 @@ class AdaptiveCompositor(OverscanCompositor):
             hold_duration=hold_duration,
             pull_duration=pull_duration,
             timing=timing,
+            recipe_profile="legacy-fast-v1" if pose_at is not None and recipe_profile is None else recipe_profile,
         )
         if pose_at is None:
 
