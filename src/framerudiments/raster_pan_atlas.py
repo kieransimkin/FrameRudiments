@@ -245,9 +245,24 @@ class AtlasCompositor:
         return OverscanCompositor(plan, images)
 
     @classmethod
-    def fast_zoom(cls, plan, images):
-        """New fast zooms with real overscan data default to strict full-viewport blending."""
-        return cls.overscan_zoom(plan, images)
+    def fast_zoom(cls, plan, images, *, compositor="integrated", handoff_zoom=1.25, anchor=None,
+                  display_workspace=None, max_display_bytes=None, max_display_pixels=64_000_000, declared_final_zoom=None):
+        """Fast default: historic integrated display on actual full-field overscan.
+
+        Use compositor="strict" for the former adjacent-only blend. Large
+        native stacks supply actual source paths and explicit derivative disk
+        workspace/budget; no silent swap to a different artistic renderer.
+        """
+        if compositor == "strict":
+            return cls.overscan_zoom(plan, images)
+        if compositor != "integrated":
+            raise ValueError("Unknown fast zoom compositor")
+        from .integrated_full_field import IntegratedFullFieldCompositor, prepare_integrated_display_workspace
+        if display_workspace is not None:
+            return prepare_integrated_display_workspace(plan, images, display_workspace, anchor=anchor,
+                handoff_zoom=handoff_zoom, max_display_bytes=max_display_bytes, declared_final_zoom=declared_final_zoom)
+        return IntegratedFullFieldCompositor(plan, images, anchor=anchor, handoff_zoom=handoff_zoom,
+            max_display_pixels=max_display_pixels, declared_final_zoom=declared_final_zoom)
 
     @classmethod
     def fixed_zoom(cls, tiles):

@@ -20,8 +20,7 @@ checks, supply the matching local weights through
 ## Registered overscan fast zoom
 
 For a new fast AI zoom with actual generated overscan images, use the new
-`AtlasCompositor.fast_zoom(plan, images)` (alias `overscan_zoom`) rather than
-the old spatial/integrated stack. These native functions accept already-generated
+`AtlasCompositor.fast_zoom(plan, images)` restores the proven integrated display blend as default. `AtlasCompositor.overscan_zoom(plan, images)` or `fast_zoom(..., compositor="strict")` retains the previous adjacent-only full-viewport renderer explicitly. The original nominal-stack `AtlasCompositor.integrated_zoom` remains unchanged for compatible fixed-anchor image stacks. These native functions accept already-generated
 registered images. They do not load weights or perform diffusion, and the
 old graph-based renderer, integrated/tiled modes, and frozen jobs keep their
 existing behavior. The compositor accepts actual `RegisteredTile` geometry as well as accepted
@@ -35,8 +34,7 @@ and native output size, not merely displayed pixels. Its full child world
 bounds equal the previous accepted nominal rectangle. The new child nominal
 rectangle is its centred half-width/half-height. Only extract the accepted
 central crop after the generation/registration/quality gate and pass that
-unblended image to the next depth. No recursive future-detail feedback or
-partial child patch is permitted. The contract applies to the same centred
+unblended image to the next depth. Never feed any display derivative, future detail or partial patch back to native generation. Integrated *display-only* copies statically match parent edges and carry filtered child detail backwards; root and accepted nominal parentage remain unchanged. The contract applies to the same centred
 branch; a pan or shifted branch outside the real footprint must be replanned
 with actual coverage, never silently clipped or faded.
 
@@ -66,6 +64,8 @@ plan = plan_overscan_branch(64, Rect(.4921875, .4921875, .5078125, .5078125),
 # images is the accepted opaque root crop and actual accepted full-field
 # child, both with the exact dimensions specified by plan.depths.
 compositor = AtlasCompositor.fast_zoom(plan, images)
+# For large stacks pass exact source paths instead of loaded images and
+# display_workspace=... with max_display_bytes=... on a verified volume.
 
 # The originating adapter supplies the authored continuous camera at any
 # fractional frame time, including both scale and lateral position.
@@ -93,9 +93,7 @@ it falls back to 2-second / 200 ms / 2-second intervals. At unusually slow
 BPM a half-beat hold can exceed 500 ms; author an explicit shorter hold when
 needed rather than silently truncating the beat clock. Easing uses an 8/60-second
 raised-cosine acceleration/deceleration in log depth per leg. Fractional
-exposure interpolates the sampled log-depth path. It uses the same strict
-full-viewport coverage and scale-only registered joins, no spin or spatial
-fade. The second renders the actual complete viewport at twice the requested
+exposure interpolates the sampled log-depth path. It uses strict full-viewport coverage and overlapping integrated physical-scale joins, without spin or independently animated patch fades. Static broad/fine edge taper and backward filtered display detail distinguish this restored route from the adjacent-only renderer. The second renders the actual complete viewport at twice the requested
 output dimensions, then performs one Lanczos downsample. Pass the final
 output dimensions (not the already supersampled dimensions); there is no
 hardcoded preview or production resolution. Explicit authored durations,
@@ -108,10 +106,7 @@ accepts the same geometry arguments plus `--output-size W H`, explicit justified
 The example clock is inclusive: 120-frame push, 12 additional held frames,
 120-frame return; 253 endpoint-inclusive poses. Keep the actual authored
 clock and use consistent camera paths with identical scale weights on both
-directions. Weights are a single quintic ramp over the octave between
-previous nominal zoom and child nominal zoom: no child enters earlier than
-its parent zoom; it has full weight at its own nominal zoom. At most two
-depths contribute, no spatial edge masks. **Before any nonzero alpha** each
+directions. The integrated default uses the historical opening gate (default 1.25× relative to root), separate static broad/fine matching masks (.22–.93 and .48–.995), backward Gaussian(7,7,.78) residual transport, and overlapping depth intervals (-.93 to +.70 octave for normal levels; final level reaches full weight at the authored endpoint). The physical onset is constrained to the real full-field birth, using the same quintic domain rather than abruptly inserting a patch. Use explicit `handoff_zoom=1.0` for a source-authorized shared-prefix project recipe when applicable; there is no automatic preference change. For partial candidate evaluation declare the actual planned `declared_final_zoom`; do not treat the current candidate as final. The former single quintic adjacent-only ramp remains available via `compositor="strict"`. **Before any nonzero alpha** each
 contributing image's real bounds must contain the entire viewport, including
 every fractional exposure sample. A missing or clipped layer fails closed
 instead of falling back to an invisible patch or background.
@@ -1376,8 +1371,9 @@ Use the public `framerudiments.semantic_pyramid.open_reviewed_pyramid`
 context manager to render the same actual reviewed registered images:
 
 ```python
-from framerudiments.semantic_pyramid import open_reviewed_pyramid
-with open_reviewed_pyramid(root_path, workspace) as compositor:
+from framerudiments.integrated_full_field import open_reviewed_integrated_pyramid
+with open_reviewed_integrated_pyramid(root_path, workspace, display_workspace,
+                                     max_display_bytes=verified_disk_budget) as compositor:
     proof = compositor.prepare_fast_camera(final_output_size, timing=verified_timing)
     for index in range(len(proof.frames)):
         frame = compositor.render_fast_prepared(proof, index, final_output_size)
@@ -1387,9 +1383,7 @@ with open_reviewed_pyramid(root_path, workspace) as compositor:
 The consumer verifies exact root, native layer/plan/structure/tile receipt
 hashes, reviewed motif acceptance, full/nominal pixel identity and immediate
 parent lineage. A bounded two-layer cache loads actual RGB overscan images,
-not all deep layers at once. Existing strict full-viewport scale-driven
-weights and physical exposure remain authoritative: no independent patch
-masks or temporal alpha fades. The beat-first fast clock, actual 2x composite
+not all deep layers at once. The restored integrated display uses the same strict full-viewport geometric proof and physical exposure. Static parent-matched display preprocessing is not an independently timed patch mask; raw reviewed source and generation parentage remain immutable. `open_reviewed_pyramid` remains the strict raw-chain geometry/provenance proof route. The beat-first fast clock, actual 2x composite
 and single downsample apply; explicit authored clocks, output size and camera
 pose can instead use existing native preparation APIs. Missing/rejected
 layers, changed bytes, clipped geometry or a forged review fail closed. This
