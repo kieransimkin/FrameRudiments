@@ -17,6 +17,23 @@ from .raster_pan_atlas import _smootherstep, RegisteredTile
 from .raster_overscan_zoom import OverscanCompositor, _covers, _same_rect, _size, _valid_rect, _digest
 
 
+def _uses_registered_targets(plan, anchor):
+    # Panned plans carry independently authored/selected crop geometry. An
+    # explicit legacy display anchor is still an override of the taper only.
+    from .detail_following_zoom import PannedOverscanPlan
+
+    return isinstance(plan, PannedOverscanPlan) and anchor is None
+
+
+def _field_target_anchor(depth):
+    """Exact registered pixel-edge crop center, normalized in this full field."""
+    x, y, right, bottom = _declared_box(
+        depth.full_bounds, depth.nominal_bounds, depth.output_size, depth.nominal_crop
+    )
+    w, h = depth.output_size
+    return ((x + right) / (2 * w), (y + bottom) / (2 * h))
+
+
 @dataclass(frozen=True)
 class IntegratedFieldPlan:
     source_plan: object
@@ -37,15 +54,23 @@ class IntegratedFieldPlan:
         return self.source_plan.depths
 
     def manifest(self):
-        return {
+        result = {
             "schema": "framerudiments.integrated-full-field/1",
             "source_plan": self.source_plan.manifest(),
             "handoff_zoom": self.handoff_zoom,
             "declared_final_zoom": self.declared_final_zoom or self.depths[-1].zoom,
             "display_anchor": list(self.display_anchor or getattr(self.source_plan, "anchor", (0.5, 0.5))),
-            "display_profile": "historic-parent-matched-broad-fine-backward-residual-v1",
+            "display_profile": (
+                "historic-parent-matched-registered-target-taper-v2"
+                if _uses_registered_targets(self.source_plan, self.display_anchor)
+                else "historic-parent-matched-broad-fine-backward-residual-v1"
+            ),
             "positive_full_viewport_only": True,
         }
+        if _uses_registered_targets(self.source_plan, self.display_anchor):
+            result["display_anchor"] = None
+            result["registered_target_anchors"] = [list(_field_target_anchor(d)) for d in self.depths[1:]]
+        return result
 
     @property
     def sha256(self):
@@ -128,7 +153,9 @@ def _anchor(child, world_anchor):
     )
 
 
-def match_full_field(parent, child, parent_bounds, child_bounds, world_anchor, *, box=None):
+def match_full_field(
+    parent, child, parent_bounds, child_bounds, world_anchor, *, box=None, field_anchor=None
+):
     """Static parent match; constants retained from historical integrated zoom."""
     import cv2
 
@@ -141,7 +168,7 @@ def match_full_field(parent, child, parent_bounds, child_bounds, world_anchor, *
         low = cv2.resize(
             cv2.resize(delta, small, interpolation=cv2.INTER_AREA), size, interpolation=cv2.INTER_CUBIC
         )
-        radius = _radius(size, _anchor(child_bounds, world_anchor))
+        radius = _radius(size, _anchor(child_bounds, world_anchor) if field_anchor is None else field_anchor)
         fine = 1 - _smootherstep((radius - 0.48) / (0.995 - 0.48))
         broad = 1 - _smootherstep((radius - 0.22) / (0.93 - 0.22))
         delta *= fine[..., None]
@@ -190,6 +217,7 @@ def integrate_full_fields(plan, images, *, anchor=None, max_display_pixels=64_00
     for d, image in zip(depths, images, strict=True):
         if not isinstance(image, Image.Image) or image.mode != "RGB" or image.size != d.output_size:
             raise ValueError("Actual opaque native full-field source dimensions required")
+    registered_targets = _uses_registered_targets(plan, anchor)
     anchor = tuple(getattr(plan, "anchor", (0.5, 0.5)) if anchor is None else anchor)
     if len(anchor) != 2 or not all(
         type(x) in (int, float) and math.isfinite(x) and 0 <= x <= 1 for x in anchor
@@ -207,6 +235,7 @@ def integrate_full_fields(plan, images, *, anchor=None, max_display_pixels=64_00
                 depths[i].full_bounds,
                 world,
                 box=depths[i - 1].nominal_crop,
+                field_anchor=_field_target_anchor(depths[i]) if registered_targets else None,
             )
         )
     for i in range(len(depths) - 2, 0, -1):
@@ -368,6 +397,7 @@ def prepare_integrated_display_workspace(
     ip = IntegratedFieldPlan(
         plan, handoff_zoom, declared_final_zoom, tuple(anchor) if anchor is not None else None
     )
+    registered_targets = _uses_registered_targets(plan, anchor)
     anchor = tuple(getattr(plan, "anchor", (0.5, 0.5)) if anchor is None else anchor)
     if len(anchor) != 2 or not all(
         type(x) in (int, float) and math.isfinite(x) and 0 <= x <= 1 for x in anchor
@@ -426,6 +456,7 @@ def prepare_integrated_display_workspace(
                     plan.depths[i].full_bounds,
                     world,
                     box=plan.depths[i - 1].nominal_crop,
+                    field_anchor=_field_target_anchor(plan.depths[i]) if registered_targets else None,
                 ) as display:
                     save(display, target(i))
         for i in range(len(paths) - 2, 0, -1):
