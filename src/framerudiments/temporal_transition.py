@@ -85,7 +85,7 @@ def frame_difference(a, b, policy):
     return (float(d.mean()), float(np.percentile(patch, 95)), float(patch.max()))
 
 
-def compensated_difference(previous, current, prior_pose, pose, policy):
+def _compensated_frame(previous, prior_pose, pose, policy):
     """Project destination pixel centers to prior camera's actual world samples.
 
     Only known scale/translation camera geometry is compensated. ROI must have
@@ -94,7 +94,7 @@ def compensated_difference(previous, current, prior_pose, pose, policy):
     """
     import cv2  # Existing optional motion_flow/raster_detail dependency.
 
-    a, b = _rgb(previous, policy), _rgb(current, policy)
+    a = _rgb(previous, policy)
     w, h = policy.output_size
     mx, my = policy.margin_xy
     old, new = prior_pose.view, pose.view
@@ -109,19 +109,55 @@ def compensated_difference(previous, current, prior_pose, pose, policy):
     ):
         raise ValueError("Calibrated ROI lacks actual prior camera sample support")
     transform = np.array([[sx, 0, tx], [0, sy, ty]], np.float32)
-    warped = cv2.warpAffine(a, transform, (w, h), flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP)
-    # Cubic may overshoot; the historical metric measured this directly. Do
-    # not clip genuine overshoot or alter the frozen metric's absolute scale.
-    d = np.abs(warped - b).mean(2)[my:-my, mx:-mx]
+    return cv2.warpAffine(a, transform, (w, h), flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP)
+
+
+def _unchecked_difference(a, b, policy):
+    # Cubic can overshoot. Preserve calibrated old metric without clipping.
+    mx, my = policy.margin_xy
+    d = np.abs(a - b).mean(2)[my:-my, mx:-mx]
     pw, ph = policy.patch_size
-    patch = np.array(
+    patches = np.array(
         [
-            d[y : y + ph, x : x + pw].mean()
+            [d[y : y + ph, x : x + pw].mean() for x in range(0, d.shape[1] - pw + 1, pw)]
             for y in range(0, d.shape[0] - ph + 1, ph)
-            for x in range(0, d.shape[1] - pw + 1, pw)
         ]
     )
-    return (float(d.mean()), float(np.percentile(patch, 95)), float(patch.max()))
+    i, j = np.unravel_index(np.argmax(patches), patches.shape)
+    return (float(d.mean()), float(np.percentile(patches, 95)), float(patches.max())), (
+        mx + j * pw,
+        my + i * ph,
+    )
+
+
+def compensated_difference(previous, current, prior_pose, pose, policy):
+    """Original camera-warp metric; no clipped overshoot or synthetic borders."""
+    return _unchecked_difference(
+        _compensated_frame(previous, prior_pose, pose, policy), _rgb(current, policy), policy
+    )[0]
+
+
+def _boundary_attribution(row, neighbors, motion, same, policy):
+    """Independent camera-only evidence for each exact failed boundary component."""
+    camera = tuple(
+        float(v)
+        for v in np.array(row["camera_only"]) - np.median([r["camera_only"] for r in neighbors], axis=0)
+    )
+    failed = [i for i, (v, cap) in enumerate(zip(motion, policy.boundary_excess, strict=True)) if v > cap]
+    attributed = all(
+        camera[i] > policy.boundary_excess[i]
+        and (i != 2 or row["motion_max_patch_position"] == row["camera_only_max_patch_position"])
+        for i in failed
+    )
+    return dict(
+        direct_world_excess=same,
+        camera_only_excess=camera,
+        previous_warp_boundary_pass=_within(motion, policy.boundary_excess)
+        and _within(same, policy.boundary_excess),
+        warp_failed_components=failed,
+        resampling_attribution_pass=attributed,
+        passed=_within(same, policy.boundary_excess) and attributed,
+    )
 
 
 def _within(measured, limits):
@@ -134,6 +170,7 @@ def evaluate_clean_camera(
     policy: TemporalPolicy,
     *,
     complete_camera: bool,
+    resampling_attribution_sha256: str | None = None,
 ):
     """Actual camera poses plus renderer's exact draw at a specified contribution zoom.
 
@@ -144,6 +181,11 @@ def evaluate_clean_camera(
     prefix never claims final full-camera readiness. Separate true fractional
     coverage proof remains required even if all measured rows pass.
     """
+    if resampling_attribution_sha256 is not None:
+        import re
+
+        if not re.fullmatch(r"[a-f0-9]{64}", resampling_attribution_sha256):
+            raise ValueError("Exact independently validated resampling attribution policy SHA-256 required")
     poses = tuple(indexed_poses)
     if type(complete_camera) is not bool or len(poses) < 2 or any(type(i) is not int for i, _ in poses):
         raise ValueError("Two or more consecutive actual camera poses required")
@@ -155,8 +197,10 @@ def evaluate_clean_camera(
     old = _rgb(draw(older, older.zoom), policy)
     for i, pose in poses[1:]:
         current = _rgb(draw(pose, pose.zoom), policy)
-        motion = compensated_difference(old, current, older, pose, policy)
-        same = frame_difference(draw(pose, older.zoom), current, policy)
+        warped = _compensated_frame(old, older, pose, policy)
+        motion, motion_pos = _unchecked_difference(warped, current, policy)
+        previous_world = _rgb(draw(pose, older.zoom), policy)
+        same = frame_difference(previous_world, current, policy)
         if math.floor(math.log2(older.zoom) + 1e-10) != math.floor(math.log2(pose.zoom) + 1e-10):
             crossed.add(i)
         rows.append(
@@ -168,6 +212,14 @@ def evaluate_clean_camera(
                 same_view_pass=_within(same, policy.same_view_absolute),
             )
         )
+        if resampling_attribution_sha256 is not None:
+            camera, camera_pos = _unchecked_difference(warped, previous_world, policy)
+            rows[-1].update(
+                direct_world=same,
+                camera_only=camera,
+                motion_max_patch_position=motion_pos,
+                camera_only_max_patch_position=camera_pos,
+            )
         older, old = pose, current
     excess = []
     unassessed = []
@@ -200,10 +252,12 @@ def evaluate_clean_camera(
                 passed=_within(motion, policy.boundary_excess) and _within(same, policy.boundary_excess),
             )
         )
+        if resampling_attribution_sha256 is not None:
+            excess[-1].update(_boundary_attribution(row, neighbors, motion, same, policy))
     measured_pass = all(r["motion_pass"] and r["same_view_pass"] for r in rows) and all(
         r["passed"] for r in excess
     )
-    return dict(
+    result = dict(
         schema="framerudiments.clean-camera-temporal/1",
         policy=asdict(policy),
         rows=rows,
@@ -214,6 +268,14 @@ def evaluate_clean_camera(
         complete_camera_temporal_pass=complete_camera and measured_pass and not unassessed,
         separate_fractional_coverage_and_visual_review_required=True,
     )
+    if resampling_attribution_sha256 is not None:
+        result.update(
+            schema="framerudiments.clean-camera-direct-world/1",
+            resampling_attribution_sha256=resampling_attribution_sha256,
+            original_warp_boundary_pass=all(r["previous_warp_boundary_pass"] for r in excess),
+            unchanged_original_absolute_caps_pass=all(r["motion_pass"] and r["same_view_pass"] for r in rows),
+        )
+    return result
 
 
 def clean_compositor_draw(compositor, policy, *, supersample=2):

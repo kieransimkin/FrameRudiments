@@ -58,7 +58,10 @@ class TemporalTests(unittest.TestCase):
         self.assertEqual(frame_difference(a, a, p), (0.0, 0.0, 0.0))
         for b in (patch, shift, switch):
             self.assertTrue(
-                any(v > limit for v, limit in zip(frame_difference(a, b, p), p.same_view_absolute, strict=True))
+                any(
+                    v > limit
+                    for v, limit in zip(frame_difference(a, b, p), p.same_view_absolute, strict=True)
+                )
             )
         # A physically known horizontal pan is compensated; the same content
         # jump without the corresponding camera movement must fail.
@@ -125,3 +128,105 @@ class TemporalTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@skipUnless(importlib.util.find_spec("cv2"), "existing optional motion_flow runtime required")
+class DirectWorldTests(unittest.TestCase):
+    def test_independent_camera_resampling_attribution(self):
+        from framerudiments.temporal_transition import _boundary_attribution
+
+        p = policy()
+        row = {
+            "camera_only": (0.6, 1.4, 4.0),
+            "motion_max_patch_position": (16, 12),
+            "camera_only_max_patch_position": (16, 12),
+        }
+        neighbors = [{"camera_only": (0.0, 0.0, 1.0)}] * 4
+        r = _boundary_attribution(row, neighbors, (0.1, 0.1, 3.0), (0.1, 0.1, 0.3), p)
+        self.assertTrue(r["passed"])
+        self.assertFalse(r["previous_warp_boundary_pass"])
+        self.assertEqual(r["warp_failed_components"], [2])
+        for bad in (
+            {**row, "camera_only_max_patch_position": (28, 12)},
+            {**row, "camera_only": (0.6, 1.4, 2.0)},
+        ):
+            self.assertFalse(
+                _boundary_attribution(bad, neighbors, (0.1, 0.1, 3.0), (0.1, 0.1, 0.3), p)["passed"]
+            )
+        self.assertFalse(_boundary_attribution(row, neighbors, (0.1, 0.1, 3.0), (0.1, 0.1, 3.0), p)["passed"])
+
+    def test_actual_moving_camera_and_content_negatives(self):
+        from framerudiments.temporal_transition import _compensated_frame, _unchecked_difference
+
+        p = policy()
+        yy, xx = np.indices((864, 1536))
+        image = np.stack(
+            [
+                30 + 120 * ((xx + 2 * yy) // 4 % 2),
+                35 + 115 * ((xx + yy) // 7 % 2),
+                45 + 130 * ((2 * xx - yy) // 6 % 2),
+            ],
+            axis=-1,
+        ).astype(np.uint8)
+
+        def sample(a, z):
+            h, w = a.shape[:2]
+            with Image.fromarray(a) as im:
+                return np.asarray(
+                    im.resize(
+                        (768, 432),
+                        Image.Resampling.LANCZOS,
+                        box=(w / 2 - w / 2 / z, h / 2 - h / 2 / z, w / 2 + w / 2 / z, h / 2 + h / 2 / z),
+                    ).resize((384, 216), Image.Resampling.LANCZOS),
+                    np.float32,
+                )
+
+        prior = CameraPose(Rect(0, 0, 1, 216 / 384), 1.0)
+        pose = CameraPose(camera_viewport((0.5, 108 / 384), 1.125, aspect=384 / 216), 1.125)
+        old, direct = sample(image, 1.0), sample(image, 1.125)
+        warp = _compensated_frame(old, prior, pose, p)
+        self.assertGreater(_unchecked_difference(warp, direct, p)[0][0], 0)
+        self.assertEqual(frame_difference(direct, sample(image, 1.125), p), (0.0, 0.0, 0.0))
+        patch = image.copy()
+        patch[300:530, 500:800] = 255
+        for changed in (patch, np.roll(image, 140, axis=1), np.full_like(image, 230)):
+            self.assertTrue(
+                any(
+                    x > cap
+                    for x, cap in zip(
+                        frame_difference(direct, sample(changed, 1.125), p), p.same_view_absolute, strict=True
+                    )
+                )
+            )
+
+    def test_opt_in_retains_old_absolutes_and_partial_rules(self):
+        p = policy()
+        a = fixture()
+        poses = [(i, CameraPose(Rect(0, 0, 1, 216 / 384), 2 ** (0.92 + 0.04 * i))) for i in range(5)]
+
+        def stable(pose, contribution):
+            return a
+
+        legacy = evaluate_clean_camera(poses, stable, p, complete_camera=True)
+        direct = evaluate_clean_camera(
+            poses, stable, p, complete_camera=True, resampling_attribution_sha256="a" * 64
+        )
+        self.assertTrue(direct["complete_camera_temporal_pass"])
+        self.assertTrue(direct["unchanged_original_absolute_caps_pass"])
+        for old, new in zip(legacy["rows"], direct["rows"], strict=True):
+            self.assertEqual(old["motion"], new["motion"])
+            self.assertEqual(old["same_view"], new["direct_world"])
+
+        def switch(pose, contribution):
+            return a if contribution < 2 else np.full_like(a, 240)
+
+        held = evaluate_clean_camera(
+            poses, switch, p, complete_camera=True, resampling_attribution_sha256="a" * 64
+        )
+        self.assertFalse(held["unchanged_original_absolute_caps_pass"])
+        self.assertFalse(held["complete_camera_temporal_pass"])
+        partial = evaluate_clean_camera(
+            poses[:3], stable, p, complete_camera=False, resampling_attribution_sha256="a" * 64
+        )
+        self.assertFalse(partial["complete_camera_temporal_pass"])
+        self.assertTrue(partial["unassessed_boundary_frames"])
