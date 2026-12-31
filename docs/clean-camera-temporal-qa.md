@@ -52,4 +52,3 @@ fallback is introduced. Calibration must demonstrate unchanged-source moving
 camera behavior and reject abrupt content patches, translations and switches.
 Actual visual review, coverage, provenance and full-camera checks remain
 mandatory. This option does not retroactively modify earlier held evidence.
-
