@@ -22,7 +22,7 @@ def branch():
     plan = plan_overscan_branch(1, Rect(0, 0, 1, 1), (8, 8), 2)
     images = [Image.new("RGB", depth.output_size, (50+50*depth.ordinal,)*3)
               for depth in plan.depths]
-    return plan, AtlasCompositor.fast_zoom(plan, images)
+    return plan, AtlasCompositor.fast_zoom(plan, images, compositor="strict")
 
 
 class NativeOverscanTests(unittest.TestCase):
