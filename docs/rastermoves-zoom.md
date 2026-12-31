@@ -83,6 +83,24 @@ for index in range(len(proof.frames)):
     # stream the single planned high-quality 2× downsample to your encoder
 ```
 
+For a new fast shot without authored boundaries, the native default entry
+points are `compositor.prepare_fast_camera(output_size)` and
+`compositor.render_fast_prepared(proof, index, output_size)`. The first uses
+2-second push, 200 ms hold and 2-second pull, eased in log depth with an
+8/60-second raised-cosine acceleration/deceleration per leg. Fractional
+exposure interpolates the sampled log-depth path. It uses the same strict
+full-viewport coverage and scale-only registered joins, no spin or spatial
+fade. The second renders the actual complete viewport at twice the requested
+output dimensions, then performs one Lanczos downsample. Pass the final
+output dimensions (not the already supersampled dimensions); there is no
+hardcoded preview or production resolution. Explicit authored durations,
+pose and supersample factor override these defaults. Use `MusicalTiming`
+and explicit beats/ticks/pips for music-synchronised boundaries. Existing
+`prepare_camera` and `render_prepared` calls retain authored clocks and their
+original size contract. The model-free CLI `framerudiments-overscan fast-plan`
+accepts the same geometry arguments plus `--output-size W H` and proves the
+new default camera. It does not generate detail or qualify a new model.
+
 The example clock is inclusive: 120-frame push, 12 additional held frames,
 120-frame return; 253 endpoint-inclusive poses. Keep the actual authored
 clock and use consistent camera paths with identical scale weights on both

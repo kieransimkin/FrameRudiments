@@ -14,7 +14,7 @@ from PIL import Image
 from framerudiments.raster_pan_atlas import AtlasCompositor, Rect, RegisteredTile, viewport
 from framerudiments.raster_overscan_zoom import (
     CameraPose, ExposureFrame, ExposureSample, accepted_nominal_crop,
-    plan_overscan_branch, prove_coverage, sample_exposure, camera_viewport,
+    plan_overscan_branch, prove_coverage, sample_exposure, camera_viewport, fast_zoom_clock, fast_zoom_pose,
 )
 
 
@@ -26,6 +26,41 @@ def branch():
 
 
 class NativeOverscanTests(unittest.TestCase):
+    def test_fast_defaults_exact_clock_curve_and_supersampling(self):
+        p,c=branch(); clock=fast_zoom_clock()
+        self.assertEqual([clock[k] for k in ("first_frame","apex_frame","hold_end_frame","last_frame")],[0,120,132,252])
+        # Actual validated normalized depth samples; symmetric push/pull.
+        for frame, expected in ((1,.00011385896),(30,.23214285714),(60,.5),(105,.90178571429)):
+            a=fast_zoom_pose(p,clock,frame,aspect=16/9);b=fast_zoom_pose(p,clock,252-frame,aspect=16/9)
+            self.assertAlmostEqual(math.log2(a.zoom)/2,expected,places=7)
+            self.assertAlmostEqual(a.zoom,b.zoom)
+        a=fast_zoom_pose(p,clock,30,aspect=16/9);b=fast_zoom_pose(p,clock,31,aspect=16/9)
+        f=fast_zoom_pose(p,clock,30.5,aspect=16/9)
+        self.assertAlmostEqual(f.zoom,math.sqrt(a.zoom*b.zoom))
+        proof=c.prepare_fast_camera((16,9));self.assertEqual(len(proof.frames),253)
+        self.assertTrue(proof.manifest()["full_viewport_coverage"])
+        with patch.object(c,"_render_frame",wraps=c._render_frame) as render:
+            actual=c.render_fast_prepared(proof,45,(16,9));render.assert_called_once_with(proof,45,(32,18))
+        expected=c._render_frame(proof,45,(32,18));expected=np.asarray(Image.fromarray(np.rint(np.clip(expected,0,255)).astype(np.uint8)).resize((16,9),Image.Resampling.LANCZOS),dtype=np.float32)
+        np.testing.assert_array_equal(actual,expected)
+        np.testing.assert_array_equal(c.render_fast_prepared(proof,45,(16,9),supersample=1),c.render_prepared(proof,45,(16,9)))
+
+    def test_fast_clock_explicit_override(self):
+        from framerudiments.musical_timing import MusicalTiming
+        t=MusicalTiming(None,30)
+        clock=fast_zoom_clock(fps=30,first_frame=9,timing=t,push_duration={"frames":15},hold_duration={"frames":0},pull_duration={"seconds":1})
+        self.assertEqual([clock[k] for k in ("first_frame","apex_frame","hold_end_frame","last_frame")],[9,24,24,54])
+        from framerudiments.timeline import BeatClock
+        musical=MusicalTiming(BeatClock(beats=[0,.5,1.5,2,3,3.5]),60)
+        musical_clock=fast_zoom_clock(timing=musical,first_frame={"beats":1},push_duration={"beats":1},hold_duration={"ticks":8},pull_duration={"pips":64})
+        self.assertEqual([musical_clock[k] for k in ("first_frame","apex_frame","hold_end_frame","last_frame")],[30,90,105,150])
+        with self.assertRaises(ValueError): fast_zoom_clock(fps=60,timing=t)
+        with self.assertRaises(ValueError): fast_zoom_clock(push_duration={"frames":0})
+
+    def test_fast_plan_actual_cli_default(self):
+        tool=[sys.executable,"-m","framerudiments.raster_overscan_zoom","fast-plan","--parent-zoom","1","--parent-bounds","0","0","1","1","--nominal-size","64","64","--doublings","2","--output-size","384","216"]
+        data=json.loads(subprocess.check_output(tool));self.assertEqual(data["composite_size"],[768,432]);self.assertEqual(data["clock"]["last_frame"],252);self.assertEqual(len(data["proof"]["frames"]),253)
+
     def test_actual_reference_geometry_and_central_crop(self):
         plan = plan_overscan_branch(64, Rect(.4921875, .4921875, .5078125, .5078125), (1536, 1536), 2)
         d = plan.depths[1]

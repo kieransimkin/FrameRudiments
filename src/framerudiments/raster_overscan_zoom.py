@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from fractions import Fraction
 import hashlib
 import json
 import math
@@ -30,6 +31,10 @@ COVERAGE_SCHEMA = "framerudiments.registered-overscan-coverage/1"
 SHUTTER_DEGREES = 216
 INTERVAL_WEIGHTS = (.26, .48, .26)
 MAX_DOUBLINGS = 40
+FAST_LEG_SECONDS = 2
+FAST_HOLD_SECONDS = .2
+FAST_SUPERSAMPLE = 2
+FAST_VELOCITY_RAMP_SECONDS = Fraction(8, 60)
 
 
 def _finite(x):
@@ -348,6 +353,88 @@ def prepare_camera_exposure(plan: OverscanPlan, pose_at: Callable[[float], Camer
     return prove_coverage(plan, frames)
 
 
+def fast_zoom_clock(*, fps=60, first_frame=0, push_duration=None,
+                    hold_duration=None, pull_duration=None, timing=None):
+    """Default 2s push, .2s hold, 2s pull; explicit authored units take precedence.
+
+    For music-synchronised work pass the verified MusicalTiming and authored
+    beats/ticks/pips (including a unit-valued first frame if appropriate).
+    Round exact cumulative endpoints, not separate approximate durations.
+    """
+    from .musical_timing import MusicalTiming, rational
+    rate = rational(fps)
+    if rate <= 0:
+        raise ValueError("Fast zoom needs positive FPS")
+    timing = timing if timing is not None else MusicalTiming(None, rate)
+    if timing.fps != rate:
+        raise ValueError("Fast zoom timing must use the output FPS")
+    if isinstance(first_frame, dict):
+        start = timing.position(first_frame)
+    elif type(first_frame) is int and first_frame >= 0:
+        start = Fraction(first_frame, 1) / rate
+    else:
+        raise ValueError("Choose a nonnegative first frame or explicit musical position")
+    if start < 0:
+        raise ValueError("Fast zoom start must be nonnegative")
+    spans = (push_duration if push_duration is not None else {"seconds": FAST_LEG_SECONDS},
+             hold_duration if hold_duration is not None else {"seconds": FAST_HOLD_SECONDS},
+             pull_duration if pull_duration is not None else {"seconds": FAST_LEG_SECONDS})
+    exact = [start]
+    for duration in spans:
+        delta = timing.duration(duration, start=exact[-1])
+        if delta < 0:
+            raise ValueError("Fast zoom durations cannot be negative")
+        exact.append(exact[-1] + delta)
+    first, apex, hold_end, last = (half_up(value * rate) for value in exact)
+    if not first < apex <= hold_end < last:
+        raise ValueError("Fast zoom legs need at least one frame each")
+    return {"fps": float(rate), "first_frame": first, "apex_frame": apex,
+            "hold_end_frame": hold_end, "last_frame": last}
+
+
+def _fast_travel(t, length, fps):
+    """Integrated raised-cosine acceleration/deceleration in log depth.
+
+    Sample the same integer-frame camera recipe then interpolate fractional
+    exposures in log2, preserving the actual validated authored path.
+    """
+    ramp = min(length / 2, max(1, round(float(FAST_VELOCITY_RAMP_SECONDS)*fps)))
+    def at(i):
+        if i > length-ramp:
+            return 1-at(length-i)
+        if i <= ramp:
+            return .5*(i-ramp/math.pi*math.sin(math.pi*i/ramp))/(length-ramp)
+        return (i-ramp/2)/(length-ramp)
+    t = min(float(length), max(0., t))
+    i = math.floor(t)
+    return at(i) if i == length else at(i)+(at(i+1)-at(i))*(t-i)
+
+
+def fast_zoom_pose(plan, clock, t, *, aspect, peak_zoom=None):
+    """Fixed-centre, log-depth push/hold/pull; never spin or change geometry."""
+    root = plan.depths[0]
+    peak_zoom = plan.depths[-1].zoom if peak_zoom is None else peak_zoom
+    if (not _finite(t) or not _finite(aspect) or aspect <= 0 or not _finite(peak_zoom)
+            or not root.zoom < peak_zoom <= plan.depths[-1].zoom):
+        raise ValueError("Invalid fast zoom pose, aspect or authored peak")
+    first, apex, hold, last = (clock[k] for k in ("first_frame", "apex_frame", "hold_end_frame", "last_frame"))
+    if not first < apex <= hold < last:
+        raise ValueError("Invalid fast zoom clock")
+    if t <= apex:
+        fraction = _fast_travel(t-first, apex-first, clock["fps"])
+    elif t <= hold:
+        fraction = 1.
+    else:
+        fraction = 1-_fast_travel(t-hold, last-hold, clock["fps"])
+    # Explicit endpoint values avoid tiny rounding excursions beyond coverage.
+    zoom = root.zoom if fraction == 0 else peak_zoom if fraction == 1 else root.zoom*(peak_zoom/root.zoom)**fraction
+    b = root.nominal_bounds
+    width = min(b.width, b.height*aspect)*(root.zoom/zoom)
+    height = width/aspect
+    x, y = (b.x0+b.x1)/2, (b.y0+b.y1)/2
+    return CameraPose(Rect(x-width/2, y-height/2, x+width/2, y+height/2), zoom)
+
+
 class OverscanCompositor:
     """One real opaque registered image per depth; full-viewport blend by scale.
 
@@ -410,21 +497,46 @@ class OverscanCompositor:
     def prepare_camera(self, pose_at: Callable[[float], CameraPose], **clock) -> CoverageProof:
         return prepare_camera_exposure(self.plan, pose_at, **clock)
 
-    def render_prepared(self, proof: CoverageProof, frame_index: int, size: tuple[int, int]):
+    def prepare_fast_camera(self, output_size, *, pose_at=None, peak_zoom=None,
+                            fps=60, first_frame=0, push_duration=None,
+                            hold_duration=None, pull_duration=None, timing=None,
+                            samples_per_interval=3):
+        """New fast-shot path with proven timing, unchanged strict coverage."""
+        w, h = _size(output_size)
+        clock = fast_zoom_clock(fps=fps, first_frame=first_frame, push_duration=push_duration,
+                                hold_duration=hold_duration, pull_duration=pull_duration, timing=timing)
+        if pose_at is None:
+            pose_at = lambda t: fast_zoom_pose(self.plan, clock, t, aspect=w/h, peak_zoom=peak_zoom)
+        return prepare_camera_exposure(self.plan, pose_at, **clock, samples_per_interval=samples_per_interval)
+
+    def render_fast_prepared(self, proof, frame_index, output_size, *, supersample=FAST_SUPERSAMPLE):
+        """Render actual subframe geometry at 2x by default; downsample once."""
+        return self.render_prepared(proof, frame_index, output_size, supersample=supersample)
+
+    def render_prepared(self, proof: CoverageProof, frame_index: int, size: tuple[int, int], *, supersample=1):
         """Sample an accepted geometry proof, with squared-RGB exposure integration."""
+        width, height = _size(size)
+        if type(supersample) is not int or not 1 <= supersample <= 4:
+            raise ValueError("Supersampling needs an explicit integer factor 1..4")
         if proof.geometry_sha256 != self.plan.sha256 or not 0 <= frame_index < len(proof.frames):
             raise ValueError("Coverage proof is for another geometry or frame range.")
         with self._monitor_lock:
             monitor = self._monitor
-            if monitor is None or monitor["proof"] is not proof or monitor["size"] != tuple(size):
-                monitor = {"proof": proof, "size": tuple(size), "done": set(),
+            if monitor is None or monitor["proof"] is not proof or monitor["size"] != (tuple(size), supersample):
+                monitor = {"proof": proof, "size": (tuple(size), supersample), "done": set(),
                            "cue": ProgressCue("FrameRudiments registered overscan"),
                            "last": float("-inf"), "failed": False}
                 self._monitor = monitor
                 start()
                 monitor["cue"].report("running", 0, len(proof.frames))
         try:
-            pixels = self._render_frame(proof, frame_index, size)
+            pixels = self._render_frame(proof, frame_index, (width*supersample, height*supersample))
+            if supersample != 1:
+                # Composite/expose the complete high-resolution viewport first;
+                # downsample only the final image. Never upscale a preview.
+                with Image.fromarray(np.rint(np.clip(pixels, 0, 255)).astype(np.uint8)) as full:
+                    with full.resize((width, height), Image.Resampling.LANCZOS) as output:
+                        pixels = np.asarray(output, dtype=np.float32).copy()
         except BaseException:
             with self._monitor_lock:
                 if not monitor["failed"] and len(monitor["done"]) < len(proof.frames):
@@ -490,6 +602,18 @@ def main(argv=None):
     plan.add_argument("--parent-bounds", type=float, nargs=4, required=True, metavar=("X","Y","W","H"))
     plan.add_argument("--nominal-size", type=int, nargs=2, required=True)
     plan.add_argument("--doublings", type=int, required=True)
+    fast = sub.add_parser("fast-plan", help="Prove new fast-shot default geometry and timing; no generation")
+    fast.add_argument("--parent-zoom", type=int, required=True)
+    fast.add_argument("--parent-bounds", type=float, nargs=4, required=True)
+    fast.add_argument("--nominal-size", type=int, nargs=2, required=True)
+    fast.add_argument("--doublings", type=int, required=True)
+    fast.add_argument("--output-size", type=int, nargs=2, required=True)
+    fast.add_argument("--fps", type=float, default=60)
+    fast.add_argument("--first-frame", type=int, default=0)
+    fast.add_argument("--peak-zoom", type=float)
+    fast.add_argument("--push-seconds", type=float, default=FAST_LEG_SECONDS)
+    fast.add_argument("--hold-seconds", type=float, default=FAST_HOLD_SECONDS)
+    fast.add_argument("--pull-seconds", type=float, default=FAST_LEG_SECONDS)
     proof = sub.add_parser("prove")
     proof.add_argument("camera_manifest", help="Actual authored fractional camera poses and geometry")
     args = parser.parse_args(argv)
@@ -497,6 +621,18 @@ def main(argv=None):
         if args.command == "plan":
             result = plan_overscan_branch(args.parent_zoom, _from_xywh(args.parent_bounds),
                                           args.nominal_size, args.doublings).manifest()
+        elif args.command == "fast-plan":
+            p = plan_overscan_branch(args.parent_zoom, _from_xywh(args.parent_bounds), args.nominal_size, args.doublings)
+            w, h = _size(args.output_size)
+            clock = fast_zoom_clock(fps=args.fps, first_frame=args.first_frame,
+                                    push_duration={"seconds": args.push_seconds},
+                                    hold_duration={"seconds": args.hold_seconds},
+                                    pull_duration={"seconds": args.pull_seconds})
+            proof = prepare_camera_exposure(p, lambda t: fast_zoom_pose(p, clock, t, aspect=w/h,
+                                               peak_zoom=args.peak_zoom), **clock)
+            result = {"geometry": p.manifest(), "clock": clock, "output_size": [w,h],
+                      "composite_size": [w*FAST_SUPERSAMPLE,h*FAST_SUPERSAMPLE],
+                      "supersample": FAST_SUPERSAMPLE, "proof": proof.manifest()}
         else:
             data = _read_camera(args.camera_manifest)
             if data.get("schema") != CAMERA_SCHEMA:
