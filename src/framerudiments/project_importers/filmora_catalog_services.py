@@ -43,6 +43,15 @@ IDENTITIES={
     ("video-merge", "overlay"): ("overlay.conf", "56D37319-8F37-4593-BBAF-9FF0A6318D02"),
 }
 CORNER_IDENTITIES = {("service-effect","path_graphic_cornerpin"):("description.json","graphic/effect/corner_pin")}
+PATH_STAGE_IDENTITIES = {
+    ("service-effect","path"):("description.json","graphic/effect/path"),
+    ("service-effect","path_render"):("description.json","graphic/effect/path_render"),
+    ("service-effect","path_trim"):("description.json","graphic/effect/path_trim"),
+    ("service-effect","shape_render"):("description.json","graphic/effect/shape_render"),
+    ("service-effect","path_bind"):("description.json","graphic/effect_bind/path_bind"),
+    ("service-effect","path_clear"):("description.json","graphic/effect/path_clear"),
+}
+PATH_INFRASTRUCTURE={"path_bind","path_clear"}
 PATH_IDENTITIES = {('service-effect', 'path_graphic_arrow'): ('description.json', 'graphic/effect/path_graphic_arrow'), ('service-effect', 'path_graphic_circle'): ('description.json', 'graphic/effect/path_graphic_circle'), ('service-effect', 'path_graphic_line'): ('description.json', 'graphic/effect/path_graphic_line'), ('service-effect', 'path_graphic_polygon'): ('description.json', 'graphic/effect/path_graphic_polygon'), ('service-effect', 'path_graphic_rect'): ('description.json', 'graphic/effect/path_graphic_rect'), ('service-effect', 'path_graphic_star'): ('description.json', 'graphic/effect/path_graphic_star'), ('service-effect', 'path_graphic_triangle'): ('description.json', 'graphic/effect/path_graphic_triangle'), ('service-effect', 'path_slider'): ('description.json', 'graphic/effect/slider')}
 SHAPES={"DoubleLineMask":"band","EllipseMask":"ellipse","FiveStarMask":"star","HeartMask":"heart",
         "RoundRectMask":"rectangle","SingleLineMask":"wipe"}
@@ -54,7 +63,7 @@ TRANSFORM={"transform","motion","transform_immediately"}
 
 def inspect_service(folder,kind,name):
     try:
-        rel,identity=(IDENTITIES | PATH_IDENTITIES | CORNER_IDENTITIES)[(kind,name)]
+        rel,identity=(IDENTITIES | PATH_IDENTITIES | CORNER_IDENTITIES | PATH_STAGE_IDENTITIES)[(kind,name)]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf",".json"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -83,7 +92,9 @@ def inspect_service(folder,kind,name):
                 "alpha-plate" if name in ALPHA_PLATE else "two-source" if kind=="video-merge" else "visual-source",
                 "comparison_scope":"mask-component-only" if name=="HumanSegmentationHairEffect" else
                 "parameterized-path-alpha-plate" if (kind,name) in PATH_IDENTITIES else
-                "projective-corner-pin" if (kind,name) in CORNER_IDENTITIES else "native-comparison"}
+                "projective-corner-pin" if (kind,name) in CORNER_IDENTITIES else
+                "path-workflow-stage" if name in PATH_INFRASTRUCTURE else
+                "explicit-path-stroke-and-trim" if (kind,name) in PATH_STAGE_IDENTITIES else "native-comparison"}
     except (KeyError,OSError,ValueError,TypeError,AttributeError):
         return None
 
@@ -93,6 +104,11 @@ def service_graph(row,*,install_root,source_matte,canvas,rate,channels,bpm,start
     recipe=row["service_recipe"]
     if inspect_service(_within(install_root,row["location"]),kind,name)!=recipe:
         raise ValueError("Installed service descriptor changed since catalogue audit")
+    if (kind,name) in PATH_STAGE_IDENTITIES:
+        if name in PATH_INFRASTRUCTURE:
+            raise ValueError("Path workflow stage has no standalone visual comparison")
+        from .filmora_path_graphs import stroke_path_graph
+        return stroke_path_graph(name,recipe["observed_numeric_defaults"],canvas,visual_controls)
     if (kind,name) in CORNER_IDENTITIES:
         from .filmora_path_graphs import corner_pin_graph
         return corner_pin_graph(recipe["observed_numeric_defaults"],canvas,visual_controls)

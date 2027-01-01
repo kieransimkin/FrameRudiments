@@ -50,6 +50,7 @@ DEFAULTS = dict(
     tint_blue=.059,
     path_width=1, path_height=1, path_sides=5, path_inner_ratio=.5, path_corner=0,
     path_top_offset=.5, path_shaft=.5, path_head=.5, path_progress=1,
+    path_trim_start=0, path_trim_end=1, path_trim_offset=0, path_reverse=0, path_stroke_width=3,
 )
 DEFAULTS.update(dict.fromkeys(BAND_CONTROLS, 0))
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))
@@ -87,9 +88,10 @@ BOUNDS.update(
     radius_px=(0,128),
     rays=(1,16),
     path_sides=(3,10),
+    path_trim_offset=(-1,1), path_stroke_width=(0,128),
 )
 BOUNDS.update(BAND_CONTROLS)
-FIELDS = {"optic", "optic_keys", "optic_easing", "optic_curves", "optic_hue_curves", "optic_color_wheels", "optic_zone_grade", *("optic_" + k for k in DEFAULTS)}
+FIELDS = {"optic", "optic_path_spec", "optic_keys", "optic_easing", "optic_curves", "optic_hue_curves", "optic_color_wheels", "optic_zone_grade", *("optic_" + k for k in DEFAULTS)}
 MODES = {
     **optical_studio.MODES,
     "transform": "scale_x scale_y angle x y",
@@ -188,6 +190,10 @@ def validate(c, n):
         raise ValueError("invalid optical node")
     active = targets(mode)
     extra = {"optic_curves"} if mode == "tone_curves" else {"optic_hue_curves"} if mode == "hue_curves" else set()
+    if mode == "path_trim_stroke":
+        from .path_mattes import validate_path_spec
+        extra = {"optic_path_spec"}
+        validate_path_spec(c.get("optic_path_spec"))
     if mode == "zone_grade":
         from .zone_grade import validate_zone_grade
         extra = {"optic_zone_grade"}
