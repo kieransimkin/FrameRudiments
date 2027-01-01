@@ -143,11 +143,12 @@ class CompoundCompiler:
         from .filmora import CLIP_FIELDS,visual_media_candidate
         from .filmora_basic import OBSERVED_VISUAL_METADATA_FIELDS
         from .filmora_interpolation import FIELDS as INTERPOLATION_FIELDS, interpolation_candidate
-        from .filmora_transitions import FIELDS as TRANSITION_FIELDS, edge_dissolve_candidate
+        from .filmora_transitions import FIELDS as TRANSITION_FIELDS, transition_candidate, group_centered_dissolves
         if tid in path or len(path)>4 or tid not in self.timelines:
             raise ValueError("Compound reference cycle or depth exceeded")
         if tid in self.cache:
             return self.cache[tid]
+        transition_candidates={}
         t=self.timelines[tid]
         if t.get("type")!=0:
             raise ValueError("Compound target is not a supported source sequence")
@@ -210,7 +211,8 @@ class CompoundCompiler:
                     basic=default_basic_candidate(c,canvas=canvas,**self.profiles)
                     visual_metadata_candidate(c,tid)
                     interpolation=interpolation_candidate(c,self.frame_interpolation_profile)
-                    transition=edge_dissolve_candidate(c,self.transition_profile,TICKS)
+                    transition=transition_candidate(c,self.transition_profile,TICKS)
+                    transition_candidates[(i,j)]=transition
                     if transition is not None:
                         self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"transition":transition})
                     if interpolation is not None:
@@ -230,6 +232,9 @@ class CompoundCompiler:
                         self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"audio_retime":retime})
         if not rows:
             raise ValueError("Compound source sequence contains no supported visible layers")
+        rows,transition_groups=group_centered_dissolves(rows,transition_candidates,canvas,TICKS)
+        for group in transition_groups:
+            self.receipts.append({"parent":tid,"source_dissolve_group":group})
         overlaps=visual_overlap_counts([(b,i,e) for b,e,i,_,_ in rows])
         if overlaps["same_track"]:
             raise ValueError("Compound source has unmapped same-track overlaps")

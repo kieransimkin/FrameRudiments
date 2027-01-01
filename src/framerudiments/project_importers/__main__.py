@@ -82,8 +82,8 @@ def main(argv=None):
             from .filmora_interpolation import PROFILES as INTERPOLATION_PROFILES
             cmd.add_argument("--frame-interpolation-profile",choices=INTERPOLATION_PROFILES,
                              help="Explicit unverified Filmora token-3 source interpolation comparison")
-            from .filmora_transitions import PROFILE as TRANSITION_PROFILE
-            cmd.add_argument("--transition-profile",choices=(TRANSITION_PROFILE,),help="Explicit unverified standard edge dissolve comparison")
+            from .filmora_transitions import PROFILES as TRANSITION_PROFILES
+            cmd.add_argument("--transition-profile",choices=TRANSITION_PROFILES,help="Explicit unverified standard edge or centered dissolve comparison")
             cmd.add_argument("--adjustment-profile",choices=(ADJUSTMENT_PROFILE,),help="Explicit type-8 backdrop optical candidate")
             cmd.add_argument("--subtitle-style-map",type=Path,help="Explicit hash-bound native lyric styles with pinned fonts")
             cmd.add_argument("--compound-background-profile",choices=(BACKGROUND_PROFILE,),

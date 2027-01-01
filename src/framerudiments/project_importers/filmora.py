@@ -187,7 +187,7 @@ def visual_media_candidate(clip,ref,basic,canvas,resource,*,still_fit=None,numer
         if layer["type"]!="video-clip":
             raise ValueError("Frame interpolation is only supported on a video source")
         layer["frame_interpolation"]=interpolation["native"]
-    if transition is not None:
+    if transition is not None and transition["native"] is not None:
         layer["opacity_envelope"]=transition["native"]
     if "pipBuf" in clip or "pipBufSize" in clip:
         pip=native_pip_candidate(clip,numeric_zero_normal=numeric_zero_normal)
@@ -486,8 +486,8 @@ class FilmoraImporter:
         if frame_interpolation_profile not in (None,*INTERPOLATION_PROFILES):
             return blocked("Unknown FrameRudiments frame-interpolation comparison profile")
         inv["frame_interpolation_profile_candidate"]=frame_interpolation_profile
-        from .filmora_transitions import PROFILE as TRANSITION_PROFILE, FIELDS as TRANSITION_FIELDS, edge_dissolve_candidate
-        if transition_profile not in (None,TRANSITION_PROFILE):
+        from .filmora_transitions import PROFILES as TRANSITION_PROFILES, FIELDS as TRANSITION_FIELDS, transition_candidate, group_centered_dissolves
+        if transition_profile not in (None,*TRANSITION_PROFILES):
             return blocked("Unknown Filmora transition comparison profile")
         inv["transition_profile_candidate"]=transition_profile
         inv["effects_profile_candidate"] = effects_profile
@@ -691,7 +691,7 @@ class FilmoraImporter:
                     try:
                         retime=visual_clock_candidate(clip,retime_profile)
                         interpolation=interpolation_candidate(clip,frame_interpolation_profile)
-                        transition=edge_dissolve_candidate(clip,transition_profile,TICKS)
+                        transition=transition_candidate(clip,transition_profile,TICKS)
                         visual_profiles[(track_index, clip_index)] = {
                             "basic_effects": default_basic_candidate(
                                     clip, transform_profile=transform_profile, canvas=(width, height),
@@ -804,6 +804,16 @@ class FilmoraImporter:
         inv["project_profile_candidate"]["excluded_frame_grid_clips"] = excluded_frame_grid
         if not video:
             return blocked("Native programme needs visual clips")
+        try:
+            video,transition_groups=group_centered_dissolves(video,{k:v.get("transition") for k,v in visual_profiles.items()},(width,height),TICKS)
+        except ValueError as exc:
+            return blocked(f"Centered dissolve blocked: {exc}")
+        if transition_groups:
+            for group in transition_groups:
+                track=group["track_index"]
+                indices=group["clip_indices"]
+                group["source_profiles"]=[visual_profiles[(track,i)] for i in indices]
+            inv["project_profile_candidate"]["source_dissolve_groups"]=transition_groups
         overlaps = visual_overlap_counts([(begin, track, end) for begin, end, track, _, _ in video])
         tracks = sorted({v[2] for v in video})
         if overlaps["same_track"]:
