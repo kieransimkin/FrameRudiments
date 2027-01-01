@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from functools import lru_cache
 import inspect
+import math
 from pathlib import Path
 import random
 import re
@@ -263,6 +264,75 @@ class PathRenderer(_Viewport):
         return image
 
 
+class GraphBandRenderer(_Viewport):
+    """Positive filter-band display using real DAG RMS/peak ports, not FFT data."""
+
+    def __init__(self,size,style):
+        super().__init__(size,style,{"layout","intensity","line_width","minimum","maximum","display_count"})
+        self.layout=style.get("layout","bars")
+        if self.layout not in ("bars","dots","line","radial","ring","radial-dots"):
+            raise ValueError("Unknown graph-band layout")
+        self.intensity=number(style.get("intensity",1),"graph band intensity",minimum=0,maximum=8)
+        self.line_width=integer(style.get("line_width",2),"graph band stroke",minimum=1,maximum=24)
+        self.minimum=number(style.get("minimum",0),"graph band minimum",minimum=0,maximum=1)
+        self.maximum=number(style.get("maximum",1),"graph band maximum",minimum=self.minimum+.000001,maximum=1)
+        self.display_count=integer(style.get("display_count",0),"graph band display count",minimum=0,maximum=256)
+        self.area(self.line_width/2)
+
+    def render(self,frame):
+        image=self.image()
+        draw=ImageDraw.Draw(image)
+        left,top,right,bottom=self.area(self.line_width/2)
+        levels=[max(0.,min(1.,((v+1)/2-self.minimum)/(self.maximum-self.minimum)*self.intensity))
+                for v in frame.values]
+        if not any(levels):
+            return image
+        # Display interpolation changes the geometry count, never the number
+        # of measured bands or the actual audio graph resolution.
+        if self.display_count and self.display_count!=len(levels):
+            prior=levels
+            levels=[]
+            for j in range(self.display_count):
+                x=j*(len(prior)-1)/max(1,self.display_count-1)
+                i=int(x)
+                levels.append(prior[i]*(1-(x-i))+prior[min(i+1,len(prior)-1)]*(x-i))
+        n=len(levels)
+        coords=[]
+        if self.layout in ("radial","ring","radial-dots"):
+            cx,cy=(left+right)/2,(top+bottom)/2
+            radius=min(right-left,bottom-top)/2
+            for j,value in enumerate(levels):
+                theta=math.tau*j/n-math.pi/2
+                r=radius*(.25+.75*value)
+                x,y=cx+math.cos(theta)*r,cy+math.sin(theta)*r
+                coords.append((x,y))
+                if self.layout=="radial" and value>0:
+                    draw.line((cx+math.cos(theta)*radius*.25,cy+math.sin(theta)*radius*.25,x,y),
+                              fill=self.colours[j%len(self.colours)],width=self.line_width)
+                if self.layout=="radial-dots" and value>0:
+                    p=self.line_width/2
+                    draw.ellipse((x-p,y-p,x+p,y+p),fill=self.colours[j%len(self.colours)])
+            if self.layout=="ring" and n>1:
+                draw.line([*coords,coords[0]],fill=self.colours[0],width=self.line_width,joint="curve")
+        else:
+            slot=(right-left)/n
+            for j,value in enumerate(levels):
+                x=left+(j+.5)*slot
+                y=bottom-(bottom-top)*value
+                coords.append((x,y))
+                colour=self.colours[j%len(self.colours)]
+                if value<=0:
+                    continue
+                if self.layout=="bars":
+                    draw.rectangle((x-slot*.4,y,x+slot*.4,bottom),fill=colour)
+                elif self.layout=="dots":
+                    p=self.line_width/2
+                    draw.ellipse((x-p,y-p,x+p,y+p),fill=colour)
+            if self.layout=="line" and n>1:
+                draw.line(coords,fill=self.colours[0],width=self.line_width,joint="curve")
+        return image
+
+
 class SpectrumRenderer(_Viewport):
     """Calibrated spectrum bars, peak holds, frequency labels and local maxima."""
 
@@ -420,6 +490,7 @@ def default_renderers():
         ("waveform", WaveformRenderer),
         ("path", PathRenderer),
         ("spectrum", SpectrumRenderer),
+        ("graph-band-display", GraphBandRenderer),
     ):
         registry.register(name, factory)
     from .advanced_renderers import register_extended_renderers
@@ -513,7 +584,11 @@ class RudimentLayer:
                 motion_config = project.stem_sources[stem_name]
             else:
                 motion_config = cfg["motion"]
-            self.motion = Motion(motion_config, project.base, project.clock)
+            if isinstance(motion_config,dict) and motion_config.get("kind")=="audio-graph-bands":
+                from .audio_graph_visual import AudioGraphBandsMotion
+                self.motion=AudioGraphBandsMotion(motion_config,project)
+            else:
+                self.motion = Motion(motion_config, project.base, project.clock)
         project.inputs.extend(self.motion.files)
         dimensions = self.motion.value_dimensions
         axes = cfg.get("axes", list(dimensions))
@@ -613,7 +688,10 @@ class RudimentLayer:
     @lru_cache(maxsize=2048)
     def sample(self, frame):
         context = self.context_at(frame)
-        values = self.motion.values(context.source_seconds, continuous_beat=context.beat)
+        if getattr(self.motion,"kind",None)=="audio-graph-bands":
+            values=self.motion.values_at_context(context)
+        else:
+            values = self.motion.values(context.source_seconds, continuous_beat=context.beat)
         selected = tuple(number(values[axis], "rudiment sample", minimum=-1, maximum=1) for axis in self.axes)
         return RudimentSample(context, selected)
 
