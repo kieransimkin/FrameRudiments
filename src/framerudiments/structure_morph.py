@@ -60,7 +60,7 @@ def _analysis(image,size):
 class StructureMorph:
     """Prepared two-source interpolation with reusable, bounded flow fields."""
 
-    def __init__(self,a,b,*,align_coverage=True,scene_cut_guard=False):
+    def __init__(self,a,b,*,align_coverage=True,scene_cut_guard=False,coarse_handoff=True,force_coarse=False):
         if a.mode!="RGBA" or b.mode!="RGBA" or a.size!=b.size or min(a.size)<1:
             raise ValueError("Structure morph needs equal-sized RGBA images")
         if a.width*a.height>8_294_400:
@@ -121,17 +121,18 @@ class StructureMorph:
                 # when dense same-surface matching fails. Never apply it to video
                 # retiming or transparent silhouettes, where genuine motion matters.
                 from .structure_matching import MIN_LOCAL_FLOW_FRACTION,structure_transport,structure_handoff
-                if (not scene_cut_guard and self.local_flow_fraction<MIN_LOCAL_FLOW_FRACTION
+                if (not scene_cut_guard and (force_coarse or self.local_flow_fraction<MIN_LOCAL_FLOW_FRACTION)
                         and aa.getchannel("A").getextrema()==(255,255)
                         and bb.getchannel("A").getextrema()==(255,255)):
                     coarse=structure_transport(cv2,first,second)
                     if coarse is not None:
                         self.field_a,self.field_b,self.structure_match=coarse
-                        self.handoff_clock=structure_handoff(cv2,first,second,self.field_a,self.field_b)
-                        from .structure_matching import handoff_weight
-                        middle=handoff_weight(self.handoff_clock,.5)
-                        self.structure_match["handoff"]="coarse-registered-structure-clock"
-                        self.structure_match["midpoint_blended_fraction"]=float(((middle>.05)&(middle<.95)).mean())
+                        if coarse_handoff:
+                            self.handoff_clock=structure_handoff(cv2,first,second,self.field_a,self.field_b)
+                            from .structure_matching import handoff_weight
+                            middle=handoff_weight(self.handoff_clock,.5)
+                            self.structure_match["handoff"]="coarse-registered-structure-clock"
+                            self.structure_match["midpoint_blended_fraction"]=float(((middle>.05)&(middle<.95)).mean())
                         # Keep the original local confidence diagnostic.
                         # The soft transport itself is not verified pixel flow.
                 # Video interpolation (not explicit morph transitions) must
@@ -205,7 +206,7 @@ class StructureMorph:
             rgb_b,alpha_b=_sample(bb,bx,by)
             # Suppress unreliable correspondences but retain a bounded
             # fallback blend if both endpoints are disoccluded/unmatched.
-            if self.structure_match is not None:
+            if self.handoff_clock is not None:
                 from .structure_matching import handoff_weight
                 sw,sh=self.analysis_size
                 mx=np.broadcast_to((xx+.5)*sw/w-.5,(end-y,w)).copy()
@@ -214,6 +215,9 @@ class StructureMorph:
                                      borderMode=self.cv2.BORDER_REPLICATE)
                 wb=handoff_weight(clocks,p)
                 wa=1-wb
+            elif self.structure_match is not None:
+                wa=np.full_like(ac,1-p)
+                wb=np.full_like(bc,p)
             else:
                 wa=(1-p)*(.25+.75*ac)
                 wb=p*(.25+.75*bc)
@@ -237,12 +241,12 @@ class StructureMorph:
         self.aligned_a=self.aligned_b=None
 
 
-def structure_morph(a,b,progress,*,align_coverage=True):
+def structure_morph(a,b,progress,*,align_coverage=True,coarse_handoff=True,force_coarse=False):
     if progress==0:
         return a.copy()
     if progress==1:
         return b.copy()
-    plan=StructureMorph(a,b,align_coverage=align_coverage)
+    plan=StructureMorph(a,b,align_coverage=align_coverage,coarse_handoff=coarse_handoff,force_coarse=force_coarse)
     try:
         return plan.render(progress)
     finally:
