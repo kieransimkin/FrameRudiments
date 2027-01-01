@@ -1,9 +1,12 @@
 """Native bounded SDR straight-RGB colour correction, preserving source alpha."""
+from dataclasses import dataclass
 from math import isfinite
 
 from PIL import Image
 
 from .transforms import MAX_TRANSFORM_PIXELS
+from .io import fields
+from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time
 
 CONTROLS = {name: (-1, 1) for name in (
     "brightness", "contrast", "saturation", "warmth", "tint", "vibrance",
@@ -127,3 +130,32 @@ def color_correction(image, config, *, mix=1):
     except BaseException:
         result.close()
         raise
+
+
+@dataclass(frozen=True)
+class ColorCorrectionAnimation:
+    """Native exact-clock envelopes for global and selective source colors."""
+    clock: str
+    curves: tuple
+
+    @classmethod
+    def from_spec(cls, spec):
+        fields(spec, {"clock","channels"}, "source color animation")
+        clock = spec.get("clock")
+        if clock not in CLIP_CLOCKS:
+            raise ValueError("Source color animation needs an explicit clip/source/timeline/beat clock")
+        channels = spec.get("channels")
+        fields(channels, CONTROLS, "source color animation channels")
+        if not channels:
+            raise ValueError("Source color animation needs at least one property")
+        return cls(clock, tuple((name, ExactEnvelope.from_spec(value, minimum=CONTROLS[name][0],
+            maximum=CONTROLS[name][1])) for name,value in sorted(channels.items())))
+
+    def sample_time(self, clip_clock, source_time, ctx):
+        return clip_animation_time(self.clock, clip_clock, source_time, ctx)
+
+    def sample(self, base, time):
+        return {**(base or {}), **{name: float(curve.sample(time)) for name,curve in self.curves}}
+
+    def document(self):
+        return {"clock": self.clock, "channels": {name: curve.document() for name,curve in self.curves}}

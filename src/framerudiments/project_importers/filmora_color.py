@@ -1,14 +1,17 @@
 """Observed global Filmora AdjustColor candidate, not a qualified shader mapping."""
 import math
 import re
+from fractions import Fraction
 
 from .filmora_basic import GUID, _digest, _guid, _userdata
-from ..color_correction import HUE_BANDS, validate_color_correction
+from ..color_correction import ColorCorrectionAnimation, HUE_BANDS, validate_color_correction
+from .filmora_curve import parameter_curve
 
 ADJUST_ID = "662E16ED-4524-4D13-AAE9-11DBA0C63E17"
 PROFILE = "global-sdr-controls"
 SELECTIVE_PROFILE = "selective-hsl-sdr-controls"
-PROFILES = (PROFILE, SELECTIVE_PROFILE)
+ANIMATED_PROFILE = "animated-hsl-sdr-controls"
+PROFILES = (PROFILE, SELECTIVE_PROFILE, ANIMATED_PROFILE)
 FLAGS = {"bEnableNewHSL": 2, "bEnableNewColor": 1, "bEnableNewLight": 1,
          "bEnableColor": 1, "bEnableWB": 1, "bEnableLight": 1, "bEnableLUT": 1,
          "bEnableHSL": 1, "bEnableVignette": 1, "bEnableAutoColor": 1}
@@ -35,7 +38,8 @@ def color_candidate(effect, *, profile=PROFILE):
             or effect.get("display") != "AdjustColor" or type(effect.get("type")) is not int or effect["type"] != 3
             or effect.get("placeholder") is not False or type(effect.get("placeholderStatus")) is not int
             or effect["placeholderStatus"] != 0 or not isinstance(effect.get("thisUId"), str)
-            or not re.fullmatch(GUID, effect["thisUId"]) or effect.get("paramMapList", []) != []):
+            or not re.fullmatch(GUID, effect["thisUId"])
+            or (profile != ANIMATED_PROFILE and effect.get("paramMapList", []) != [])):
         raise ValueError("Unknown or animated Filmora color metadata")
     data = _userdata(effect.get("userData"))
     if (not {3,7} <= set(data) <= {3,7,130,36878} or not _guid(data[3], True)
@@ -69,5 +73,20 @@ def color_candidate(effect, *, profile=PROFILE):
     if not REQUIRED_FLAGS <= flags.keys():
         raise ValueError("Missing observed Filmora color flags")
     native = validate_color_correction({slider_map[name]:value/100 for name,value in sliders.items()})
-    return {"profile":profile, "payload_sha256":_digest(effect), "raw_flags":flags,
-            "raw_sliders":sliders, "native":native, "status":"explicit-sdr-color-candidate-editor-parity-unverified"}
+    result = {"profile":profile, "payload_sha256":_digest(effect), "raw_flags":flags,
+              "raw_sliders":sliders, "native":native, "status":"explicit-sdr-color-candidate-editor-parity-unverified"}
+    rows = effect.get("paramMapList", [])
+    if not isinstance(rows, list) or len(rows) > len(slider_map):
+        raise ValueError("Invalid Filmora color curves")
+    if rows:
+        channels, hashes = {}, {}
+        for row in rows:
+            name = row.get("name") if isinstance(row, dict) else None
+            if not isinstance(name, str) or name not in sliders or name not in slider_map or name in hashes:
+                raise ValueError("Unknown, duplicate or unbound Filmora color curve")
+            channels[slider_map[name]], hashes[name] = parameter_curve(
+                row, name, factor=Fraction(1,100), shift=Fraction(0))
+        animation = {"clock":"clip", "channels":channels}
+        ColorCorrectionAnimation.from_spec(animation)
+        result.update(animation=animation, curve_sha256=hashes)
+    return result

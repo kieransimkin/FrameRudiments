@@ -69,3 +69,23 @@ def test_native_graph_exposes_and_applies_selective_hsl():
         with graph.render({"s":image}) as result, color_correction(image,{"magenta_hue":-.5}) as native:
             assert result.tobytes() == native.tobytes()
             assert native.getpixel((0,0)) == (128,0,255,127)
+
+
+def test_native_color_exact_clock_bases_and_bounds():
+    from fractions import Fraction
+    from types import SimpleNamespace
+    from framerudiments.video_clip import ClipClock
+    from framerudiments.color_correction import ColorCorrectionAnimation
+
+    clock=ClipClock(10_000_000,10000000,20000000,20000000,30000000)
+    source_time=Fraction(9,4)
+    keys={"red_hue":{"keys":[{"time":"0","value":"0"},{"time":"1","value":"1"}]}}
+    for basis,expected in (("clip",Fraction(1,4)),("source",Fraction(9,4)),
+                           ("timeline",Fraction(5,4)),("beat",Fraction(3,4))):
+        animation=ColorCorrectionAnimation.from_spec({"clock":basis,"channels":keys})
+        time=animation.sample_time(clock,source_time,SimpleNamespace(beat=.75))
+        assert time==expected
+        sample=animation.sample({"brightness":.5},time)
+        assert sample=={"brightness":.5,"red_hue":float(min(expected,1))}
+    with pytest.raises(ValueError):
+        ColorCorrectionAnimation.from_spec({"clock":"clip","channels":{"red_hue":{"keys":[{"time":0,"value":2}]}}})

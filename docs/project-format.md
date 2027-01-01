@@ -849,3 +849,12 @@ saturation fades the correction to protect grayscale/noisy near-neutrals.
 Selective correction follows global correction and preserves source alpha.
 Use `optic_red_hue` etc. in the same native optical graph mode for
 animated or static authoring, or `red_hue` in clip source correction.
+
+Native still/video `color_animation` uses the same exact clock bases
+as geometry: clip, source, timeline or beat. Its channels are the native
+color correction controls and each uses exact rational keyframes,
+including Hermite tangents. Unkeyed values retain the static
+`color_correction` base. Corrections resample on every output time even
+when the video presentation frame repeats, and unchanged sampled values
+reuse the prepared tile. No additional persistent full-resolution still
+copy is needed.

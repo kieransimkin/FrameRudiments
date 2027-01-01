@@ -493,6 +493,7 @@ class FilmoraImporter:
                     affine = basic.get("transform", {})
                     chroma = basic.get("chroma", {}).get("native")
                     color = basic.get("color", {}).get("native")
+                    color_animation = basic.get("color", {}).get("animation")
                     if Path(ref["path"]).suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}:
                         # Native exact-clock full-canvas layer makes the candidate;
                         # its actual decoder/geometry/trim are verified by publish.
@@ -525,6 +526,8 @@ class FilmoraImporter:
                             layer["chroma_key"] = chroma
                         if color is not None:
                             layer["color_correction"] = color
+                        if color_animation is not None:
+                            layer["color_animation"] = color_animation
                         video.append((begin, end, track_index, clip_index, layer))
                         continue
                     try:
@@ -553,6 +556,8 @@ class FilmoraImporter:
                         layer["chroma_key"] = chroma
                     if color is not None:
                         layer["color_correction"] = color
+                    if color_animation is not None:
+                        layer["color_animation"] = color_animation
                     video.append((begin, end, track_index, clip_index, layer))
                 else:
                     if Path(ref["path"]).suffix.lower() != ".wav":
