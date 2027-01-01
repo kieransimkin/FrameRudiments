@@ -2920,3 +2920,56 @@ def test_filmora_subtitle_refuses_unsupported_schema(variant):
     assert subtitle_inventory(timelines)["tracks"][0]["status"]=="blocked"
     with pytest.raises(ValueError):
         subtitle_inventory(timelines,include_content=True)
+
+def test_filmora_subtitle_style_binding_native_lyric_renderer(tmp_path,capsys):
+    from framerudiments.project_importers.filmora_subtitles import subtitle_source
+    from framerudiments.project_importers.__main__ import main
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.io import sha256
+    from test_native_timeline_group import subtitle_font
+    original,media=fixture(tmp_path)
+    clip=subtitle_clip()
+    data=json.loads(clip["subtitleSource"])
+    data["Items"]=[{"Start":200000,"End":800000,"Content":"X","Layer":0,"Template":"Base",
+                    "AniTemplate":"Base","UserData":"fixture"}]
+    clip["subtitleSource"]=json.dumps(data)
+    clip["allLocked"]=True
+    source=tmp_path/"subtitle-native.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                d=json.loads(raw)
+                d["timelineInfos"][0]["trackInfos"].append({"trackType":1,"clipList":[clip]})
+                raw=json.dumps(d)
+            dst.writestr(name,raw)
+    meta=subtitle_source(clip)
+    font=subtitle_font()
+    mapping=[{"template_sha256":meta["templates"]["Base"],"animation_sha256":meta["animation_templates"]["Base"],
+              "layout_sha256":meta["layout_sha256"],"style":{"box":[0,0,32,32],"font_size":12,"stroke":0,
+                  "colour":"#ffffff","font":{"path":str(font),"sha256":sha256(font)}}}]
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,visual_track_order="file-forward").blockers
+    plan=adapter.compile(source,media,visual_track_order="file-forward",subtitle_style_map=mapping)
+    assert not plan.blockers,plan.blockers
+    assert plan.project["layers"][-1]["type"]=="timed-subtitles"
+    invalid=[{**mapping[0],"animation_sha256":"a"*64}]
+    assert adapter.compile(source,media,visual_track_order="file-forward",subtitle_style_map=invalid).blockers
+    media_map=tmp_path/"media.json"
+    media_map.write_text(json.dumps({k:str(v) for k,v in media.items()}),encoding="utf-8")
+    style_map=tmp_path/"styles.json"
+    style_map.write_text(json.dumps(mapping),encoding="utf-8")
+    out=tmp_path/"subtitle-output"
+    assert main(["convert",str(source),"--media-map",str(media_map),"--output",str(out),
+                 "--visual-track-order","file-forward","--subtitle-style-map",str(style_map)])==0
+    assert json.loads(capsys.readouterr().out)["output_parity"]=="unverified"
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        with comp.frame(1)[0] as frame:
+            assert any(min(frame.getpixel((x,y))[:3])>100 for x in range(32) for y in range(32))
+            report=comp.frame_reports()["filmora-clip-1"]
+            assert report["source_time"]=="1/20"
+            assert report["active_cues"][0]["index"]==0
+    finally:
+        comp.close()

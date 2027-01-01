@@ -54,6 +54,7 @@ def main(argv=None):
             from .filmora_compound import PROFILE as COMPOUND_PROFILE, BACKGROUND_PROFILE
             cmd.add_argument("--nested-profile",choices=(COMPOUND_PROFILE,))
             cmd.add_argument("--nested-track-order",choices=("file-forward","file-reverse"))
+            cmd.add_argument("--subtitle-style-map",type=Path,help="Explicit hash-bound native lyric styles with pinned fonts")
             cmd.add_argument("--compound-background-profile",choices=(BACKGROUND_PROFILE,),
                              help="Explicit unverified native type-2 background trial")
             cmd.add_argument("--frame-grid-reference",type=Path,
@@ -158,7 +159,7 @@ def main(argv=None):
                 if (args.visual_track_order is not None or args.still_fit is not None or args.numeric_zero_normal
                         or args.audio_tail_silence or args.omit_muted_audio or args.transform_profile is not None
                         or args.chroma_profile is not None or args.color_profile is not None
-                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None or args.frame_grid_reference is not None or args.nested_profile is not None or args.nested_track_order is not None or args.compound_background_profile is not None):
+                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None or args.frame_grid_reference is not None or args.nested_profile is not None or args.nested_track_order is not None or args.compound_background_profile is not None or args.subtitle_style_map is not None):
                     if adapter.name != "filmora":
                         raise ValueError("This adapter does not support explicit Filmora fit or track order")
                     if args.nested_profile is not None:
@@ -167,6 +168,12 @@ def main(argv=None):
                         options["nested_track_order"]=args.nested_track_order
                     if args.compound_background_profile is not None:
                         options["compound_background_profile"]=args.compound_background_profile
+                    if args.subtitle_style_map is not None:
+                        from .filmora_subtitles import validate_subtitle_style_map
+                        style_map=read_json(args.subtitle_style_map)
+                        bound=validate_subtitle_style_map(style_map,args.subtitle_style_map.resolve().parent)
+                        options["subtitle_style_map"]=[{"template_sha256":k[0],"animation_sha256":k[1],
+                            "layout_sha256":k[2],"style":style} for k,style in bound.items()]
                     if args.frame_grid_reference is not None:
                         options["frame_grid_reference"]=args.frame_grid_reference
                         options["reference_ffprobe"]=args.reference_ffprobe

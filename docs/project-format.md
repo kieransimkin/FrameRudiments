@@ -1012,3 +1012,17 @@ without changing source alpha. Its numeric controls are
 `optic_tint_red`, `optic_tint_green`, `optic_tint_blue` (0–1),
 plus the usual `optic_mix`. These controls are seekable and can use
 the exact clip optical envelopes. It does not replace legacy halation.
+
+
+### Exact timed subtitle layers
+
+A `timed-subtitles` layer reuses the existing lyric/caption TextBlock
+renderer, including its ordinary text layout, rich appearance and
+vector supersampling. The layer declares the standard exact clip clock,
+`styles` (named native TextBlock configs, each with a checksum-pinned
+font), and `cues` (ordered `{start,end,layer,style,text}` entries in
+source ticks). At an exact sample time select cues whose half-open source
+interval contains that time, paint by ascending explicit layer then
+authored order, and composite their text on the current canvas.
+Independent tracks and nested timeline groups retain the same exact
+source clocks. No new lyric timing or glyph renderer is inferred.
