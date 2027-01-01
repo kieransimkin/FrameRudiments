@@ -19,7 +19,7 @@ def main(argv=None):
     mix = commands.add_parser("mix-audio")
     mix.add_argument("manifest", type=Path)
     mix.add_argument("--output", required=True, type=Path)
-    for name in ("inspect", "convert", "audit-media", "audit-reference", "audit-clip", "audit-audio"):
+    for name in ("inspect", "convert", "audit-media", "audit-reference", "audit-clip", "audit-audio", "audit-stack"):
         cmd = commands.add_parser(name)
         cmd.add_argument("source", type=Path)
         cmd.add_argument("--editor", choices=sorted(registry()))
@@ -37,7 +37,12 @@ def main(argv=None):
             if name == "audit-clip":
                 cmd.add_argument("--ffprobe")
                 cmd.add_argument("--decode-samples", action="store_true")
+        if name == "audit-stack":
+            cmd.add_argument("--timeline-id", type=int, required=True)
+            cmd.add_argument("--frame", type=int, required=True)
         if name == "convert":
+            cmd.add_argument("--visual-track-order", nargs="+",
+                             help="Filmora explicit bottom-to-top track indices, or file-forward/file-reverse")
             cmd.add_argument("--media-map", required=True, type=Path)
             cmd.add_argument("--output", required=True, type=Path)
     cmd = commands.add_parser("compare")
@@ -60,6 +65,10 @@ def main(argv=None):
             adapter = importer_for(args.source, args.editor)
             if args.command == "inspect":
                 result = report(adapter.inspect(args.source))
+            elif args.command == "audit-stack":
+                if adapter.name != "filmora":
+                    raise ValueError("This adapter does not support stack audit")
+                result = adapter.audit_stack(args.source, args.timeline_id, args.frame)
             elif args.command == "audit-audio":
                 if adapter.name != "filmora":
                     raise ValueError("This adapter does not support audio clip audit")
@@ -86,7 +95,17 @@ def main(argv=None):
                 if not isinstance(mapping, dict) or any(not isinstance(v, str) for v in mapping.values()):
                     raise ValueError("Media map must map source UUID strings to local paths")
                 media = {k: args.media_map.resolve().parent / v for k, v in mapping.items()}
-                plan = adapter.compile(args.source, media)
+                if args.visual_track_order is not None:
+                    if adapter.name != "filmora":
+                        raise ValueError("This adapter does not support explicit visual track order")
+                    order = args.visual_track_order
+                    if len(order) == 1 and order[0] in ("file-forward", "file-reverse"):
+                        order = order[0]
+                    else:
+                        order = [int(i) for i in order]
+                    plan = adapter.compile(args.source, media, visual_track_order=order)
+                else:
+                    plan = adapter.compile(args.source, media)
                 result = report(plan) if plan.blockers else publish(plan, args.output)
         print(json.dumps(result, indent=2, allow_nan=False))
         return 2 if (args.command == "convert" and result["blockers"]

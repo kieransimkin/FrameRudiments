@@ -707,3 +707,113 @@ def test_visual_overlap_diagnostics_do_not_assume_layer_order():
 
     assert visual_overlap_counts([(0, 0, 4), (1, 1, 3), (2, 1, 4), (4, 0, 5)]) == {
         "clips": 4, "any_overlap": 2, "same_track": 1, "different_track": 2}
+
+
+def layered_fixture(tmp_path, *, within_track=False):
+    original, media = fixture(tmp_path)
+    blue = tmp_path / "blue.png"
+    Image.new("RGB", (32, 32), "blue").save(blue)
+    media["blue"] = blue
+    project = tmp_path / "layered.wfp"
+    with ZipFile(original) as src, ZipFile(project, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                tracks = doc["timelineInfos"][0]["trackInfos"]
+                seed = tracks[0]["clipList"][0]
+                overlay = dict(seed, thisUId="blue", sourceUuid="blue", tlBegin=400000,
+                               tlEnd=800000, inPoint=0, outPoint=400000)
+                if within_track:
+                    tracks[0]["clipList"].append(overlay)
+                else:
+                    tracks.append({"trackType": 1, "clipList": [overlay]})
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    return project, media
+
+
+@pytest.mark.parametrize("order,expected", [("file-forward", (0, 0, 255)), ("file-reverse", (255, 0, 0)),
+                                           ([0, 2], (0, 0, 255)), ([2, 0], (255, 0, 0))])
+def test_explicit_native_track_stacking(tmp_path, order, expected):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+
+    source, media = layered_fixture(tmp_path)
+    adapter = importer_for(source)
+    blocked = adapter.compile(source, media)
+    assert blocked.project is None and "explicit bottom-to-top" in blocked.blockers[0]
+    plan = adapter.compile(source, media, visual_track_order=order)
+    assert not plan.blockers
+    output = tmp_path / "stacked"
+    receipt = publish(plan, output)
+    provenance = receipt["inventory"]["composition_candidate"]
+    assert provenance["track_order_bottom_to_top"] == ([0, 2] if expected == (0, 0, 255) else [2, 0])
+    assert [r["track_index"] for r in provenance["layer_sources"]] == provenance["track_order_bottom_to_top"]
+    assert receipt["output_parity"] == "unverified"
+    comp = Compositor(Project.load(output / "project.json"))
+    try:
+        for n, color in ((0, (255, 0, 0)), (1, expected), (0, (255, 0, 0))):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((16, 16))[:3] == color
+    finally:
+        comp.close()
+
+
+def test_explicit_order_does_not_waive_same_track_overlap_or_missing_tracks(tmp_path):
+    source, media = layered_fixture(tmp_path)
+    adapter = importer_for(source)
+    for order in ([0], [2, 2], [0, 1, 2], [0, 2, 999], "unknown"):
+        assert adapter.compile(source, media, visual_track_order=order).project is None
+    source, media = layered_fixture(tmp_path, within_track=True)
+    plan = adapter.compile(source, media, visual_track_order="file-reverse")
+    assert plan.project is None and "Within-track overlapping" in plan.blockers[0]
+
+
+def test_stack_audit_cli_half_open_exact_frame_selection(tmp_path, capsys):
+    from framerudiments.project_importers.__main__ import main
+
+    source, _ = layered_fixture(tmp_path)
+    assert main(["audit-stack", str(source), "--timeline-id", "1", "--frame", "1"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["time"] == "1/25" and report["tick_ratio"] == "400000"
+    assert report["bottom_to_top_hypotheses"] == {"file-forward": [0, 2], "file-reverse": [2, 0]}
+    assert not report["same_track_conflict"] and report["output_parity"] == "unverified"
+    assert [r["raw_unit_source_time"] for r in report["active_visual_clips"]] == ["1/25", "0"]
+    adapter = importer_for(source)
+    assert len(adapter.audit_stack(source, 1, 0)["active_visual_clips"]) == 1
+    assert not adapter.audit_stack(source, 1, 2)["active_visual_clips"]
+    assert adapter.inspect(source).inventory["timelines"][0]["visual_track_file_order"] == [0, 2]
+
+
+def test_track_order_convert_cli_and_stable_media_pin(tmp_path, capsys, monkeypatch):
+    import framerudiments.project_importers.filmora as module
+    from framerudiments.project_importers.__main__ import main
+
+    source, media = layered_fixture(tmp_path)
+    # Reuse a source UUID at two nonoverlapping instants on another track.
+    # Each UUID is hashed once per compile, not once per timeline occurrence.
+    reused = tmp_path / "reused.wfp"
+    with ZipFile(source) as src, ZipFile(reused, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                clips = doc["timelineInfos"][0]["trackInfos"][2]["clipList"]
+                clips.insert(0, dict(clips[0], thisUId="blue-earlier", tlBegin=0, tlEnd=400000))
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    original_pin = module.pin
+    pins = []
+    def counted(path):
+        pins.append(path)
+        return original_pin(path)
+    monkeypatch.setattr(module, "pin", counted)
+    media_map = tmp_path / "map.json"
+    media_map.write_text(json.dumps({k: str(v) for k, v in media.items()}), encoding="utf-8")
+    output = tmp_path / "cli-native"
+    assert main(["convert", str(reused), "--media-map", str(media_map), "--output", str(output),
+                 "--visual-track-order", "file-reverse"]) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt["inventory"]["composition_candidate"]["track_order_bottom_to_top"] == [2, 0]
+    assert len(pins) == len(media) == 3
