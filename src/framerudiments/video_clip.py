@@ -186,7 +186,7 @@ def source_frame_pair(video,time,end,*,end_exclusive,source_end,side="right",mod
         return None
     if mode=="floor":
         return index,index,Fraction(0)
-    if mode!="linear-blend":
+    if mode not in ("linear-blend","optical-flow"):
         raise ValueError("Unknown native frame interpolation mode")
     upper=index+1
     times=video.timestamps
@@ -198,6 +198,11 @@ def source_frame_pair(video,time,end,*,end_exclusive,source_end,side="right",mod
     if fraction==0:
         return index,index,Fraction(0)
     if fraction==1:
+        # Preserve the native inward presentation side for reverse playback.
+        # At an exact source PTS the left limit must not expose the following
+        # frame/shot through the new automatic optical-flow policy.
+        if mode=="optical-flow" and side=="left":
+            return index,index,Fraction(0)
         return upper,upper,Fraction(0)
     return index,upper,fraction
 
@@ -422,14 +427,26 @@ class VideoClipLayer:
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
             raise ValueError("Unknown video blend mode")
         self.clock = ClipClock.from_spec(cfg)
-        self.frame_interpolation=cfg.get("frame_interpolation","floor")
-        if self.frame_interpolation not in ("floor","linear-blend"):
+        requested_interpolation=cfg.get("frame_interpolation","auto")
+        if requested_interpolation not in ("auto","floor","linear-blend","optical-flow"):
             raise ValueError("Unknown native frame interpolation mode")
         self.asset = project.ref(cfg["asset"])
         ffmpeg, ffprobe = binaries()
         self.ffmpeg = ffmpeg
         self.video = VideoInput.open(self.asset["path"], sha256=self.asset["sha256"],
                                      ffprobe=ffprobe, stream=cfg.get("stream", 0))
+        effective_rate=self.clock.rate*getattr(project,"_compound_source_rate",Fraction(1))
+        needs_interpolation=(abs(effective_rate)!=1 or self.video.is_vfr or self.video.nominal_rate!=project.fps)
+        self.frame_interpolation=("optical-flow" if needs_interpolation else "floor") if requested_interpolation=="auto" else requested_interpolation
+        self.interpolation_request=requested_interpolation
+        if self.frame_interpolation=="optical-flow":
+            try:
+                import cv2
+            except ImportError as exc:
+                raise ValueError("Optical-flow frame interpolation requires the OpenCV runtime") from exc
+            self.interpolation_runtime=cv2.__version__
+        else:
+            self.interpolation_runtime=None
         self.fill=ClipCanvasFill(cfg.get("canvas_fill"),(self.video.width,self.video.height),(project.width,project.height))
         self.source_effect_order = source_effect_order(cfg)
         from .source_matte import source_matte
@@ -478,6 +495,10 @@ class VideoClipLayer:
         self._last_index = None
         self._last_sample=None
         self._blend_frames={}
+        self._flow_plan=None
+        self._flow_pair=None
+        self._flow_inputs=[]
+        self._flow_report=None
         self._last_placement = None
         self._last_color = None
         self._keyed_image = None
@@ -487,7 +508,10 @@ class VideoClipLayer:
         self._origin = None
         self.bounds = None
         self.frame_report = None
-        self.evidence = {"source": self.video.document(), "selection": "floor-presentation" if self.frame_interpolation=="floor" else "adjacent-pts-linear-blend",
+        self.evidence = {"source": self.video.document(), "selection": {"floor":"floor-presentation","linear-blend":"adjacent-pts-linear-blend",
+                         "optical-flow":"adjacent-pts-structure-aware-optical-flow"}[self.frame_interpolation],
+                         "interpolation_request":self.interpolation_request,"optical_flow_runtime":self.interpolation_runtime,
+                         "effective_source_rate":str(effective_rate),
                          "clock": {k: cfg[k] for k in ("ticks_per_second", "timeline_start", "timeline_end",
                                                         "source_in", "source_out")},
                          "output_frame_interval": [first, stop], "retime":cfg.get("retime"),"source_rate":str(self.clock.rate), "display_end": str(self.end),
@@ -540,7 +564,18 @@ class VideoClipLayer:
             if self.source_matte:
                 self.source_matte.check()
 
+    def _clear_flow_pair(self):
+        if self._flow_plan is not None:
+            self._flow_plan.close()
+        for frame in self._flow_inputs:
+            frame.close()
+        self._flow_plan=None
+        self._flow_pair=None
+        self._flow_inputs=[]
+        self._flow_report=None
+
     def _clear_blend_frames(self):
+        self._clear_flow_pair()
         for frame in self._blend_frames.values():
             frame.close()
         self._blend_frames.clear()
@@ -559,7 +594,21 @@ class VideoClipLayer:
             if index not in self._blend_frames:
                 self._blend_frames[index]=self.reader.read(index)
         if first==second:
+            self._clear_flow_pair()
             return self._blend_frames[first].copy()
+        if self.frame_interpolation=="optical-flow":
+            if self._flow_pair!=(first,second):
+                self._clear_flow_pair()
+                from .structure_morph import StructureMorph
+                self._flow_inputs=[self._blend_frames[i].convert("RGBA") for i in (first,second)]
+                try:
+                    self._flow_plan=StructureMorph(*self._flow_inputs,align_coverage=False,scene_cut_guard=True)
+                except BaseException:
+                    self._clear_flow_pair()
+                    raise
+                self._flow_pair=(first,second)
+            self._flow_report=self._flow_plan.report()
+            return self._flow_plan.render(float(weight))
         return Image.blend(self._blend_frames[first],self._blend_frames[second],float(weight))
 
     def draw(self, image, ctx):
@@ -620,7 +669,8 @@ class VideoClipLayer:
         self.frame_report = {"source_time": str(time), "source_side":side, "source_frame": index,
                              "source_pts": self.video.pts[index],
                              **({"frame_interpolation":{"mode":self.frame_interpolation,"next_frame":sample[1],
-                                 "weight":str(sample[2])}} if self.frame_interpolation!="floor" else {}),
+                                 "weight":str(sample[2]),
+                                 **({"correspondence":self._flow_report} if self._flow_report is not None else {})}} if self.frame_interpolation!="floor" else {}),
                              "geometry": placement.document(),
                              "animation_time": str(animation_time) if animation_time is not None else None,
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,

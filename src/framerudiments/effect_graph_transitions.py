@@ -19,6 +19,12 @@ def render_transition(from_image: Image.Image, to_image: Image.Image, config: di
     """
     import numpy as np
 
+    if config.get('transition_style') == 'structure_morph':
+        if matte_image is not None:
+            raise ValueError('structure_morph accepts exactly two inputs')
+        from .structure_morph import structure_morph
+        return structure_morph(from_image,to_image,config.get('progress',0))
+
     if config.get('transition_style') == 'coverage_morph':
         if matte_image is not None:
             raise ValueError('coverage_morph accepts exactly two inputs')

@@ -27,7 +27,12 @@ def checked_flow(cv2, previous, current):
     args = (None, 0.5, 3, 19, 4, 5, 1.2, 0)
     backward = cv2.calcOpticalFlowFarneback(current, previous, *args)
     forward = cv2.calcOpticalFlowFarneback(previous, current, *args)
-    h, w = current.shape
+    return backward, flow_consistency(cv2,backward,forward)
+
+
+def flow_consistency(cv2,backward,forward):
+    """Check a displacement field against the returning correspondence."""
+    h,w=backward.shape[:2]
     y, x = np.indices((h, w), dtype=np.float32)
     px, py = x + backward[:, :, 0], y + backward[:, :, 1]
     returning = cv2.remap(forward, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
@@ -40,7 +45,7 @@ def checked_flow(cv2, previous, current):
         & (py <= h - 1)
         & np.all(np.abs(backward) <= MAX_COMPONENT, axis=2)
     )
-    return backward, valid
+    return valid
 
 
 def estimate(cv2, previous, current):

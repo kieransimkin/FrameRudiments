@@ -1,0 +1,20 @@
+# Structure-aware morph and optical-flow frame interpolation
+
+The `structure_morph` transition is distinct from a crossfade and the basic coverage morph. It estimates dense bidirectional motion using OpenCV DIS coarse-to-fine patch matching. A forward/backward round-trip checks correspondence, inconsistent regions receive bounded fallback blend weights; valid neighbours propagate through displacement-adaptive normalized convolution to prevent hard-edge fragments, and the full-resolution original inputs are inverse sampled in premultiplied alpha using 48-row strips. Flow estimation is capped at a 512-pixel analysis extent. For a transparent edge with no corresponding surface, the explicit coverage morph handles the shape instead of inventing vectors. True interior movement can vary independently across the scene.
+
+```json
+{"id":"morph","type":"transition","inputs":["before","after"],
+ "transition_style":"structure_morph","progress":0.5}
+```
+
+Use the standard graph's authored progress/timing controls, preferably beat timing when BPM is known. Both endpoints remain exact. The advanced morph is a CPU implementation; no generative model, downloaded weights or hidden GPU dependency is used.
+
+## Native video clip defaults
+
+When frame interpolation is absent or `"auto"`, a sped-up or slowed-down native clip, a VFR source or a source/output frame-rate mismatch chooses `"optical-flow"`. A matched-rate 1× clip chooses `"floor"`. Explicit `"linear-blend"` and `"floor"` remain valid overrides. A selected `"optical-flow"` also works at matched rates where fractional source samples are needed. The existing rational PTS/source trim contract is unchanged. Adjacent frames are the only inputs and the current pair's prepared fields are reused; no extrapolation or frame-directory generation occurs. A detected cut uses an explicit nearest-source-frame choice instead of synthesising an unrelated intermediate. A missing runtime fails explicitly rather than silently substituting another algorithm. The previously optional model-free OpenCV runtime is a standard install dependency. Current media with explicitly declared exporter comparison modes keeps those modes.
+
+## CI gallery
+
+The release gallery generates a silent 800×272, 60 fps video from original synthetic landmarks moving independently. The captioned panels compare a linear crossfade to structure morph on the same inputs and normalized four-beat (120 BPM) interval. It verifies decoded frame count, measures actual midpoint landmarks and correspondence confidence, and checks connected components of both landmarks at seven intermediate positions in `evidence.json`. PR smoke tests also measure endpoint equality, independent movement, alpha, scene-cut handling, and native clip speed/rate selection. The demo page is `structure-morph/` under the published gallery root.
+
+This is deterministic native interpolation for matching local visual structures, not a claim that all unrelated images admit a meaningful correspondence or that it reproduces a specific editor's proprietary morphology.
