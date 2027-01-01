@@ -429,8 +429,10 @@ export qualification. Raw decimal key times/values and derivatives are
 preserved as exact rationals; the observed interpolation-1 curve shape
 with explicit derivatives is mapped to Hermite, and single-key curves
 are constant. Native endpoint and control-hull checks apply. Curve
-payload SHA-256 is recorded. Unknown flags, anchors, shadows, crop
-parameters, other effects and unrecognized interpolation remain
+payload SHA-256 is recorded. Static normalized source anchors (_Anchor_x/_Anchor_y) are supported
+under this explicit profile; missing axes default to the source center.
+Unknown flags, animated anchors, shadows, authored crop parameters,
+other effects and unrecognized interpolation remain
 blockers. The strict import default is unchanged.
 
 Real-project inspection found 2 of 9 and 60 of 72 authored transform
@@ -440,6 +442,26 @@ subset pass complete Basic-chain validation. These are capability
 counts, not completed layer or project parity. The observed
 two-key scale curve has exact decimal times and equal derivatives;
 native interpolation can be sampled at the original output grid.
+
+### Native crop and source anchor
+
+Native still and video geometry supports a bounded integer source crop
+and a normalized source anchor. Cropping occurs after any source chroma
+key and before fitting; the anchor is relative to the cropped raster.
+The explicit Filmora transform profile maps observed static anchor
+parameters, using the hypothesis that the source anchor maps to the
+authored canvas position. The original editor's pivot convention is not
+yet qualified by independent export. All eleven observed authored
+anchor payloads (three in one project, eight in the other) pass the
+affine candidate, although their other effects still prevent complete
+Basic-chain mapping. Animated anchors remain unmapped.
+
+Real-project crop/pan/zoom inspection found no authored parameter or
+curve payloads across 429 observed crop effects; 368 had the recognized
+default userdata shape, and 61 had absent userdata that still requires
+interpretation. The geometry audit reports each crop effect's status
+and payload hash. No native source crop is inferred from an unrecognized
+Filmora payload; the native feature is available for future mappings.
 
 ## Sources and limits
 

@@ -1311,7 +1311,7 @@ def test_affine_candidate_rejects_unmapped_settings(variant):
     clip = affine_transform_fields()
     effect = clip["effectChainList"][0]["effectList"][1]
     if variant == "anchor":
-        effect["paramList"][-1]["name"] = "_Anchor_y"
+        effect["paramList"][-1]["name"] = "_Unknown_anchor"
     elif variant == "flag":
         effect["paramList"][0]["fxParam"]["unValue"] = 1186340
     elif variant == "duplicate":
@@ -1358,3 +1358,90 @@ def test_affine_position_and_rotation_curve_conversion():
     assert animation["offset_x"].sample(Fraction(1,2)) == 40
     assert animation["offset_y"].sample(Fraction(1,2)) == Fraction(-45,2)
     assert animation["rotation"].sample(Fraction(1,2)) == -45
+
+
+@pytest.mark.parametrize("kind", ["image", "video"])
+def test_native_source_crop_and_anchor_through_compositor(tmp_path, kind):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+
+    source, media = fixture(tmp_path)
+    with Image.new("RGB", (32,32), "blue") as raster:
+        raster.paste((255,0,0), (0,0,16,32))
+        if kind == "image":
+            raster.save(media["image"])
+        else:
+            try:
+                ffmpeg, _ = binaries()
+            except ValueError:
+                pytest.skip("FFmpeg and FFprobe are required")
+            media["image"] = tmp_path / "crop.mkv"
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24",
+                            "-s","32x32","-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",
+                            str(media["image"])], input=raster.tobytes()*3, check=True, timeout=30)
+    plan = importer_for(source).compile(source, media)
+    assert not plan.blockers
+    plan.project["layers"][0]["geometry"] = {"fit":"contain","expected_source_size":[32,32],
+                                            "source_crop":[0,0,16,32],"anchor":[0,.5]}
+    output = tmp_path / "crop-native"
+    publish(plan, output)
+    comp = Compositor(Project.load(output / "project.json"), layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                expected = Image.new("RGB",(32,32),"black")
+                try:
+                    expected.paste((255,0,0),(16,0,32,32))
+                    assert image.convert("RGB").tobytes() == expected.tobytes()
+                finally:
+                    expected.close()
+                report = comp.frame_reports()["filmora-clip-0"]
+                assert report["visible_bounds"] == (16,0,32,32)
+                assert report["geometry"]["anchor"] == [0,.5]
+                assert report["geometry"]["source_crop"] == [0,0,16,32]
+    finally:
+        comp.close()
+
+
+@pytest.mark.parametrize("geometry", [{"anchor":[-1,.5]}, {"anchor":[.5,1.1]}, {"anchor":[True,0]},
+    {"source_crop":[0,0,33,32]}, {"source_crop":[0,0,0,32]}, {"source_crop":[.5,0,16,32]}, {"source_crop":None}])
+def test_native_anchor_and_crop_validate_source_bounds(geometry):
+    from framerudiments.video_clip import VideoPlacement
+
+    with pytest.raises(ValueError):
+        VideoPlacement.from_spec(dict(geometry, fit="contain"), (32,32), (32,32))
+
+
+def test_filmora_static_anchor_candidate_and_crop_audit(tmp_path):
+    from framerudiments.project_importers.filmora_basic import default_basic_candidate
+    from framerudiments.project_importers.filmora_metadata import geometry_evidence
+
+    fields = affine_transform_fields()
+    effect = fields["effectChainList"][0]["effectList"][1]
+    effect["paramList"].append({"name":"_Anchor_y","fxParam":{"paramType":3,"unValue":.25}})
+    candidate = default_basic_candidate(fields, transform_profile="canvas-clip-hermite", canvas=(32,32))
+    assert candidate["transform"]["geometry"]["anchor"] == [.5,.25]
+    audit = geometry_evidence(fields,(32,32),(32,32),{})
+    assert audit["crop_pan_zoom"][0]["status"] == "observed-neutral-crop-candidate"
+    crop = fields["effectChainList"][0]["effectList"][0]
+    crop["paramList"] = [{"name":"CropLeft","fxParam":{"paramType":3,"unValue":.2}}]
+    assert geometry_evidence(fields,(32,32),(32,32),{})["crop_pan_zoom"][0]["parameter_names"] == ["CropLeft"]
+    with pytest.raises(ValueError, match="authored parameters"):
+        default_basic_candidate(fields, transform_profile="canvas-clip-hermite", canvas=(32,32))
+    crop["paramList"] = []
+    effect["paramMapList"][0]["name"] = "_Anchor_y"
+    with pytest.raises(ValueError, match="curve"):
+        default_basic_candidate(fields, transform_profile="canvas-clip-hermite", canvas=(32,32))
+
+
+def test_native_rotation_about_noncentral_anchor():
+    from framerudiments.video_clip import VideoPlacement
+    from framerudiments.effects import transformed_bounds
+
+    with Image.new("RGBA",(8,8),(255,0,0,255)) as image:
+        placement = VideoPlacement.from_spec({"rotation":90,"anchor":[0,0]}, (8,8),(8,8))
+        tile, origin = placement.sample(image,(8,8))
+        with tile:
+            assert transformed_bounds(tile,*origin) == (4,0,8,4)
