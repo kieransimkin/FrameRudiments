@@ -15,6 +15,7 @@ ZOOM_ID = "515D06A2-41AC-4547-BB70-5293B475A83F"
 GLITCH_ID = "18532725-D806-4262-9094-59759D4EBB8B"
 AUDIO_BLUR_ID="9009E84E-EDB6-49B0-81D4-2349960A4D3D"
 PULSE_ID="AED217D0-344B-47E7-B799-E508437165E4"
+BEAM_ID="36CEF0E1-A453-4736-B955-706642BDEE87"
 GLITCH5_ID="EEF9264E-930A-4C35-868C-4DFEF093DE28"
 GLITCH6_ID="2E315066-EA28-467D-BEAA-57273B26D073"
 # Exact resource metadata observed in the real projects. No shader code copied.
@@ -26,6 +27,7 @@ RESOURCES = {
     ZOOM_ID: ("Audio_Visualizer_Zoom",1630494,"Audio_Visualizer_Zoom",0,0,0,34,b"{901D25E7-CA3B-4a15-AC2A-F67DCC3036AC}",b"Audio-Driven Zoom"),
     AUDIO_BLUR_ID:("Audio_Visualizer_Blur",1607866,"Audio_Visualizer_Blur",0,0,0,34,b"{585F97FD-F190-4b3d-BE8E-48DB720BCA98}",b"Audio-Driven Blur"),
     PULSE_ID:("Audio-Driven Pulse Blur",1925870,"Audio_Driven_Pulse_Blur",1,0,0,34,b"{E3BA8E20-1FE2-40a9-B427-C011CF8C318F}",b"Audio Pulse Blur"),
+    BEAM_ID:("Audio Light Beam",31004018,"Audio_Light_Beam_Script",1,5,302,3,b"{1CA28089-36BD-4f3a-976B-7D6590DB01AD}",b"Audio Light Beam"),
     GLITCH5_ID:("Audio_Visualizer_Glitch5",1593514,"Audio_Visualizer_Glitch2",1,5,0,34,b"{0B81515C-FFF4-4598-85B6-141266C2E6D9}",b"Audio-Driven Glitch 02"),
     GLITCH6_ID:("Audio_Visualizer_Glitch6",1544934,"Audio_Visualizer_Glitch3",0,5,0,34,b"{BCC6145E-0189-43e9-A4A2-3B174FF77701}",b"Audio-Driven Glitch 03"),
     GLITCH_ID: ("Glitch_Scan_Line",1300036,"4_Glitch_Scan_Line",0,1,0,4,b"{89DCD737-2296-42d6-9F3F-7B54FFB68752}",b"Weak Signal 1"),
@@ -42,6 +44,7 @@ VARIANTS={
     MOTION_ID: [(RESOURCES[MOTION_ID][7],-1,True,False),
         (b"{801FFE5D-4823-4551-9150-6A3D0346BD82}",-1,True,False),
         (b"{07779E40-1C28-43b3-9EA0-72E66A1D4060}",6,True,False)],
+    BEAM_ID:[(RESOURCES[BEAM_ID][7],6,True,True)],
     AUDIO_BLUR_ID:[(RESOURCES[AUDIO_BLUR_ID][7],-1,False,False),
         (b"{403C6BE1-38B0-466c-9BA4-8A6B38EAD5E4}",-1,True,True)],
 }
@@ -87,7 +90,7 @@ def reactive_candidate(effect,info,data,values,maps,canvas,assets):
     display,rid,name,sale,source,sub,kind,marker,label=RESOURCES[eid]
     expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":sale,"source":source,
               "res_sub_type":sub,"res_type":kind,"smart_res_relative_path":"","related_slug":"","name":name,"resourceRate":-1,"user_string":{}}
-    keys={3,7,12,50,2002} if eid==MOTION_ID else {3,7,12,50}
+    keys={3,7,12,50,2002} if eid in (MOTION_ID,BEAM_ID) else {3,7,12,50}
     matching=False
     for mark,rate,path_key,empty_settings in VARIANTS.get(eid,[(marker,-1,True,False)]):
         resource={**expected,"resourceRate":rate}
@@ -101,7 +104,7 @@ def reactive_candidate(effect,info,data,values,maps,canvas,assets):
             break
     if not matching or data[50]!=label or effect["display"]!=display:
         raise ValueError("Reactive optical resource identity mismatch")
-    if eid!=GLITCH_ID and maps:
+    if eid not in (GLITCH_ID,BEAM_ID) and maps:
         raise ValueError("Unmapped reactive optical animation")
     def value(k,kind,lo,hi):
         p=values[k]
@@ -109,7 +112,21 @@ def reactive_candidate(effect,info,data,values,maps,canvas,assets):
             raise ValueError("Unknown reactive effect parameter type")
         return number(p["unValue"],k,minimum=lo,maximum=hi)
     defaults={}
-    if eid==MOTION_ID:
+    curve_hashes={}
+    if eid==BEAM_ID:
+        auxiliary=[{"name":"Shock_Beam","id":15887414,"res_type":3,"res_sub_type":0,
+                    "is_custom":0,"infoType":7,"sale_mode":1,"resourceRate":-1}]
+        if parse_json(data[2002].decode("utf-8").rstrip("\0"))!=auxiliary or set(values)!={"Sensitivity"} or len(maps)>1:
+            raise ValueError("Unmapped audio light beam resource chain or parameters")
+        sensitivity=value("Sensitivity",3,0,2)
+        native={"optic":"light_beam","optic_amount":0,"optic_sensitivity":sensitivity,
+                "phase_clock":"source","audio_drive":_audio_drive(assets,{"optic_amount":[0,1]})}
+        if maps:
+            spec,digest=optical_parameter_curve(maps[0],"Sensitivity",factor=Fraction(1),kind=3)
+            native["animation"]={"clock":"source","channels":{"optic_sensitivity":spec}}
+            curve_hashes["Sensitivity"]=digest
+        comparison="native-source-phase-light-beam-from-programme-rms-not-vendor-script"
+    elif eid==MOTION_ID:
         aux=[{"name":n,"id":id,"res_type":3,"res_sub_type":0,"is_custom":0,"infoType":7,"sale_mode":1,"resourceRate":-1}
              for n,id in (("Direction_blur",766760),("Motion_Blur",1849514))]
         if parse_json(data[2002].decode("utf-8").rstrip("\0"))!=aux or set(values) not in (set(),{"Sensitivity"}):
@@ -186,4 +203,5 @@ def reactive_candidate(effect,info,data,values,maps,canvas,assets):
     else:
         raise ValueError("Unknown reactive effect")
     validate_clip_optics([native],canvas)
-    return {"native":native,"comparison":comparison,**({"comparison_defaults":defaults} if defaults else {})}
+    return {"native":native,"comparison":comparison,**({"comparison_defaults":defaults} if defaults else {}),
+            **({"curve_sha256":curve_hashes} if curve_hashes else {})}

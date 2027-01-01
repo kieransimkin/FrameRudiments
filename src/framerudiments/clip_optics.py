@@ -1,6 +1,6 @@
 """Ordered post-placement static optical effects shared by native clips."""
 from copy import deepcopy
-from math import isfinite
+from math import isfinite, tau
 from pathlib import Path
 from PIL import Image
 from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time, clip_animation_side
@@ -9,7 +9,7 @@ from . import optics
 from .cube_lut import load_lut
 from .transforms import MAX_TRANSFORM_PIXELS
 
-# Only intrinsically time-independent operators may be animated through exact sampled controls.
+# Time-independent modes use sampled controls; temporal modes require an explicit sampled phase clock.
 STATIC_MODES = {"hue","hue_shift","rgb_split","channel_offset","highlight","halation","tinted_halation","zoom_blur",
                 "spin_blur","directional","drawing_blur","mini_zoom","color_correction",
                 "tone_curves","hue_curves","color_wheels","zone_grade","sharpen","transform","channel_blur","pulse_blur","shine_flare"}
@@ -32,7 +32,7 @@ class ClipOpticalStack:
                     raise ValueError("Clip layer style requires explicit style controls")
                 validate_style(stage["style"])
                 validate_style_inputs(stage["style"],1)
-                self.stages.append((stage,None,{},None))
+                self.stages.append((stage,None,{},None,None))
                 continue
             if isinstance(stage,dict) and stage.get("optic")=="pinned_lut":
                 if set(stage)!={"optic","asset","encoding","optic_mix"} or not isinstance(stage["encoding"],str) or type(stage["optic_mix"]) not in (int,float) or not 0<=stage["optic_mix"]<=1:
@@ -41,12 +41,18 @@ class ClipOpticalStack:
                     ref=project.ref(stage["asset"])
                     stage["asset"]={"path":ref["path"],"sha256":ref["sha256"]}
                 load_lut(stage["asset"],stage["encoding"])
-                self.stages.append((stage,None,{},None))
+                self.stages.append((stage,None,{},None,None))
                 continue
-            if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES
-                    or set(stage)-optics.FIELDS-{"animation","audio_drive"} or stage.get("optic_keys") or stage.get("optic_easing")):
+            if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES|{"light_beam"}
+                    or set(stage)-optics.FIELDS-{"animation","audio_drive","phase_clock"} or stage.get("optic_keys") or stage.get("optic_easing")):
                 raise ValueError("Clip optics require a static supported optical mode and explicit animation clock")
-            base={k:v for k,v in stage.items() if k not in ("animation","audio_drive")}
+            phase_clock=stage.get("phase_clock")
+            if stage["optic"]=="light_beam":
+                if phase_clock not in ("source","clip","timeline") or "optic_phase" in stage:
+                    raise ValueError("Clip light beam requires an explicit phase clock")
+            elif "phase_clock" in stage:
+                raise ValueError("Phase clock is unsupported for this optical mode")
+            base={k:v for k,v in stage.items() if k not in ("animation","audio_drive","phase_clock")}
             optics.validate(base,1)
             animation=stage.get("animation")
             clock=None
@@ -102,11 +108,13 @@ class ClipOpticalStack:
                         or not 0<=interval[0]<interval[1]<=1):
                     raise ValueError("Invalid clip optical audio input threshold range")
                 driver=(motion,audio["channels"],audio.get("axis"),interval)
-            self.stages.append((base,clock,curves,driver))
+            if phase_clock and ("optic_phase" in curves or driver and "optic_phase" in driver[1]):
+                raise ValueError("Phase clock conflicts with an explicit phase driver")
+            self.stages.append((base,clock,curves,driver,phase_clock))
 
     def sample(self,clip_clock,source_time,ctx):
         result,times=[],[]
-        for base,clock,curves,driver in self.stages:
+        for base,clock,curves,driver,phase_clock in self.stages:
             if clock=="clip_fraction":
                 # The exact output duration, not source duration, also supports
                 # affine-retimed clips and seeks in either timeline direction.
@@ -126,6 +134,13 @@ class ClipOpticalStack:
                     value=0 if all(motion.silent) else (motion.values(ctx.output_seconds)[0]+1)/2
                 value=min(1,max(0,(value-interval[0])/(interval[1]-interval[0])))
                 sampled.update({k:lo+(hi-lo)*value for k,(lo,hi) in channels.items()})
+            if phase_clock:
+                phase_time=clip_animation_time(phase_clock,clip_clock,source_time,ctx)
+                # The native light-beam cosine repeats every tau/4 seconds.
+                # Reduce phase to keep even hour-offset clips within bounds.
+                sampled["optic_phase"]=float(phase_time)%(tau/4)
+                if time is None:
+                    time=phase_time
             result.append(sampled)
             times.append(str(time) if time is not None else (str(ctx.output_seconds) if driver is not None else None))
         return result,times
