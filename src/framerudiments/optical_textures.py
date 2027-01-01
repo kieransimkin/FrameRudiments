@@ -13,6 +13,7 @@ MODES = {
     "light_balance": "shadows highlights",
     "grade": "contrast saturation exposure warmth gamma",
     "color_correction": " ".join(CONTROLS),
+    "tone_curves": "",
     "cube_strip": "size",
     "auto_levels": "size",
     "equalize": "",
@@ -87,6 +88,9 @@ def render(im, c, t):
     if m == "color_correction":
         from .color_correction import color_correction
         return color_correction(im, {k: v(k) for k in CONTROLS}, mix=a)
+    if m == "tone_curves":
+        from .tone_curves import ToneCurves
+        return ToneCurves(c["optic_curves"]).apply(im,mix=a) if "optic_curves" in c else im.copy()
     t += v("phase")
     w, h = im.size
     s = v("size")

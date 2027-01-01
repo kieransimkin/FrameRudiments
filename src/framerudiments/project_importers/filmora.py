@@ -371,7 +371,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -395,6 +395,10 @@ class FilmoraImporter:
         from .filmora_color import PROFILES as COLOR_PROFILES
         if color_profile not in (None, *COLOR_PROFILES):
             return blocked("Unknown Filmora color candidate profile")
+        from .filmora_rgbcurve import PROFILE as RGB_PROFILE
+        if tone_curve_profile not in (None,RGB_PROFILE):
+            return blocked("Unknown Filmora RGB curve candidate profile")
+        inv["tone_curve_profile_candidate"] = tone_curve_profile
         inv["color_profile_candidate"] = color_profile
         inv["chroma_profile_candidate"] = chroma_profile
         inv["transform_profile_candidate"] = transform_profile
@@ -462,7 +466,8 @@ class FilmoraImporter:
                         visual_profiles[(track_index, clip_index)] = {
                             "basic_effects": default_basic_candidate(
                                     clip, transform_profile=transform_profile, canvas=(width, height),
-                                    chroma_profile=chroma_profile, color_profile=color_profile),
+                                    chroma_profile=chroma_profile, color_profile=color_profile,
+                                    tone_curve_profile=tone_curve_profile),
                             "metadata": visual_metadata_candidate(clip, timelines[0]["timelineId"])}
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         return blocked(f"Visual clip profile blocked: {exc}")
@@ -494,6 +499,7 @@ class FilmoraImporter:
                     chroma = basic.get("chroma", {}).get("native")
                     color = basic.get("color", {}).get("native")
                     color_animation = basic.get("color", {}).get("animation")
+                    tone_curves = basic.get("tone_curves", {}).get("native")
                     if Path(ref["path"]).suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}:
                         # Native exact-clock full-canvas layer makes the candidate;
                         # its actual decoder/geometry/trim are verified by publish.
@@ -528,6 +534,8 @@ class FilmoraImporter:
                             layer["color_correction"] = color
                         if color_animation is not None:
                             layer["color_animation"] = color_animation
+                        if tone_curves is not None:
+                            layer["tone_curves"] = tone_curves
                         video.append((begin, end, track_index, clip_index, layer))
                         continue
                     try:
@@ -558,6 +566,8 @@ class FilmoraImporter:
                         layer["color_correction"] = color
                     if color_animation is not None:
                         layer["color_animation"] = color_animation
+                    if tone_curves is not None:
+                        layer["tone_curves"] = tone_curves
                     video.append((begin, end, track_index, clip_index, layer))
                 else:
                     if Path(ref["path"]).suffix.lower() != ".wav":

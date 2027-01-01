@@ -108,7 +108,7 @@ def crop_profile(effect):
             "parameter_names": names("paramList"), "curve_names": names("paramMapList")}
 
 
-def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma_profile=None, color_profile=None):
+def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma_profile=None, color_profile=None, tone_curve_profile=None):
     chains = clip.get("effectChainList", [])
     if chains == []:
         return {"profile": "no-effect-chain", "payload_sha256": _digest(chains)}
@@ -118,6 +118,7 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
     transform = None
     chroma = None
     color = None
+    rgb_curves = None
     for index, chain in enumerate(chains):
         if not isinstance(chain, dict) or set(chain) != {"name", "effectList"}:
             raise ValueError("Unknown effect-chain metadata")
@@ -153,11 +154,21 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
             if chroma_profile not in PROFILES or not isinstance(chain["effectList"], list) or len(chain["effectList"]) != 1:
                 raise ValueError("Unknown Filmora chroma candidate or BasicFollow effect ordering")
             chroma = chroma_candidate(chain["effectList"][0], profile=chroma_profile)
-        elif index > 0 and name == "Color" and color_profile is not None and chain["effectList"] != []:
-            from .filmora_color import PROFILES, color_candidate
-            if color_profile not in PROFILES or not isinstance(chain["effectList"], list) or len(chain["effectList"]) != 1:
+        elif index > 0 and name == "Color" and (color_profile is not None or tone_curve_profile is not None) and chain["effectList"] != []:
+            from .filmora_color import ADJUST_ID, PROFILES, color_candidate
+            from .filmora_rgbcurve import PROFILE as RGB_PROFILE, RGB_ID, rgb_curve_candidate
+            effects = chain["effectList"]
+            if not isinstance(effects,list) or not 1<=len(effects)<=2:
                 raise ValueError("Unknown Filmora color profile or Color-chain ordering")
-            color = color_candidate(chain["effectList"][0], profile=color_profile)
+            for effect in effects:
+                eid = effect.get("id") if isinstance(effect,dict) else None
+                # Native pipeline order is adjustment followed by curves.
+                if eid == ADJUST_ID and color_profile in PROFILES and color is None and rgb_curves is None:
+                    color = color_candidate(effect,profile=color_profile)
+                elif eid == RGB_ID and tone_curve_profile == RGB_PROFILE and rgb_curves is None:
+                    rgb_curves = rgb_curve_candidate(effect)
+                else:
+                    raise ValueError("Unmapped Color effect or unsupported Color-chain order")
         elif index > 0 and name in {"Effect", "Color", "BasicFollow", "Mask", "_wes_hold_effectchain_"}:
             if chain["effectList"] != []:
                 raise ValueError("Nonempty other effect chain requires mapping")
@@ -169,7 +180,8 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
             "effect_ids": [CROP_ID, TRANSFORM_ID],
             **({"profile": "observed-affine-transform-candidate", "transform": transform} if transform else {}),
             **({"chroma": chroma} if chroma is not None else {}),
-            **({"color": color} if color is not None else {})}
+            **({"color": color} if color is not None else {}),
+            **({"tone_curves": rgb_curves} if rgb_curves is not None else {})}
 
 
 def _disabled_ai(value, expected):

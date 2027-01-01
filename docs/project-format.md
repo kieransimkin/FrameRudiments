@@ -858,3 +858,17 @@ including Hermite tangents. Unkeyed values retain the static
 when the video presentation frame repeats, and unchanged sampled values
 reuse the prepared tile. No additional persistent full-resolution still
 copy is needed.
+
+Native clips also support `tone_curves` with `channels` named
+luma, red, green and blue. Each channel contains normalized `knots`,
+`first_controls` and `second_controls` coordinate pairs (one handle
+pair per segment); decimal or rational strings preserve precision.
+Input knots strictly increase and handle x coordinates must be ordered
+inside their segment. Outside the authored knot range, endpoint outputs
+are held. The native curve inverts cubic Bezier x by bounded bisection,
+then uses a 4096-interval transfer table for rendering. Luma is evaluated
+first using encoded Rec.709 weights; its delta is added to RGB subject
+to gamut clipping, then individual channel curves apply. Alpha is
+unchanged. Native clip order is key, correction, curves, geometry.
+The same reusable operator is available as optical `tone_curves` with
+`optic_curves` and amount/mix; graph without a curve is a neutral no-op.

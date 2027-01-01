@@ -6,10 +6,11 @@ from pathlib import Path
 from PIL import Image, ImageColor
 
 from .io import fields, sha256
-from .video_clip import ClipClock, VideoPlacement, VideoGeometryAnimation, validate_source_key
+from .video_clip import ClipClock, VideoPlacement, VideoGeometryAnimation, validate_source_key, prepare_source_color
 from .effect_graph_blend import BLEND_MODES
 from .effect_graph_mattes import chroma_key
-from .color_correction import ColorCorrectionAnimation, color_correction, validate_color_correction
+from .color_correction import ColorCorrectionAnimation, validate_color_correction
+from .tone_curves import ToneCurves
 from .effects import alpha_scaled, transformed_bounds
 from .transforms import MAX_TRANSFORM_PIXELS
 
@@ -41,7 +42,7 @@ class StillImageClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "geometry", "blend_mode", "chroma_key", "canvas_fill", "source_alpha",
-                     "color_correction", "color_animation"},
+                     "color_correction", "color_animation", "tone_curves"},
                "native image clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.clock = ClipClock(*(cfg[k] for k in ("ticks_per_second", "timeline_start", "timeline_end",
@@ -59,6 +60,7 @@ class StillImageClipLayer:
         self.animation = VideoGeometryAnimation.from_spec(animation) if animation is not None else None
         self.source_color = validate_color_correction(cfg["color_correction"]) if "color_correction" in cfg else None
         self.color_animation = ColorCorrectionAnimation.from_spec(cfg["color_animation"]) if "color_animation" in cfg else None
+        self.source_curves = ToneCurves(cfg["tone_curves"]) if "tone_curves" in cfg else None
         self.source_key = validate_source_key(cfg["chroma_key"], self.size) if "chroma_key" in cfg else None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -91,6 +93,7 @@ class StillImageClipLayer:
                          "blend_mode": self.blend_mode, "source_chroma_key": self.source_key,
                          "source_color_correction": self.source_color,
                          "source_color_animation": self.color_animation.document() if self.color_animation else None,
+                         "source_tone_curves": self.source_curves.config if self.source_curves else None,
                          "canvas_fill": cfg.get("canvas_fill"), "source_alpha": self.source_alpha}
 
     def _check(self):
@@ -113,8 +116,8 @@ class StillImageClipLayer:
                 keyed = chroma_key(image, self.source_key)
                 image.close()
                 image = keyed
-            if self.source_color is not None and self.color_animation is None:
-                corrected = color_correction(image, self.source_color)
+            if self.color_animation is None and (self.source_color is not None or self.source_curves is not None):
+                corrected = prepare_source_color(image,None,self.source_color,self.source_curves)
                 image.close()
                 image = corrected
         except BaseException:
@@ -178,7 +181,7 @@ class StillImageClipLayer:
             color = self.color_animation.sample(color, color_time)
         if placement != self._placement or color != self._last_color:
             if self.color_animation:
-                with color_correction(self._source, color) as corrected:
+                with prepare_source_color(self._source,None,color,self.source_curves) as corrected:
                     sampled = self._sample(placement, corrected)
             else:
                 sampled = self._sample(placement, self._source)
@@ -195,6 +198,7 @@ class StillImageClipLayer:
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,
                              "source_chroma_key": self.source_key, "source_color_correction": color,
                              "color_animation_time": str(color_time) if color_time is not None else None,
+                             "source_tone_curves": self.source_curves.config if self.source_curves else None,
                              "canvas_fill": self.cfg.get("canvas_fill"),
                              "source_alpha": self.source_alpha}
         return self.bounds
