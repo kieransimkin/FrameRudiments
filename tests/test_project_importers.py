@@ -4161,3 +4161,105 @@ def test_filmora_contrast_candidate_native_and_unknown_parameters():
     white=filmora_pinned_asset_effect(WHITE_BALANCE_ID,[{"name":"Enhance","fxParam":{"paramType":5,"unValue":0}}])
     with pytest.raises(ValueError,match="Explicit local LUT asset binding"):
         effect_candidate(white,(32,32),profile=ASSET_PROFILE)
+
+
+def synthetic_ivos_mask(identifier,*,flag=0,w=2,h=2,stride=4):
+    import struct
+    import zlib
+    from framerudiments.project_importers.filmora_ivos import GUID
+    rows=(bytes([0,255])+bytes(stride-2))+(bytes([255,0])+bytes(stride-2))
+    payload=zlib.compress(rows)
+    return (struct.pack("<I",5)+GUID+struct.pack("<I",32)+identifier.encode()+struct.pack("<I",1)
+            +struct.pack("<7I",0,0,flag,w,h,stride,len(payload))+payload+struct.pack("<5I",1,0,0,0,0))
+
+
+def test_filmora_ivos_static_mask_exact_stride_and_hash(tmp_path):
+    import hashlib
+    from framerudiments.project_importers.filmora_ivos import decode_ivos
+    identifier="a"*32
+    member=f"ProjectFolder/Anon/Extra/{identifier}.ivos"
+    payload=synthetic_ivos_mask(identifier,flag=1)
+    archive=tmp_path/"mask.wfp"
+    with ZipFile(archive,"w") as z:
+        z.writestr(member,payload)
+    pixels,receipt=decode_ivos(archive,f"%Anonymous_dir%/Anon/Extra/{identifier}.ivos")
+    assert pixels==bytes([0,255,255,0])
+    assert receipt["member_sha256"]==hashlib.sha256(payload).hexdigest()
+    assert receipt["alpha_sha256"]==hashlib.sha256(pixels).hexdigest()
+    assert (receipt["width"],receipt["height"],receipt["stride"],receipt["flag"])==(2,2,4,1)
+
+
+@pytest.mark.parametrize("variant",["wrong-path","header","geometry","footer","truncated","duplicate"])
+def test_filmora_ivos_rejects_invalid_members(tmp_path,variant):
+    from framerudiments.project_importers.filmora_ivos import decode_ivos
+    identifier="b"*32
+    member=f"ProjectFolder/Anon/Extra/{identifier}.ivos"
+    mask=f"%Anonymous_dir%/Anon/Extra/{identifier}.ivos"
+    payload=bytearray(synthetic_ivos_mask(identifier))
+    if variant=="wrong-path":
+        mask="%Anonymous_dir%/../"+identifier+".ivos"
+    elif variant=="header":
+        payload[0]=4
+    elif variant=="geometry":
+        payload[92:96]=(5).to_bytes(4,"little")
+    elif variant=="footer":
+        payload[-1]=1
+    elif variant=="truncated":
+        del payload[110:112]
+    archive=tmp_path/"mask.wfp"
+    with ZipFile(archive,"w") as z:
+        z.writestr(member,payload)
+        if variant=="duplicate":
+            with pytest.warns(UserWarning):
+                z.writestr(member,payload)
+    with pytest.raises(ValueError):
+        decode_ivos(archive,mask)
+
+
+def disabled_segmentation_fixture(identifier):
+    import base64
+    state={"version":"2.0","enable":False,"feather":0.0,"boarder":0.0,"invert_mask":False,
+           "color_r":85,"color_g":229,"color_b":197,"color_a":127,"working_mode":2,"preview_mode":1,
+           "fr.den":1,"fr.num":60,"fr.duration":166667,"inpoint":0,"outpoint":800000,"current_inpoint":0,
+           "current_outpoint":800000,"interactive_infos":[],"section_infos":[]}
+    preset={"effect_payment_attri":"standard","effect_slug_name":"Flashing_Border","extra_data":{"is_feature_enabled":False},
+        "panel_effect_module":"smart_cutout","primary_category":"subject_smart_cutout_preset","primary_category_id":809530,
+        "res_id":"59903122","second_category":"","second_category_id":0,"third_category":"","third_category_id":0}
+    raw=json.dumps({"smart_cutout":json.dumps(preset)}).encode()
+    fields=default_basic_clip_fields()
+    fields["userData"].append({"key":30316,"size":len(raw),"data":base64.b64encode(raw).decode()})
+    return {**fields,"intelligenceSegmentSerializeToJson":json.dumps(state),"maskFileName":f"%Anonymous_dir%/Anon/Extra/{identifier}.ivos"}
+
+
+@pytest.mark.parametrize("variant",["disabled","active","mask-active","flag-active","unknown-selector"])
+def test_filmora_disabled_cutout_verified_archive_and_neutral_flags(tmp_path,variant):
+    import base64
+    from framerudiments.project_importers.filmora_basic import visual_metadata_candidate
+    identifier="c"*32
+    fields=disabled_segmentation_fixture(identifier)
+    for key,value in ((13003,b"\x01" if variant=="flag-active" else b"\0"),(13008,b"\0"),(30315,b"9" if variant=="unknown-selector" else b"3")):
+        fields["userData"].append({"key":key,"size":len(value),"data":base64.b64encode(value).decode()})
+    if variant=="active":
+        state=json.loads(fields["intelligenceSegmentSerializeToJson"])
+        state["enable"]=True
+        fields["intelligenceSegmentSerializeToJson"]=json.dumps(state)
+    original,media=fixture(tmp_path)
+    source=tmp_path/"cutout.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+        dst.writestr(f"ProjectFolder/Anon/Extra/{identifier}.ivos",synthetic_ivos_mask(identifier,flag=1 if variant=="mask-active" else 0))
+    plan=importer_for(source).compile(source,media)
+    if variant!="disabled":
+        assert plan.blockers and plan.project is None
+        return
+    evidence=visual_metadata_candidate(fields,1,source_archive=source)
+    assert evidence["observed_auxiliary_flags"]=={"13003":"00","13008":"00","30315":"33"}
+    assert evidence["disabled_cutout"]["applied"] is False
+    assert not plan.blockers,plan.blockers
+    assert "source_mask" not in plan.project["layers"][0]
