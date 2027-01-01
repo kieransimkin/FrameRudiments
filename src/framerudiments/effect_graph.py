@@ -96,7 +96,7 @@ MAX_INPUTS = 32
 TRANSITION_KINDS = {'transition', 'gl_transition', 'layer_transition'}
 KINDS = {'ai_redetail', 'sam_matte', 'pinned_lut', 'pinned_overlay', 'optical', 'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
          'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter', 'viewport_camera', 'bitmap_camera', 'space_flight'}
-TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', 'coverage_morph', 'structure_morph', 'structure_handoff', 'scene_morph_step', 'edge_mesh_morph', 'edge_mesh_region_morph', *GEOMETRIC_STYLES, *optics.JOINS}
+TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', 'coverage_morph', 'structure_morph', 'structure_handoff', 'scene_morph_step', 'edge_mesh_morph', 'edge_mesh_region_morph', 'edge_mesh_strong_morph', *GEOMETRIC_STYLES, *optics.JOINS}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
     'sam_matte': set(),
@@ -200,7 +200,7 @@ class EffectGraph:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
             if {'mesh_cells','mesh_landmarks','mesh_occlusion','mesh_match_mode'}.intersection(entry):
-                if kind!='transition' or entry.get('transition_style') not in {'edge_mesh_morph','edge_mesh_region_morph'}:
+                if kind!='transition' or entry.get('transition_style') not in {'edge_mesh_morph','edge_mesh_region_morph','edge_mesh_strong_morph'}:
                     raise ValueError('mesh controls require the edge_mesh_morph transition')
                 from .edge_mesh_morph import validate_mesh_controls
                 validate_mesh_controls(entry)
@@ -311,7 +311,7 @@ class EffectGraph:
             if kind == 'transition':
                 if entry.get('transition_style', 'dissolve') not in TRANSITION_STYLES:
                     raise ValueError('unsupported transition style')
-                if entry.get('transition_style')=='edge_mesh_morph' and entry.get('mesh_occlusion',False):
+                if entry.get('transition_style') in {'edge_mesh_morph','edge_mesh_strong_morph'} and entry.get('mesh_occlusion',False):
                     raise ValueError("Mesh occlusion requires edge_mesh_region_morph and two region mask inputs")
                 if entry.get('transition_style')=='edge_mesh_region_morph' and entry.get('mesh_occlusion',True) is False:
                     raise ValueError("Use edge_mesh_morph for a pure warp without region occlusion")
@@ -1325,7 +1325,7 @@ class EffectGraph:
                     validate_meteor(config)
                     style = config.get('transition_style', 'dissolve')
                     if {'mesh_cells','mesh_landmarks','mesh_occlusion','mesh_match_mode'}.intersection(config):
-                        if style not in {'edge_mesh_morph','edge_mesh_region_morph'}:
+                        if style not in {'edge_mesh_morph','edge_mesh_region_morph','edge_mesh_strong_morph'}:
                             raise ValueError('mesh controls require an edge mesh transition')
                         from .edge_mesh_morph import validate_mesh_controls
                         validate_mesh_controls(config)
