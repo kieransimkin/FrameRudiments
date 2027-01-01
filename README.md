@@ -63,6 +63,8 @@ fine texture gradually and keeps the wide view steady between branches.
 Set `rastermoves_zoom.lod_reveal` to `"coverage"` for the previous area blend.
 [Watch the 60 fps comparison](docs/media/integrated-zoom.mp4).
 
+For native structure/detail generation running in a separate durable worker, use the [verified native stage progress publisher](docs/native-stage-progress.md) at its real receipt checkpoints. FrameRudiments owns parent-stage notifications; completed native tiles are not yet an accepted layer.
+
 ![Fixed and integrated zoom showing the centre of a synthetic amber ornament](docs/media/integrated-zoom.png)
 Each change restarts the strength ramp on the first new child depth.
 [Deep Plateau 75](docs/rastermoves-zoom.md#plan-a-plateau) pairs a 5–75%
