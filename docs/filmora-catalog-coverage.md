@@ -262,3 +262,31 @@ misleading effect. Descriptor changes or unrecognized controls fail validation.
 The remaining opaque vendor descriptors (Aibao, AmPlash, Baltan, DelayGrab,
 Sequence 1 and 2) are not assigned invented shader semantics; BaseFilter is
 an inventory container requiring separate child enumeration.
+
+### Default transitions, mask presets and nested utility effects
+
+All four installed default transition folders now use fingerprinted local XML
+identities: default/numbered dissolve, fade through black, and flash through
+white. The white dip joins the native transition operator family, retaining
+exact endpoint frames. MaskBlend in both the transition and video-merge
+catalogues uses the existing three-input matte transition with an explicit
+matte provider, never an unannounced crossfade.
+
+The 19 installed legacy and modern mask presets are separate catalogue entries.
+Geometric defaults are read from the installed JSON parameter list; the
+existing optical mask family renders circles, rectangles, hearts, stars and
+single/parallel lines. Their normalized geometry is a native approximation,
+not verified against the vendor renderer's scale or feather units.
+None preserves the source exactly. Drawn, imported and AI mask presets need
+a caller-supplied matte, because the installed entries contain placeholders,
+not completed user masks. No placeholder image path is opened.
+
+BaseFilter is now classified as a container, and all immediate child
+directories are enumerated in a separate nested-video-effect group rather
+than conflated with ordinary selectable built-in effects. Eighteen
+identity-pinned utility comparisons use the existing Gaussian/bloom filters,
+optical blur, chroma key, geometry, matte, layer styles, warp and copy nodes.
+These cover the named utilities, not arbitrary encrypted vendor kernels or
+unobserved controls. Other nested descriptors are retained as unmapped
+inventory with local hashes. All routes remain distinct from WFP and
+cross-render output parity.

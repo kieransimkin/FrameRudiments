@@ -1,0 +1,99 @@
+"""Native comparisons for identified nested utility effect descriptors."""
+from pathlib import Path
+from hashlib import sha256
+from ..io import parse_json
+from .filmora_catalog_assets import _within,_relative_file,MAX_DESCRIPTOR
+
+IDENTITIES = {
+    "Bad_TVSignal": ("Data/BadTV.conf", "9B5EFE7A-C286-406e-A286-681142AC8B66"),
+    "Basic 3D": ("Data/basic_3d.conf", "7DD3CCB1-96BB-4705-B273-F65F046838CC"),
+    "Bloom": ("Data/bloom.conf", "D8450CCC-B075-43D2-BD5A-72E4A69C255C"),
+    "ChromaKey_Mobile": ("ChromaKey_Mobile.conf", "FB0A88DE-7FA8-4915-9CCB-CE4BE49F2A0F"),
+    "Copy": ("Data/Copy.conf", "8B7D80EA-09CE-4B5B-A510-F1B83B4752B1"),
+    "Direction_blur": ("Data/Direction_blur.conf", "3EA656B6-26DD-458D-86FC-411A58336FD4"),
+    "DualKawaseBlur": ("Data/DualKawaseBlur.conf", "5FCCB3C4-83CA-446A-ACCA-08BAE84893D4"),
+    "Gaussian Blur": ("Data/Gaussian Blur.conf", "BCBE3824-BB66-4C29-A5DB-DFE4381FAA9F"),
+    "Heart Mask": ("Data/Heart Mask.conf", "138113E7-6F74-4C2E-884C-F19F5B251817"),
+    "Hexagona Blur": ("Data/Hexagona Blur.conf", "7BBDE578-0484-465D-A55F-A6C9A80F24FA"),
+    "Radial Blur": ("Data/Radial Blur.conf", "A75765C5-7A80-4044-A532-51EB2E15024E"),
+    "RotateBlur": ("Data/RotateBlur.conf", "ADEF3D57-594C-4267-92FB-BF144827233F"),
+    "Sobel Filter": ("Data/Sobel Filter.conf", "8167B53F-E2F8-4667-96EC-F4B1E7F168B6"),
+    "SquareBlur": ("Data/SquareBlur.conf", "3DC7BBD0-E1EA-4c23-8947-51BF32442581"),
+    "Star5 Mask": ("Data/Star5 Mask.conf", "ECAF3E42-5E76-4688-9323-8EB431646D26"),
+    "Text Edge Light": ("Data/Text Edge Light.conf", "FD6450FC-0D8A-4347-9D1A-AF3215EC5FCE"),
+    "Text Ray Light": ("Data/TextRayLight.conf", "BC601DF1-0A9B-4BBA-8EDD-F6125912E813"),
+    "Turbulence": ("Data/Turbulence.conf", "F22B22B7-3214-4DA5-9B4A-B68A36F3B6EB"),
+}
+
+
+def inspect_nested(folder,name):
+    try:
+        rel,guid=IDENTITIES[name]
+        rel=Path(rel)
+        path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf"})
+        if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
+            return None
+        raw=path.read_bytes()
+        doc=parse_json(raw.decode("utf-8-sig"))
+        if doc.get("GUID","").casefold()!=guid.casefold():
+            return None
+        defaults={p["NAME"]:p.get("DEFAULT") for p in doc.get("PARAMS",[]) if isinstance(p,dict)}
+        return {"kind":"nested-utility-graph","guid":guid,"descriptor_sha256":sha256(raw).hexdigest(),
+                "observed_defaults":defaults}
+    except (KeyError,OSError,ValueError,TypeError,AttributeError):
+        return None
+
+
+def nested_graph(row,progress,*,install_root,canvas):
+    name=row["name"]
+    recipe=row["nested_recipe"]
+    if inspect_nested(_within(install_root,row["location"]),name)!=recipe:
+        raise ValueError("Installed nested descriptor changed since catalogue audit")
+    if not isinstance(canvas,(list,tuple)) or len(canvas)!=2 or any(type(v) is not int or not 16<=v<=7680 for v in canvas):
+        raise ValueError("Nested comparison needs bounded canvas")
+    nodes=[{"id":"a","type":"source"}]
+    def add(kind,**controls):
+        nodes.append({"id":"result","type":kind,"inputs":["a"],**controls})
+    def optic(style,**controls):
+        add("optical",optic=style,**{"optic_"+k:v for k,v in controls.items()})
+    d=recipe["observed_defaults"]
+    if name=="Copy":
+        add("copy")
+    elif name=="Bad_TVSignal":
+        optic("vcr",amount=d["Amplitude"]/100,phase=progress,spread=.5)
+    elif name=="Basic 3D":
+        optic("plane",yaw=d["Swivel"],pitch=d["Tilt"])
+    elif name=="Bloom":
+        add("filter",filter_type="bloom",filter_strength=min(4,d["intensity"]),filter_radius=3)
+    elif name=="ChromaKey_Mobile":
+        add("chroma_key",key_color="#{:02x}{:02x}{:02x}".format(d["red"],d["green"],d["blue"]),
+            tolerance=d["strength"]/100,softness=d["shadow"]/100)
+    elif name=="Direction_blur":
+        optic("directional",angle=d["direction"],amount=min(1,d["blur_length"]/40))
+    elif name in ("DualKawaseBlur","Gaussian Blur"):
+        radius=d["uSigma"] if name=="Gaussian Blur" else d["uOffset"]*d["uIterations"]
+        add("filter",filter_type="blur",filter_radius=min(4,radius))
+    elif name in ("Heart Mask","Star5 Mask"):
+        optic("mask_heart" if name=="Heart Mask" else "mask_star",amount=1,softness=0,
+              x=d["PositionX"]-.5,y=d["PositionY"]-.5,size=.5,scale_x=d["Width"]/100,
+              scale_y=d["Height"]/100,angle=d["Rotate"])
+    elif name=="Hexagona Blur":
+        optic("bokeh",size=min(1,d["uRadius"]/16),amount=min(1,d["uStrength"]),phase=progress)
+    elif name=="Radial Blur":
+        optic("zoom_blur",amount=d["BlurWidth"])
+    elif name=="RotateBlur":
+        optic("radial_spin_blur",amount=min(1,d["BlurIntension"]/10),size=min(1,d["BlurRadius"]))
+    elif name=="Sobel Filter":
+        optic("outline",amount=1)
+    elif name=="SquareBlur":
+        optic("box_blur",size=min(1,d["Size"]/20),amount=d["alpha"]/100)
+    elif name in ("Text Edge Light","Text Ray Light"):
+        add("layer_style",style_type="outer_glow",style_color=f'#{d["Color"]:06x}',
+            style_strength=d["Intensity"]/100,style_blur=d["Range"]/5,style_width=2)
+    elif name=="Turbulence":
+        add("spatial_warp",warp_type="turbulence",warp_amplitude=[canvas[0]*.02,canvas[1]*.02],
+            warp_scale=[canvas[0]/4,canvas[1]/4],warp_phase=progress*6.283185307179586,
+            warp_octaves=max(1,min(8,int(d["uComplexity"]))),warp_border="mirror")
+    else:
+        raise ValueError("Unknown nested utility")
+    return {"nodes":nodes,"output":"result"}
