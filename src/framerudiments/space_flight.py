@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image, ImageColor
 
-from .fractal_camera import CAMERA_CLOCKS, CAMERA_EASINGS, CAMERA_MODES, _eased
+from .fractal_camera import CAMERA_CLOCKS, CAMERA_EASINGS, CAMERA_MODES, DEFAULT_CAMERA_EASING, CameraTimeline, _centered_track, _eased
 from .io import fields, number, parse_json
 
 SPACE_DEFAULTS = dict(
@@ -121,7 +121,8 @@ class SpaceTimeline:
         fields(timeline, {"clock", "mode", "easing", "keyframes"}, "space timeline")
         self.clock = timeline.get("clock", "output_seconds")
         self.mode = timeline.get("mode", "hold")
-        easing = timeline.get("easing", "smoothstep")
+        easing = timeline.get("easing", DEFAULT_CAMERA_EASING)
+        self.independent=easing==DEFAULT_CAMERA_EASING
         if not isinstance(self.clock, str) or self.clock not in CAMERA_CLOCKS:
             raise ValueError("unknown space timeline clock")
         if self.mode not in CAMERA_MODES or easing not in CAMERA_EASINGS:
@@ -131,6 +132,8 @@ class SpaceTimeline:
             raise ValueError("space timeline needs 2..256 keyframes")
         self.times, self.keys, self.eases, self.channels = [], [], [], set()
         pose = {key: config.get(key, default) for key, default in SPACE_DEFAULTS.items()}
+        initial_pose=pose.copy()
+        sparse={k:[] for k in SPACE_DEFAULTS}
         for row in keys:
             fields(row, SPACE_DEFAULTS.keys() | {"at", "easing"}, "space keyframe")
             at = number(row.get("at"), "space keyframe time", minimum=-1e6, maximum=1e6)
@@ -142,11 +145,20 @@ class SpaceTimeline:
             for key in row.keys() & SPACE_DEFAULTS.keys():
                 self.channels.add(key)
                 pose[key] = _value(key, row[key])
+                sparse[key].append((at,pose[key] if key=="space_fov" else (pose[key],),ease))
             self.times.append(at)
             self.keys.append(pose.copy())
             self.eases.append(ease)
         if not self.channels:
             raise ValueError("space timeline needs at least one camera or layer channel")
+        if self.independent:
+            self.tracks={}
+            for key in self.channels:
+                rows=sparse[key]
+                if rows[0][0]>self.times[0]:
+                    v=initial_pose[key]
+                    rows.insert(0,(self.times[0],v if key=="space_fov" else (v,),self.eases[0]))
+                self.tracks[key]=_centered_track(rows,logarithmic=key=="space_fov")
 
     def values(self, context):
         t = number(getattr(context, CAMERA_CLOCKS[self.clock], None), "space timeline time")
@@ -154,6 +166,12 @@ class SpaceTimeline:
         if t >= end and self.mode != "hold":
             cycles, part = divmod(t - start, end - start)
             t = start + (end - start - part if self.mode == "ping_pong" and cycles % 2 else part)
+        if self.independent:
+            result={}
+            for key,track in self.tracks.items():
+                v=CameraTimeline._track_at(track,t,False,logarithmic=key=="space_fov")
+                result[key]=v if key=="space_fov" else v[0]
+            return result
         if t <= start or t >= end:
             pose = self.keys[0 if t <= start else -1]
             return {key: pose[key] for key in self.channels}

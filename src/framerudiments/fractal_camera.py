@@ -5,7 +5,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 import math
 
-from .interpolation import hermite, monotone_slopes
+from .interpolation import hermite, monotone_slopes, smootherstep, c2_monotone_slopes, quintic_hermite
 from .io import fields, number
 from .motion import Motion
 
@@ -27,7 +27,8 @@ CAMERA_CLOCKS = {
     "source_seconds": "source_seconds", "output_seconds": "output_seconds",
 }
 CAMERA_MODES = ("hold", "loop", "ping_pong")
-CAMERA_EASINGS = ("linear", "smoothstep", "ease_in", "ease_out", "step", "continuous")
+CAMERA_EASINGS = ("linear", "smoothstep", "smootherstep", "ease_in", "ease_out", "step", "continuous", "continuous_c2")
+DEFAULT_CAMERA_EASING = "continuous_c2"
 CAMERA_PAN_PATHS = ("linear", "zoom_weighted")
 MAX_CAMERA_KEYS = 256
 VIEWPORT_BORDERS = frozenset({"transparent", "clamp", "repeat", "mirror"})
@@ -62,22 +63,31 @@ def _eased(t, mode):
         return 1-(1-t)**2
     if mode == "smoothstep":
         return t*t*(3-2*t)
+    if mode in ("smootherstep","continuous_c2"):
+        return smootherstep(t)
     return t
 
 
 def _centered_track(rows, *, logarithmic=False):
     times = tuple(row[0] for row in rows)
-    if not any(ease == "continuous" for _, _, ease in rows[:-1]):
+    modes = {"continuous","continuous_c2"}
+    if not any(ease in modes for _, _, ease in rows[:-1]):
         return times, tuple(rows), ()
     axes = (tuple(math.log(value) for _, value, _ in rows),) if logarithmic else tuple(
         zip(*(value for _, value, _ in rows)))
-    # Start, end and joins with explicit easing come to rest on the continuous
-    # side. Interior monotone slopes pass through the key without overshoot.
-    active = tuple(i > 0 and i < len(rows) - 1 and rows[i - 1][2] == rows[i][2] == "continuous"
+    # At an explicit cut/ease change we come to rest. Matching cubic or
+    # quintic segments share the same velocity at interior keys. For the
+    # default quintic, the second derivative is zero at every genuine key.
+    active = tuple(i > 0 and i < len(rows) - 1 and rows[i-1][2] == rows[i][2] == "continuous"
                    for i in range(len(rows)))
-    slopes = tuple(tuple(slope if keep else 0. for slope, keep in zip(monotone_slopes(times, axis), active))
-                   for axis in axes)
-    return times, tuple(rows), slopes
+    c2_active = tuple(i > 0 and i < len(rows) - 1 and rows[i-1][2] == rows[i][2] == "continuous_c2"
+                      for i in range(len(rows)))
+    slopes = []
+    for axis in axes:
+        c1 = monotone_slopes(times, axis)
+        c2 = c2_monotone_slopes(times, axis, c2_active)
+        slopes.append(tuple(v if keep else q for v,keep,q in zip(c1,active,c2)))
+    return times, tuple(rows), tuple(slopes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +133,8 @@ class CameraMotion:
             times.append(beat)
             gains.append(number(key.get("gain"), "camera motion gain", minimum=0, maximum=1))
         sampler = Motion({"interpolate": interpolation != "step", **motion}, None, None)
-        return target, cls(sampler, "xyz".index(axis), amount, clock, interpolation == "smooth",
+        smooth = interpolation == "smooth" or (interpolation is None and "interpolate" not in motion)
+        return target, cls(sampler, "xyz".index(axis), amount, clock, smooth,
                            tuple(times), tuple(gains))
 
     @property
@@ -138,7 +149,7 @@ class CameraMotion:
             return self.gains[0]
         if i == len(self.times) - 1:
             return self.gains[-1]
-        step = _eased((beat - self.times[i]) / (self.times[i + 1] - self.times[i]), "smoothstep")
+        step = _eased((beat - self.times[i]) / (self.times[i + 1] - self.times[i]), "smootherstep")
         return self.gains[i] + step * (self.gains[i + 1] - self.gains[i])
 
     def at(self, beat):
@@ -166,16 +177,19 @@ class CameraTimeline:
         self.mode = authored.get("mode", "hold")
         if self.mode not in CAMERA_MODES:
             raise ValueError("fractal camera mode must be hold, loop or ping_pong")
-        self.pan_path = authored.get("pan_path", "zoom_weighted")
+        requested_ease=authored.get("easing")
+        legacy_easing=requested_ease is not None and requested_ease != DEFAULT_CAMERA_EASING
+        self.pan_path = authored.get("pan_path", "zoom_weighted" if legacy_easing else "linear")
         if self.pan_path not in CAMERA_PAN_PATHS:
             raise ValueError("fractal camera pan_path must be linear or zoom_weighted")
-        ease = authored.get("easing", "smoothstep")
+        ease = authored.get("easing", "smootherstep" if self.pan_path=="zoom_weighted" else DEFAULT_CAMERA_EASING)
         if ease not in CAMERA_EASINGS:
             raise ValueError("unknown fractal camera easing")
         rows = authored.get("keyframes")
         if not isinstance(rows, list) or not 2 <= len(rows) <= MAX_CAMERA_KEYS:
             raise ValueError("fractal camera needs 2–256 keyframes")
         self.centered = any(isinstance(row, dict) and "center" in row for row in rows)
+        self.independent = self.centered or (self.pan_path=="linear" and ease==DEFAULT_CAMERA_EASING)
         if self.centered and (any(config.get("field_camera_pan", (0, 0))) or any(
                 isinstance(row, dict) and "pan" in row for row in rows)):
             raise ValueError("camera center keyframes cannot be mixed with pan offsets")
@@ -185,6 +199,7 @@ class CameraTimeline:
         self.drift = _pair(config.get("field_camera_drift", (0, 0)), "field_camera_drift")
         keys, channels = [], set()
         pan = _pair(config.get("field_camera_pan", (0, 0)), "field_camera_pan")
+        initial_pan=pan
         minimum, maximum = camera_zoom_bounds(config)
         zoom = number(config.get("field_camera_zoom", 1), "field_camera_zoom", minimum=minimum, maximum=maximum)
         self.zoom_bounds = minimum, maximum
@@ -215,8 +230,12 @@ class CameraTimeline:
                 raise ValueError("unknown fractal camera keyframe easing")
             if segment_ease == "continuous" and not self.centered:
                 raise ValueError("continuous camera easing requires absolute center keyframes")
+            if segment_ease == "continuous_c2" and not self.independent:
+                raise ValueError("C2 camera easing requires independent time-based pan tracks")
             if "pan" in row:
                 pan = _pair(row["pan"], "field_camera_pan")
+                if self.independent:
+                    center_keys.append((at,pan,segment_ease))
                 channels.add("pan")
             if "center" in row:
                 point = row["center"]
@@ -235,9 +254,9 @@ class CameraTimeline:
         self.channels = frozenset(channels)
         self.keys = tuple(keys)
         self.times = tuple(key.at for key in keys)
-        if self.centered:
+        if self.independent:
             initial = self.times[0]
-            for rows, default in ((center_keys, (.5, .5)), (zoom_keys, default_zoom)):
+            for rows, default in ((center_keys, (.5, .5) if self.centered else initial_pan), (zoom_keys, default_zoom)):
                 if not rows or rows[0][0] > initial:
                     rows.insert(0, (initial, default, keys[0].ease))
             self.center_track = _centered_track(center_keys)
@@ -275,12 +294,15 @@ class CameraTimeline:
             return start
         if t == 1:
             return end
-        if ease == "continuous":
+        if ease in ("continuous","continuous_c2"):
             width = b - a
+            method=quintic_hermite if ease=="continuous_c2" else hermite
+            # The interpolation operates on raw time, not twice-eased time.
+            t=(when-a)/width
             if logarithmic:
-                return math.exp(hermite(math.log(start), math.log(end), slopes[0][i] * width,
+                return math.exp(method(math.log(start), math.log(end), slopes[0][i] * width,
                                         slopes[0][i + 1] * width, t))
-            return tuple(hermite(x, y, axis[i] * width, axis[i + 1] * width, t)
+            return tuple(method(x, y, axis[i] * width, axis[i + 1] * width, t)
                          for x, y, axis in zip(start, end, slopes))
         if logarithmic:
             return start * math.exp(t * math.log(end/start))
@@ -292,7 +314,7 @@ class CameraTimeline:
         At a step key the left limit preserves the old pose. The planner must
         see both sides of the cut without turning it into a continuous sweep.
         """
-        if self.centered:
+        if self.independent:
             return (self._track_at(self.center_track, when, left),
                     self._track_at(self.zoom_track, when, left, logarithmic=True))
         search = bisect_left if left else bisect_right
