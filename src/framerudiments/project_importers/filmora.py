@@ -939,6 +939,20 @@ class FilmoraImporter:
                     "programme_end":programme_grid,"clips":grid_evidence}
         except (ValueError, OSError, wave.Error, EOFError, ZeroDivisionError) as exc:
             return blocked(f"Neutral audio mix cannot be conformed: {exc}")
+        # The observed reactive profile is a programme-clock single-source
+        # comparison. Do not silently bind a different or processed mix.
+        from .filmora_reactive_effects import PROFILE as REACTIVE_PROFILE
+        if effects_profile==REACTIVE_PROFILE and "effect-audio-source" in media:
+            audible=[entry for entry in audio if not entry[5]]
+            if (len(audible)!=1 or audible[0][0]!=0 or audible[0][2]!=0 or audible[0][1]!=audible[0][3]
+                    or audible[0][1]<inv["duration_ticks"] or any(audible[0][j] for j in (6,7,8,9))):
+                return blocked("Reactive comparison requires one unprocessed full-programme soundtrack")
+            try:
+                drive_source=pin(media["effect-audio-source"])
+            except (ValueError,OSError) as exc:
+                return blocked(f"Reactive soundtrack binding blocked: {exc}")
+            if drive_source["sha256"]!=audible[0][4]["sha256"]:
+                return blocked("Reactive comparison soundtrack pin differs from authored programme")
         layers = [{"id": f"filmora-clip-{i}", **layer}
                   for i, (_, _, _, _, layer) in enumerate(video)]
         if output_limit is not None and abs(Fraction(output_limit)-Fraction(sample_count,sample_rate)*fps)>1:

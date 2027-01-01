@@ -1,6 +1,6 @@
 # FrameRudiments
 
-[Third-party project conversion](docs/project-importers.md) adds experimental Filmora WFP inspection (including real 15.4.2 timeline graphs), scoped media relinking and reference metadata audits, strictly bounded native conversion candidates including forward 1x exact-clock video trims with bounded sequential decoding, exact-sample PCM mix preparation and decoded audiovisual parity comparison. Static PIP opacity includes validated empty keyframe containers. Source and canvas effects preserve authored order via the native effect graph, including pinned LUTs. Still source mattes also use pinned native graph inputs. Real Filmora output parity remains unqualified.
+[Third-party project conversion](docs/project-importers.md) adds experimental Filmora WFP inspection (including real 15.4.2 timeline graphs), scoped media relinking and reference metadata audits, strictly bounded native conversion candidates including forward 1x exact-clock video trims with bounded sequential decoding, exact-sample PCM mix preparation and decoded audiovisual parity comparison. Static PIP opacity includes validated empty keyframe containers. Source and canvas effects preserve authored order via the native effect graph, including pinned LUTs. Still source mattes also use pinned native graph inputs; optical controls may use pinned programme audio analysis. Real Filmora output parity remains unqualified.
 
 [Native audio effect graphs](docs/audio-effect-graph.md) support clip and master PCM processing, parallel signal paths, and sample-accurate musical automation.
 

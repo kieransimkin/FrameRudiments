@@ -1108,3 +1108,16 @@ controls. The IVOS encoding also requires the exact `member` and
 `member_sha256`. The graph multiplies the source alpha rather than replacing
 it. `source_style` optionally maps native alpha-derived layer-style controls
 through a separate graph node; both appear in `source_effect_order`.
+
+A clip optical stage can use `audio_drive`: explicit `clock: "programme"`,
+`source` (pinned soundtrack), `motion` (native `kind: "analysis"`, recording
+file and matching `source_sha256`), and `channels` mapping native optical
+controls to two bounded endpoints. The existing StemLab/DanceRudiments
+analysis motion supplies a bipolar sample at the programme output clock,
+never at a media clip's source-hour trim. Silence maps to the low endpoint.
+This is evaluated before the native graph and included in cached stage
+identity. No DSP or recording extraction runs in the renderer.
+
+`optic: "channel_blur"` exposes `optic_red_blur`, `optic_green_blur` and
+`optic_blue_blur` in pixels (0–128). These independent alpha-weighted native
+blur radii preserve the input alpha and channels with zero radius.
