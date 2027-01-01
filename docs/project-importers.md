@@ -584,6 +584,28 @@ All 39 actual rgbcurve payloads in the two test projects have candidate
 mappings: 201 segments and 357 independently checked exact knot values.
 Other active effects in their chains still prevent full clip conversion.
 
+### Hue-versus-property curves
+
+`--hue-curve-profile six-cross-hsl-bezier` maps the distinct CurveColor
+effect with all six null-terminated JSON records: Hue2Hue, Hue2Sat,
+Hue2Lum, Lum2Sat, Sat2Sat and Sat2Lum. The candidate preserves exact
+curve coordinates/handles and hashes. Hue is periodic, closing the
+authored wrap segment using its original first/last handles. Saturation
+axis 0..0.5 maps to normalized HSL saturation and luma uses encoded Rec.709;
+these and gain composition are explicit native hypotheses, not an
+editor shader qualification. Neutral empty curves and constant unity
+gains are no-ops. Two observed slightly crossed x handles are accepted
+only when the exact cubic derivative remains nonnegative; genuine
+nonmonotone x is refused. The original strict RGBY curve validator is
+unchanged. The supported observed Color-chain order is AdjustColor,
+CurveColor and rgbcurve, with absent effects omitted; any extra active
+effect remains a blocker.
+
+All 44 observed CurveColor payloads have candidates (34 neutral, 10
+nonneutral) across both projects. One complete Basic-chain candidate
+was observed in the first project. Full editor parity remains
+unverified.
+
 ## Sources and limits
 
 - Wondershare, [Create New Filmora Project](https://filmora.wondershare.com/guide/create-a-project.html):

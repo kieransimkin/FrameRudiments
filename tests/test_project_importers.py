@@ -1884,3 +1884,91 @@ def test_filmora_bezier_curve_rejects_unknown_order_or_parameters():
     curve["paramList"][0]["fxParam"]["unValue"]='[{"_time":0,"_value":0},{"_time":0,"_value":1}]'
     with pytest.raises(ValueError,match="monotone"):
         rgb_curve_candidate(curve)
+
+
+def hue_curve_fields():
+    from copy import deepcopy
+    fields=default_basic_clip_fields()
+    effect=deepcopy(fields["effectChainList"][0]["effectList"][0])
+    effect.update(id="video/effect/curvecolor",display="CurveColor")
+    effect["paramList"]=[{"name":"ICurveColor","fxParam":{"paramType":0}} for _ in range(4)]
+    effect["paramList"].append({"name":"ICurveColor","fxParam":{"paramType":15,"unValue":"curve_color"}})
+    data=[]
+    for name in ("Hue2Hue","Hue2Sat","Hue2Lum","Lum2Sat","Sat2Sat","Sat2Lum"):
+        span=360 if name.startswith("Hue") else 1 if name.startswith("Lum") else .5
+        ymin,ymax=(-180,180) if name=="Hue2Hue" else (0,2)
+        curve={"curveType":1,"xLBound":0,"xUBound":span,"xStep":1,"yLBound":ymin,"yUBound":ymax,
+               "yStep":1,"selectedPointIdx":-1,"points":[],"leftCtrlPoints":[],"rightCtrlPoints":[]}
+        if name=="Hue2Hue":
+            curve.update(points=[{"pos":0,"val":60},{"pos":180,"val":60}],
+                         leftCtrlPoints=[{"pos":-90,"val":60},{"pos":90,"val":60}],
+                         rightCtrlPoints=[{"pos":90,"val":60},{"pos":270,"val":60}])
+        elif not name.startswith("Hue"):
+            curve.update(points=[{"pos":0,"val":1},{"pos":span,"val":1}],
+                         leftCtrlPoints=[{"pos":-span/2,"val":1},{"pos":span/2,"val":1}],
+                         rightCtrlPoints=[{"pos":span/2,"val":1},{"pos":span,"val":1}])
+        data.append({"ICurveColor::"+name:json.dumps(curve)+"\0"})
+    effect["curve_color"]=data
+    fields["effectChainList"].insert(1,{"name":"Color","effectList":[effect]})
+    return fields
+
+
+@pytest.mark.parametrize("kind",["image","video"])
+def test_filmora_hue_curve_through_native_clip(tmp_path,kind):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+
+    original,media=fixture(tmp_path)
+    with Image.new("RGB",(32,32),(255,0,0)) as image:
+        if kind=="image":
+            image.save(media["image"])
+        else:
+            try:
+                ffmpeg,_=binaries()
+            except ValueError:
+                pytest.skip("FFmpeg and FFprobe required")
+            media["image"]=tmp_path/"hue.mkv"
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32",
+                            "-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",str(media["image"])],
+                           input=image.tobytes()*3,check=True,timeout=30)
+    source=tmp_path/"hue.wfp"
+    with ZipFile(original) as src, ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(hue_curve_fields())
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media).blockers
+    plan=adapter.compile(source,media,hue_curve_profile="six-cross-hsl-bezier")
+    assert not plan.blockers
+    out=tmp_path/"native-hue"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((5,5))[:3]==(255,255,0)
+                assert "hue_hue" in comp.frame_reports()["filmora-clip-0"]["source_hue_curves"]["channels"]
+    finally:
+        comp.close()
+
+
+def test_filmora_hue_curve_metadata_rejects_wrong_order_or_payload():
+    from framerudiments.project_importers.filmora_huecurve import hue_curve_candidate
+    from framerudiments.project_importers.filmora_basic import default_basic_candidate
+    fields=hue_curve_fields()
+    effect=fields["effectChainList"][1]["effectList"][0]
+    assert len(hue_curve_candidate(effect)["curve_sha256"])==6
+    fields["effectChainList"][1]["effectList"].insert(0,rgb_curve_fields()["effectChainList"][1]["effectList"][-1])
+    with pytest.raises(ValueError,match="order"):
+        default_basic_candidate(fields,hue_curve_profile="six-cross-hsl-bezier",tone_curve_profile="rgby-bezier-luma")
+    row=effect["curve_color"][0]
+    key=next(iter(row))
+    row[key]=row[key][:-1]
+    with pytest.raises(ValueError,match="null-terminated"):
+        hue_curve_candidate(effect)
