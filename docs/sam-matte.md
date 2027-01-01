@@ -111,3 +111,23 @@ by setting its node as the graph output.
 [Compare independent and tracked detail at 60 fps](media/ai-redetail.mp4).
 That synthetic scene demonstrates texture tracking. The screenshots above
 show how to add a separate subject mask.
+
+## Use segmentation like chroma keying on a native clip
+
+The same tracked matte is available directly in the source-effect chain of an image clip, video clip or timeline group. For example, add this to a native clip's usual asset, timing and geometry fields:
+
+```json
+{
+  "source_matte": {
+    "encoding": "sam",
+    "sam_target": "person",
+    "sam_region": "subject",
+    "sam_device": "auto",
+    "expand": 1,
+    "feather": 2
+  },
+  "source_effect_order": ["source_matte"]
+}
+```
+
+Subject selection removes the background just like a colour key; `sam_region: "background"` instead removes the subject. The source matte multiplies existing alpha exactly once before clip placement, so transparency, scaling and panning remain consistent. The optional expand and feather use source pixels. Existing native source-key, grade and alpha-derived style operators can be composed in an explicit `source_effect_order`; for example, add `source_style` with `style_type: "outline"` after `source_matte`. Each occurrence gets its own lazy tracker from the existing pinned local model setup, with source-frame/seek-aware history. Static stills reuse their mask; scene cuts, nonsequential video source frames and reverse seeks reacquire. Source render reports include live tracking evidence. Stateful source mattes bypass shared layer-surface caches. No implicit model download occurs. Use the ordinary graph SAM node when the goal is to retain the original scene and branch multiple effects through the same matte, rather than to key the source itself.

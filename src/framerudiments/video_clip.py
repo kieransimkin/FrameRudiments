@@ -403,11 +403,11 @@ def source_color_graph(key, color, curves, hue_curves=None, source_sharpen=None,
     return EffectGraph({"nodes": nodes, "output": previous})
 
 
-def prepare_source_color(image, key, color, curves, hue_curves=None, source_sharpen=None, wheels=None, grade=None, *, order=None, matte=None, style=None):
+def prepare_source_color(image, key, color, curves, hue_curves=None, source_sharpen=None, wheels=None, grade=None, *, order=None, matte=None, style=None, matte_frame=0, matte_seconds=None):
     graph = source_color_graph(key, color, curves, hue_curves, source_sharpen, wheels, grade,
                                order=order, matte=matte, style=style)
     if matte is not None:
-        with matte.rgba() as coverage:
+        with matte.rgba(image,frame=matte_frame,seconds=matte_seconds) as coverage:
             return graph.render({"source": image, "coverage": coverage}, release_linear=True)
     return graph.render({"source": image}, release_linear=True)
 
@@ -416,7 +416,7 @@ class VideoClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "stream", "geometry", "blend_mode", "chroma_key",
-                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "opacity_envelope", "clip_optics", "canvas_fill", "retime", "frame_interpolation", "source_effect_order"}, "native video clip")
+                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "opacity_envelope", "clip_optics", "canvas_fill", "retime", "frame_interpolation", "source_effect_order", "source_matte", "source_style"}, "native video clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -432,6 +432,15 @@ class VideoClipLayer:
                                      ffprobe=ffprobe, stream=cfg.get("stream", 0))
         self.fill=ClipCanvasFill(cfg.get("canvas_fill"),(self.video.width,self.video.height),(project.width,project.height))
         self.source_effect_order = source_effect_order(cfg)
+        from .source_matte import source_matte
+        from .effect_graph_layer_styles import STYLE_FIELDS, validate_style, validate_style_inputs
+        self.source_matte=source_matte(project,cfg["source_matte"],(self.video.width,self.video.height)) if "source_matte" in cfg else None
+        self.source_style=cfg.get("source_style")
+        if self.source_style is not None:
+            if not isinstance(self.source_style,dict) or set(self.source_style)-STYLE_FIELDS:
+                raise ValueError("Invalid video source style fields")
+            validate_style(self.source_style)
+            validate_style_inputs(self.source_style,1)
         self.source_key = (validate_source_key(cfg["chroma_key"], (self.video.width, self.video.height))
                            if "chroma_key" in cfg else None)
         self.source_color = validate_color_correction(cfg["color_correction"]) if "color_correction" in cfg else None
@@ -486,6 +495,7 @@ class VideoClipLayer:
                          "geometry": self.placement.document(),
                          "animation": self.animation.document() if self.animation else None,
                          "blend_mode": self.blend_mode, "source_effect_order": list(self.source_effect_order), "source_chroma_key": self.source_key,
+                         "source_matte":self.source_matte.config if self.source_matte else None,"source_style":self.source_style,
                          "source_color_correction": self.source_color,
                          "source_color_animation": self.color_animation.document() if self.color_animation else None,
                          "source_tone_curves": self.source_curves.config if self.source_curves else None,
@@ -522,9 +532,13 @@ class VideoClipLayer:
                     self._last_color = None
                     self._last_optics = None
                     self._keyed_color = None
+                    if self.source_matte:
+                        self.source_matte.close()
             self.frame_report = None
         else:
             self.reader.check_unchanged()
+            if self.source_matte:
+                self.source_matte.check()
 
     def _clear_blend_frames(self):
         for frame in self._blend_frames.values():
@@ -570,10 +584,12 @@ class VideoClipLayer:
         if (sample != self._last_sample or placement != self._last_placement or color != self._last_color
                 or effects != self._last_optics):
             if (self.source_key is not None or color is not None or self.source_curves is not None
-                    or self.source_hue_curves is not None or self.source_sharpen is not None or self.source_wheels is not None or self.source_zone_grade is not None):
+                    or self.source_hue_curves is not None or self.source_sharpen is not None or self.source_wheels is not None or self.source_zone_grade is not None
+                    or self.source_matte is not None or self.source_style is not None):
                 if sample != self._keyed_index or self._keyed_image is None or color != self._keyed_color:
                     with self._read_sample(sample) as raw, raw.convert("RGBA") as converted:
-                        prepared = prepare_source_color(converted,self.source_key,color,self.source_curves,self.source_hue_curves,self.source_sharpen,self.source_wheels,self.source_zone_grade,order=self.source_effect_order)
+                        prepared = prepare_source_color(converted,self.source_key,color,self.source_curves,self.source_hue_curves,self.source_sharpen,self.source_wheels,self.source_zone_grade,order=self.source_effect_order,
+                            matte=self.source_matte,style=self.source_style,matte_frame=index,matte_seconds=time)
                     if self._keyed_image is not None:
                         self._keyed_image.close()
                     self._keyed_image = prepared
@@ -610,6 +626,8 @@ class VideoClipLayer:
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,
                              **({"opacity_envelope_value":str(opacity)} if opacity is not None else {}),
                              "source_effect_order": list(self.source_effect_order), "source_chroma_key": self.source_key, "source_color_correction": color,
+                             "source_matte":self.source_matte.config if self.source_matte else None,"source_style":self.source_style,
+                             **({"source_matte_tracking":self.source_matte.report()} if getattr(self.source_matte,"dynamic",False) else {}),
                              "color_animation_time": str(color_time) if color_time is not None else None,
                              "source_tone_curves": self.source_curves.config if self.source_curves else None,
                          "source_sharpen": self.source_sharpen,
@@ -635,3 +653,5 @@ class VideoClipLayer:
             self._last_index = None
             self._last_sample=None
             self._clear_blend_frames()
+            if self.source_matte:
+                self.source_matte.close()

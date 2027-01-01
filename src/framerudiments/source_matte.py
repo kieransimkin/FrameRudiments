@@ -1,4 +1,4 @@
-"""Pinned still-source coverage, linked into the native matte graph."""
+"""Pinned and tracked source coverage, linked into the native matte graph."""
 from hashlib import sha256
 from pathlib import Path
 from PIL import Image
@@ -48,9 +48,72 @@ class SourceMatte:
         if _identity(self.asset["path"]) != self.identity:
             raise ValueError("Pinned source matte asset changed")
 
-    def rgba(self):
+    def rgba(self,image=None,*,frame=0,seconds=None):
         self.check()
         with Image.frombytes("L", self.size, self.pixels) as alpha:
             matte = Image.new("RGBA", self.size)
             matte.putalpha(alpha)
             return matte
+
+
+    def close(self):
+        pass
+
+
+class SegmentationMatte:
+    """One existing SAM tracker per native source occurrence, loaded lazily."""
+    dynamic=True
+
+    def __init__(self, project, cfg, size):
+        from copy import deepcopy
+        from .sam_matte import FIELDS, SamMatte, validate
+        fields(cfg, FIELDS|{"encoding","expand","feather","invert"}, "source segmentation matte")
+        options={key:cfg[key] for key in FIELDS if key in cfg}
+        validate(options,1)
+        # Selecting the background in SAM preserves empty coverage on misses.
+        # Inversion of an empty failed acquisition would expose the whole input.
+        if cfg.get("invert",False) is not False:
+            raise ValueError("Choose sam_region=background rather than inverting a segmentation matte")
+        self.config=deepcopy(cfg)
+        self.node={"matte_channel":"alpha","mask_combine":"multiply","alpha_source":"current",
+                   **{k:cfg[k] for k in ("expand","feather") if k in cfg}}
+        validate_matte(self.node,2)
+        self.size=size
+        self.tracker=SamMatte(options,project.base)
+
+    def check(self):
+        # Exact local model pins are verified by the existing tracker on use.
+        pass
+
+    def rgba(self,image=None,*,frame=0,seconds=None):
+        from types import SimpleNamespace
+        if image is None or image.size!=self.size or image.mode!="RGBA":
+            raise ValueError("Segmentation matte requires its original source RGBA raster")
+        # Ignore hidden colour and apply the actual input alpha exactly once,
+        # in the downstream graph matte rather than multiplying it twice.
+        if image.getbbox() is None:
+            return self.tracker.render(image,SimpleNamespace(frame=frame,source_seconds=seconds))
+        with Image.new("RGBA",image.size,(0,0,0,255)) as opaque:
+            opaque.alpha_composite(image)
+            return self.tracker.render(opaque,SimpleNamespace(frame=frame,source_seconds=seconds))
+
+    def report(self):
+        return self.tracker.report()
+
+    def close(self):
+        self.tracker.close()
+
+
+def source_matte(project,cfg,size):
+    if isinstance(cfg,dict) and cfg.get("encoding")=="sam":
+        return SegmentationMatte(project,cfg,size)
+    return SourceMatte(project,cfg,size)
+
+
+def has_dynamic_source_matte(cfg):
+    """Nested stateful trackers must not serve cached surfaces from other histories."""
+    if not isinstance(cfg,dict):
+        return False
+    matte=cfg.get("source_matte")
+    return ((isinstance(matte,dict) and matte.get("encoding")=="sam")
+            or any(has_dynamic_source_matte(child) for child in cfg.get("layers",[])))
