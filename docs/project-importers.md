@@ -1010,3 +1010,31 @@ unmuted embedded streams declared as 48 kHz stereo on a 44.1 kHz
 programme; an explicit native sample-rate-conversion candidate is still
 needed. No missing sources were fetched or recreated and no real
 embedded audio was decoded in this development step.
+
+### Explicit native source sample-rate conversion
+
+Add `--audio-rate-profile native-bandlimited-source-rate-v1` together
+with the explicit native PCM layout profile when the selected WAV
+or prepared embedded stream has a different sample rate from the
+Filmora programme. The native mix consumes the original source rate
+directly (no new resampled intermediate WAV). Each source interval is
+expressed on its exact rational **native** sample clock. Unit-speed
+conversion uses the nominal source/output rate ratio, not a time
+stretch, and requires the declared source duration and output grid
+to agree within one output sample. The existing nearest-sample
+boundary profile remains separately explicit; any grid adjustment
+is retained as evidence. Resampling uses bounded windowed-sinc
+sample-centre interpolation with anti-alias filtering and selected-trim
+edge extension. No implicit source-tail padding is composed with
+different-rate conversion yet. Fractional interpolation requires NumPy.
+
+For an explicitly retimed clip, the affine native source interval
+instead determines the sample step; the source rate is recorded and
+rate conversion is composed with that varispeed, not represented as
+pitch-preserving time stretch. This distinguishes the two policies.
+The three actual 48 kHz embedded stream declarations on the 44.1 kHz
+programme classify as two unit-rate conversions (421155 and 33075
+output samples, exact duration) and one separately authored varispeed
+candidate (199966 output samples). Source availability, stream decode
+and vendor parity remain independently required; no real source was
+decoded in this implementation step.
