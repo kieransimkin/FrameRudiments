@@ -3545,3 +3545,56 @@ def test_media_audit_exports_only_unique_authorized_candidates(tmp_path,capsys):
     assert report["resolved_count"]==report["unresolved_count"]==1
     assert report["media_map"]["complete"] is False
     assert json.loads(target.read_text(encoding="utf-8"))=={"image":str(image.resolve())}
+
+
+@pytest.mark.parametrize("case",["short-end","long-end","start-mismatch","audible","active"])
+def test_filmora_muted_missing_unit_short_clock_evidence(tmp_path,case):
+    from framerudiments.project_importers.filmora_audio_retime import muted_audio_clock_candidate
+    from pathlib import Path
+    import struct
+
+    original,media=audio_policy_fixture(tmp_path,muted=True,offset=.08,frames=3840)
+    source=tmp_path/"muted-end-discrepancy.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                d=json.loads(raw)
+                muted=d["timelineInfos"][0]["trackInfos"][-1]
+                clip=muted["clipList"][0]
+                clip["speed"]={"offset":0.0,"offsetEnd":.075,"reverse":False,"speedParam":json.dumps({
+                    "Version":3,"ParameterType":0,"MD5":"a"*32,"_totalTime":.08,
+                    "keyframeSets":[{"_time":0,"Interpolation":6,"_value":1},
+                                     {"_time":.08,"Interpolation":6,"_value":1}]})}
+                if case=="long-end":
+                    # Invalid nonpositive native interval.
+                    clip["speed"]["offsetEnd"]=0
+                elif case=="start-mismatch":
+                    clip["speed"]["offset"]=.005
+                elif case=="audible":
+                    muted["mute"]=False
+                elif case=="active":
+                    muted["clipList"][0]["effectChainList"][1]["effectList"][3]["enable"]=True
+                if case=="short-end":
+                    evidence=muted_audio_clock_candidate(clip,None)
+                    assert evidence["end_discrepancy_seconds"]=="1/200"
+                    assert not evidence["source_opened"] and not evidence["source_tail_verified"]
+                raw=json.dumps(d)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media).blockers
+    result=adapter.compile(source,media,omit_muted_audio=True)
+    if case!="short-end":
+        assert result.project is None
+        return
+    assert not result.blockers,result.blockers
+    evidence=result.inventory["project_profile_candidate"]["excluded_audio_clips"][0]["clock_evidence"]
+    assert evidence["policy"]=="muted-unit-short-end-discrepancy-no-source-verification"
+    assert evidence["end_discrepancy_seconds"]=="1/200"
+    output=tmp_path/"muted-policy"
+    publish(result,output)
+    project=json.loads((output/"project.json").read_text(encoding="utf-8"))
+    audio_path=Path(project["audio"]["source"]["path"])
+    with wave.open(str(audio_path),"rb") as stream:
+        data=stream.readframes(3840)
+        assert data==(struct.pack("<h",123) if stream.getsampwidth()==2 else struct.pack("<i",123<<16))*3840
