@@ -44,6 +44,41 @@ def _descriptor(path):
     return ET.fromstring(raw.decode("utf-8-sig").lstrip()),sha256(raw).hexdigest()
 
 
+ASPECT_OVERLAYS={
+    "2390ba97-edd8-425d-aa56-8c3539dd59e0":("Eternal Hearts Pack Overlay 11","Element.mp4","101",
+                                          ("_16x9","_9x16")),
+    "439c4f7e-f8cd-4d47-ae21-907fb12a1deb":("Music Visualizer Overlay Pack Overlay 01","Element.MP4","100",
+                                          ("_16x9","_9x16","_1x1","_4x3","_3x4")),
+}
+
+
+def inspect_aspect_overlay_recipe(directory):
+    """Recognize only two observed local stacked colour/matte manifests."""
+    try:
+        directory=Path(directory)
+        xml,digest=_descriptor(_relative_file(directory,"filter.xml",{".xml"}))
+        guid=str(uuid.UUID(xml.findtext("GUID")))
+        title,filename,code,variants=ASPECT_OVERLAYS[guid]
+        if xml.tag!="Filter" or len(xml)!=4 or {x.tag for x in xml}!={"GUID","Name","Transition","VideoOverlay"}:
+            return None
+        if xml.findtext("Name")!=title or xml.findtext("Transition")!="0":
+            return None
+        v=xml.find("VideoOverlay")
+        if ([x.tag for x in v]!=["VideoFile","BlendType","BlendMode",*(["Resolution"]*len(variants))]
+                or v.findtext("VideoFile")!=filename or v.findtext("BlendType")!=code or v.findtext("BlendMode")!="0"
+                or tuple(x.text for x in v.findall("Resolution"))!=variants):
+            return None
+        stem,suffix=Path(filename).stem,Path(filename).suffix
+        selected={}
+        for key in variants:
+            selected[key[1:]]=_relative_file(directory,stem+key+suffix,{".mp4"}).name
+        return {"kind":"aspect-stacked-overlay","guid":guid,"filter_sha256":digest,
+                "variants":selected,"vendor_blend_codes":[code,"0"],"blend":"explicit",
+                "comparison_scope":"native-stacked-colour-luminance-matte"}
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,ET.ParseError):
+        return None
+
+
 def inspect_asset_recipe(directory):
     """Identify declared colour/alpha pairs, explicit-blend pairs and cube LUTs."""
     directory=Path(directory)
@@ -112,7 +147,7 @@ def _within(base,relative):
     return resolved
 
 
-def native_asset_node(row,progress,*,profile_root=None,install_root=None,visual_controls=None):
+def native_asset_node(row,progress,*,profile_root=None,install_root=None,visual_controls=None,canvas=None):
     from . import pin
     recipe=row["asset_recipe"]
     if recipe["kind"]=="builtin-cube-lut":
@@ -125,8 +160,28 @@ def native_asset_node(row,progress,*,profile_root=None,install_root=None,visual_
     package=_within(profile_root,row["local_package"])
     directory=_within(package,recipe["data_directory"])
     recorded={k:v for k,v in recipe.items() if k!="data_directory"}
-    if inspect_asset_recipe(directory)!=recorded:
+    inspect=inspect_aspect_overlay_recipe if recipe["kind"]=="aspect-stacked-overlay" else inspect_asset_recipe
+    if inspect(directory)!=recorded:
         raise ValueError("Installed resource descriptor changed since catalogue audit")
+    if recipe["kind"]=="aspect-stacked-overlay":
+        from ..pinned_overlay import select_single_frame,validate_overlay_node
+        from ..effect_graph_blend import BLEND_MODES
+        if not isinstance(visual_controls,dict) or set(visual_controls)!={"blend_mode"} or visual_controls["blend_mode"] not in BLEND_MODES:
+            raise ValueError("Explicit native blend_mode required; vendor blend code unverified")
+        if not isinstance(canvas,(list,tuple)) or len(canvas)!=2 or any(type(v) is not int or not 16<=v<=7680 for v in canvas):
+            raise ValueError("Stacked overlay needs bounded target canvas")
+        matches=[]
+        for ratio,name in recipe["variants"].items():
+            w,h=map(int,ratio.split("x"))
+            if canvas[0]*h==canvas[1]*w:
+                matches.append(name)
+        if len(matches)!=1:
+            raise ValueError("No exact installed overlay variant for target aspect")
+        asset=pin(_relative_file(directory,matches[0],{".mp4"}))
+        layout="stacked_vertical_color_alpha"
+        frame=select_single_frame(asset,layout,Fraction(str(progress)),aspect=canvas)
+        return validate_overlay_node({"id":"result","type":"pinned_overlay","inputs":["a"],"overlay_asset":asset,
+                "overlay_layout":layout,"overlay_frame":frame,"overlay_blend":visual_controls["blend_mode"]})
     if recipe["kind"]=="cube-lut":
         from ..cube_lut import validate_lut_node
         asset=pin(_relative_file(directory,recipe["cube"],{".cube"}))
