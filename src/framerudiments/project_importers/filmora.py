@@ -434,7 +434,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None, audio_retime_profile=None, audio_grid_profile=None, audio_effects_profile=None, audio_layout_profile=None, audio_stream_map=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None, audio_retime_profile=None, audio_grid_profile=None, audio_effects_profile=None, audio_layout_profile=None, audio_stream_map=None, audio_rate_profile=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -540,7 +540,7 @@ class FilmoraImporter:
         if retime_profile not in (None,*RETIME_PROFILES):
             return blocked("Unknown explicit visual retime profile")
         inv["retime_profile_candidate"]=retime_profile
-        from .filmora_audio_retime import PROFILE as AUDIO_RETIME_PROFILE, GRID_PROFILE, audio_clock_candidate, grid_position, mix_retime
+        from .filmora_audio_retime import PROFILE as AUDIO_RETIME_PROFILE, GRID_PROFILE, audio_clock_candidate, grid_position, mix_retime, mix_rate_conversion
         if audio_retime_profile not in (None,AUDIO_RETIME_PROFILE) or audio_grid_profile not in (None,GRID_PROFILE):
             return blocked("Unknown explicit audio retime or sample grid profile")
         inv["audio_retime_profile_candidate"]=audio_retime_profile
@@ -549,11 +549,14 @@ class FilmoraImporter:
         if audio_effects_profile not in (None,AUDIO_EFFECTS_PROFILE):
             return blocked("Unknown explicit audio effects profile")
         inv["audio_effects_profile_candidate"]=audio_effects_profile
-        from .filmora_audio_layout import PROFILE as AUDIO_LAYOUT_PROFILE, source_layout
+        from .filmora_audio_layout import PROFILE as AUDIO_LAYOUT_PROFILE, RATE_PROFILE, source_layout
         from ..audio_mix import _source_header
         if audio_layout_profile not in (None,AUDIO_LAYOUT_PROFILE):
             return blocked("Unknown explicit audio layout profile")
         inv["audio_layout_profile_candidate"]=audio_layout_profile
+        if audio_rate_profile not in (None,RATE_PROFILE) or (audio_rate_profile is not None and audio_layout_profile is None):
+            return blocked("Explicit audio rate conversion requires native PCM layout profile")
+        inv["audio_rate_profile_candidate"]=audio_rate_profile
         from .filmora_audio_streams import stream_bindings,resolve_stream
         bindings={}
         if audio_stream_map is not None:
@@ -814,7 +817,7 @@ class FilmoraImporter:
                     ref=entry[4]
                     key=(ref["path"],ref["sha256"])
                     if key not in layout_by_path:
-                        layout_by_path[key]=source_layout(ref["path"],sample_rate,channels)
+                        layout_by_path[key]=source_layout(ref["path"],sample_rate,channels,rate_profile=audio_rate_profile)
                 whole_source=(first_fmt=="integer" and first_rate==sample_rate and first_channels==channels
                               and first_frames==sample_count)
                 inv["project_profile_candidate"]["audio_source_layouts"]=[
@@ -845,7 +848,20 @@ class FilmoraImporter:
                     if stop<=start:
                         return blocked("Audio clip has no samples on selected grid")
                     source_grid=None
-                    if retime is None:
+                    layout,layout_evidence=layout_by_path.get((ref["path"],ref["sha256"]),({},None))
+                    native_rate=layout_evidence["sample_rate"] if layout_evidence else sample_rate
+                    if native_rate!=sample_rate and tail_silence:
+                        return blocked("Rate-converted source tail needs an explicit composed silence policy")
+                    if native_rate!=sample_rate and retime is None:
+                        # Keep authored native source endpoints, not snapped source indices.
+                        _,source_a=grid_position(trim,native_rate,audio_grid_profile)
+                        _,source_b=grid_position(out,native_rate,audio_grid_profile)
+                        source_start,native_retime=mix_rate_conversion(trim,out,native_rate,sample_rate)
+                        source_grid={"exact_source_start_sample":native_retime["source_start"],
+                                     "exact_source_end_sample":native_retime["source_end"],
+                                     "native_rate":native_rate,"start_grid_candidate":source_a,"end_grid_candidate":source_b,
+                                     "output_duration_error_samples":str(Fraction(stop-start)-Fraction((out-trim)*sample_rate,TICKS))}
+                    elif retime is None:
                         source_start,source_a=grid_position(trim,sample_rate,audio_grid_profile)
                         source_stop,source_b=grid_position(out,sample_rate,audio_grid_profile)
                         discrepancy=source_start+stop-start-source_stop
@@ -854,11 +870,10 @@ class FilmoraImporter:
                         source_grid={"start":source_a,"end":source_b,"unit_end_adjustment_samples":discrepancy}
                         native_retime=None
                     else:
-                        source_start,native_retime=mix_retime(retime,sample_rate)
+                        source_start,native_retime=mix_retime(retime,native_rate,sample_rate)
                     effect_graph,controls=native_effect_graph(stages,sample_rate,stop-start)
                     if controls:
                         effect_evidence.append({"id":f"filmora-audio-{i}","controls":controls,"output_parity":"unverified"})
-                    layout=layout_by_path.get((ref["path"],ref["sha256"]),({},None))[0]
                     clips.append({"id":f"filmora-audio-{i}","source":ref,**layout,
                                   "timeline_start_sample":start,"source_start_sample":source_start,
                                   "sample_count":stop-start,"mute":muted,"source_tail_silence":tail_silence,

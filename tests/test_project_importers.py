@@ -1226,6 +1226,31 @@ def test_filmora_native_float_mono_and_stereo_pcm_layout(tmp_path,capsys):
     assert bad.blockers and "sample rate" in bad.blockers[0]
 
 
+def test_filmora_declared_rate_conversion_cli(tmp_path,capsys):
+    import struct
+    from framerudiments.project_importers.__main__ import main
+    from framerudiments.project_importers.filmora_audio_layout import PROFILE,RATE_PROFILE
+    source,media=observed_project_fixture(tmp_path)
+    # Authored timeline is 48k; input PCM is 44.1k, same 80 ms duration.
+    with wave.open(str(media["sound"]),"wb") as stream:
+        stream.setparams((1,2,44100,0,"NONE","not compressed"))
+        stream.writeframes(struct.pack("<h",1200)*3528)
+    strict=importer_for(source).compile(source,media,audio_layout_profile=PROFILE)
+    assert strict.blockers
+    plan=importer_for(source).compile(source,media,audio_layout_profile=PROFILE,audio_rate_profile=RATE_PROFILE)
+    assert not plan.blockers
+    assert plan.audio_mix["clips"][0]["retime"]=={"mode":"sample-rate-conversion","direction":"forward",
+                          "source_start":"0","source_end":"3528","source_rate":44100}
+    mapping=tmp_path/"map.json"
+    mapping.write_text(json.dumps({k:str(v) for k,v in media.items()}),encoding="utf-8")
+    out=tmp_path/"rate"
+    assert main(["convert",str(source),"--media-map",str(mapping),"--output",str(out),
+                 "--audio-layout-profile",PROFILE,"--audio-rate-profile",RATE_PROFILE])==0
+    capsys.readouterr()
+    from test_audio_mix import read32
+    assert read32(out/"audio-mix.wav")==tuple([1200<<16]*3840)
+
+
 def test_observed_project_audio_defaults_and_hidden_tracks(tmp_path):
     source, media = observed_project_fixture(tmp_path)
     adapter = importer_for(source)

@@ -31,10 +31,11 @@ def grid_position(ticks,rate,profile):
     return near,{"ticks":ticks,"sample":near,"error_samples":str(Fraction(near)-value)}
 
 
-def mix_retime(native,rate):
+def mix_retime(native,rate,output_rate=None):
     start,end=(Fraction(native[k])*rate for k in ("source_start","source_end"))
     return math.floor(start),{"mode":"varispeed","direction":"reverse" if native["mode"]=="affine-reverse" else "forward",
-                              "source_start":str(start),"source_end":str(end)}
+                              "source_start":str(start),"source_end":str(end),
+                              **({"source_rate":rate} if output_rate is not None and rate!=output_rate else {})}
 
 
 def clipped_retime(native,begin,end,left,right):
@@ -44,3 +45,10 @@ def clipped_retime(native,begin,end,left,right):
     f0,f1=Fraction(left-begin,end-begin),Fraction(right-begin,end-begin)
     lo,hi=(b-span*f1,b-span*f0) if native["mode"]=="affine-reverse" else (a+span*f0,a+span*f1)
     return {**native,"source_start":str(lo),"source_end":str(hi)}
+
+def mix_rate_conversion(trim,out,source_rate,output_rate):
+    if source_rate==output_rate:
+        raise ValueError("Sample rate conversion requires different rate")
+    lo,hi=(Fraction(t*source_rate,TICKS) for t in (trim,out))
+    return math.floor(lo),{"mode":"sample-rate-conversion","direction":"forward","source_start":str(lo),
+                           "source_end":str(hi),"source_rate":source_rate}
