@@ -14,7 +14,7 @@ from .transforms import MAX_TRANSFORM_PIXELS
 STATIC_MODES = {"hue","hue_shift","rgb_split","channel_offset","highlight","halation","tinted_halation","zoom_blur",
                 "spin_blur","radial_spin_blur","directional","drawing_blur","mini_zoom","color_correction",
                 "tone_curves","hue_curves","color_wheels","zone_grade","sharpen","transform","channel_blur","pulse_blur","shine_flare","mirror_repeat_2x2",
-                "expose","blue_tint","chromatic_zoom","gradient","tile","auto_levels"}
+                "expose","blue_tint","chromatic_zoom","gradient","tile","auto_levels","rainbow"}
 # These existing native optics interpret optic_phase as elapsed time. Preserve
 # the declared clip/timeline clock exactly rather than invent a periodic wrap.
 ELAPSED_PHASE_MODES={"sound_wave","afterglow","colour_bands","audio_bars","plexus"}
