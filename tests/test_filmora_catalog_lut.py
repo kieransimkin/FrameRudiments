@@ -65,3 +65,29 @@ def test_opaque_rgba_cube_and_transparent_rejection(tmp_path):
     Image.fromarray(arr).save(path)
     with pytest.raises(ValueError,match="opaque"):
         render_lut(image,pin(path),"tiled-64-row-major-rgba-opaque")
+
+
+def test_downloaded_gpu_filter_lut_descriptor_guid_binding(tmp_path):
+    from framerudiments.project_importers.filmora_catalog_lut import inspect_downloaded_lut
+    package=tmp_path/"pkg"
+    data=package/"Data"
+    data.mkdir(parents=True)
+    guid="36c21516-ee8e-e9ae-331e-b23c7efea542"
+    (data/"filter.xml").write_text(f"<Filter><GUID>{guid}</GUID><Name>ContrastTwo</Name><Transition>0</Transition>"
+                                   "<GPUFilter><ConfigFile>ContrastTwo.conf</ConfigFile></GPUFilter></Filter>")
+    cfg={"GUID":guid,"TEXTURES":[{"TYPE":"image","FILE":"ContrastTwo.png"}],
+         "PARAMS":[{"NAME":"alpha","TYPE":"int","DEFAULT":100,"MIN":0,"MAX":100}],
+         "OPENCL":"Ash.cl","OPENGL":"ContrastTwo.frag"}
+    (data/"ContrastTwo.conf").write_text(json.dumps(cfg))
+    Image.new("RGBA",(512,512),(50,80,120,255)).save(data/"ContrastTwo.png")
+    recipe=inspect_downloaded_lut(data)
+    assert recipe and recipe["kind"]=="downloaded-filter-lut"
+    row={"key":"contrast","kind":"colour-filter","name":"Contrast 02","availability":"downloaded-payload",
+         "local_package":"pkg","asset_recipe":{**recipe,"data_directory":"Data"}}
+    report=annotate_native_comparisons({"entries":[row]})
+    image=Image.new("RGBA",(4,4),(200,200,200,90))
+    with EffectGraph(catalog_preview_graph(report,"contrast",profile_root=tmp_path)).render({"a":image}) as out:
+        assert out.getpixel((0,0))==(50,80,120,90)
+    cfg["GUID"]="A679E80D-8647-4028-A366-6BFFEE34715A"
+    (data/"ContrastTwo.conf").write_text(json.dumps(cfg))
+    assert inspect_downloaded_lut(data) is None

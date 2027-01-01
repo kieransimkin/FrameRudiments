@@ -221,3 +221,8 @@ local config and asset hashes; no vendor shader is read or executed. The
 catalogue distinguishes single-table comparisons, descriptor-ordered curve
 chains, and partial colour-component comparisons that retain a list of
 unmapped textures. Complex filter/lighting controls remain separate.
+
+Downloaded ContrastTwo uses the same native tiled RGBA table path. Its
+GPUFilter XML must point to the actual local config with a matching GUID,
+one declared Ash-family texture and alpha-only controls; both descriptors
+and the selected LUT are pinned.

@@ -6,7 +6,8 @@ import uuid
 
 from PIL import Image
 
-from .filmora_catalog_assets import _relative_file,_within,MAX_DESCRIPTOR
+from .filmora_catalog_assets import _relative_file,_within,_descriptor,MAX_DESCRIPTOR
+import xml.etree.ElementTree as ET
 from ..io import parse_json
 from ..cube_lut import validate_lut_node
 
@@ -95,16 +96,59 @@ def inspect_builtin_lut(folder,name):
     except (OSError,ValueError,TypeError,KeyError,AttributeError):
         return None
 
+def inspect_downloaded_lut(directory):
+    """Local GPUFilter config which declares a single Ash-family LUT."""
+    try:
+        directory=Path(directory)
+        xml,xml_sha=_descriptor(_relative_file(directory,"filter.xml",{".xml"}))
+        if (xml.tag!="Filter" or {c.tag for c in xml}!={"GUID","Name","Transition","GPUFilter"}
+                or len(xml)!=4 or xml.findtext("Transition")!="0"):
+            return None
+        gpu=xml.find("GPUFilter")
+        if len(gpu)!=1 or gpu[0].tag!="ConfigFile":
+            return None
+        config=_relative_file(directory,gpu.findtext("ConfigFile"),{".conf"})
+        if not 0<config.stat().st_size<=MAX_DESCRIPTOR:
+            return None
+        raw=config.read_bytes()
+        doc=parse_json(raw.decode("utf-8-sig"))
+        # This descriptor has no NAME; XML and config share exact GUID.
+        if (str(uuid.UUID(doc["GUID"]))!=str(uuid.UUID(xml.findtext("GUID")))
+                or doc.get("OPENCL")!="Ash.cl" or len(doc["TEXTURES"])!=1
+                or doc["PARAMS"]!=[{"NAME":"alpha","TYPE":"int","DEFAULT":100,"MIN":0,"MAX":100}]):
+            return None
+        tex=doc["TEXTURES"][0]
+        if set(tex)!={"TYPE","FILE"} or tex["TYPE"]!="image":
+            return None
+        path=_relative_file(directory,tex["FILE"],{".png"})
+        encoding=_encoding(path)
+        if encoding not in ("tiled-64-row-major-rgb","tiled-64-row-major-rgba-opaque"):
+            return None
+        return {"kind":"downloaded-filter-lut","filter_sha256":xml_sha,
+                "config_file":config.name,"config_sha256":sha256(raw).hexdigest(),
+                "guid":str(uuid.UUID(doc["GUID"])),"tables":[{"file":path.name,"encoding":encoding}],
+                "unmapped_textures":[],"comparison_scope":"single-table-comparison","alpha_default":100}
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,ET.ParseError):
+        return None
 
-def builtin_lut_graph(row,install_root):
+
+
+def builtin_lut_graph(row,install_root,profile_root=None):
     from . import pin
-    folder=_within(install_root,row["location"])
     recipe=row["asset_recipe"]
-    if inspect_builtin_lut(folder,row["name"])!=recipe:
+    if recipe["kind"]=="downloaded-filter-lut":
+        data=_within(_within(profile_root,row["local_package"]),recipe["data_directory"])
+        current=inspect_downloaded_lut(data)
+        expected={k:v for k,v in recipe.items() if k!="data_directory"}
+    else:
+        folder=_within(install_root,row["location"])
+        data=_within(folder,"Data")
+        current=inspect_builtin_lut(folder,row["name"])
+        expected=recipe
+    if current!=expected:
         raise ValueError("Installed filter LUT descriptor changed since catalogue audit")
     nodes=[{"id":"a","type":"source"}]
     prior="a"
-    data=_within(folder,"Data")
     for i,table in enumerate(recipe["tables"]):
         uid=f"lut-{i}"
         path=_relative_file(data,table["file"],{".png",".bmp"})
