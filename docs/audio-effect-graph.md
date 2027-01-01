@@ -101,3 +101,52 @@ Further extensions: reverb, automation of stateful DSP parameters,
 routing between individual tracks/buses, source-clock automation and
 third-party effect mapping. Filmora active or unknown audio effects remain
 explicitly unmapped until their parameters and behavior are established.
+
+
+## Connect audio DAG outputs to visual effect graph controls
+
+A graph may declare `visual_outputs`, a list of existing node IDs. A node
+may feed the audible output *and* visual effects, or be a visual-only branch
+(e.g. a bandpass detector). The audible `output` is unchanged. An otherwise
+unreachable node is permitted only when named as a visual output or its
+ancestor. Audio nodes are evaluated once per continuous PCM block, including
+stateful DSP; no second graph replay or separately exported stem is needed.
+
+```json
+{
+  "schema": "framerudiments.audio-effect-graph.v1",
+  "nodes": [
+    {"id":"audible","type":"copy","inputs":["input"]},
+    {"id":"bass","type":"lowpass","inputs":["input"],"frequency_hz":180}
+  ],
+  "output":"audible",
+  "visual_outputs":["bass"]
+}
+```
+
+The ordinary mix materializer embeds bounded sample-clock RMS and peak ports
+in the hash-pinned mix receipt. The visual graph connects to an exposed audio
+node through its existing control binding, for example:
+
+```json
+{
+  "node":"glow", "property":"optic_amount",
+  "motion":{"kind":"audio-graph","scope":"master","node":"bass"},
+  "axis":"rms", "range":[0,1]
+}
+```
+
+For a clip-scoped graph use `"scope":"clip", "clip":"audio-clip-id"`.
+Each port is sampled on exact 120 Hz programme bins (PCM rate must be at least
+120 Hz). The most recent completed bin is read at each exact video-frame
+source time; the first bin starts quiet; clip silence outside its timeline
+extent is preserved. RMS and peak are measured across all channels in integer
+PCM32 units, independent of mix chunk boundaries and without normalization.
+The control maps unity PCM amplitude to +1 and silence to -1. Values above
+unity clamp for this scalar control only, not on the audible audio branch.
+The existing control's range, lag, easing and smoothing remain available.
+The receipt verifies graph scope, node, sample count and port extent. Captures
+are bounded to 32 named ports and one million total bins. No PCM stems are
+written as side effects. This is a native typed **audio-to-control** connection;
+raw PCM-consuming video shaders and frequency spectra are not implied. Use
+an explicit filter branch in the audio graph for band-specific sensitivity.

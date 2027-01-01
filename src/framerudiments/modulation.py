@@ -168,7 +168,11 @@ class _Modulator:
         self.id = config.get("id", MODULATOR_FIELDS['id']['default'])
         if not isinstance(self.id, str) or len(self.id) > MODULATOR_FIELDS['id']['max_length']:
             raise ValueError("Modulator id must be a short string")
-        self.motion = Motion(config["motion"], project.base, project.clock)
+        if config["motion"].get("kind")=="audio-graph":
+            from .audio_graph_visual import AudioGraphMotion
+            self.motion=AudioGraphMotion(config["motion"],project)
+        else:
+            self.motion = Motion(config["motion"], project.base, project.clock)
         self.target = GRADIENT_TARGET_ALIASES.get(config.get("target"), config.get("target"))
         if not isinstance(self.target, str) or not self.target.startswith(("visual.", "style.")):
             raise ValueError("Modulation target must be visual.* or style.*")
@@ -230,7 +234,10 @@ class _Modulator:
             sample = self.context_at(n)
             if sample_allowed is not None and not sample_allowed(self.motion, sample):
                 continue
-            point = self.motion.values(sample.source_seconds, continuous_beat=sample.beat)[self.axis]
+            if self.motion.kind=="audio-graph":
+                point=self.motion.values_at_context(sample)[self.axis]
+            else:
+                point = self.motion.values(sample.source_seconds, continuous_beat=sample.beat)[self.axis]
             values.append(number(point, "modulator native value", minimum=-1, maximum=1))
         if not values:
             # No observed driver sample exists yet: neutral modulation.

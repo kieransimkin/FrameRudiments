@@ -153,3 +153,41 @@ def test_project_graph_explicit_pre_post_matte_changes_composition(demo_project)
     after, _ = post.frame(40, apply_quality=False)
     assert before.tobytes() != after.tobytes()
     assert post.frame(40, apply_quality=False)[0].tobytes() == after.tobytes()
+
+
+
+def test_audio_dag_visual_output_drives_native_effect_graph(demo_project,tmp_path):
+    from framerudiments.audio_mix import render_mix
+    from framerudiments.audio_effect_graph import SCHEMA
+    from framerudiments.io import sha256
+    from test_audio_mix import pcm16,mix_plan,clip
+    rate=48000
+    audio=pcm16(tmp_path/"reactive.wav",[0]*24000+[16384]*24000,rate=rate)
+    plan=mix_plan(rate,[clip("programme",audio,0,0,rate)],rate=rate)
+    plan["effect_graph"]={"schema":SCHEMA,"nodes":[{"id":"out","type":"copy","inputs":["input"]},
+        {"id":"visual","type":"gain","inputs":["input"],"gain":"2"}],"output":"out","visual_outputs":["visual"]}
+    mix=tmp_path/"prepared.wav"
+    _,receipt=render_mix(plan,mix,base=tmp_path)
+    data=copy.deepcopy(demo_project.data)
+    data["audio"]={"source":{"path":str(mix),"sha256":sha256(mix)},"mix_manifest":{"path":str(receipt),"sha256":sha256(receipt)},
+                   "sample_rate":rate,"start_sample":0,"end_sample":rate,"fade_seconds":0}
+    data.pop("lyrics",None)
+    data.pop("cues",None)
+    data["effect_graph"]={"nodes":[{"id":"frame","type":"source"},
+        {"id":"dim","type":"copy","inputs":["frame"],"opacity":1}],"output":"dim"}
+    data["effect_graph_controls"]=[{"node":"dim","property":"opacity","motion":{"kind":"audio-graph","scope":"master","node":"visual"},
+                                    "axis":"rms","range":[0,1]}]
+    project=Project(data,demo_project.base)
+    comp=Compositor(project)
+    try:
+        def values(f):
+            return comp.effect_graph_controls.values(comp.context(f),comp.effect_graph)[("dim","opacity")]
+        assert values(0)==0 and values(15)==0 and values(45)==1 and values(30)==0
+        dark=comp.frame(15,apply_quality=False)[0].tobytes()
+        bright=comp.frame(45,apply_quality=False)[0].tobytes()
+        assert dark!=bright and comp.frame(15,apply_quality=False)[0].tobytes()==dark
+    finally:
+        comp.close()
+    data["effect_graph_controls"][0]["motion"]["node"]="out"
+    with pytest.raises(ValueError,match="unexposed audio output"):
+        Compositor(Project(data,demo_project.base))
