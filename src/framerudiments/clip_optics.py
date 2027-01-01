@@ -4,7 +4,7 @@ from PIL import Image
 from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time, clip_animation_side
 
 from . import optics
-from .cube_lut import load_lut,render_lut
+from .cube_lut import load_lut
 from .transforms import MAX_TRANSFORM_PIXELS
 
 # Only intrinsically time-independent operators may be animated through exact sampled controls.
@@ -66,6 +66,18 @@ def validate_clip_optics(config,canvas):
     return ClipOpticalStack(config,canvas).config
 
 
+def clip_optical_graph(stages):
+    """Build ordinary graph edges from sampled clip optics, preserving order."""
+    from .effect_graph import EffectGraph
+    nodes = [{"id": "source", "type": "source"}]
+    for i, stage in enumerate(stages):
+        config = ({"type": "pinned_lut", "lut_asset": stage["asset"],
+                   "lut_encoding": stage["encoding"], "mix": stage["optic_mix"]}
+                  if stage["optic"] == "pinned_lut" else {"type": "optical", **stage})
+        nodes.append({"id": f"effect-{i}", "inputs": [nodes[-1]["id"]], **config})
+    return EffectGraph({"nodes": nodes, "output": nodes[-1]["id"]})
+
+
 def apply_clip_optics(sampled, canvas, stages):
     """Own the sampled tile; filter the full isolated canvas before blending."""
     if sampled is None or not stages:
@@ -77,12 +89,5 @@ def apply_clip_optics(sampled, canvas, stages):
         current=Image.new("RGBA",canvas)
         with tile:
             current.alpha_composite(tile,origin)
-    try:
-        for stage in stages:
-            new=(render_lut(current,stage["asset"],stage["encoding"],stage["optic_mix"]) if stage["optic"]=="pinned_lut" else optics.render(current,stage))
-            current.close()
-            current=new
-        return current,(0,0)
-    except BaseException:
-        current.close()
-        raise
+    with current:
+        return clip_optical_graph(stages).render({"source": current}, release_linear=True), (0,0)

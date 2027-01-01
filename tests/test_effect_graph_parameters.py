@@ -37,6 +37,12 @@ def test_all_graph_kinds_have_detached_native_descriptors_and_editable_values(ki
         settings['sam_target'] = 'squirrel'
     elif kind == 'space_flight':
         settings['space_survey'] = make_survey(tmp_path)
+    elif kind == 'pinned_lut':
+        lut = tmp_path / 'identity.cube'
+        content = 'LUT_3D_SIZE 2\n' + '\n'.join(f'{r} {g} {b}' for b in range(2) for g in range(2) for r in range(2)) + '\n'
+        lut.write_bytes(content.encode())
+        settings.update(lut_asset={'path': lut.name, 'sha256': sha256(content.encode()).hexdigest()},
+                        lut_encoding='cube-3d-red-fastest')
     graph = make(kind, asset_base=tmp_path, **settings)
     original = deepcopy(graph.nodes['effect'].config)
     rows = graph.control_descriptors('effect')

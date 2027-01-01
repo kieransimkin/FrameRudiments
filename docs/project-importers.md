@@ -1133,3 +1133,8 @@ a hard-coded editor effect list. The observed AutoEnhance tail at exactly
 zero amount is validated and recorded but not applied. Nonzero or animated
 AutoEnhance remains unmapped. Source and post-placement stages remain separate
 coordinate domains; cross-domain order still requires a verified mapping.
+
+Placed clip effects and adjustment-layer effects now also compile into the
+native effect DAG, including pinned LUT nodes. Their exact sampled order and
+canvas/backdrop isolation are retained. The importer does not need a second
+rendering engine or an implicit effect sort.

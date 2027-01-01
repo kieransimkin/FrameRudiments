@@ -398,7 +398,7 @@ def source_color_graph(key, color, curves, hue_curves=None, source_sharpen=None,
 
 def prepare_source_color(image, key, color, curves, hue_curves=None, source_sharpen=None, wheels=None, grade=None, *, order=None):
     return source_color_graph(key, color, curves, hue_curves, source_sharpen, wheels, grade,
-                              order=order).render({"source": image})
+                              order=order).render({"source": image}, release_linear=True)
 
 
 class VideoClipLayer:

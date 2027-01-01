@@ -4210,6 +4210,59 @@ def test_filmora_pinned_cube_native_import_and_asset_ledger(tmp_path):
         comp.close()
 
 
+def test_native_canvas_graph_pinned_lut_preserves_order_and_source(tmp_path):
+    from framerudiments.clip_optics import clip_optical_graph, apply_clip_optics
+    from framerudiments.cube_lut import render_lut
+    from framerudiments.project_importers import pin
+    from framerudiments import optics
+
+    lut = tmp_path / "swap.cube"
+    synthetic_swap_cube(lut)
+    ref = pin(lut)
+    lut_stage = {"optic": "pinned_lut", "asset": ref, "encoding": "cube-3d-red-fastest", "optic_mix": 1}
+    grade = {"optic": "color_correction", "optic_amount": 1, "optic_red_lightness": .5}
+    with Image.new("RGBA", (16,16), (200,20,20,123)) as source:
+        first = clip_optical_graph([lut_stage, grade])
+        reverse = clip_optical_graph([grade, lut_stage])
+        assert [first.nodes[x].kind for x in first.order] == ["source", "pinned_lut", "optical"]
+        assert [reverse.nodes[x].kind for x in reverse.order] == ["source", "optical", "pinned_lut"]
+        assert first.control_descriptors("effect-0")["mix"]["value"] == 1
+        with render_lut(source,ref,lut_stage["encoding"]) as swapped, optics.render(swapped,grade) as expected:
+            rendered,origin = apply_clip_optics((source.copy(),(0,0)),source.size,[lut_stage,grade])
+            with rendered, reverse.render({"source": source}) as opposite:
+                assert origin == (0,0) and rendered.tobytes() == expected.tobytes()
+                assert rendered.tobytes() != opposite.tobytes()
+                assert rendered.getpixel((0,0))[3] == 123
+        assert source.getpixel((0,0)) == (200,20,20,123)
+
+
+def test_project_level_graph_pins_lut_and_refuses_changed_asset(tmp_path):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers import pin
+    original,media=fixture(tmp_path)
+    lut=tmp_path/"project.cube"
+    synthetic_swap_cube(lut)
+    plan=importer_for(original).compile(original,media)
+    plan.project["effect_graph"]={"nodes":[{"id":"frame","type":"source"},
+        {"id":"lookup","type":"pinned_lut","inputs":["frame"],"lut_asset":pin(lut),
+         "lut_encoding":"cube-3d-red-fastest","mix":1}],"output":"lookup"}
+    out=tmp_path/"graph-native"
+    publish(plan,out)
+    project=Project.load(out/"project.json")
+    comp=Compositor(project,layer_cache=False)
+    try:
+        assert any(r["path"]==str(lut.resolve()) for r in project.inputs)
+        with comp.frame(0)[0] as image:
+            assert image.getpixel((15,15))[:3]==(0,0,255)
+        assert comp.effect_graph.backend_plan({"frame": (32,32)})
+        lut.write_text("changed",encoding="utf-8")
+        with pytest.raises(ValueError):
+            project.verify_inputs()
+    finally:
+        comp.close()
+
+
 def test_native_synthetic_tiled_lut_alpha_and_axes(tmp_path):
     import numpy as np
     from framerudiments.cube_lut import render_lut

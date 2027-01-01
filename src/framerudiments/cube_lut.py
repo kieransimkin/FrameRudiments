@@ -89,3 +89,45 @@ def render_lut(image,ref,encoding,mix=1):
         result=(graded.copy() if mix==1 else Image.blend(rgb,graded,mix)).convert("RGBA")
         result.putalpha(image.getchannel("A"))
     return result
+
+
+LUT_NODE_FIELDS = {"lut_asset", "lut_encoding"}
+
+
+def validate_lut_node(node, *, asset_base=None):
+    """Resolve a digest-pinned LUT without guessing an encoding or a path base."""
+    if set(node) - {"id", "type", "inputs", "opacity", "mix", *LUT_NODE_FIELDS}:
+        raise ValueError("Unknown pinned LUT node property")
+    ref = node.get("lut_asset")
+    if not isinstance(ref, dict) or set(ref) != {"path", "sha256"} or not isinstance(ref["path"], str):
+        raise ValueError("Pinned LUT node needs a local asset reference")
+    path = Path(ref["path"])
+    if not path.is_absolute():
+        if asset_base is None:
+            raise ValueError("Relative LUT asset needs a project base")
+        path = Path(asset_base) / path
+    ref = {**ref, "path": str(path.resolve(strict=True))}
+    mix = node.get("mix", 1)
+    if type(mix) not in (int, float) or not isfinite(mix) or not 0 <= mix <= 1:
+        raise ValueError("Invalid LUT mix")
+    encoding = node.get("lut_encoding")
+    if encoding not in ("cube-3d-red-fastest", "tiled-64-row-major-rgb"):
+        raise ValueError("Unknown local LUT encoding")
+    load_lut(ref, encoding)
+    return {**node, "lut_asset": ref}
+
+
+def prepare_project_lut_assets(project, spec):
+    """Register graph LUT pins in the normal project input ledger."""
+    from copy import deepcopy
+    if not isinstance(spec, dict) or not isinstance(spec.get("nodes"), list):
+        return spec
+    if not any(isinstance(n, dict) and n.get("type") == "pinned_lut" for n in spec["nodes"]):
+        return spec
+    prepared = deepcopy(spec)
+    for i, node in enumerate(prepared["nodes"]):
+        if isinstance(node, dict) and node.get("type") == "pinned_lut":
+            node = validate_lut_node(node, asset_base=project.base)
+            ref = project.ref(node["lut_asset"])
+            prepared["nodes"][i] = {**node, "lut_asset": {"path": ref["path"], "sha256": ref["sha256"]}}
+    return prepared
