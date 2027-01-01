@@ -153,3 +153,42 @@ def test_modulation_uses_musical_units_and_bounded_minimum_delay():
     with pytest.raises(ValueError,match="minimum"):
         AudioEffectGraph(graph([node("fx","modulated_delay",["input"],duration={"samples":1},
                                      depth={"samples":1},period={"samples":3})]),1,rate=8000)
+
+
+@pytest.mark.parametrize("semitones",[-12,-5,4,12])
+def test_granular_pitch_shift_preserves_length_and_measured_frequency(semitones):
+    import numpy as np
+    rate=8000
+    settings=graph([node("pitch","pitch_shift",["input"],semitones=semitones)])
+    signal=np.round(np.sin(np.arange(rate*2)*2*np.pi*440/rate)*10**8).astype(np.int64)
+    fx=AudioEffectGraph(settings,1,rate=rate)
+    out=np.array(fx.process(signal.tolist(),first=0,offset=0,rate=rate))
+    assert len(out)==len(signal)
+    segment=out[rate:]
+    got=np.fft.rfftfreq(len(segment),1/rate)[np.argmax(abs(np.fft.rfft(segment*np.hanning(len(segment)))))]
+    assert got==pytest.approx(440*2**(semitones/12),abs=2)
+    split=AudioEffectGraph(settings,1,rate=rate)
+    result=[]
+    for start in range(0,len(signal),397):
+        block=signal[start:start+397].reshape(-1,1)
+        result.extend(split.process(block,first=start,offset=start,rate=rate,numpy=np).ravel())
+    assert np.array_equal(out,result)
+
+
+def test_zero_pitch_is_exact_and_transient_declick_is_causal():
+    rate=8000
+    raw=[10000]*32+[10**8]+[10000]*32
+    fx=AudioEffectGraph(graph([node("pitch","pitch_shift",["input"],semitones=0)]),1,rate=rate)
+    assert fx.process(raw,first=0,offset=0,rate=rate)==raw
+    settings=graph([node("clean","declick",["input"],detection_multiplier=8,window_samples=10)])
+    fx=AudioEffectGraph(settings,1,rate=rate)
+    got=fx.process(raw,first=0,offset=0,rate=rate)
+    assert got==[10000]*len(raw)
+    # A sustained transition cannot trap the causal predictor in an endless
+    # replacement loop; the first isolated candidate is followed by real data.
+    step=[0]*32+[10**8]*32
+    fx=AudioEffectGraph(settings,1,rate=rate)
+    got=fx.process(step,first=0,offset=0,rate=rate)
+    assert got[-1]==10**8
+    split=AudioEffectGraph(settings,1,rate=rate)
+    assert split.process(raw[:32],first=0,offset=0,rate=rate)+split.process(raw[32:],first=32,offset=32,rate=rate)==[10000]*len(raw)

@@ -168,3 +168,16 @@ an explicit filter branch in the audio graph for band-specific sensitivity.
 
 All processors share the existing graph state-memory and PCM headroom
 checks. They use the same recurrence in portable and NumPy block processing.
+
+- `pitch_shift`: causal dual-Hann-window granular fractional delay at a
+  declared `semitones` value in -12..12, with a bounded `window` duration
+  (default 50 ms). It preserves the output sample count and stereo phase,
+  bypasses exactly at zero, and has a bounded grain delay at nonzero pitch;
+  transients may be coloured and it is not a formant-preserving voice model.
+- `declick`: deterministic, zero-lookahead adaptive prediction of isolated
+  spikes. `detection_multiplier` and `window_samples` control sensitivity;
+  sustained changes are not indefinitely replaced. This is a causal
+  comparison rather than retrospective multi-sample restoration.
+
+Both reuse the native sample-clock graph and bounded ring/recurrence
+infrastructure; no external audio plugin, model download or separate renderer.

@@ -12,7 +12,7 @@ from .keyframes import exact_rational
 from .musical_timing import unit_value
 
 FILTERS = {"lowpass", "highpass", "bandpass", "notch", "peaking_eq", "low_shelf", "high_shelf"}
-DSP_KINDS = FILTERS | {"delay", "compressor", "gain_db", "modulated_delay", "modulation", "expander", "limiter", "channel_map"}
+DSP_KINDS = FILTERS | {"delay", "compressor", "gain_db", "modulated_delay", "modulation", "expander", "limiter", "channel_map", "pitch_shift", "declick"}
 MAX_STATE_BYTES = 64 * 1024**2
 PCM = 2**31
 
@@ -140,6 +140,14 @@ class Delay:
             ch=(self.pos-1)%self.channels
             out.append(_round(old if self.selected=="all" or ch==("left","right").index(self.selected) else sample, headroom))
         return out
+def _fractional_read(buffer,position,frames,channels,ch):
+    """Read a fractional ring position without rounding the circular edge."""
+    raw=math.floor(position)
+    f=position-raw
+    lo=raw%frames
+    return buffer[lo*channels+ch]*(1-f)+buffer[((lo+1)%frames)*channels+ch]*f
+
+
 
 class ModulatedDelay:
     """Fractional ring delay with a continuous sample-clock sinusoidal phase."""
@@ -164,10 +172,7 @@ class ModulatedDelay:
             for ch,sample in enumerate(data[i:i+self.channels]):
                 angle=math.tau*self.phase+(math.pi if ch and self.stereo_phase else 0)
                 position=self.pos-self.delay-self.depth*math.sin(angle)
-                lo_unwrapped=math.floor(position)
-                f=position-lo_unwrapped
-                lo=lo_unwrapped%self.n
-                prior=self.buffer[lo*self.channels+ch]*(1-f)+self.buffer[((lo+1)%self.n)*self.channels+ch]*f
+                prior=_fractional_read(self.buffer,position,self.n,self.channels,ch)
                 value=sample+self.feedback*prior
                 if not math.isfinite(value) or abs(value)>headroom:
                     raise ValueError("Audio graph exceeds internal headroom")
@@ -176,6 +181,84 @@ class ModulatedDelay:
             self.pos=(self.pos+1)%self.n
             self.phase=(self.phase+1/self.period)%1
         return out
+
+class GranularPitchShift:
+    """Causal, time-length preserving dual-window fractional pitch shifting.
+
+    Both heads share the same phase across channels. Crossfade complementary
+    Hann windows to cover each head's wrap. Zero semitones bypass exactly.
+    Nonzero shifts have bounded grain delay and may colour transients.
+    """
+    def __init__(self,semitones,window,channels):
+        self.ratio=2**(float(semitones)/12)
+        self.span=math.ceil(window)
+        self.channels=channels
+        self.n=self.span+4
+        self.state_bytes=0 if self.ratio==1 else self.n*channels*8
+        self.buffer=None
+        self.pos=0
+        self.phase=0.
+        self.step=abs(self.ratio-1)/self.span
+
+    def process(self,data,headroom):
+        if self.ratio==1:
+            return list(data)
+        if self.buffer is None:
+            self.buffer=array("d",[0.])*(self.n*self.channels)
+        out=[]
+        for i in range(0,len(data),self.channels):
+            frame=data[i:i+self.channels]
+            u=self.phase
+            v=(u+.5)%1
+            weight=(1-math.cos(math.tau*u))/2
+            if self.ratio>1:
+                d1,d2=2+self.span*(1-u),2+self.span*(1-v)
+            else:
+                d1,d2=2+self.span*u,2+self.span*v
+            for ch,sample in enumerate(frame):
+                self.buffer[self.pos*self.channels+ch]=sample
+                a=_fractional_read(self.buffer,self.pos-d1,self.n,self.channels,ch)
+                b=_fractional_read(self.buffer,self.pos-d2,self.n,self.channels,ch)
+                out.append(_round(a*weight+b*(1-weight),headroom))
+            self.pos=(self.pos+1)%self.n
+            self.phase=(self.phase+self.step)%1
+        return out
+
+
+class CausalDeclick:
+    """Zero-lookahead prediction and adaptive isolated-spike suppression."""
+    def __init__(self,mult,window,channels):
+        self.mult=float(mult)
+        self.coeff=1/float(window)
+        self.channels=channels
+        self.state_bytes=channels*5*8
+        self.history=[[0.,0.,0.,0,False] for _ in range(channels)]
+
+    def process(self,data,headroom):
+        out=[]
+        for i,sample in enumerate(data):
+            state=self.history[i%self.channels]
+            old,prior,noise,count,suppressed=state
+            prediction=2*prior-old
+            residual=abs(sample-prediction)
+            # Warm the predictor on signal onset. A full-scale, isolated
+            # acceleration spike far above recent residual is replaced by
+            # the causal prediction; ordinary transients are not guaranteed
+            # to be distinguished from every possible click.
+            limit=max(PCM/4096,self.mult*noise)
+            suppress=count>=3 and not suppressed and residual>limit
+            if suppress:
+                value=max(-headroom,min(headroom,prediction))
+                # Do not let isolated clicks inflate the running baseline.
+                noise+=(min(residual,limit)-noise)*self.coeff
+            else:
+                value=sample
+                noise+=(residual-noise)*self.coeff
+            rounded=_round(value,headroom)
+            state[:]=[prior,rounded,noise,min(count+1,3),suppress]
+            out.append(rounded)
+        return out
+
 
 
 class AmplitudeModulation:
@@ -310,6 +393,24 @@ def compile_dsp(node, rate, channels, beat):
         if "channel" in node:
             normalized["channel"]=selected
         proc = Delay(count,feedback,channels,selected)
+    elif kind=="pitch_shift":
+        if set(node)-base-{"semitones","window"}:
+            raise ValueError("Unknown audio pitch shift controls")
+        semitones=_number(node.get("semitones",0),"pitch semitones",-12,12)
+        window,seconds=_duration(node.get("window",{"seconds":"1/20"}),beat,rate,"pitch grain window",maximum=Fraction(1,4))
+        if seconds*rate<8:
+            raise ValueError("Pitch grain window requires at least eight samples")
+        normalized={"semitones":str(semitones),"window":window}
+        proc=GranularPitchShift(semitones,seconds*rate,channels)
+    elif kind=="declick":
+        if set(node)-base-{"detection_multiplier","window_samples"}:
+            raise ValueError("Unknown declick controls")
+        mult=_number(node.get("detection_multiplier",8),"click detection multiplier",2,32)
+        window=node.get("window_samples",10)
+        if type(window) is not int or not 3<=window<=128:
+            raise ValueError("Invalid declick window")
+        normalized={"detection_multiplier":str(mult),"window_samples":window}
+        proc=CausalDeclick(mult,window,channels)
     elif kind=="modulated_delay":
         if set(node)-base-{"duration","depth","period","feedback","stereo_phase"} or not {"duration","depth","period"}<=set(node):
             raise ValueError("Unknown modulated delay controls")
