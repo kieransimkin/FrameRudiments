@@ -15,6 +15,7 @@ from .filmora_nested_colour import IDENTITIES as COLOUR_EFFECT_IDENTITIES
 from .filmora_nested_text_volume import IDENTITIES as TEXT_VOLUME_IDENTITIES,descriptor_route
 from .filmora_nested_faces import IDENTITIES as FACE_IDENTITIES
 from .filmora_nested_animation import IDENTITIES as ANIMATION_IDENTITIES
+from .filmora_lottie_transform import IDENTITIES as LOTTIE_IDENTITIES, animation_data
 
 IDENTITIES = {
     "Astral": ("Astral.conf", "2BD0B96E-DCC2-7BFF-1263-0B14A9CFC1F6"),
@@ -105,7 +106,7 @@ def inspect_nested(folder,name):
     if name in HDR_CUBES:
         return inspect_hdr_cube(folder,name)
     try:
-        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES | BEAM_IDENTITIES | COMPOSITE_IDENTITIES | PARTICLE_IDENTITIES | PATH_EFFECT_IDENTITIES | THREE_D_IDENTITIES | HISTORY_IDENTITIES | COLOUR_EFFECT_IDENTITIES | TEXT_VOLUME_IDENTITIES | FACE_IDENTITIES | ANIMATION_IDENTITIES)[name]
+        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES | BEAM_IDENTITIES | COMPOSITE_IDENTITIES | PARTICLE_IDENTITIES | PATH_EFFECT_IDENTITIES | THREE_D_IDENTITIES | HISTORY_IDENTITIES | COLOUR_EFFECT_IDENTITIES | TEXT_VOLUME_IDENTITIES | FACE_IDENTITIES | ANIMATION_IDENTITIES | LOTTIE_IDENTITIES)[name]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -114,13 +115,19 @@ def inspect_nested(folder,name):
         doc=parse_json(raw.decode("utf-8-sig"))
         if doc.get("GUID","").casefold()!=guid.casefold():
             return None
-        if name in (FACE_IDENTITIES | ANIMATION_IDENTITIES) and doc.get("NAME")!=name:
+        if name in (FACE_IDENTITIES | ANIMATION_IDENTITIES | LOTTIE_IDENTITIES) and doc.get("NAME")!=name:
             return None
         if name in TEXT_VOLUME_IDENTITIES and not descriptor_route(name,doc):
             return None
         defaults={p["NAME"]:p.get("DEFAULT") for p in doc.get("PARAMS",[]) if isinstance(p,dict)}
+        if name in LOTTIE_IDENTITIES:
+            if doc.get("OPENGL_TYPE")!="OpenGLCode":
+                return None
+            animation,_=animation_data(folder,name,defaults)
+        else:
+            animation={}
         return {"kind":"nested-utility-graph","guid":guid,"descriptor_sha256":sha256(raw).hexdigest(),
-                "observed_defaults":defaults,
+                "observed_defaults":defaults,**animation,
                 **({"comparison_scope":"alpha-contour-core-and-glow-only",
                     "source_requirement":"transparent or explicitly keyed input; no automatic segmentation",
                     "unverified_components":["vendor distortion","temporal path animation","vector path reconstruction"]}
@@ -172,7 +179,7 @@ def inspect_nested(folder,name):
                 **({"comparison_scope":"native-explicit-colour-signal-tensor-or-lut-reference",
                     "unverified_components":["vendor colour enums and tone mapping, EFG orientation encoding, LUT interpolation"]}
                    if name in COLOUR_EFFECT_IDENTITIES else {})}
-    except (KeyError,OSError,ValueError,TypeError,AttributeError):
+    except (KeyError,OSError,ValueError,TypeError,AttributeError,IndexError):
         return None
 
 
@@ -197,6 +204,9 @@ def nested_graph(row,progress,*,install_root,canvas,source_matte=False,visual_co
         nodes[-1]=validate_lut_node(nodes[-1])
         return {"nodes":nodes,"output":"result"}
     d=recipe["observed_defaults"]
+    if name in LOTTIE_IDENTITIES:
+        from .filmora_lottie_transform import animation_graph
+        return animation_graph(_within(install_root,row["location"]),name,recipe,progress,canvas,visual_controls)
     if name in ANIMATION_IDENTITIES:
         from .filmora_nested_animation import texture_plan,bubble_graph
         return texture_plan(visual_controls,canvas) if name=="TextureAnimation" else bubble_graph(progress,canvas,visual_controls)
