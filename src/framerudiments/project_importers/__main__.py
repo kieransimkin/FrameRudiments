@@ -24,6 +24,10 @@ def main(argv=None):
     preview.add_argument("catalog",type=Path)
     preview.add_argument("--entry",required=True)
     preview.add_argument("--progress",type=float,default=.5)
+    preview.add_argument("--profile-root",type=Path,help="Original local Filmora resource root for pinned comparisons")
+    preview.add_argument("--install-root",type=Path,help="Original versioned Filmora installation for built-in assets")
+    preview.add_argument("--sample-rate",type=int,default=48000)
+    preview.add_argument("--source-matte",action="store_true",help="Require an explicit existing source matte graph input")
     decoded = commands.add_parser("prepare-audio-source")
     decoded.add_argument("source",type=Path)
     decoded.add_argument("--output",required=True,type=Path)
@@ -157,7 +161,9 @@ def main(argv=None):
             result["output"]=str(args.output)
         elif args.command == "filmora-catalog-graph":
             from .filmora_catalog import catalog_preview_graph
-            result=catalog_preview_graph(read_json(args.catalog),args.entry,args.progress)
+            result=catalog_preview_graph(read_json(args.catalog),args.entry,args.progress,
+                                         profile_root=args.profile_root,install_root=args.install_root,
+                                         sample_rate=args.sample_rate,source_matte=args.source_matte)
         elif args.command == "prepare-audio-source":
             from ..audio_decode import prepare_decoded_audio
             receipt,path=prepare_decoded_audio(args.source,args.output,stream_index=args.stream_index,
