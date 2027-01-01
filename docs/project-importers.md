@@ -1227,3 +1227,16 @@ an alpha-aware static blur controlled by audio; glitch approximates RGB split
 rather than the proprietary glitch script. Exact observed marker, version,
 resource-path presence and optional empty settings are checked. The original
 sound mix is unchanged, and unknown resource/parameters remain blocked.
+
+
+### Shine Flare 01 source-clock comparison
+
+The animated optical profiles recognize the observed Shine Flare 01 resource
+identity and its exact parameter metadata. Angle, Stretch, Number and Intensity
+map to a native source-highlight ray operator with a continuous fractional ray
+count and intensity evaluated on the authored source-time curve. A constant-zero
+curve is an exact no-op even when the static parameter is nonzero. The native
+operator preserves source alpha, ignores hidden RGB beneath transparent pixels,
+and uses bounded directional taps. This is a comparison hypothesis, not a
+reproduction of Filmora's proprietary shader. Unknown interpolation or resource
+metadata remain blocked.

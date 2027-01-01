@@ -4895,3 +4895,131 @@ def test_native_reactive_input_threshold_rejects_invalid(interval):
         "axis":"rms","channels":{"optic_amount":[0,1]},"input_range":interval}}
     with pytest.raises(ValueError,match="threshold range"):
         ClipOpticalStack([stage],(32,32))
+
+
+def shine_flare_effect(flat=False):
+    import base64
+    from framerudiments.project_importers.filmora_effects import SHINE_ID
+    effect=halation_effect()
+    effect.update(id=SHINE_ID,display="Shine Flare 01",paramList=[
+        {"name":name,"fxParam":{"paramType":3,"unValue":value}}
+        for name,value in (("Angle",-58.38),("Stretch",43.92),("Number",11.49),("Intensity",42.57))])
+    resource={"id":59302070,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":1,"source":5,
+              "res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"",
+              "name":"Shine_Flare_1","resourceRate":-1,"user_string":{}}
+    data={3:b"{F023D6D0-10C2-43c4-B45A-DE21A92B7F9A}".ljust(64,b"\0"),7:b"\0",
+          12:json.dumps(resource).encode(),50:b"Shine Flare 1",130:b"{}"}
+    effect["userData"]=[{"key":k,"data":base64.b64encode(v).decode(),"size":len(v)} for k,v in data.items()]
+    keys=([{"_time":0,"_value":0,"Interpolation":1},{"_time":.4,"_value":0,"Interpolation":1},
+           {"_time":.5666667,"_value":0,"Interpolation":1}] if flat else
+          [{"_time":.2,"_value":40,"Interpolation":1,"_rightDerivative":-100},
+           {"_time":.6,"_value":0,"Interpolation":1,"_leftDerivative":-100}])
+    payload={"Version":3,"ParameterType":0,"keyframeSets":keys,"MD5":"a"*32}
+    effect["paramMapList"]=[{"key":3,"name":"Intensity","keyFrame":{"parameter":json.dumps(payload)}}]
+    return effect
+
+
+@pytest.mark.parametrize("flat",[False,True])
+def test_filmora_shine_flare_source_clock(flat):
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE,PROFILE
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    effect=shine_flare_effect(flat)
+    with pytest.raises(ValueError):
+        effect_candidate(effect,(96,96),profile=PROFILE)
+    result=effect_candidate(effect,(96,96),profile=ANIMATED_PROFILE)
+    native=result["native"]
+    assert native["optic_angle"]==-58.38 and native["optic_size"]==pytest.approx(.4392) and native["optic_rays"]==11.49
+    assert result["comparison"]=="native-source-highlight-rays-not-vendor-kernel"
+    assert set(result["curve_sha256"])=={"Intensity"}
+    stack=ClipOpticalStack([native],(96,96))
+    clock=ClipClock(1000,0,1000,0,1000)
+    with Image.new("RGBA",(96,96),"black") as img:
+        img.paste("white",(46,46,50,50))
+        img.paste((255,255,255,0),(5,5,7,7))
+        for t,expected in [(Fraction(2,5),0 if flat else .2),(Fraction(3,5),0),(Fraction(2,5),0 if flat else .2)]:
+            sampled,times=stack.sample(clock,t,SimpleNamespace())
+            assert times==[str(t)] and sampled[0]["optic_amount"]==expected
+            with clip_optical_graph(sampled).render({"source":img},release_linear=True) as out:
+                assert out.getchannel("A").tobytes()==img.getchannel("A").tobytes()
+                # The graph may canonicalize hidden RGB at transparent pixels.
+                assert out.getpixel((2,5))==(0,0,0,255)
+                if expected:
+                    assert out.crop((38,38,58,58)).tobytes()!=img.crop((38,38,58,58)).tobytes()
+                else:
+                    assert out.crop((38,38,58,58)).tobytes()==img.crop((38,38,58,58)).tobytes()
+
+
+def test_filmora_shine_flare_rejects_unknown_resource_and_interpolation():
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE
+    import base64
+    effect=shine_flare_effect()
+    row=next(x for x in effect["userData"] if x["key"]==12)
+    data=json.loads(base64.b64decode(row["data"]))
+    data["resourceRate"]=5
+    changed=json.dumps(data).encode()
+    row.update(data=base64.b64encode(changed).decode(),size=len(changed))
+    with pytest.raises(ValueError,match="Shine Flare resource"):
+        effect_candidate(effect,(96,96),profile=ANIMATED_PROFILE)
+    effect=shine_flare_effect()
+    raw=effect["paramMapList"][0]["keyFrame"]
+    data=json.loads(raw["parameter"])
+    data["keyframeSets"][0]["Interpolation"]=15
+    raw["parameter"]=json.dumps(data)
+    with pytest.raises(ValueError,match="interpolation"):
+        effect_candidate(effect,(96,96),profile=ANIMATED_PROFILE)
+
+
+def test_native_shine_flare_preserves_alpha_and_all_controls():
+    from framerudiments.optics import render
+    from PIL import ImageChops
+    with Image.new("RGBA",(128,128),"black") as img:
+        img.paste("white",(61,61,67,67))
+        img.paste((255,255,255,0),(3,3,10,10))
+        config={"optic":"shine_flare","optic_amount":1,"optic_angle":15,"optic_size":.8,"optic_rays":3.5}
+        with render(img,config) as baseline:
+            assert baseline.getchannel("A").tobytes()==img.getchannel("A").tobytes()
+            for key,value in (("optic_angle",38),("optic_size",.3),("optic_rays",7.2)):
+                with render(img,{**config,key:value}) as changed:
+                    assert ImageChops.difference(baseline.convert("RGB"),changed.convert("RGB")).getbbox()
+            assert baseline.getpixel((13,6))==(0,0,0,255)
+        with render(img,{**config,"optic_amount":0}) as zero:
+            assert zero.tobytes()==img.tobytes()
+
+
+def test_filmora_shine_flare_materializes_ordered_graph(tmp_path):
+    from framerudiments.project_importers.filmora_effects import ANIMATED_PROFILE
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    original,media=fixture(tmp_path)
+    with Image.new("RGB",(32,32),"black") as image:
+        image.paste("white",(14,14,18,18))
+        image.save(media["image"])
+    fields=clip_optics_fields()
+    fields["effectChainList"][-1]["effectList"]=[shine_flare_effect()]
+    # Source clock includes a nonzero opening intensity at the first frame.
+    source=tmp_path/"shine.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc).encode()
+            dst.writestr(name,raw)
+    plan=importer_for(source).compile(source,media,effects_profile=ANIMATED_PROFILE)
+    assert not plan.blockers,plan.blockers
+    out=tmp_path/"native-shine"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        with comp.frame(0)[0] as first, comp.frame(0)[0] as repeated:
+            assert first.tobytes()==repeated.tobytes()
+            assert first.size==(32,32)
+            report=comp.frame_reports()["filmora-clip-0"]
+            assert report["sampled_clip_optics"][0]["optic_amount"]==.4
+            assert report["clip_optics_times"]==["0"]
+    finally:
+        comp.close()
