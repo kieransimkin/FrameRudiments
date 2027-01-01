@@ -51,6 +51,8 @@ DEFAULTS = dict(
     path_width=1, path_height=1, path_sides=5, path_inner_ratio=.5, path_corner=0,
     path_top_offset=.5, path_shaft=.5, path_head=.5, path_progress=1,
     path_trim_start=0, path_trim_end=1, path_trim_offset=0, path_reverse=0, path_stroke_width=3,
+    path_taper_start=1, path_taper_end=1, path_alpha_start=1, path_alpha_end=1,
+    path_wave_amplitude=0, path_wave_cycles=3, path_wave_phase=0,
 )
 DEFAULTS.update(dict.fromkeys(BAND_CONTROLS, 0))
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))
@@ -89,6 +91,7 @@ BOUNDS.update(
     rays=(1,16),
     path_sides=(3,10),
     path_trim_offset=(-1,1), path_stroke_width=(0,128),
+    path_wave_amplitude=(0,128), path_wave_cycles=(0,16), path_wave_phase=(-10000,10000),
 )
 BOUNDS.update(BAND_CONTROLS)
 FIELDS = {"optic", "optic_path_spec", "optic_keys", "optic_easing", "optic_curves", "optic_hue_curves", "optic_color_wheels", "optic_zone_grade", *("optic_" + k for k in DEFAULTS)}

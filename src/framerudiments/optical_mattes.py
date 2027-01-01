@@ -26,7 +26,7 @@ PATH_SHAPES = {
     "path_slider": "path_progress path_corner",
 }
 MODES.update({key: "amount x y path_width path_height " + extra for key,extra in PATH_SHAPES.items()})
-MODES["path_trim_stroke"] = "amount path_trim_start path_trim_end path_trim_offset path_reverse path_stroke_width"
+MODES["path_trim_stroke"] = "amount path_trim_start path_trim_end path_trim_offset path_reverse path_stroke_width path_taper_start path_taper_end path_alpha_start path_alpha_end path_wave_amplitude path_wave_cycles path_wave_phase"
 
 MODES.update(
     {
@@ -219,7 +219,9 @@ def render(im, c, t):
     if m=="path_trim_stroke":
         from .path_mattes import trimmed_segments
         segments=trimmed_segments(c["optic_path_spec"],im.size,val("path_trim_start"),val("path_trim_end"),
-                                  val("path_trim_offset"),val("path_reverse")>=.5)
+                                  val("path_trim_offset"),val("path_reverse")>=.5,
+                                  wave=(val("path_wave_amplitude"),val("path_wave_cycles"),val("path_wave_phase")),
+                                  arc_order=True)
     out = Image.new("RGBA", im.size)
     for top in range(0, h, 96):
         stop = min(top + 96, h)
@@ -232,7 +234,9 @@ def render(im, c, t):
         v = y * co - x * si
         if m=="path_trim_stroke":
             from .path_mattes import stroke_coverage
-            weight=stroke_coverage(xx+.5,yy+.5,segments,val("path_stroke_width"))
+            weight=stroke_coverage(xx+.5,yy+.5,segments,val("path_stroke_width"),
+                                   taper=(val("path_taper_start"),val("path_taper_end")),
+                                   alpha=(val("path_alpha_start"),val("path_alpha_end")))
             tile.putalpha(ImageChops.multiply(tile.getchannel("A"),
                         Image.fromarray(np.uint8(np.rint(255*(1-a+a*weight))))))
         elif m in PATH_SHAPES:
