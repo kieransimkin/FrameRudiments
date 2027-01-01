@@ -28,6 +28,12 @@ def main(argv=None):
     preview.add_argument("--install-root",type=Path,help="Original versioned Filmora installation for built-in assets")
     preview.add_argument("--sample-rate",type=int,default=48000)
     preview.add_argument("--source-matte",action="store_true",help="Require an explicit existing source matte graph input")
+    motion_duration=preview.add_mutually_exclusive_group()
+    motion_duration.add_argument("--duration-beats",help="Exact motion duration in beats (preferred at known BPM)")
+    motion_duration.add_argument("--duration-seconds",help="Exact motion duration in seconds")
+    preview.add_argument("--start-beat",default="0",help="Absolute programme beat for a beat-clock motion")
+    preview.add_argument("--canvas-width",type=int,default=1920)
+    preview.add_argument("--canvas-height",type=int,default=1080)
     decoded = commands.add_parser("prepare-audio-source")
     decoded.add_argument("source",type=Path)
     decoded.add_argument("--output",required=True,type=Path)
@@ -163,7 +169,9 @@ def main(argv=None):
             from .filmora_catalog import catalog_preview_graph
             result=catalog_preview_graph(read_json(args.catalog),args.entry,args.progress,
                                          profile_root=args.profile_root,install_root=args.install_root,
-                                         sample_rate=args.sample_rate,source_matte=args.source_matte)
+                                         sample_rate=args.sample_rate,source_matte=args.source_matte,
+                                         duration_beats=args.duration_beats,duration_seconds=args.duration_seconds,
+                                         start_beat=args.start_beat,canvas=(args.canvas_width,args.canvas_height))
         elif args.command == "prepare-audio-source":
             from ..audio_decode import prepare_decoded_audio
             receipt,path=prepare_decoded_audio(args.source,args.output,stream_index=args.stream_index,
