@@ -341,11 +341,14 @@ class Project:
             repeats=self.repeats,
         )
 
-    def source_time(self, frame):
+    def source_time_exact(self, frame):
         output = Fraction(frame, self.fps)
         # Only the fractional last video frame can exceed exact audio; clamp into last source sample.
         output = min(output, self.duration - Fraction(1, self.sample_rate))
-        return float(Fraction(self.start_sample, self.sample_rate) + output % self.slice_duration)
+        return Fraction(self.start_sample, self.sample_rate) + output % self.slice_duration
+
+    def source_time(self, frame):
+        return float(self.source_time_exact(frame))
 
     def continuous_beat(self, frame, *, smooth=False):
         output = min(Fraction(frame, self.fps), self.duration - Fraction(1, self.sample_rate))

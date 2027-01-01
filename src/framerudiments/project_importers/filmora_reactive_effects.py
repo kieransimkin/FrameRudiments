@@ -24,9 +24,34 @@ RESOURCES = {
 }
 
 
+PROGRAMME_PORT="filmora-visual-programme"
+
+
+def programme_graph(rate):
+    """Audible copy plus a visual-only 5 kHz lowpass (or full-band at lower rates)."""
+    from ..audio_effect_graph import SCHEMA
+    detector={"id":PROGRAMME_PORT,"type":"copy","inputs":["input"]}
+    if rate>10000:
+        detector.update(type="lowpass",frequency_hz=5000)
+    return {"schema":SCHEMA,"nodes":[{"id":"audible","type":"copy","inputs":["input"]},detector],
+            "output":"audible","visual_outputs":[PROGRAMME_PORT]}
+
+
+def has_programme_port(value):
+    if isinstance(value,dict):
+        if value.get("kind")=="audio-graph" and value.get("scope")=="master" and value.get("node")==PROGRAMME_PORT:
+            return True
+        return any(has_programme_port(item) for item in value.values())
+    return isinstance(value,list) and any(has_programme_port(item) for item in value)
+
+
 def _audio_drive(assets, channels):
-    if not isinstance(assets,dict) or not {"effect-audio-source","effect-audio-analysis"} <= set(assets):
-        raise ValueError("Audio-driven effect requires explicit local programme soundtrack and StemLab recording bindings")
+    keys={"effect-audio-source","effect-audio-analysis"}
+    if assets is None or isinstance(assets,dict) and not keys.intersection(assets):
+        return {"clock":"programme","motion":{"kind":"audio-graph","scope":"master","node":PROGRAMME_PORT},
+                "axis":"rms","channels":channels}
+    if not isinstance(assets,dict) or not keys<=set(assets):
+        raise ValueError("Audio-driven effect requires both explicit local soundtrack and StemLab recording bindings")
     source=pin(assets["effect-audio-source"])
     analysis=pin(assets["effect-audio-analysis"])
     return {"clock":"programme","source":source,"motion":{"kind":"analysis","file":analysis,
@@ -58,7 +83,7 @@ def reactive_candidate(effect,info,data,values,maps,canvas,assets):
         sensitivity=value("Sensitivity",3,0,2)
         native={"optic":"directional","optic_angle":0,"optic_amount":0,
                 "audio_drive":_audio_drive(assets,{"optic_amount":[0,min(1,sensitivity)]})}
-        comparison="native-directional-blur-from-pinned-programme-band-rms-not-vendor-script"
+        comparison="native-directional-blur-from-programme-rms-not-vendor-script"
     elif eid in (COLOR_SHIFT_ID,ZOOM_ID):
         if set(values)!={"sensitivity"}:
             raise ValueError("Unknown audio visualizer controls")
@@ -66,11 +91,11 @@ def reactive_candidate(effect,info,data,values,maps,canvas,assets):
         if eid==COLOR_SHIFT_ID:
             native={"optic":"hue_shift","optic_hue_turns":0,
                     "audio_drive":_audio_drive(assets,{"optic_hue_turns":[0,sensitivity]})}
-            comparison="native-hue-shift-from-pinned-programme-band-rms-not-vendor-glitch"
+            comparison="native-hue-shift-from-programme-rms-not-vendor-glitch"
         else:
             native={"optic":"transform","optic_scale_x":1,"optic_scale_y":1,
                     "audio_drive":_audio_drive(assets,{"optic_scale_x":[1,1+.5*sensitivity],"optic_scale_y":[1,1+.5*sensitivity]})}
-            comparison="native-centred-zoom-from-pinned-programme-band-rms-not-vendor-shader"
+            comparison="native-centred-zoom-from-programme-rms-not-vendor-shader"
     elif eid==SUN_ID:
         if set(values) not in (set(),{"alpha"}):
             raise ValueError("Unmapped SunKissed parameters")

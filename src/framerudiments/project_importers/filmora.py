@@ -853,6 +853,8 @@ class FilmoraImporter:
             for i, (begin, end, track, clip, _) in enumerate(video)]
         if not audio:
             return blocked("Native programme needs at least one pinned PCM audio clip")
+        from .filmora_reactive_effects import has_programme_port,programme_graph
+        graph_driven=any(has_programme_port(layer) for _,_,_,_,layer in video)
         try:
             layout_by_path={}
             if audio_layout_profile is not None:
@@ -883,7 +885,7 @@ class FilmoraImporter:
                          "fade_seconds": 0}
             audio_mix = None
             grid_evidence=[]
-            if (len(audio) == 1 and audio[0][:4] == (0, inv["duration_ticks"], 0, inv["duration_ticks"])
+            if (not graph_driven and len(audio) == 1 and audio[0][:4] == (0, inv["duration_ticks"], 0, inv["duration_ticks"])
                     and not audio[0][5] and audio[0][7] is None and audio[0][8] is None and audio[0][9] is None and whole_source):
                 audio_doc["source"] = audio[0][4]
             else:
@@ -933,7 +935,10 @@ class FilmoraImporter:
                 inv["project_profile_candidate"]["audio_effects"]=effect_evidence
                 audio_mix, _ = validate_mix({"schema": AUDIO_MIX_SCHEMA, "sample_rate": sample_rate,
                                              "sample_count": sample_count, "channels": channels,
-                                             "clips": clips}, Path(source).resolve().parent)
+                                             "clips": clips, **({"effect_graph":programme_graph(sample_rate)} if graph_driven else {})}, Path(source).resolve().parent)
+                if graph_driven:
+                    inv["project_profile_candidate"]["reactive_programme_graph"]={"policy":"native-master-visual-only-rms-comparison",
+                        "effect_graph":audio_mix["effect_graph"],"output_parity":"unverified"}
             if audio_grid_profile is not None:
                 inv["project_profile_candidate"]["audio_sample_grid"]={"profile":audio_grid_profile,
                     "programme_end":programme_grid,"clips":grid_evidence}

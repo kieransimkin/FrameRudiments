@@ -1153,13 +1153,17 @@ the pinned LUT/animated profile: SunKissed maps to an explicit warm SDR grade
 candidate, ColorBlur to alpha-normalised independent RGB blur with zero
 enhancement, and a Glitch Scan Line with exact zero static mix and a single
 zero key is retained as non-rendering evidence. Audio Motion Blur, Audio
-Visualizer ColorShift and Zoom require explicit local `effect-audio-source`
-and `effect-audio-analysis` map entries. The recording must match the
-source hash and provide 0–5000 Hz native StemLab analysis; the importer
-requires one unprocessed full-programme audible clip with that pin. Native
-programme band-RMS drives the sampled effect-graph controls. These are
-comparison mappings, not the proprietary dynamic shaders or their exact
-response curves. Missing source evidence fails explicitly.
+Visualizer ColorShift and Zoom connect by default to the named
+`filmora-visual-programme` master audio DAG port. The audible output is an
+identity copy of the authored, composited mix. A visual-only lowpass at 5 kHz
+(or a full-band copy when Nyquist is at most 5 kHz) drives causal RMS controls
+on the exact programme audio clock, including nested visual sequences. No
+separate StemLab recording or exported stem is required. When both explicit
+`effect-audio-source` and `effect-audio-analysis` entries are supplied, the
+legacy pinned StemLab comparison remains available with its one unprocessed
+full-programme audible clip requirement. Partial bindings or a wrong source
+fail explicitly. Both routes remain comparison mappings, not proprietary
+shader or response-curve parity.
 
 
 The reactive comparison profile now accepts the observed Basic transform

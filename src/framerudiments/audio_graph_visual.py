@@ -92,16 +92,20 @@ def validate_ports(receipt,plan):
     return out
 
 
+def motion_key(config):
+    fields(config,{"kind","scope","clip","node"},"audio graph motion")
+    scope,clip,node=config.get("scope"),config.get("clip"),config.get("node")
+    if (config.get("kind")!="audio-graph" or scope not in ("master","clip") or (scope=="master" and clip is not None)
+            or (scope=="clip" and (not isinstance(clip,str) or not clip)) or not isinstance(node,str) or not node):
+        raise ValueError("Audio graph motion needs a named master or clip node")
+    return scope,clip,node
+
+
 class AudioGraphMotion:
     value_dimensions=("rms","peak")
     kind="audio-graph"
     def __init__(self,config,project):
-        fields(config,{"kind","scope","clip","node"},"audio graph motion")
-        scope,clip,node=config.get("scope"),config.get("clip"),config.get("node")
-        if (scope not in ("master","clip") or (scope=="master" and clip is not None)
-                or (scope=="clip" and not isinstance(clip,str)) or not isinstance(node,str)):
-            raise ValueError("Audio graph motion needs a named master or clip node")
-        key=(scope,clip,node)
+        key=motion_key(config)
         if key not in getattr(project,"audio_graph_visual_outputs",{}):
             raise ValueError("Audio graph motion names an unexposed audio output")
         self.config=config
@@ -112,6 +116,9 @@ class AudioGraphMotion:
                        "sampling":"most recent completed programme bin, unity PCM scale"}
 
     def values_at_context(self,context):
+        exact=getattr(context,"programme_audio_time",None)
+        if exact is not None:
+            return self.values(exact)
         p=self.project
         t=min(Fraction(context.frame,p.fps),p.duration-Fraction(1,p.sample_rate))
         return self.values(Fraction(p.start_sample,p.sample_rate)+t%p.slice_duration)
