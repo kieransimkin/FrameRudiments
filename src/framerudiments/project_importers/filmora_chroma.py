@@ -55,6 +55,16 @@ def chroma_candidate(effect, *, profile=PROFILE):
     values = {**DEFAULTS, **params}
     if values["pedestal"] and profile == PROFILE:
         raise ValueError("Nonzero Filmora chroma pedestal needs a distinct native mapping candidate")
+    native = native_key_from_values(values, profile=profile)
+    return {**evidence, "native": native,
+            "hypothesized_defaults": {k: v for k, v in DEFAULTS.items() if k not in params},
+            "status": "explicit-rgb24-native-key-candidate"}
+
+
+def native_key_from_values(values, *, profile=PEDESTAL_PROFILE):
+    """Shared RGB24 native comparison, never vendor shader equivalence."""
+    if profile not in PROFILES or (values["pedestal"] and profile==PROFILE):
+        raise ValueError("Unsupported native chroma comparison profile")
     native = {"key_color": f"#{values['color']:06x}", "key_space": "rgb",
               "tolerance": values["tolerance"] / 100, "softness": 0,
               "edge_expand": values["thickness"], "edge_feather": values["feather"],
@@ -65,9 +75,7 @@ def chroma_candidate(effect, *, profile=PROFILE):
         native["matte_pedestal"] = values["pedestal"] / 100
         native["softness"] = .1
     validate_source_key(native, (16, 16))
-    return {**evidence, "native": native,
-            "hypothesized_defaults": {k: v for k, v in DEFAULTS.items() if k not in params},
-            "status": "explicit-rgb24-native-key-candidate"}
+    return native
 
 
 AUTO_ENHANCE_ID = "45D9AD95-4F03-4B2F-A8C7-8F7817B73FA4"
