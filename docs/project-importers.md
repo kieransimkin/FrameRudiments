@@ -1384,3 +1384,7 @@ or resolution-adaptation kernels. The new bounded `sequence` clip stage expands
 to ordered native graph nodes, preserving every pin and source alpha. The
 single-video graph supports RGB or stacked vertical colour/alpha layouts,
 normal/screen/multiply blend, and exact clip-time looping.
+
+### Filmora Gaga mirror repeat comparison
+
+The observed Gaga resource (42069, exact resource marker and integer alpha) uses the native ordered optical graph `mirror_repeat_2x2`: two horizontal repetitions of the full input, a vertically reflected upper row, and an upright lower row. The installed silent preview establishes the layout; the authored alpha is retained as the premultiplied optical mix. The native comparison supports odd dimensions, transparent inputs and deterministic seeks. It does not reproduce the proprietary shader or establish original-editor pixel parity. Unknown metadata, parameters and animation are rejected.

@@ -5849,3 +5849,64 @@ def test_filmora_installed_dark_and_glow_resource_bindings(tmp_path,monkeypatch)
         with Image.new("RGBA",(32,32),(80,90,100,127)) as image,clip_optical_graph(sampled).render({"source":image}) as out:
             assert out.getchannel("A").tobytes()==image.getchannel("A").tobytes()
             assert out.tobytes()!=image.tobytes()
+
+
+def test_dmitri_gaga_mirror_repeat_native_graph(tmp_path):
+    from framerudiments.project_importers.filmora_effects import GAGA_ID, ANIMATED_PROFILE, effect_candidate
+    from framerudiments.clip_optics import clip_optical_graph
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    info={"id":42069,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":1,"source":1,
+          "res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"",
+          "name":"Gaga","resourceRate":-1,"user_string":{}}
+    effect=zoom_family_effect(GAGA_ID,"Gaga",[("alpha",5,56)],info,
+                             b"{5C61B246-1540-4005-BC60-2F64DD8A8A60}")
+    stage=effect_candidate(effect,(32,32),profile=ANIMATED_PROFILE)["native"]
+    assert stage=={"optic":"mirror_repeat_2x2","optic_mix":.56}
+    with Image.new("RGBA",(32,32),"red") as src:
+        src.paste("blue",(0,16,32,32))
+        with clip_optical_graph([{**stage,"optic_mix":1}]).render({"source":src}) as image:
+            assert image.getpixel((4,2))==image.getpixel((20,2))==(0,0,255,255)
+            assert image.getpixel((4,13))==image.getpixel((20,18))==(255,0,0,255)
+            assert image.getpixel((4,30))==image.getpixel((20,30))==(0,0,255,255)
+        with clip_optical_graph([stage]).render({"source":src}) as image:
+            assert image.getpixel((4,2))[:3]==(112,0,142)
+            expected=image.getpixel((4,2))
+        with clip_optical_graph([{**stage,"optic_mix":0}]).render({"source":src}) as image:
+            assert image.tobytes()==src.tobytes()
+        original,media=fixture(tmp_path)
+        src.convert("RGB").save(media["image"])
+    fields=clip_optics_fields()
+    fields["effectChainList"][-1]["effectList"]=[effect]
+    source=tmp_path/"gaga.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    plan=importer_for(source).compile(source,media,effects_profile=ANIMATED_PROFILE)
+    assert not plan.blockers
+    out=tmp_path/"native-gaga"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((4,2))[:3]==expected[:3]
+                assert comp.frame_reports()["filmora-clip-0"]["clip_optics"]==[stage]
+    finally:
+        comp.close()
+    effect["paramList"][0]["fxParam"]["unValue"]=101
+    with pytest.raises(ValueError):
+        effect_candidate(effect,(32,32),profile=ANIMATED_PROFILE)
+
+
+def test_mirror_repeat_odd_size_and_transparency():
+    from framerudiments.optics import render
+    with Image.new("RGBA",(7,5),(200,100,20,127)) as src:
+        with render(src,{"optic":"mirror_repeat_2x2"}) as out:
+            assert out.size==(7,5)
+            assert out.getchannel("A").getextrema()==(127,127)

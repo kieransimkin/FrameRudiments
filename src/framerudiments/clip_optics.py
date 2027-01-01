@@ -13,7 +13,7 @@ from .transforms import MAX_TRANSFORM_PIXELS
 # Time-independent modes use sampled controls; temporal modes require an explicit sampled phase clock.
 STATIC_MODES = {"hue","hue_shift","rgb_split","channel_offset","highlight","halation","tinted_halation","zoom_blur",
                 "spin_blur","radial_spin_blur","directional","drawing_blur","mini_zoom","color_correction",
-                "tone_curves","hue_curves","color_wheels","zone_grade","sharpen","transform","channel_blur","pulse_blur","shine_flare"}
+                "tone_curves","hue_curves","color_wheels","zone_grade","sharpen","transform","channel_blur","pulse_blur","shine_flare","mirror_repeat_2x2"}
 
 
 class ClipOpticalStack:

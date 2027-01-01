@@ -134,6 +134,7 @@ MODES = {
     "edge_flash": "amount phase",
     "streak": "amount angle",
     "mirror_y": "",
+    "mirror_repeat_2x2": "",
     "heartbeat": "amount phase frequency",
     "drop_in": "amount",
     "shuttle": "amount phase",
@@ -328,6 +329,22 @@ def render(im, c, seconds=0):
         out = affine(v("scale_x"), angle, x, y, v("scale_y"))
     elif m == "mirror_y":
         out = src.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    elif m == "mirror_repeat_2x2":
+        # Repeat the full input horizontally; the upper row is a vertical
+        # reflection of the lower row. Resample premultiplied colour so
+        # transparent edges retain their coverage. Exact integer partitions
+        # also cover odd-sized canvases without gaps.
+        out = Image.new("RGBa", im.size)
+        for y0, y1, reflected in ((0, h // 2, True), (h // 2, h, False)):
+            for x0, x1 in ((0, w // 2), (w // 2, w)):
+                if x1 == x0 or y1 == y0:
+                    continue
+                with src.resize((x1-x0, y1-y0), Image.Resampling.BILINEAR) as tile:
+                    if reflected:
+                        with tile.transpose(Image.Transpose.FLIP_TOP_BOTTOM) as flipped:
+                            out.paste(flipped, (x0, y0))
+                    else:
+                        out.paste(tile, (x0, y0))
     elif m == "mini_zoom":
         out = affine(1 + a)
     elif m == "pulse_zoom":

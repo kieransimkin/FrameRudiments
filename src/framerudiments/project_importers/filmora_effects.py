@@ -33,6 +33,7 @@ ENERGY_OVERLAY_ID="d3d7a0b1-b8ed-ee11-9d96-d8bbc1e12cbf"
 KUAI_SUO_ID="463536D2-5215-41EE-9883-0C014C6FAEF0"
 DARK_SPELL_ID="26FD3F44-5DB0-42C1-BA84-5645CC8C6715"
 FILM_GLOW_ID="CF3EC7FF-10F3-4E85-A5FF-4814FEAFAB6C"
+GAGA_ID="6895A7C7-928E-48e2-8CA3-DC0485646A5B"
 DARK_GRAPH_SHA="2d5d21ac84496b1d7e36ece4882cbc2045872898e9bf4394294f9868d4f0ec73"
 GLOW_GRAPH_SHA="16a664c7b41e1bb4fd9c6ae75c86c70edbeaf971f7576c3acea21e83fd95b741"
 KUAI_GRAPH_SHA="82354931d5da35adf91c329a538629a71c95bf58ebe044c015f193c3136e9201"
@@ -62,7 +63,8 @@ IDENTITIES={HUE_ID:("HueShift",38919,"Hue_Shift"),RGB_ID:("RGB Split",1872806,"R
             HIGHLIGHT_GLOW_ID:("Highlight Glow",59261666,"Highlight_Glow"),
             PSYCHEDELIC_WAVES_ID:("Psychedelic Waves",15795370,"Psychedelic_Waves"),
             ROTATE_BLUR_ID:("RotateBlur",1300168,"4_RotateBlur"),
-            CLONE_ID:("HumanClone5",1457916,"14_Clone_Dispertion")}
+            CLONE_ID:("HumanClone5",1457916,"14_Clone_Dispertion"),
+            GAGA_ID:("Gaga",42069,"Gaga")}
 RESOURCE_FIELDS={"id","infoType","is_custom","smart_resource","resourceRate","sale_mode","source",
                  "res_sub_type","res_type","smart_res_relative_path","related_slug","name","user_string"}
 
@@ -392,6 +394,15 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                                            for color in ("red","green","blue")}}
         bindings={color.capitalize()+"_Offset":(f"optic_{color}_offset",3,Fraction(1,100))
                   for color in ("red","green","blue")}
+    elif eid==GAGA_ID and profile in ANIMATED_PROFILES and set(values)=={"alpha"}:
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":1,"source":1,
+                  "res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"",
+                  "name":name,"resourceRate":-1,"user_string":{}}
+        if (set(data)!={3,7,12,50} or _digest(info)!=_digest(expected) or maps
+                or data[3]!=b"{5C61B246-1540-4005-BC60-2F64DD8A8A60}".ljust(64,b"\0") or data[50]!=b"Gaga"):
+            raise ValueError("Unknown Gaga resource metadata or animation")
+        native={"optic":"mirror_repeat_2x2","optic_mix":value("alpha",5,0,100)/100}
+        candidate["comparison"]="native-two-column-vertical-reflection-observed-preview-not-vendor-kernel"
     elif eid==ROTATE_BLUR_ID and profile in ANIMATED_PROFILES and set(values)=={"BlurRadius","BlurIntension"}:
         expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":0,"source":0,"res_sub_type":0,
                   "res_type":4,"related_slug":"","name":name,"resourceRate":-1,"user_string":{}}
