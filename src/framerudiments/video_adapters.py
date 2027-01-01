@@ -95,7 +95,7 @@ def _probe(path, ffprobe, *, stream=0):
         raise ValueError("Video stream ordinal must be 0..15")
     cmd = [ffprobe, "-v", "error", "-select_streams", f"v:{stream}",
            "-show_streams", "-show_frames",
-           "-show_entries", "stream=index,width,height,time_base,avg_frame_rate:"
+           "-show_entries", "stream=index,width,height,time_base,avg_frame_rate,codec_name:stream_tags=alpha_mode:"
                             "frame=best_effort_timestamp",
            "-of", "json", str(path)]
     try:
@@ -124,7 +124,7 @@ def _probe(path, ffprobe, *, stream=0):
         nominal_rate = _fraction(nominal, "Nominal frame rate")
     except (KeyError, TypeError, OverflowError, ValueError) as exc:
         raise ValueError(f"Unsupported video presentation index: {exc}") from exc
-    return int(info["index"]), width, height, base, pts, nominal_rate
+    return int(info["index"]), width, height, base, pts, nominal_rate, info.get("codec_name"), info.get("tags", {}).get("alpha_mode") == "1"
 
 
 @dataclass(frozen=True)
@@ -144,14 +144,16 @@ class VideoInput:
     time_base: Fraction
     pts: tuple[int, ...]
     nominal_rate: Fraction
+    codec: str | None = None
+    embedded_alpha: bool = False
 
     @classmethod
     def open(cls, path, *, sha256, ffprobe=None, stream=0):
         source = _pinned(path, sha256)
         _ffmpeg, ffprobe = binaries(ffprobe=ffprobe)
-        index, width, height, base, pts, nominal = _probe(source, ffprobe, stream=stream)
+        index, width, height, base, pts, nominal, codec, alpha = _probe(source, ffprobe, stream=stream)
         _pinned(source, sha256)  # reject mutation during ffprobe
-        return cls(source, sha256.lower(), stream, index, width, height, base, pts, nominal)
+        return cls(source, sha256.lower(), stream, index, width, height, base, pts, nominal, codec, alpha)
 
     @property
     def frame_count(self):
@@ -196,26 +198,31 @@ class VideoInput:
             raise ValueError("Output frame index must be a nonnegative integer")
         return self.frame_at(Fraction(number, 1) / _rate(fps), policy=policy, boundary=boundary)
 
-    def read(self, index, *, ffmpeg=None):
-        """Read one RGB8 image in presentation order without modifying the source."""
+    def read(self, index, *, ffmpeg=None, rgba=False):
+        """Read one RGB8 or explicitly tagged VP9-alpha RGBA8 presentation frame."""
+        if type(rgba) is not bool or rgba and (self.codec != "vp9" or not self.embedded_alpha):
+            raise ValueError("RGBA decode requires tagged VP9 embedded alpha")
+        if rgba and self.width * self.height * 4 > MAX_RGB_BYTES:
+            raise ValueError("Video dimensions exceed native RGBA frame budget")
         if type(index) is not int or not 0 <= index < self.frame_count:
             raise ValueError("Video frame index outside decoded source")
         _pinned(self.path, self.sha256)
         ffmpeg, _ffprobe = binaries(ffmpeg=ffmpeg)
         # -noautorotate fixes the decoded dimensions to the validated coded
         # width/height. Generated ordinal is never user-controlled filter text.
-        command = [ffmpeg, "-v", "error", "-nostdin", "-noautorotate", "-i", str(self.path),
+        command = [ffmpeg, "-v", "error", "-nostdin", "-noautorotate",
+                   *(["-c:v", "libvpx-vp9", "-threads", "1"] if rgba else []), "-i", str(self.path),
                    "-map", f"0:{self.stream_index}", "-an", "-sn", "-dn",
                    "-vf", f"select=eq(n\\,{index})", "-fps_mode", "passthrough",
-                   "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
+                   "-frames:v", "1", "-pix_fmt", "rgba" if rgba else "rgb24", "-f", "rawvideo", "pipe:1"]
         try:
             result = subprocess.run(command, check=True, capture_output=True, timeout=DECODE_TIMEOUT)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             raise ValueError("FFmpeg failed to decode the exact requested video frame") from exc
-        if len(result.stdout) != self.width * self.height * 3:
-            raise ValueError("Video decoder yielded an incomplete or unexpected RGB frame")
+        if len(result.stdout) != self.width * self.height * (4 if rgba else 3):
+            raise ValueError("Video decoder yielded an incomplete or unexpected frame")
         _pinned(self.path, self.sha256)
-        return Image.frombytes("RGB", (self.width, self.height), result.stdout)
+        return Image.frombytes("RGBA" if rgba else "RGB", (self.width, self.height), result.stdout)
 
     def sequential_reader(self, *, ffmpeg=None, read_timeout=DECODE_TIMEOUT, max_forward_gap=120):
         """Own a bounded sequential decoder; close it to verify final source bytes."""
@@ -303,7 +310,7 @@ def _manifest(path):
 
 def _verify_export(path, *, width, height, fps, count, ffmpeg, ffprobe):
     info = _probe(path, ffprobe)
-    stream_index, w, h, base, pts, _rate_hint = info
+    stream_index, w, h, base, pts, _rate_hint, _codec, _alpha = info
     if stream_index < 0 or (w, h) != (width, height) or len(pts) != count:
         raise ValueError("Encoded video dimensions or decoded frame count differ")
     if any(Fraction(pt - pts[0]) * base != Fraction(i, 1) / fps

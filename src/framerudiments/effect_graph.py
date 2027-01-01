@@ -1408,7 +1408,7 @@ class EffectGraph:
                 original_alphas[key] = raster_alpha
             elif kind in {'spatial_warp', 'viewport_camera'}:
                 original_alphas[key] = warped_alpha
-            elif kind in {'source', 'sam_matte', 'composite', 'procedural_field', 'bitmap_camera', 'space_flight', 'transition', 'gl_transition'} or (kind=='optical' and config.get('optic') in ('stereo_anaglyph','stereo_side_by_side','path_texture_stamps','point_lattice','masked_mix') and config.get('optic_mix',1)!=0) or (kind=='optical' and config.get('optic') in ('history_shutter','depth_path_stroke') and config.get('optic_amount',1)*config.get('optic_mix',1)!=0):
+            elif (kind=='pinned_overlay' and config.get('overlay_composite')=='over') or kind in {'source', 'sam_matte', 'composite', 'procedural_field', 'bitmap_camera', 'space_flight', 'transition', 'gl_transition'} or (kind=='optical' and config.get('optic') in ('stereo_anaglyph','stereo_side_by_side','path_texture_stamps','point_lattice','masked_mix') and config.get('optic_mix',1)!=0) or (kind=='optical' and config.get('optic') in ('history_shutter','depth_path_stroke') and config.get('optic_amount',1)*config.get('optic_mix',1)!=0):
                 original_alphas[key] = result.getchannel('A')
             else:
                 original_alphas[key] = original_alphas[node.inputs[0]]
