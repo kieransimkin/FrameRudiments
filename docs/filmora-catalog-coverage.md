@@ -582,3 +582,14 @@ and exact red/blue channel exchange (alpha preserved). The four internal
 inner-shadow passes and two lens-correction variants are reference-required:
 their pass formats, lens calibration and vendor units cannot be inferred
 from control names. A comparison is not Filmora pixel-parity evidence.
+
+### CommonFx plugin components
+
+44 exact descriptor fingerprints from Filmora 15.7.20.21613 become individual
+catalogue entries. 15 native comparisons use explicit matte, layer-style colour
+and gradient paint, SDR colour wheels, selective HSL, six cross-property curves,
+RGB Bezier curves, supplied paper plate, quarter-turn transform and sharpening.
+The graph accepts native coordinates and controls only; the proprietary encoded
+curve strings, calibration, AR/face tracking and opaque component passes are not
+interpreted. Other components remain reference-required rather than being falsely
+reported as supported. The same existing effect graph renders every comparison.
