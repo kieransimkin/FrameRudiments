@@ -3,11 +3,11 @@ from functools import lru_cache
 from fractions import Fraction
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops
 from .io import file_ref, number
 from .video_adapters import VideoInput
 
-OVERLAY_NODE_FIELDS={"overlay_asset","overlay_alpha_asset","overlay_frame"}
+OVERLAY_NODE_FIELDS={"overlay_asset","overlay_alpha_asset","overlay_frame","overlay_layout","overlay_blend"}
 
 
 @lru_cache(maxsize=8)
@@ -28,14 +28,38 @@ def validated_pair(color,alpha,base=None):
     return [{k:ref[k] for k in ("path","sha256")} for ref in refs],pair
 
 
+def validated_single(asset,layout,base=None):
+    if layout not in ("rgb","stacked_vertical_color_alpha"):
+        raise ValueError("Unknown single-video overlay layout")
+    ref=file_ref(asset,base or Path.cwd())
+    source=_index(ref["path"],ref["sha256"])
+    if layout=="stacked_vertical_color_alpha" and source.height%2:
+        raise ValueError("Stacked overlay needs equal colour and alpha halves")
+    return {k:ref[k] for k in ("path","sha256")},source
+
+
 def validate_overlay_node(node,asset_base=None):
-    if not OVERLAY_NODE_FIELDS<=set(node) or type(node["overlay_frame"]) is not int:
-        raise ValueError("Pinned overlay requires two video pins and an exact frame ordinal")
-    refs,pair=validated_pair(node["overlay_asset"],node["overlay_alpha_asset"],asset_base)
-    if not 0<=node["overlay_frame"]<pair[0].frame_count:
+    if not {"overlay_asset","overlay_frame"}<=set(node) or type(node["overlay_frame"]) is not int:
+        raise ValueError("Pinned overlay requires exact video pins and a frame ordinal")
+    layout=node.get("overlay_layout","paired")
+    blend=node.get("overlay_blend","normal")
+    if blend not in ("normal","screen","multiply"):
+        raise ValueError("Unknown pinned overlay blend")
+    if layout=="paired":
+        if "overlay_alpha_asset" not in node:
+            raise ValueError("Paired overlay needs its separate alpha video")
+        refs,pair=validated_pair(node["overlay_asset"],node["overlay_alpha_asset"],asset_base)
+        source=pair[0]
+        checked={**node,"overlay_asset":refs[0],"overlay_alpha_asset":refs[1]}
+    else:
+        if "overlay_alpha_asset" in node:
+            raise ValueError("Single-video overlay cannot bind a second alpha stream")
+        ref,source=validated_single(node["overlay_asset"],layout,asset_base)
+        checked={**node,"overlay_asset":ref}
+    if not 0<=node["overlay_frame"]<source.frame_count:
         raise ValueError("Pinned overlay frame outside aligned presentation index")
     number(node.get("mix",1),"overlay mix",minimum=0,maximum=1)
-    return {**node,"overlay_asset":refs[0],"overlay_alpha_asset":refs[1]}
+    return checked
 
 
 def select_overlay_frame(color,alpha,fraction):
@@ -50,21 +74,48 @@ def select_overlay_frame(color,alpha,fraction):
     return source.frame_at(fraction*extent)
 
 
+def select_loop_frame(asset,layout,seconds):
+    _,source=validated_single(asset,layout)
+    if not isinstance(seconds,Fraction):
+        raise ValueError("Overlay loop requires exact clip seconds")
+    extent=source.timestamps[-1]+1/source.nominal_rate
+    return source.frame_at(seconds%extent)
+
+
+def _blend_overlay(image,color,alpha,mix,mode):
+    with color.resize(image.size,Image.Resampling.LANCZOS) as resized,alpha.convert("L") as luma:
+        with luma.resize(image.size,Image.Resampling.LANCZOS) as mask:
+            with mask.point(lambda n:round(n*mix)) as weighted,image.convert("RGB") as rgb:
+                blended=(ImageChops.screen(rgb,resized) if mode=="screen" else
+                         ImageChops.multiply(rgb,resized) if mode=="multiply" else resized.copy())
+                with blended,Image.composite(blended,rgb,weighted) as mixed:
+                    result=mixed.convert("RGBA")
+                    result.putalpha(image.getchannel("A"))
+                    return result
+
+
 def render_overlay(image,node):
-    """Blend aligned decoded colour through its alpha-video mask within input coverage."""
-    refs,pair=validated_pair(node["overlay_asset"],node["overlay_alpha_asset"])
+    """Blend decoded visual colour through its mask inside input coverage."""
     index=node["overlay_frame"]
     mix=node.get("mix",1)
+    layout=node.get("overlay_layout","paired")
+    mode=node.get("overlay_blend","normal")
+    if layout=="paired":
+        _,pair=validated_pair(node["overlay_asset"],node["overlay_alpha_asset"])
+        if mix==0:
+            return image.copy()
+        with pair[0].read(index) as color,pair[1].read(index) as alpha:
+            return _blend_overlay(image,color,alpha,mix,mode)
+    _,source=validated_single(node["overlay_asset"],layout)
     if mix==0:
         return image.copy()
-    with pair[0].read(index) as color,pair[1].read(index) as alpha:
-        with color.resize(image.size,Image.Resampling.LANCZOS) as resized,alpha.convert("L") as luma:
-            with luma.resize(image.size,Image.Resampling.LANCZOS) as mask:
-                with mask.point(lambda n:round(n*mix)) as weighted,image.convert("RGB") as rgb:
-                    with Image.composite(resized,rgb,weighted) as mixed:
-                        result=mixed.convert("RGBA")
-                        result.putalpha(image.getchannel("A"))
-                        return result
+    with source.read(index) as frame:
+        if layout=="rgb":
+            with Image.new("L",frame.size,255) as alpha:
+                return _blend_overlay(image,frame,alpha,mix,mode)
+        w,h=frame.size
+        with frame.crop((0,0,w,h//2)) as color,frame.crop((0,h//2,w,h)) as alpha:
+            return _blend_overlay(image,color,alpha,mix,mode)
 
 
 def prepare_project_overlay_assets(project,spec):
@@ -78,6 +129,8 @@ def prepare_project_overlay_assets(project,spec):
         if isinstance(node,dict) and node.get("type")=="pinned_overlay":
             node=validate_overlay_node(node,project.base)
             for k in ("overlay_asset","overlay_alpha_asset"):
+                if k not in node:
+                    continue
                 ref=project.ref(node[k])
                 node[k]={name:ref[name] for name in ("path","sha256")}
             prepared["nodes"][i]=node

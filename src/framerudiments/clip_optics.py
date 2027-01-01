@@ -26,7 +26,18 @@ class ClipOpticalStack:
             raise ValueError("Clip optics exceed bounded canvas size")
         self.config=deepcopy(config)
         self.stages=[]
+        expanded=[]
         for stage in self.config:
+            if isinstance(stage,dict) and stage.get("optic")=="sequence":
+                if (set(stage)!={"optic","stages"} or not isinstance(stage["stages"],list) or not stage["stages"]
+                        or any(not isinstance(s,dict) or s.get("optic")=="sequence" for s in stage["stages"])):
+                    raise ValueError("Clip optical sequence requires bounded non-nested stages")
+                expanded.extend(stage["stages"])
+            else:
+                expanded.append(stage)
+        if len(expanded)>32:
+            raise ValueError("Clip optics expanded sequence exceeds 32 stages")
+        for stage in expanded:
             if isinstance(stage,dict) and stage.get("optic")=="layer_style":
                 from .effect_graph_layer_styles import STYLE_FIELDS, validate_style, validate_style_inputs
                 if set(stage)!={"optic","style"} or not isinstance(stage["style"],dict) or set(stage["style"])-STYLE_FIELDS:
@@ -36,16 +47,22 @@ class ClipOpticalStack:
                 self.stages.append((stage,None,{},None,None))
                 continue
             if isinstance(stage,dict) and stage.get("optic")=="pinned_video_overlay":
-                from .pinned_overlay import validated_pair
-                if (set(stage)!={"optic","asset","alpha_asset","optic_mix","clock"} or stage["clock"]!="clip_fraction"
-                        or type(stage["optic_mix"]) not in (int,float) or not 0<=stage["optic_mix"]<=1):
-                    raise ValueError("Pinned video overlay requires two assets and clip fraction")
+                from .pinned_overlay import validated_pair,validated_single
+                layout=stage.get("layout","paired")
+                required={"optic","asset","optic_mix","clock"}|({"alpha_asset"} if layout=="paired" else {"layout","blend"})
+                if (set(stage)!=required or stage["clock"]!=("clip_fraction" if layout=="paired" else "clip_loop")
+                        or type(stage["optic_mix"]) not in (int,float) or not 0<=stage["optic_mix"]<=1
+                        or stage.get("blend","normal") not in ("normal","screen","multiply")):
+                    raise ValueError("Pinned video overlay requires explicit asset layout and clip clock")
                 for k in ("asset","alpha_asset"):
-                    if project is not None:
+                    if project is not None and k in stage:
                         ref=project.ref(stage[k])
                         stage[k]={name:ref[name] for name in ("path","sha256")}
-                refs,_=validated_pair(stage["asset"],stage["alpha_asset"])
-                stage["asset"],stage["alpha_asset"]=refs
+                if layout=="paired":
+                    refs,_=validated_pair(stage["asset"],stage["alpha_asset"])
+                    stage["asset"],stage["alpha_asset"]=refs
+                else:
+                    stage["asset"],_=validated_single(stage["asset"],layout)
                 self.stages.append((stage,None,{},None,None))
                 continue
             if isinstance(stage,dict) and stage.get("optic")=="pinned_lut":
@@ -140,10 +157,14 @@ class ClipOpticalStack:
         result,times=[],[]
         for base,clock,curves,driver,phase_clock in self.stages:
             if base["optic"]=="pinned_video_overlay":
-                from .pinned_overlay import select_overlay_frame
-                phase=clip_clock.clip_time_at_source(source_time)/(clip_clock.end-clip_clock.begin)
+                from .pinned_overlay import select_overlay_frame,select_loop_frame
+                phase=clip_clock.clip_time_at_source(source_time)
                 sampled={k:v for k,v in base.items() if k!="clock"}
-                sampled["frame"]=select_overlay_frame(base["asset"],base["alpha_asset"],phase)
+                if base.get("layout","paired")=="paired":
+                    phase/=clip_clock.end-clip_clock.begin
+                    sampled["frame"]=select_overlay_frame(base["asset"],base["alpha_asset"],phase)
+                else:
+                    sampled["frame"]=select_loop_frame(base["asset"],base["layout"],phase)
                 result.append(sampled)
                 times.append(str(phase))
                 continue
@@ -197,7 +218,9 @@ def clip_optical_graph(stages):
     from .effect_graph import EffectGraph
     nodes = [{"id": "source", "type": "source"}]
     for i, stage in enumerate(stages):
-        config = ({"type":"pinned_overlay","overlay_asset":stage["asset"],"overlay_alpha_asset":stage["alpha_asset"],
+        config = ({"type":"pinned_overlay","overlay_asset":stage["asset"],
+                   **({"overlay_alpha_asset":stage["alpha_asset"]} if "alpha_asset" in stage else
+                      {"overlay_layout":stage["layout"],"overlay_blend":stage["blend"]}),
                    "overlay_frame":stage["frame"],"mix":stage["optic_mix"]} if stage["optic"]=="pinned_video_overlay" else
                   {"type": "pinned_lut", "lut_asset": stage["asset"],
                    "lut_encoding": stage["encoding"], "mix": stage["optic_mix"]}
