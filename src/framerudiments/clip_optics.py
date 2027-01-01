@@ -75,6 +75,19 @@ class ClipOpticalStack:
                     stage["asset"],_=validated_single(stage["asset"],layout)
                 self.stages.append((stage,None,{},None,None))
                 continue
+            if isinstance(stage,dict) and stage.get("optic")=="pinned_lut_sequence":
+                from .lut_sequence import prepare_lut_sequence
+                self.stages.append((prepare_lut_sequence(stage,project),None,{},None,None))
+                continue
+            if isinstance(stage,dict) and stage.get("optic")=="pinned_image_overlay":
+                from .pinned_overlay import validate_overlay_node
+                if set(stage)!={"optic","asset","optic_mix","blend"}:
+                    raise ValueError("Pinned image stage requires asset, mix and blend")
+                ref=project.ref(stage["asset"]) if project is not None else stage["asset"]
+                node=validate_overlay_node({"overlay_asset":{k:ref[k] for k in ("path","sha256")},
+                    "overlay_layout":"rgba_image","overlay_frame":0,"overlay_blend":stage["blend"],"mix":stage["optic_mix"]})
+                self.stages.append(({**stage,"asset":node["overlay_asset"]},None,{},None,None))
+                continue
             if isinstance(stage,dict) and stage.get("optic")=="pinned_lut":
                 if set(stage)!={"optic","asset","encoding","optic_mix"} or not isinstance(stage["encoding"],str) or type(stage["optic_mix"]) not in (int,float) or not 0<=stage["optic_mix"]<=1:
                     raise ValueError("Local LUT stage requires asset, explicit encoding and bounded mix")
@@ -188,6 +201,12 @@ class ClipOpticalStack:
                 result.append(sample_contour(base,time))
                 times.append(str(time) if "clock" in base else None)
                 continue
+            if base["optic"]=="pinned_lut_sequence":
+                from .lut_sequence import sample_lut_sequence
+                phase=clip_clock.clip_time_at_source(source_time)
+                result.append(sample_lut_sequence(base,phase))
+                times.append(str(phase))
+                continue
             if base["optic"]=="pinned_video_overlay":
                 from .pinned_overlay import select_overlay_frame,select_loop_frame
                 phase=clip_clock.clip_time_at_source(source_time)
@@ -266,6 +285,9 @@ def clip_optical_graph(stages):
                    **({"overlay_alpha_asset":stage["alpha_asset"]} if "alpha_asset" in stage else
                       {"overlay_layout":stage["layout"],"overlay_blend":stage["blend"]}),
                    "overlay_frame":stage["frame"],"mix":stage["optic_mix"]} if stage["optic"]=="pinned_video_overlay" else
+                  {"type":"pinned_overlay","overlay_asset":stage["asset"],"overlay_layout":"rgba_image",
+                   "overlay_frame":0,"overlay_blend":stage["blend"],"mix":stage["optic_mix"]}
+                  if stage["optic"]=="pinned_image_overlay" else
                   {"type": "pinned_lut", "lut_asset": stage["asset"],
                    "lut_encoding": stage["encoding"], "mix": stage["optic_mix"]}
                   if stage["optic"] == "pinned_lut" else

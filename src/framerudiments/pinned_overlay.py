@@ -125,7 +125,7 @@ def select_loop_frame(asset,layout,seconds):
 
 
 def _blend_overlay(image,color,alpha,mix,mode):
-    with color.resize(image.size,Image.Resampling.LANCZOS) as resized,alpha.convert("L") as luma:
+    with color.convert("RGB") as rgb_plate, rgb_plate.resize(image.size,Image.Resampling.LANCZOS) as resized, alpha.convert("L") as luma:
         with luma.resize(image.size,Image.Resampling.LANCZOS) as mask:
             with mask.point(lambda n:round(n*mix)) as weighted,image.convert("RGB") as rgb:
                 if mode=="screen":
