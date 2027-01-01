@@ -22,13 +22,15 @@ RGB_ID="1BF4E413-4DB5-437C-A34D-06165B864A46"
 CHROMA_ID="50D37319-8F37-4593-BBAF-9FF0A6307C01"
 GLOW_ID="25E4478A-C617-4c60-B95A-F378D2923E17"
 HALATION_ID="7F4D5B7E-E11E-428E-BF51-2945B49C695E"
+SHINE_ID="18627CF6-C351-428C-9086-AED900E8B8AC"
 IDENTITIES={HUE_ID:("HueShift",38919,"Hue_Shift"),RGB_ID:("RGB Split",1872806,"RGB_Split"),
             CHROMA_ID:("Chromatic Aberration",38888,"Chromatic_Aberration"),
             GLOW_ID:("Glow",38912,"Glow"),
             RADIAL_ID:("RadialBlur",1300180,"4_RadialBlur"),
             DRAWING_ID:("Drawing Blur",15706170,"Drawing_Blur_225291"),
             DIRECTION_ID:("Direction_blur",766760,"Direction_blur"),
-            HALATION_ID:("Halation",34845674,"Halation")}
+            HALATION_ID:("Halation",34845674,"Halation"),
+            SHINE_ID:("Shine Flare 01",59302070,"Shine_Flare_1")}
 RESOURCE_FIELDS={"id","infoType","is_custom","smart_resource","resourceRate","sale_mode","source",
                  "res_sub_type","res_type","smart_res_relative_path","related_slug","name","user_string"}
 
@@ -185,6 +187,19 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                                            for color in ("red","green","blue")}}
         bindings={color.capitalize()+"_Offset":(f"optic_{color}_offset",3,Fraction(1,100))
                   for color in ("red","green","blue")}
+    elif eid==SHINE_ID and profile in ANIMATED_PROFILES and set(values)=={"Angle","Stretch","Number","Intensity"}:
+        expected={"id":59302070,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":1,"source":5,
+                  "res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"",
+                  "name":"Shine_Flare_1","resourceRate":-1,"user_string":{}}
+        if (set(data)!={3,7,12,50,130} or _digest(info)!=_digest(expected)
+                or data[3]!=b"{F023D6D0-10C2-43c4-B45A-DE21A92B7F9A}".ljust(64,b"\0") or data[50]!=b"Shine Flare 1"):
+            raise ValueError("Unknown Shine Flare resource metadata")
+        native={"optic":"shine_flare","optic_angle":value("Angle",3,-3600,3600),
+                "optic_size":value("Stretch",3,0,100)/100,"optic_rays":value("Number",3,1,16),
+                "optic_amount":value("Intensity",3,0,100)/100}
+        bindings={"Angle":("optic_angle",3,Fraction(1)),"Stretch":("optic_size",3,Fraction(1,100)),
+                  "Number":("optic_rays",3,Fraction(1)),"Intensity":("optic_amount",3,Fraction(1,100))}
+        candidate["comparison"]="native-source-highlight-rays-not-vendor-kernel"
     elif eid==HALATION_ID and profile in ANIMATED_PROFILES and set(values)=={"Radius","Color","Glow","Intensity"}:
         # Native comparison candidate: interpret opaque signed ARGB,
         # radius as output px, glow as mask gain and intensity as mix.

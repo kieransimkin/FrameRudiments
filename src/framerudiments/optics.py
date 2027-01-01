@@ -43,6 +43,7 @@ DEFAULTS = dict(
     green_offset=0,
     blue_offset=0,
     radius_px=16,
+    rays=12,
     glow=1,
     tint_red=1,
     tint_green=.235,
@@ -82,6 +83,7 @@ BOUNDS.update(
     green_offset=(-1, 1),
     blue_offset=(-1, 1),
     radius_px=(0,128),
+    rays=(1,16),
 )
 BOUNDS.update(BAND_CONTROLS)
 FIELDS = {"optic", "optic_keys", "optic_easing", "optic_curves", "optic_hue_curves", "optic_color_wheels", "optic_zone_grade", *("optic_" + k for k in DEFAULTS)}
@@ -111,6 +113,7 @@ MODES = {
     "highlight": "amount",
     "halation": "amount",
     "tinted_halation": "amount radius_px glow tint_red tint_green tint_blue",
+    "shine_flare": "amount angle size rays",
     "tile": "size",
     "waves": "amount phase",
     "signal": "amount phase",
@@ -265,7 +268,7 @@ def render(im, c, seconds=0):
     x, y = v("x"), v("y")
     angle = math.radians(v("angle"))
     src = im.convert("RGBa")
-    if not v("mix") or (m=="tinted_halation" and (not a or not v("glow"))):
+    if not v("mix") or (m=="tinted_halation" and (not a or not v("glow"))) or (m=="shine_flare" and not a):
         return im.copy()
 
     def affine(z=1, r=0, dx=0, dy=0, sy=None):
@@ -448,6 +451,12 @@ def light(im, c, t):
                             with Image.new("RGB",im.size,color) as tint, Image.new("RGB",im.size) as black:
                                 with Image.composite(tint,black,mask) as halo:
                                     fx=ImageChops.screen(rgb,halo)
+    elif m == "shine_flare":
+        from .shine_flare import highlight_rays
+        with highlight_rays(im, angle=base(c,"optic_angle"),
+                            stretch=base(c,"optic_size"), rays=base(c,"optic_rays")) as mask:
+            with mask.convert("RGB") as halo:
+                fx=ImageChops.screen(rgb,halo)
     elif m in ("halation", "highlight"):
         mask = (
             im.convert("L")
