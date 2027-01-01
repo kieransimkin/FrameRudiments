@@ -45,6 +45,38 @@ occlusion, fine detail and missed cuts can produce visible errors. The last
 picture holds through its display interval. Rational rates such as 60000/1001
 are supported. The prepared sequence limit is 12,000 frames and 2 GiB of PNGs.
 
+## Exact-clock native video clips
+
+A `video-clip` layer uses the pinned local native `VideoInput` decoded PTS
+index directly, without preparing full-frame PNG sequences. The initial neutral
+layer accepts full-canvas coded video geometry, no display rotation, and a
+forward 1x trim. It selects the previous decoded presentation at each exact
+output sample instant. The clip interval is half-open and the original integer
+tick edges are retained, even when not on the output frame grid. It never uses
+an average source frame rate to choose a decoded frame or silently extends the
+last picture beyond a verified container display extent.
+
+```json
+{"id":"clip-1", "type":"video-clip",
+ "asset":{"path":"source.mp4","sha256":"<actual SHA-256>"},
+ "ticks_per_second":10000000,
+ "timeline_start":200000, "timeline_end":800000,
+ "source_in":400000, "source_out":1000000, "stream":0}
+```
+
+This is an output-clock placement, not a beat or source-audio slice duration.
+All tick fields are integers, and the timeline and source lengths must agree
+exactly. A neutral clip on a 25 fps canvas in this example appears only on
+output frame 1, with source time 0.06 seconds; no timeline edge is rewritten.
+Audio remains the separately pinned project audio. The existing local FFmpeg
+and FFprobe installations are used, and input bytes are verified by the native
+video adapter. The layer is deliberately bounded to opaque RGB decode and
+full-canvas geometry; scaling, alpha, audio mixing, color transforms, speed
+ramps and reduced adaptive preview are not silently applied. The initial exact
+random-access decoder is a correctness path; a sequential bounded decoder is
+needed for efficient long-programme conform. No parity claim follows from
+creating a native layer alone.
+
 ## Particle raster scaling
 
 Emitter layers accept optional `raster_scale`, a finite number from 0.125 to 8

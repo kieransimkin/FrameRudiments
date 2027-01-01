@@ -35,6 +35,7 @@ from .rigged_sprite import RiggedSpriteLayer
 from .sonic_visualisers import SonicVisualiserLayer
 from .type_choreography import TypeChoreographyLayer
 from .sprite_animation import SpriteSheet
+from .video_clip import VideoClipLayer
 from .transforms import sample_rgba_tile, place_rgba
 
 
@@ -396,6 +397,8 @@ class Compositor:
             if cfg.get("type") == "sonic-visualiser"
             else TypeChoreographyLayer(project, cfg, TextBlock)
             if cfg.get("type") == "type-choreography"
+            else VideoClipLayer(project, cfg)
+            if cfg.get("type") == "video-clip"
             else Sprite(project, cfg)
             for cfg in project.data.get("layers", [])
         ]
@@ -998,7 +1001,7 @@ class Compositor:
             layer.id: layer.frame_report
             for layer in self.layers
             if isinstance(layer, (RudimentLayer, ParticleEmitter, NaturalMaterialLayer, NoteLayer,
-                                  ShootingStarLayer, SpriteGroupLayer, SonicVisualiserLayer, TypeChoreographyLayer))
+                                  ShootingStarLayer, SpriteGroupLayer, SonicVisualiserLayer, TypeChoreographyLayer, VideoClipLayer))
             and layer.frame_report is not None
         }
         if self.word_indicator and self.word_indicator.frame_report is not None:
@@ -1023,7 +1026,7 @@ class Compositor:
             virtual.close()
         for layer in self.layers:
             if isinstance(layer, (NaturalMaterialLayer, ParticleEmitter, NoteLayer, ShootingStarLayer,
-                                  SpriteGroupLayer, Sprite, SonicVisualiserLayer, TypeChoreographyLayer)):
+                                  SpriteGroupLayer, Sprite, SonicVisualiserLayer, TypeChoreographyLayer, VideoClipLayer)):
                 layer.close()
         for layer in self.lyric_art.values():
             layer.close()
@@ -1106,6 +1109,8 @@ class Compositor:
                if any(isinstance(x, SonicVisualiserLayer) for x in self.layers) else {}),
             **({"type_choreography": {x.id: x.evidence for x in self.layers if isinstance(x, TypeChoreographyLayer)}}
                if any(isinstance(x, TypeChoreographyLayer) for x in self.layers) else {}),
+            **({"video_clips": {x.id: x.evidence for x in self.layers if isinstance(x, VideoClipLayer)}}
+               if any(isinstance(x, VideoClipLayer) for x in self.layers) else {}),
             **({'note_layers': {x.id: x.evidence for x in self.layers if isinstance(x, NoteLayer)}}
                if any(isinstance(x, NoteLayer) for x in self.layers) else {}),
             **(

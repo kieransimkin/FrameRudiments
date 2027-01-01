@@ -10,6 +10,9 @@ import os
 import re
 from urllib.parse import unquote, urlsplit
 
+from ..io import parse_json
+from ..video_clip import ClipClock
+
 
 _GUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
 
@@ -95,6 +98,60 @@ def _resources(document, limit):
     return result
 
 
+
+def speed_kind(clip):
+    """Conservative classification, not an inferred Filmora retiming curve."""
+    speed = clip.get("speed")
+    if speed is None:
+        return "implicit_unit_candidate"
+    if not isinstance(speed, dict) or set(speed) - {"offset", "offsetEnd", "reverse", "speedParam"}:
+        return "unknown"
+    if speed.get("reverse") is True:
+        return "reverse"
+    if speed.get("reverse") is not False or not isinstance(speed.get("speedParam"), str):
+        return "unknown"
+    try:
+        curve = parse_json(speed["speedParam"])
+        if not isinstance(curve, dict) or set(curve) - {"Version", "ParameterType", "keyframeSets", "MD5", "_totalTime", "reverse"}:
+            return "unknown"
+        if curve.get("reverse") == 1:
+            return "reverse"
+        if curve.get("Version") != 3 or curve.get("ParameterType") != 0:
+            return "unknown"
+        keys = curve.get("keyframeSets")
+        if not isinstance(keys, list) or not keys or len(keys) > 4096 or any(not isinstance(k, dict) for k in keys):
+            return "unknown"
+        times = [Fraction(str(k["_time"])) for k in keys]
+        if times[0] != 0 or any(a >= b for a, b in zip(times, times[1:])):
+            return "unknown"
+        for k in keys:
+            if set(k) - {"_time", "Interpolation", "_value", "_leftDerivative", "_rightDerivative"}:
+                return "unknown"
+            if k.get("Interpolation") != 6:
+                return "unknown"
+            if any(type(k.get(field, 0)) not in (int, float) for field in ("_value", "_leftDerivative", "_rightDerivative")):
+                return "unknown"
+            if k["_value"] != 1 or k.get("_leftDerivative", 0) != 0 or k.get("_rightDerivative", 0) != 0:
+                return "retimed"
+        return "explicit_unit_candidate"
+    except (ValueError, TypeError, KeyError, ZeroDivisionError, OverflowError):
+        return "unknown"
+
+
+def unit_clip_clock(clip, ticks_per_second):
+    if speed_kind(clip) not in {"implicit_unit_candidate", "explicit_unit_candidate"}:
+        raise ValueError("Clip speed is not an established forward unit-speed candidate")
+    clock = ClipClock(ticks_per_second, *(clip[k] for k in ("tlBegin", "tlEnd", "inPoint", "outPoint")))
+    # The raw integer trim fields remain authoritative. A separate float offset
+    # that contradicts them is evidence of undocumented semantics, not a mapping.
+    speed = clip.get("speed")
+    if speed:
+        for key, exact in (("offset", clock.source_begin), ("offsetEnd", clock.source_end)):
+            value = speed.get(key)
+            if type(value) not in (int, float) or abs(Fraction(str(value)) - exact) > Fraction(1, ticks_per_second):
+                raise ValueError("Filmora speed offsets do not agree with the original integer source trim")
+    return clock
+
 def inventory_details(info, document, timelines, summaries, ticks_per_second, limit):
     """Keep the ordered timeline graph, exact clocks, source IDs and feature gaps."""
     fps = Fraction(*info["project_timeline_framerate"])
@@ -113,6 +170,7 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
         current = timeline_ids[0]
     timings, types, effects, transitions = Counter(), Counter(), Counter(), Counter()
     track_timings = Counter()
+    speed_counts = Counter()
     nested, timeline_rows, track_index = [], [], 0
     for t in timelines:
         tid = t.get("timelineId")
@@ -157,6 +215,14 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
                                                    "include_trim_frames": value.get("includeTrimFrames"),
                                                    "timeline_id": value.get("timelineId")})
                 row["speed_fields"] = sorted(c["speed"]) if isinstance(c.get("speed"), dict) else []
+                row["speed_kind"] = speed_kind(c)
+                speed_counts[f"{tr.get('trackType')}:{row['speed_kind']}"] += 1
+                try:
+                    candidate_clock = unit_clip_clock(c, ticks_per_second)
+                    row["unit_timing_candidate"] = {"frame_interval": list(candidate_clock.frame_interval(rate)),
+                                                    "policy": "half-open output sample instants, not qualified Filmora parity"}
+                except (ValueError, KeyError, TypeError, OverflowError):
+                    row["unit_timing_candidate"] = None
             rows.append(idx)
         timeline_rows.append({"id": tid, "type": t.get("type"), "current": tid == current,
                               "fps": [rate.numerator, rate.denominator], "track_count": len(rows),
@@ -178,7 +244,7 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
             "duration_clock": _clock(info["project_timeline_duration"], fps, ticks_per_second),
             "sample_rate": info.get("project_sample_rate"), "color_space": info.get("project_color_space"),
             "clip_type_counts": dict(types), "clock_grid_counts": dict(timings),
-            "clock_grid_counts_by_track_type": dict(track_timings),
+            "clock_grid_counts_by_track_type": dict(track_timings), "speed_kind_counts": dict(speed_counts),
             "effect_id_counts": dict(effects), "transition_id_counts": dict(transitions),
             "nested_references": nested, "unresolved_nested_references": [r for r in nested if r["child"] not in timeline_ids],
             "resources": resources, "referenced_source_ids": sorted(references),

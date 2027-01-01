@@ -36,11 +36,11 @@ def binaries(ffmpeg=None, ffprobe=None):
     return ffmpeg, str(Path(ffprobe).resolve())
 
 
-def probe(path, ffprobe, *, count=False):
+def probe(path, ffprobe, *, count=False, timeout=None):
     args = [ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json"]
     if count:
         args += ["-count_frames"]
-    return json.loads(subprocess.check_output([*args, str(path)], encoding="utf-8"))
+    return json.loads(subprocess.check_output([*args, str(path)], encoding="utf-8", timeout=timeout))
 
 
 def validate_audio(project, ffprobe):
