@@ -26,12 +26,14 @@ from .effect_graph_transition_spectral import (
 )
 from .effect_graph_transition_timing import TIMING_DEFAULTS, TIMING_ENUMS, TIMING_RANGES
 from .layer_transitions import SHARD_CONTROL_RANGES, SHARD_DEFAULTS, TEAR_CONTROL_RANGES, TEAR_DEFAULTS
+from .fragment_drift import FRAGMENT_RANGES, FRAGMENT_DEFAULTS
 
 
 GENERIC_DEFAULTS = {
     **ai_redetail.DEFAULTS,
     **SHARD_DEFAULTS,
     **TEAR_DEFAULTS,
+    **FRAGMENT_DEFAULTS,
     'opacity': 1, 'mix': 1, 'feather': 0, 'tolerance': .1, 'softness': .1,
     'despill': 0, 'progress': 0, 'threshold': .5, 'mask_gamma': 1,
     'expand': 0, 'mask_opacity': 1, 'edge_expand': 0, 'edge_feather': 0,
@@ -50,6 +52,8 @@ def generic_control_bounds(kind, name):
         return METEOR_RANGES[name]
     if kind == 'layer_transition' and name in SHARD_CONTROL_RANGES:
         return SHARD_CONTROL_RANGES[name]
+    if kind == 'layer_transition' and name in FRAGMENT_RANGES:
+        return FRAGMENT_RANGES[name]
     if kind == 'layer_transition' and name in TEAR_CONTROL_RANGES:
         return TEAR_CONTROL_RANGES[name]
     if name.startswith('center.'):
@@ -153,6 +157,7 @@ def _generic_descriptors(graph, node):
         units = ('channel_255' if name.startswith(('key_color.', 'key_colors.')) else
                  'normalized' if name.startswith('center.') else
                  'pixels' if name.endswith(('.x', '.y')) or name in {
+                     'fragment_size',
                      'expand', 'edge_expand', 'edge_feather', 'edge_radius', 'amplitude'}
                  or name == 'feather' and node.kind in {'matte', 'ai_redetail'} else
                  'seconds' if name in {'time_seconds', 'time_delta_seconds', 'shard_duration', 'tear_duration'} else

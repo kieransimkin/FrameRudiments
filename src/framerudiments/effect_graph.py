@@ -60,7 +60,7 @@ from .pinned_overlay import OVERLAY_NODE_FIELDS, validate_overlay_node, render_o
 from . import ai_redetail, ai_seeds, sam_matte
 from .effect_graph_transitions import render_transition
 from .layer_transitions import (
-    LAYER_TRANSITION_FIELDS, SHARD_CONTROL_RANGES, TEAR_CONTROL_RANGES,
+    LAYER_TRANSITION_FIELDS, SHARD_CONTROL_RANGES, TEAR_CONTROL_RANGES, FRAGMENT_RANGES,
     layer_transition_control_ranges, validate_layer_transition, render_layer_transition,
 )
 from .gl_transitions import GL_TRANSITION_FIELDS, validate_gl_transition
@@ -102,7 +102,7 @@ CONTROL_TARGETS = {
     'sam_matte': set(),
     'ai_redetail': set(ai_redetail.BOUNDS) | ai_redetail.MASK_FIELDS,
     'optical': {'optic_' + k for k in optics.DEFAULTS},
-    'layer_transition': {'progress', *SHARD_CONTROL_RANGES, *TEAR_CONTROL_RANGES},
+    'layer_transition': {'progress', *SHARD_CONTROL_RANGES, *TEAR_CONTROL_RANGES, *FRAGMENT_RANGES},
     'filter': set(FILTER_CONTROLS),
     'pinned_lut': {'mix'},
     'pinned_overlay': {'mix'},
@@ -441,7 +441,7 @@ class EffectGraph:
                 and node.config.get('transition_style') != 'shooting_star'):
             raise ValueError('star controls require shooting_star transition')
         if (node is not None and node.kind == 'layer_transition'
-                and property_name in SHARD_CONTROL_RANGES.keys() | TEAR_CONTROL_RANGES.keys()
+                and property_name in SHARD_CONTROL_RANGES.keys() | TEAR_CONTROL_RANGES.keys() | FRAGMENT_RANGES.keys()
                 and property_name not in layer_transition_control_ranges(node.config)):
             raise ValueError('unknown or inapplicable layer transition control target')
         if (node is not None and node.kind == 'transition'
