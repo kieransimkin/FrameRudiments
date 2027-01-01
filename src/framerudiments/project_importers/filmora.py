@@ -162,7 +162,7 @@ def source_grade_fields(basic):
     return layer
 
 
-def visual_media_candidate(clip,ref,basic,canvas,resource,*,still_fit=None,numeric_zero_normal=False,retime=None,interpolation=None):
+def visual_media_candidate(clip,ref,basic,canvas,resource,*,still_fit=None,numeric_zero_normal=False,retime=None,interpolation=None,transition=None):
     """Shared typed candidate for a normal source-backed visual clip."""
     width,height=canvas
     clock={"ticks_per_second":TICKS,"timeline_start":clip["tlBegin"],"timeline_end":clip["tlEnd"],
@@ -187,6 +187,8 @@ def visual_media_candidate(clip,ref,basic,canvas,resource,*,still_fit=None,numer
         if layer["type"]!="video-clip":
             raise ValueError("Frame interpolation is only supported on a video source")
         layer["frame_interpolation"]=interpolation["native"]
+    if transition is not None:
+        layer["opacity_envelope"]=transition["native"]
     if "pipBuf" in clip or "pipBufSize" in clip:
         pip=native_pip_candidate(clip,numeric_zero_normal=numeric_zero_normal)
         layer["blend_mode"]=pip["blend_mode"]
@@ -438,7 +440,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None, audio_retime_profile=None, audio_grid_profile=None, audio_effects_profile=None, audio_layout_profile=None, audio_stream_map=None, audio_rate_profile=None, frame_interpolation_profile=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None, audio_retime_profile=None, audio_grid_profile=None, audio_effects_profile=None, audio_layout_profile=None, audio_stream_map=None, audio_rate_profile=None, frame_interpolation_profile=None,transition_profile=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -484,6 +486,10 @@ class FilmoraImporter:
         if frame_interpolation_profile not in (None,*INTERPOLATION_PROFILES):
             return blocked("Unknown FrameRudiments frame-interpolation comparison profile")
         inv["frame_interpolation_profile_candidate"]=frame_interpolation_profile
+        from .filmora_transitions import PROFILE as TRANSITION_PROFILE, FIELDS as TRANSITION_FIELDS, edge_dissolve_candidate
+        if transition_profile not in (None,TRANSITION_PROFILE):
+            return blocked("Unknown Filmora transition comparison profile")
+        inv["transition_profile_candidate"]=transition_profile
         inv["effects_profile_candidate"] = effects_profile
         inv["hdr_profile_candidate"] = hdr_profile
         inv["wheel_profile_candidate"] = wheel_profile
@@ -604,7 +610,7 @@ class FilmoraImporter:
                       "effects_profile":effects_profile}
             compound=CompoundCompiler(timelines,inv,media,pinned_media,profiles=profiles,still_fit=still_fit,
                 numeric_zero_normal=numeric_zero_normal,track_order=nested_track_order,omit_muted_audio=omit_muted_audio,
-                background_profile=compound_background_profile,subtitle_bindings=subtitle_bindings,adjustment_profile=adjustment_profile,retime_profile=retime_profile,audio_retime_profile=audio_retime_profile,frame_interpolation_profile=frame_interpolation_profile)
+                background_profile=compound_background_profile,subtitle_bindings=subtitle_bindings,adjustment_profile=adjustment_profile,retime_profile=retime_profile,audio_retime_profile=audio_retime_profile,frame_interpolation_profile=frame_interpolation_profile,transition_profile=transition_profile)
         tracks = root_timeline["trackInfos"]
         for track_index, track in enumerate(tracks):
             kind = track.get("trackType")
@@ -670,7 +676,7 @@ class FilmoraImporter:
                     except (ValueError,KeyError,TypeError,OverflowError,OSError) as exc:
                         return blocked(f"Compound sequence blocked: {exc}")
                     continue
-                allowed_clip = CLIP_FIELDS | (({"pipBuf", "pipBufSize", "speed", "picSequence"} | OBSERVED_VISUAL_METADATA_FIELDS | INTERPOLATION_FIELDS)
+                allowed_clip = CLIP_FIELDS | (({"pipBuf", "pipBufSize", "speed", "picSequence"} | OBSERVED_VISUAL_METADATA_FIELDS | INTERPOLATION_FIELDS | TRANSITION_FIELDS)
                                               if kind == 1 else AUDIO_METADATA_FIELDS)
                 if (set(clip) - allowed_clip or clip.get("type") != kind
                         or clip.get("streamId") not in ((0,) if kind == 1 else (0, 1))):
@@ -685,13 +691,14 @@ class FilmoraImporter:
                     try:
                         retime=visual_clock_candidate(clip,retime_profile)
                         interpolation=interpolation_candidate(clip,frame_interpolation_profile)
+                        transition=edge_dissolve_candidate(clip,transition_profile,TICKS)
                         visual_profiles[(track_index, clip_index)] = {
                             "basic_effects": default_basic_candidate(
                                     clip, transform_profile=transform_profile, canvas=(width, height),
                                     chroma_profile=chroma_profile, color_profile=color_profile,
                                     tone_curve_profile=tone_curve_profile, hue_curve_profile=hue_curve_profile, sharpen_profile=sharpen_profile, wheel_profile=wheel_profile, hdr_profile=hdr_profile, effects_profile=effects_profile),
                             "metadata": visual_metadata_candidate(clip, root_timeline["timelineId"]),
-                            "retime":retime,"source_interpolation":interpolation}
+                            "retime":retime,"source_interpolation":interpolation,"transition":transition}
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         return blocked(f"Visual clip profile blocked: {exc}")
                 else:
@@ -736,7 +743,8 @@ class FilmoraImporter:
                     try:
                         layer=visual_media_candidate(clip,ref,basic,(width,height),inv["resources"].get(source_id,{}),
                             still_fit=still_fit,numeric_zero_normal=numeric_zero_normal,retime=visual_profiles[(track_index,clip_index)]["retime"],
-                            interpolation=visual_profiles[(track_index,clip_index)]["source_interpolation"])
+                            interpolation=visual_profiles[(track_index,clip_index)]["source_interpolation"],
+                            transition=visual_profiles[(track_index,clip_index)]["transition"])
                     except (ValueError,OSError) as exc:
                         return blocked(f"Visual media candidate blocked: {exc}")
                     video.append((begin,end,track_index,clip_index,layer))

@@ -26,6 +26,7 @@ from .color_wheels import validate_color_wheels, color_wheels
 from .zone_grade import validate_zone_grade, zone_grade
 from .clip_optics import ClipOpticalStack, apply_clip_optics
 from .clip_canvas_fill import ClipCanvasFill
+from .clip_opacity import ClipOpacityEnvelope
 
 
 def media_offset_rational(raw,label):
@@ -387,7 +388,7 @@ class VideoClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "stream", "geometry", "blend_mode", "chroma_key",
-                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "clip_optics", "canvas_fill", "retime", "frame_interpolation"}, "native video clip")
+                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "opacity_envelope", "clip_optics", "canvas_fill", "retime", "frame_interpolation"}, "native video clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -418,6 +419,7 @@ class VideoClipLayer:
                                                   (project.width, project.height))
         animation = cfg.get("geometry", {}).get("animation")
         self.animation = VideoGeometryAnimation.from_spec(animation) if animation is not None else None
+        self.opacity_envelope=ClipOpacityEnvelope(cfg["opacity_envelope"]) if "opacity_envelope" in cfg else None
         streams = probe(self.video.path, ffprobe, timeout=30)["streams"]
         row = next(s for s in streams if s["index"] == self.video.stream_index)
         if any(float(side.get("rotation", 0)) != 0 for side in row.get("side_data_list", [])):
@@ -564,7 +566,11 @@ class VideoClipLayer:
             self._last_optics = effects
         else:
             self.reader.check_unchanged()
-        if self._image is not None:
+        opacity=None
+        if self.opacity_envelope is not None:
+            opacity=self.opacity_envelope.sample(self.clock,time,ctx)
+            self.bounds=self.opacity_envelope.composite(image,self._image,self._origin,opacity)
+        elif self._image is not None:
             image.alpha_composite(self._image, self._origin)
         self.frame_report = {"source_time": str(time), "source_side":side, "source_frame": index,
                              "source_pts": self.video.pts[index],
@@ -573,6 +579,7 @@ class VideoClipLayer:
                              "geometry": placement.document(),
                              "animation_time": str(animation_time) if animation_time is not None else None,
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,
+                             **({"opacity_envelope_value":str(opacity)} if opacity is not None else {}),
                              "source_chroma_key": self.source_key, "source_color_correction": color,
                              "color_animation_time": str(color_time) if color_time is not None else None,
                              "source_tone_curves": self.source_curves.config if self.source_curves else None,

@@ -3664,3 +3664,92 @@ def test_native_linear_blend_exact_boundary():
     assert source_frame_pair(video,F(1,20),F(2,10),source_end=F(2,10),**kwargs)==(0,1,F(1,2))
     assert source_frame_pair(video,F(1,10),F(2,10),source_end=F(2,10),**kwargs)==(1,1,F(0))
     assert source_frame_pair(video,F(1,10),F(2,10),source_end=F(1,10),**kwargs)==(0,0,F(0))
+
+
+def standard_edge_dissolve(begin,end,pre=True):
+    import base64
+    from framerudiments.project_importers.filmora_transitions import RESOURCE,TRANSITION_ID
+    data={3:b"{E7FC0AAA-D8DD-4ff2-B435-B0052E3B28F0}".ljust(64,b"\0"),
+          8:(1 if pre else 2).to_bytes(4,"little"),12:json.dumps(RESOURCE).encode(),80:b"\x01\0\0\0"}
+    return {"display":"Dissolve","id":TRANSITION_ID,"virtualTransitionId":TRANSITION_ID,
+            "type":5,"placeholder":False,"placeholderStatus":0,"includeTrimFrames":False,
+            "thisUId":"0a8a5770-13f1-4ddc-bb61-9e7d75dce606","tlBegin":begin,"tlEnd":end,
+            "userData":[{"key":k,"size":len(v),"data":base64.b64encode(v).decode()} for k,v in data.items()]}
+
+
+@pytest.mark.parametrize("video",[False,True])
+@pytest.mark.parametrize("pre",[False,True])
+def test_filmora_standard_edge_dissolve_real_native_pixels(tmp_path,video,pre):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_transitions import PROFILE
+    original,media=fixture(tmp_path)
+    if video:
+        import subprocess
+        from framerudiments.encoding import binaries
+        try:
+            ffmpeg,_=binaries()
+        except ValueError:
+            pytest.skip("FFmpeg and FFprobe required")
+        media["image"]=tmp_path/"red.mkv"
+        rgb=bytes([255,0,0])*(32*32*3)
+        subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32",
+            "-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",str(media["image"])],input=rgb,check=True,timeout=30)
+    source=tmp_path/"edge.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0]["preTransition" if pre else "postTransition"]=standard_edge_dissolve(0,800000,pre)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media).blockers
+    plan=adapter.compile(source,media,transition_profile=PROFILE)
+    assert not plan.blockers,plan.blockers
+    assert plan.project["layers"][0]["opacity_envelope"]["clock"]=="clip"
+    out=tmp_path/"edge-output"
+    assert publish(plan,out)["output_parity"]=="unverified"
+    for cache in (False,None):
+        comp=Compositor(Project.load(out/"project.json"),layer_cache=cache)
+        try:
+            for frame,expected,weight in ((0,0 if pre else 255,"0" if pre else "1"),(1,128,"1/2"),(0,0 if pre else 255,"0" if pre else "1")):
+                with comp.frame(frame)[0] as image:
+                    assert image.getpixel((16,16))[:3]==(expected,0,0)
+                    assert comp.frame_reports()["filmora-clip-0"]["opacity_envelope_value"]==weight
+        finally:
+            comp.close()
+
+
+@pytest.mark.parametrize("variant",["centered","trim","resource","direction","overlap"])
+def test_filmora_edge_dissolve_rejects_unmapped_variants(variant):
+    from framerudiments.project_importers.filmora_transitions import PROFILE,edge_dissolve_candidate
+    q=standard_edge_dissolve(0,600000)
+    clip={"tlBegin":0,"tlEnd":800000,"preTransition":q}
+    if variant=="centered":
+        q["tlBegin"]=-100000
+    elif variant=="trim":
+        q["includeTrimFrames"]=True
+    elif variant=="resource":
+        q["id"]="unknown"
+    elif variant=="direction":
+        q["userData"][1]["data"]="AgAAAA=="
+    else:
+        clip["postTransition"]=standard_edge_dissolve(400000,800000,False)
+    with pytest.raises(ValueError):
+        edge_dissolve_candidate(clip,PROFILE,10_000_000)
+
+
+def test_native_clip_opacity_beat_clock_and_multiplication():
+    from fractions import Fraction
+    from types import SimpleNamespace
+    from framerudiments.clip_opacity import ClipOpacityEnvelope
+    from framerudiments.video_clip import ClipClock
+    envelope=ClipOpacityEnvelope({"clock":"beat","envelope":{"keys":[{"time":"0","value":"0"},{"time":"2","value":"1"}]}})
+    clock=ClipClock(10,0,20,0,20)
+    weight=envelope.sample(clock,Fraction(1),SimpleNamespace(beat=1))
+    assert weight==Fraction(1,2)
+    with Image.new("RGBA",(1,1),(255,0,0,128)) as tile,Image.new("RGBA",(1,1),(0,0,255,255)) as canvas:
+        envelope.composite(canvas,tile,(0,0),weight)
+        assert canvas.getpixel((0,0))==(64,0,191,255)
