@@ -3598,3 +3598,69 @@ def test_filmora_muted_missing_unit_short_clock_evidence(tmp_path,case):
     with wave.open(str(audio_path),"rb") as stream:
         data=stream.readframes(3840)
         assert data==(struct.pack("<h",123) if stream.getsampwidth()==2 else struct.pack("<i",123<<16))*3840
+
+
+def test_filmora_frame_interpolation_and_proxy_comparison(tmp_path):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_interpolation import PROFILES
+    from framerudiments.project_importers.filmora_retime import PROFILE
+    try:
+        ffmpeg,_=binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe required")
+    original,media=fixture(tmp_path)
+    media["image"]=tmp_path/"source.mkv"
+    rgb=b"".join(bytes([v])*(32*32*3) for v in (0,200,255))
+    subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32",
+        "-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",str(media["image"])],input=rgb,check=True,timeout=30)
+    source=tmp_path/"interp.wfp"
+    proxy=tmp_path/"nonexistent-proxy.mov"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                d=json.loads(raw)
+                d["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(
+                    speed=forward_speed(.75,.08,0,.06),frameInterpType=3,proxyFilename="file:///C:/unmapped/nonexistent-proxy.mov")
+                raw=json.dumps(d)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,retime_profile=PROFILE).blockers
+    for profile,expected in zip(PROFILES,(0,150),strict=True):
+        plan=adapter.compile(source,media,retime_profile=PROFILE,frame_interpolation_profile=profile)
+        assert not plan.blockers,plan.blockers
+        assert plan.project["layers"][0]["frame_interpolation"]==("floor" if expected==0 else "linear-blend")
+        out=tmp_path/profile
+        assert publish(plan,out)["output_parity"]=="unverified"
+        comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+        try:
+            for frame,value in ((0,0),(1,expected),(0,0),(1,expected)):
+                with comp.frame(frame)[0] as image:
+                    assert image.getpixel((16,16))[:3]==(value,)*3
+                    if expected and frame:
+                        assert comp.frame_reports()["filmora-clip-0"]["frame_interpolation"]["weight"]=="3/4"
+        finally:
+            comp.close()
+        assert not proxy.exists()
+
+
+@pytest.mark.parametrize("fields",[{"frameInterpType":1},{"frameInterpType":True},
+    {"proxyFilename":"https://example.com/proxy.mp4"},{"proxyFilename":"file:///a/../b"}])
+def test_filmora_interpolation_rejects_unmapped_metadata(fields):
+    from framerudiments.project_importers.filmora_interpolation import PROFILES,interpolation_candidate
+    with pytest.raises(ValueError):
+        interpolation_candidate(fields,PROFILES[1])
+
+
+def test_native_linear_blend_exact_boundary():
+    from fractions import Fraction as F
+    from types import SimpleNamespace
+    from framerudiments.video_clip import source_frame_pair
+    video=SimpleNamespace(timestamps=(F(0),F(1,10),F(2,10)))
+    kwargs=dict(end_exclusive=False,side="left",mode="linear-blend")
+    assert source_frame_pair(video,F(1,20),F(2,10),source_end=F(2,10),**kwargs)==(0,1,F(1,2))
+    assert source_frame_pair(video,F(1,10),F(2,10),source_end=F(2,10),**kwargs)==(1,1,F(0))
+    assert source_frame_pair(video,F(1,10),F(2,10),source_end=F(1,10),**kwargs)==(0,0,F(0))

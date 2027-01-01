@@ -79,6 +79,9 @@ def main(argv=None):
             cmd.add_argument("--audio-stream-map",type=Path,
                              help="Explicit original source UUID/Filmora streamId to prepared decode receipt bindings")
             cmd.add_argument("--retime-profile",choices=RETIME_PROFILES,help="Explicit affine visual offset candidate and direction")
+            from .filmora_interpolation import PROFILES as INTERPOLATION_PROFILES
+            cmd.add_argument("--frame-interpolation-profile",choices=INTERPOLATION_PROFILES,
+                             help="Explicit unverified Filmora token-3 source interpolation comparison")
             cmd.add_argument("--adjustment-profile",choices=(ADJUSTMENT_PROFILE,),help="Explicit type-8 backdrop optical candidate")
             cmd.add_argument("--subtitle-style-map",type=Path,help="Explicit hash-bound native lyric styles with pinned fonts")
             cmd.add_argument("--compound-background-profile",choices=(BACKGROUND_PROFILE,),
@@ -207,7 +210,7 @@ def main(argv=None):
                 if (args.visual_track_order is not None or args.still_fit is not None or args.numeric_zero_normal
                         or args.audio_tail_silence or args.omit_muted_audio or args.transform_profile is not None
                         or args.chroma_profile is not None or args.color_profile is not None
-                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None or args.frame_grid_reference is not None or args.nested_profile is not None or args.nested_track_order is not None or args.compound_background_profile is not None or args.subtitle_style_map is not None or args.adjustment_profile is not None or args.retime_profile is not None or args.audio_retime_profile is not None or args.audio_grid_profile is not None or args.audio_effects_profile is not None or args.audio_layout_profile is not None or args.audio_stream_map is not None or args.audio_rate_profile is not None):
+                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None or args.frame_grid_reference is not None or args.nested_profile is not None or args.nested_track_order is not None or args.compound_background_profile is not None or args.subtitle_style_map is not None or args.adjustment_profile is not None or args.retime_profile is not None or args.audio_retime_profile is not None or args.audio_grid_profile is not None or args.audio_effects_profile is not None or args.audio_layout_profile is not None or args.audio_stream_map is not None or args.audio_rate_profile is not None or args.frame_interpolation_profile is not None):
                     if adapter.name != "filmora":
                         raise ValueError("This adapter does not support explicit Filmora fit or track order")
                     if args.nested_profile is not None:
@@ -228,6 +231,8 @@ def main(argv=None):
                         options["audio_stream_map"]=args.audio_stream_map
                     if args.audio_rate_profile is not None:
                         options["audio_rate_profile"]=args.audio_rate_profile
+                    if args.frame_interpolation_profile is not None:
+                        options["frame_interpolation_profile"]=args.frame_interpolation_profile
                     if args.retime_profile is not None:
                         options["retime_profile"]=args.retime_profile
                     if args.adjustment_profile is not None:

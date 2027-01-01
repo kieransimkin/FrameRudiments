@@ -106,7 +106,7 @@ def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,back
 
 class CompoundCompiler:
     """Compile child visual sequences once; map paired audio intervals separately."""
-    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None,subtitle_bindings=None,adjustment_profile=None,retime_profile=None,audio_retime_profile=None):
+    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None,subtitle_bindings=None,adjustment_profile=None,retime_profile=None,audio_retime_profile=None,frame_interpolation_profile=None):
         self.timelines={t["timelineId"]:t for t in timelines}
         self.inv=inventory
         self.media=media
@@ -120,6 +120,7 @@ class CompoundCompiler:
         self.adjustment_profile=adjustment_profile
         self.retime_profile=retime_profile
         self.audio_retime_profile=audio_retime_profile
+        self.frame_interpolation_profile=frame_interpolation_profile
         self.omit_muted_audio=omit_muted_audio
         self.cache={}
         self.graph=inventory["nested_timeline_graph"]
@@ -140,6 +141,7 @@ class CompoundCompiler:
     def sequence(self,tid,path):
         from .filmora import CLIP_FIELDS,visual_media_candidate
         from .filmora_basic import OBSERVED_VISUAL_METADATA_FIELDS
+        from .filmora_interpolation import FIELDS as INTERPOLATION_FIELDS, interpolation_candidate
         if tid in path or len(path)>4 or tid not in self.timelines:
             raise ValueError("Compound reference cycle or depth exceeded")
         if tid in self.cache:
@@ -195,7 +197,7 @@ class CompoundCompiler:
                         rows.append((begin,end,i,j,layer))
                     audio.extend(entries)
                     continue
-                allowed=CLIP_FIELDS|(({"pipBuf","pipBufSize","speed","picSequence"}|OBSERVED_VISUAL_METADATA_FIELDS)
+                allowed=CLIP_FIELDS|(({"pipBuf","pipBufSize","speed","picSequence"}|OBSERVED_VISUAL_METADATA_FIELDS|INTERPOLATION_FIELDS)
                   if kind==1 else AUDIO_METADATA_FIELDS)
                 if (set(c)-allowed or c.get("type")!=kind
                         or c.get("streamId") not in ((0,) if kind==1 else (0,1))):
@@ -205,8 +207,11 @@ class CompoundCompiler:
                         raise ValueError("Child image sequence unsupported")
                     basic=default_basic_candidate(c,canvas=canvas,**self.profiles)
                     visual_metadata_candidate(c,tid)
+                    interpolation=interpolation_candidate(c,self.frame_interpolation_profile)
+                    if interpolation is not None:
+                        self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"source_interpolation":interpolation})
                     layer=visual_media_candidate(c,self.media_ref(c),basic,canvas,self.inv["resources"].get(c["sourceUuid"],{}),
-                                                 still_fit=self.still_fit,numeric_zero_normal=self.numeric_zero_normal,retime=retime)
+                                                 still_fit=self.still_fit,numeric_zero_normal=self.numeric_zero_normal,retime=retime,interpolation=interpolation)
                     rows.append((begin,end,i,j,layer))
                 else:
                     audio_defaults_candidate(c,tid)

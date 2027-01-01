@@ -1068,3 +1068,11 @@ output samples, exact duration) and one separately authored varispeed
 candidate (199966 output samples). Source availability, stream decode
 and vendor parity remain independently required; no real source was
 decoded in this implementation step.
+
+### Source interpolation and proxy declarations
+
+Filmora records `frameInterpType` and optional `proxyFilename` on source clips. The observed token `3` is not a proven vendor mapping: `--frame-interpolation-profile token3-floor-comparison` and `--frame-interpolation-profile token3-linear-blend-comparison` explicitly select alternative native comparison hypotheses. Unknown tokens, malformed/remote proxy URIs and unselected profiles block conversion. The proxy declaration is retained as evidence only; the pinned original media map remains the source and the proxy is never opened. This applies to root and nested source clips.
+
+Native `video-clip.frame_interpolation` defaults to `floor`; `linear-blend` samples the adjacent actual decoded presentation timestamps using an exact rational weight before source grading, chroma key and placement. It does not interpolate across the exclusive source trim end, does not invent frames past the verified presentation extent, and holds at the terminal eligible frame. The bounded two-frame cache supports forward and reverse seeks. This is a pixel blend in decoded RGB, not optical-flow synthesis or a claim about Filmora's token semantics. Frame reports retain both frame indices and the rational blend weight.
+
+Metadata-only audits of the supplied project examples found 26 affected Lost Girls clips, all accepted as comparison candidates, and 212 Dmitri My Talisman clips, of which one uses a different, deliberately unsupported token. Native synthetic pixel tests establish the FrameRudiments rendering behaviour; independent Filmora reference measurements remain necessary for vendor parity.

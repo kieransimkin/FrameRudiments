@@ -178,6 +178,29 @@ def source_frame(video, time, end, *, end_exclusive, side="right"):
     return video.frame_at(time, policy="floor", boundary="clamp")
 
 
+def source_frame_pair(video,time,end,*,end_exclusive,source_end,side="right",mode="floor"):
+    """Exact neighbouring PTS sample; never blend beyond the selected trim."""
+    index=source_frame(video,time,end,end_exclusive=end_exclusive,side=side)
+    if index is None:
+        return None
+    if mode=="floor":
+        return index,index,Fraction(0)
+    if mode!="linear-blend":
+        raise ValueError("Unknown native frame interpolation mode")
+    upper=index+1
+    times=video.timestamps
+    if upper>=len(times) or times[upper]>=source_end:
+        return index,index,Fraction(0)
+    fraction=(time-times[index])/(times[upper]-times[index])
+    if not 0<=fraction<=1:
+        raise ValueError("Source interpolation lies outside adjacent PTS")
+    if fraction==0:
+        return index,index,Fraction(0)
+    if fraction==1:
+        return upper,upper,Fraction(0)
+    return index,upper,fraction
+
+
 def fit_scales(source, canvas, fit):
     """Exact dimension ratios; authored fit must be explicit for nonidentity."""
     if any(len(size) != 2 or any(type(v) is not int or v <= 0 for v in size) for size in (source, canvas)):
@@ -364,12 +387,15 @@ class VideoClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "stream", "geometry", "blend_mode", "chroma_key",
-                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "clip_optics", "canvas_fill", "retime"}, "native video clip")
+                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "clip_optics", "canvas_fill", "retime", "frame_interpolation"}, "native video clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
             raise ValueError("Unknown video blend mode")
         self.clock = ClipClock.from_spec(cfg)
+        self.frame_interpolation=cfg.get("frame_interpolation","floor")
+        if self.frame_interpolation not in ("floor","linear-blend"):
+            raise ValueError("Unknown native frame interpolation mode")
         self.asset = project.ref(cfg["asset"])
         ffmpeg, ffprobe = binaries()
         self.ffmpeg = ffmpeg
@@ -410,6 +436,8 @@ class VideoClipLayer:
             source_frame(self.video,time,self.end,end_exclusive=self.exclusive,side=self.clock.source_side())
         self.reader = self.video.sequential_reader(ffmpeg=self.ffmpeg)
         self._last_index = None
+        self._last_sample=None
+        self._blend_frames={}
         self._last_placement = None
         self._last_color = None
         self._keyed_image = None
@@ -419,7 +447,7 @@ class VideoClipLayer:
         self._origin = None
         self.bounds = None
         self.frame_report = None
-        self.evidence = {"source": self.video.document(), "selection": "floor-presentation",
+        self.evidence = {"source": self.video.document(), "selection": "floor-presentation" if self.frame_interpolation=="floor" else "adjacent-pts-linear-blend",
                          "clock": {k: cfg[k] for k in ("ticks_per_second", "timeline_start", "timeline_end",
                                                         "source_in", "source_out")},
                          "output_frame_interval": [first, stop], "retime":cfg.get("retime"),"source_rate":str(self.clock.rate), "display_end": str(self.end),
@@ -457,6 +485,8 @@ class VideoClipLayer:
                     self._origin = None
                     self.bounds = None
                     self._last_index = None
+                    self._last_sample=None
+                    self._clear_blend_frames()
                     self._last_placement = None
                     self._last_color = None
                     self._last_optics = None
@@ -465,13 +495,37 @@ class VideoClipLayer:
         else:
             self.reader.check_unchanged()
 
+    def _clear_blend_frames(self):
+        for frame in self._blend_frames.values():
+            frame.close()
+        self._blend_frames.clear()
+
+    def _read_sample(self,sample):
+        from PIL import Image
+        first,second,weight=sample
+        if self.frame_interpolation=="floor":
+            return self.reader.read(first)
+        # Keep at most the two current neighbours. The existing sequential
+        # decoder remains the sole owner of source presentation indexing.
+        for index in tuple(self._blend_frames):
+            if index not in (first,second):
+                self._blend_frames.pop(index).close()
+        for index in (first,second):
+            if index not in self._blend_frames:
+                self._blend_frames[index]=self.reader.read(index)
+        if first==second:
+            return self._blend_frames[first].copy()
+        return Image.blend(self._blend_frames[first],self._blend_frames[second],float(weight))
+
     def draw(self, image, ctx):
         time=clip_source_time(self.clock,ctx,self.project.fps)
         self.before_draw_time(time)
         side=self.clock.source_side(getattr(ctx,"timeline_side","right"))
-        index = source_frame(self.video,time,self.end,end_exclusive=self.exclusive,side=side)
-        if index is None:
+        sample=source_frame_pair(self.video,time,self.end,end_exclusive=self.exclusive,
+                                 source_end=self.clock.source_end,side=side,mode=self.frame_interpolation)
+        if sample is None:
             return None
+        index=sample[0]
         placement = self.placement
         animation_time = None
         if self.animation:
@@ -482,21 +536,21 @@ class VideoClipLayer:
             color_time = self.color_animation.sample_time(self.clock, time, ctx)
             color = self.color_animation.sample(color,color_time,side=clip_animation_side(self.color_animation.clock,self.clock,ctx))
         effects, effect_times = self.optical_stack.sample(self.clock,time,ctx)
-        if (index != self._last_index or placement != self._last_placement or color != self._last_color
+        if (sample != self._last_sample or placement != self._last_placement or color != self._last_color
                 or effects != self._last_optics):
             if (self.source_key is not None or color is not None or self.source_curves is not None
                     or self.source_hue_curves is not None or self.source_sharpen is not None or self.source_wheels is not None or self.source_zone_grade is not None):
-                if index != self._keyed_index or self._keyed_image is None or color != self._keyed_color:
-                    with self.reader.read(index) as raw, raw.convert("RGBA") as converted:
+                if sample != self._keyed_index or self._keyed_image is None or color != self._keyed_color:
+                    with self._read_sample(sample) as raw, raw.convert("RGBA") as converted:
                         prepared = prepare_source_color(converted,self.source_key,color,self.source_curves,self.source_hue_curves,self.source_sharpen,self.source_wheels,self.source_zone_grade)
                     if self._keyed_image is not None:
                         self._keyed_image.close()
                     self._keyed_image = prepared
-                    self._keyed_index = index
+                    self._keyed_index = sample
                     self._keyed_color = color
                 sampled = self.fill.sample(placement,self._keyed_image)
             else:
-                with self.reader.read(index) as raw, raw.convert("RGBA") as converted:
+                with self._read_sample(sample) as raw, raw.convert("RGBA") as converted:
                     sampled = self.fill.sample(placement,converted)
             sampled = apply_clip_optics(sampled, (self.project.width,self.project.height), effects)
             if self._image is not None:
@@ -504,6 +558,7 @@ class VideoClipLayer:
             self._image, self._origin = sampled if sampled is not None else (None, None)
             self.bounds = transformed_bounds(self._image, *self._origin) if self._image is not None else None
             self._last_index = index
+            self._last_sample=sample
             self._last_placement = placement
             self._last_color = color
             self._last_optics = effects
@@ -512,7 +567,10 @@ class VideoClipLayer:
         if self._image is not None:
             image.alpha_composite(self._image, self._origin)
         self.frame_report = {"source_time": str(time), "source_side":side, "source_frame": index,
-                             "source_pts": self.video.pts[index], "geometry": placement.document(),
+                             "source_pts": self.video.pts[index],
+                             **({"frame_interpolation":{"mode":self.frame_interpolation,"next_frame":sample[1],
+                                 "weight":str(sample[2])}} if self.frame_interpolation!="floor" else {}),
+                             "geometry": placement.document(),
                              "animation_time": str(animation_time) if animation_time is not None else None,
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,
                              "source_chroma_key": self.source_key, "source_color_correction": color,
@@ -539,3 +597,5 @@ class VideoClipLayer:
                 self._keyed_image = None
             self._keyed_index = None
             self._last_index = None
+            self._last_sample=None
+            self._clear_blend_frames()
