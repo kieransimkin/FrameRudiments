@@ -321,3 +321,26 @@ controls, changed feature flags, nonempty LUT paths, altered hue bounds or
 unobserved vignette roundness are rejected instead of being dropped.
 The resulting native adjustment and vignette transfer functions remain
 comparison approximations until measured against Filmora exports.
+
+### Default effects and core/service utilities
+
+Additional installed service descriptors are identified by their exact
+local GUID or unique service name and fingerprinted. The three default
+audio adjustments reuse the existing audio-DAG comparisons (including
+explicit programme/detector branches for ducking). Native optical,
+matte, compositing and layer-style nodes provide the default advanced
+effects, core crop/transform/track-matte/panoramic comparisons, default
+geometric and externally supplied service mattes, flips, motion,
+alpha-plate fill/stroke/shadow, and normal two-source blend/overlay.
+
+A source-matte is explicit for segmentation, custom/AI/text masks and
+track mattes. Background replacement additionally requires the caller's
+second source. Hair segmentation is a matte component only, not a
+comparison of the unidentified vendor hair-rendering kernel. Text and path
+style comparisons apply to an already rendered alpha plate; no
+placeholder font, user path, or background file is opened. Static
+crop-to-fill and transform comparisons permit bounded `--visual-controls`
+overrides for the named geometry controls. Animated source crop/motion
+continues to use the existing native geometry animation infrastructure.
+The unaudited vendor mode enumerations and nondefault controls are not
+claimed; all comparisons remain distinct from WFP and output parity.
