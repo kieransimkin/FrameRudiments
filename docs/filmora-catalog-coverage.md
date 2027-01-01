@@ -211,3 +211,18 @@ the programme and detector. The catalogue master graph declares the
 `clip:programme` and `clip:detector` port names; bind those to the corresponding
 real clip IDs in the mix. Detector audio is audible only if the graph
 explicitly sums it back in. The ordinary mixed input remains available.
+
+Built-in colour filters additionally bind local alpha-only descriptor
+textures using the existing pinned LUT graph node. The Ash-family 64-step
+tiled RGBA tables require fully opaque alpha; 256x1 RGB tables and 256x3
+explicit R/G/B row curves use a native per-channel lookup preserving the
+source alpha. Only descriptor-approved table files are selected, with exact
+local config and asset hashes; no vendor shader is read or executed. The
+catalogue distinguishes single-table comparisons, descriptor-ordered curve
+chains, and partial colour-component comparisons that retain a list of
+unmapped textures. Complex filter/lighting controls remain separate.
+
+Downloaded ContrastTwo uses the same native tiled RGBA table path. Its
+GPUFilter XML must point to the actual local config with a matching GUID,
+one declared Ash-family texture and alpha-only controls; both descriptors
+and the selected LUT are pinned.

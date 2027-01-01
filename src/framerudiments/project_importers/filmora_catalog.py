@@ -255,6 +255,11 @@ def _builtin_groups(app_root):
                     record["descriptors"].append(safe)
                 except (OSError,ValueError,TypeError):
                     record["descriptors"].append({"name":config.name,"unparsed":True})
+            if kind=="video-effect" and item.is_dir():
+                from .filmora_catalog_lut import inspect_builtin_lut
+                recipe=inspect_builtin_lut(item,record["name"])
+                if recipe is not None:
+                    record["asset_recipe"]=recipe
             if kind=="colour-lut-file" and item.is_file() and item.suffix.casefold()==".cube":
                 record["asset_recipe"]={"kind":"builtin-cube-lut","encoding":"cube-3d-red-fastest"}
             rows.append(record)
@@ -320,6 +325,9 @@ def _resource_rows(profile_root):
                     from .filmora_catalog_assets import inspect_asset_recipe
                     for relative in ("Data","All/Data"):
                         recipe=inspect_asset_recipe(pkg/relative)
+                        if recipe is None and typ==83:
+                            from .filmora_catalog_lut import inspect_downloaded_lut
+                            recipe=inspect_downloaded_lut(pkg/relative)
                         if recipe is not None:
                             row["asset_recipe"]={**recipe,"data_directory":relative}
                             break
@@ -480,6 +488,9 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
         return motion_plan(row,install_root=install_root,profile_root=profile_root,canvas=canvas,
                            duration_beats=duration_beats,duration_seconds=duration_seconds,start_beat=start_beat)
     if row.get("native_status")=="requires-local-asset-validation":
+        if row["asset_recipe"]["kind"] in ("builtin-filter-lut","downloaded-filter-lut"):
+            from .filmora_catalog_lut import builtin_lut_graph
+            return builtin_lut_graph(row,install_root,profile_root)
         from .filmora_catalog_assets import native_asset_node
         node=native_asset_node(row,progress,profile_root=profile_root,install_root=install_root)
         return {"nodes":[{"id":"a","type":"source"},node],"output":"result"}
