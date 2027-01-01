@@ -1,4 +1,6 @@
 {
+  "bilateral": {"nodes":[{"id":"plate","type":"source"},{"id":"filter","type":"filter","inputs":["plate"],"filter_type":"bilateral","filter_radius":3,"filter_range_sigma":0.12}],"output":"filter"},
+  "oriented_bilateral": {"nodes":[{"id":"plate","type":"source"},{"id":"filter","type":"filter","inputs":["plate"],"filter_type":"oriented_bilateral","filter_radius":3,"filter_range_sigma":0.12}],"output":"filter"},
   "corner_pin": {"nodes":[{"id":"plate","type":"source"},{"id":"pin","type":"spatial_warp","inputs":["plate"],"warp_type":"corner_pin","warp_top_left":[0.1,0.15],"warp_top_right":[0.9,0.05],"warp_bottom_right":[0.85,0.9],"warp_bottom_left":[0.15,0.8]}],"output":"pin"},
   "path_arrow": {"nodes":[{"id":"plate","type":"source"},{"id":"shape","type":"optical","inputs":["plate"],"optic":"path_arrow","optic_amount":1,"optic_path_width":0.7,"optic_path_height":0.7}],"output":"shape"},
   "path_ellipse": {"nodes":[{"id":"plate","type":"source"},{"id":"shape","type":"optical","inputs":["plate"],"optic":"path_ellipse","optic_amount":1,"optic_path_width":0.7,"optic_path_height":0.7}],"output":"shape"},
