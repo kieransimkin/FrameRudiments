@@ -3753,3 +3753,98 @@ def test_native_clip_opacity_beat_clock_and_multiplication():
     with Image.new("RGBA",(1,1),(255,0,0,128)) as tile,Image.new("RGBA",(1,1),(0,0,255,255)) as canvas:
         envelope.composite(canvas,tile,(0,0),weight)
         assert canvas.getpixel((0,0))==(64,0,191,255)
+
+
+def standard_centered_dissolve(begin,end):
+    q=standard_edge_dissolve(begin,end,False)
+    q["userData"][1]["data"]="AwAAAA=="
+    return q
+
+
+@pytest.mark.parametrize("video",[False,True])
+def test_filmora_centered_dissolve_exact_source_pair(tmp_path,video):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_transitions import CENTERED_PROFILE,PROFILE
+    original,media=fixture(tmp_path)
+    with wave.open(str(media["sound"]),"wb") as out:
+        out.setparams((1,2,48000,0,"NONE","not compressed"))
+        out.writeframes(bytes(11520*2))
+    media["blue"]=tmp_path/"blue.png"
+    Image.new("RGB",(32,32),"blue").save(media["blue"])
+    if video:
+        import subprocess
+        from framerudiments.encoding import binaries
+        try:
+            ffmpeg,_=binaries()
+        except ValueError:
+            pytest.skip("FFmpeg and FFprobe required")
+        for key,color in (("image",(255,0,0)),("blue",(0,0,255))):
+            media[key]=tmp_path/(key+".mkv")
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32",
+                "-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",str(media[key])],
+                input=bytes(color)*(32*32*4),check=True,timeout=30)
+    source=tmp_path/"centered.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("project_info.json"):
+                info=json.loads(raw)
+                info["project_timeline_duration"]=2400000
+                raw=json.dumps(info)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                tracks=doc["timelineInfos"][0]["trackInfos"]
+                first=tracks[0]["clipList"][0]
+                first.update(tlEnd=1200000,outPoint=1200000,postTransition=standard_centered_dissolve(400000,2000000))
+                second={k:v for k,v in first.items() if k!="postTransition"}
+                second.update(thisUId="blue",sourceUuid="blue",tlBegin=1200000,tlEnd=2400000)
+                tracks[0]["clipList"].append(second)
+                tracks[1]["clipList"][0].update(tlEnd=2400000,outPoint=2400000)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,transition_profile=PROFILE).blockers
+    plan=adapter.compile(source,media,transition_profile=CENTERED_PROFILE)
+    assert not plan.blockers,plan.blockers
+    assert len(plan.project["layers"])==1
+    group=plan.project["layers"][0]
+    assert group["type"]=="timeline-group"
+    assert group["source_dissolves"][0]["outside_trim"]=="hold-inward-endpoint"
+    assert group["layers"][0]["source_out"]==1200000 and group["layers"][1]["source_in"]==0
+    out=tmp_path/"centered-output"
+    assert publish(plan,out)["output_parity"]=="unverified"
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n,expected in ((0,(255,0,0)),(1,(255,0,0)),(2,(191,0,64)),(3,(128,0,128)),(4,(64,0,191)),(5,(0,0,255)),(2,(191,0,64))):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((16,16))[:3]==expected
+                evidence=comp.frame_reports()["filmora-clip-0"]
+                if n==2:
+                    assert evidence["source_dissolve"]["progress"]=="1/4"
+                    assert evidence["source_dissolve"]["to_time"]=="3/25"
+                    assert evidence["children"]["source-1"]["source_time"]=="0"
+                if n==4:
+                    assert evidence["source_dissolve"]["from_time"]=="3/25"
+                    assert evidence["source_dissolve"]["from_side"]=="left"
+                    assert evidence["children"]["source-0"]["source_time"]=="3/25"
+    finally:
+        comp.close()
+
+
+@pytest.mark.parametrize("variant",["gap","missing","non_normal","window"])
+def test_centered_dissolve_requires_exact_adjacent_clips(variant):
+    from framerudiments.project_importers.filmora_transitions import CENTERED_PROFILE,transition_candidate,group_centered_dissolves
+    clip={"tlBegin":0,"tlEnd":1200000,"postTransition":standard_centered_dissolve(400000,2000000)}
+    candidate=transition_candidate(clip,CENTERED_PROFILE,10_000_000)
+    rows=[(0,1200000,0,0,{"type":"image-clip"}),(1200000,2400000,0,1,{"type":"image-clip"})]
+    if variant=="gap":
+        rows[1]=(1200001,2400000,0,1,{"type":"image-clip"})
+    elif variant=="missing":
+        rows.pop()
+    elif variant=="non_normal":
+        rows[1][4]["blend_mode"]="multiply"
+    else:
+        rows[1]=(1200000,1600000,0,1,{"type":"image-clip"})
+    with pytest.raises(ValueError):
+        group_centered_dissolves(rows,{(0,0):candidate},(32,32),10_000_000)

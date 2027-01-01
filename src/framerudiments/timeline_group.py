@@ -28,6 +28,7 @@ from .clip_canvas_fill import ClipCanvasFill
 from .effects import transformed_bounds
 from .transforms import MAX_TRANSFORM_PIXELS
 from .effect_graph_blend import composite_blend
+from .source_dissolves import SourceDissolves
 
 MAX_DEPTH=4
 MAX_CHILDREN=64
@@ -39,7 +40,7 @@ class TimelineGroupLayer:
         fields(cfg,{"id","type","ticks_per_second","timeline_start","timeline_end","source_in","source_out",
                     "source_duration_ticks","source_size","layers","geometry","clip_optics","blend_mode",
                     "chroma_key","color_correction","color_animation","tone_curves","hue_curves",
-                    "source_sharpen","color_wheels","zone_grade","canvas_fill","retime"},
+                    "source_sharpen","color_wheels","zone_grade","canvas_fill","retime","source_dissolves"},
                "timeline group")
         if depth>MAX_DEPTH:
             raise ValueError("Timeline group nesting exceeds bound")
@@ -121,6 +122,7 @@ class TimelineGroupLayer:
                 else:
                     layer=(VideoClipLayer if typ=="video-clip" else StillImageClipLayer)(local,child)
                 self.children.append(layer)
+            self.dissolves=SourceDissolves(cfg["source_dissolves"],self.children,self.clock.ticks_per_second) if "source_dissolves" in cfg else None
         except BaseException:
             self.close()
             raise
@@ -130,7 +132,8 @@ class TimelineGroupLayer:
             "source_size":list(self.size),"source_duration_seconds":str(duration),
             "output_frame_interval":[first,stop],"retime":cfg.get("retime"),"source_rate":str(self.clock.rate),"blend_mode":self.blend_mode,
             "geometry":self.placement.document(),"canvas_fill":self.fill.config,"clip_optics":self.optical_stack.config,**self.source_grade_evidence,
-            "children":{x.id:x.evidence for x in self.children}}
+            "children":{x.id:x.evidence for x in self.children},
+            **({"source_dissolves":cfg["source_dissolves"]} if self.dissolves else {})}
 
     def before_draw(self,frame):
         self.before_draw_time(self.clock.source_time(frame,self.project.fps),side=self.clock.source_side())
@@ -142,10 +145,12 @@ class TimelineGroupLayer:
             self.frame_report=None
             self.bounds=None
         else:
+            active=self.dissolves.active(time,side) if self.dissolves else None
             for layer in self.children:
-                child_time=layer.clock.source_time_at(time,side=side)
+                sample,sample_side=SourceDissolves.child_time(layer,time,side,active)
+                child_time=layer.clock.source_time_at(sample,side=sample_side)
                 if isinstance(layer,TimelineGroupLayer):
-                    layer.before_draw_time(child_time,side=layer.clock.source_side(side))
+                    layer.before_draw_time(child_time,side=layer.clock.source_side(sample_side))
                 else:
                     layer.before_draw_time(child_time)
 
@@ -158,9 +163,25 @@ class TimelineGroupLayer:
         # Child sampled clocks use exact seconds, never rounded frame index;
         # beat remains the parent's programme beat for explicit beat envelopes.
         local_ctx=replace(ctx,frame=floor(time*self.project.fps),timeline_time=time,timeline_side=side)
+        active=self.dissolves.active(time,side) if self.dissolves else None
+        transition_report=None
         with Image.new("RGBA",self.size) as canvas:
             for layer in self.children:
-                if layer.blend_mode=="normal":
+                if active is not None and layer is active[3]:
+                    continue
+                if active is not None and layer is active[2]:
+                    begin,end,first,second=active
+                    progress=(time-begin)/(end-begin)
+                    a,aside=SourceDissolves.child_time(first,time,side,active)
+                    b,bside=SourceDissolves.child_time(second,time,side,active)
+                    with Image.new("RGBA",self.size) as left,Image.new("RGBA",self.size) as right:
+                        first.draw(left,replace(local_ctx,timeline_time=a,timeline_side=aside))
+                        second.draw(right,replace(local_ctx,timeline_time=b,timeline_side=bside))
+                        with self.dissolves.blend(left,right,progress) as mixed:
+                            canvas.alpha_composite(mixed)
+                    transition_report={"from":first.id,"to":second.id,"progress":str(progress),
+                        "from_time":str(a),"from_side":aside,"to_time":str(b),"to_side":bside}
+                elif layer.blend_mode=="normal":
                     layer.draw(canvas,local_ctx)
                 else:
                     with Image.new("RGBA",self.size) as scratch:
@@ -194,7 +215,7 @@ class TimelineGroupLayer:
             "visible_bounds":self.bounds,"geometry":placement.document(),"canvas_fill":self.fill.config,"sampled_clip_optics":stages,
             **self.source_grade_evidence,"source_color_correction":color,
             "color_animation_time":str(color_time) if color_time is not None else None,
-            "clip_optics_times":times,"children":{x.id:x.frame_report for x in self.children if x.frame_report is not None}}
+            "clip_optics_times":times,**({"source_dissolve":transition_report} if transition_report is not None else {}),"children":{x.id:x.frame_report for x in self.children if x.frame_report is not None}}
         return self.bounds
 
     def close(self):
