@@ -6,6 +6,11 @@ DanceRudiments motion and StemLab recordings remain independent drivers.
 
 import bisect
 import math
+import re
+from dataclasses import dataclass
+from fractions import Fraction
+
+from .interpolation import hermite
 
 
 def validate_envelope(config, *, minimum=0, maximum=1):
@@ -54,3 +59,107 @@ def sample_envelope(keys, seconds):
     elif a[2] == "smoothstep":
         u = u * u * (3 - 2 * u)
     return a[1] + u * (b[1] - a[1])
+
+
+def exact_rational(raw, label):
+    # Bound user-controlled integer lengths and reject nonfinite values.
+    if type(raw) not in (int, float, str) or (type(raw) is float and not math.isfinite(raw)):
+        raise ValueError(f"{label} needs a finite rational")
+    text = str(raw)
+    if len(text) > 64:
+        raise ValueError(f"{label} exceeds rational precision budget")
+    # Avoid unbounded Fraction exponent expansion. Decimal text from an editor
+    # is represented exactly; fractions with bounded integral terms are valid.
+    if "e" in text.lower():
+        exp = re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE]([+-]?[0-9]{1,2})", text)
+        if exp is None or abs(int(exp.group(1))) > 18:
+            raise ValueError(f"{label} exceeds rational exponent budget")
+    try:
+        value = Fraction(text)
+    except (ValueError, ZeroDivisionError) as exc:
+        raise ValueError(f"{label} needs a finite rational") from exc
+    if abs(value.numerator) > 10**24 or value.denominator > 10**18:
+        raise ValueError(f"{label} exceeds rational precision budget")
+    return value
+
+
+@dataclass(frozen=True)
+class ExactKey:
+    time: Fraction
+    value: Fraction
+    ease: str
+    in_tangent: Fraction | None
+    out_tangent: Fraction | None
+
+
+@dataclass(frozen=True)
+class ExactEnvelope:
+    keys: tuple[ExactKey, ...]
+    times: tuple[Fraction, ...]
+
+    @classmethod
+    def from_spec(cls, spec, *, minimum, maximum):
+        if not isinstance(spec, dict) or set(spec) != {"keys"}:
+            raise ValueError("Exact envelope needs only keys")
+        keys = spec["keys"]
+        if not isinstance(keys, list) or not 1 <= len(keys) <= 128:
+            raise ValueError("Exact envelope needs 1..128 points")
+        result = []
+        for row in keys:
+            if (not isinstance(row, dict) or set(row) - {"time", "value", "ease", "in_tangent", "out_tangent"}
+                    or not {"time", "value"} <= set(row)):
+                raise ValueError("Exact key needs time, value and optional interpolation/tangents")
+            t, v = (exact_rational(row[k], f"key {k}") for k in ("time", "value"))
+            if not 0 <= t <= 86400 or not minimum <= v <= maximum:
+                raise ValueError("Exact key time or value outside bounds")
+            if result and t <= result[-1].time:
+                raise ValueError("Exact key times must strictly increase")
+            ease = row.get("ease", "linear")
+            if ease not in ("linear", "hold", "smoothstep", "hermite"):
+                raise ValueError("Unknown exact key interpolation")
+            tangents = tuple(exact_rational(row[k], k) if k in row else None
+                             for k in ("in_tangent", "out_tangent"))
+            if any(x is not None and abs(x) > 10**8 for x in tangents):
+                raise ValueError("Exact key tangent outside bounds")
+            result.append(ExactKey(t, v, ease, *tangents))
+        if result[0].in_tangent is not None or result[-1].out_tangent is not None:
+            raise ValueError("Endpoint tangents outside the keyed interval are unsupported")
+        # The Bezier control hull is a conservative exact bound on Hermite
+        # segment values. Never silently clamp or discard an authored tangent.
+        for a, b in zip(result, result[1:]):
+            if a.ease == "hermite":
+                if a.out_tangent is None or b.in_tangent is None:
+                    raise ValueError("Hermite segment requires outgoing and incoming tangents")
+                duration = b.time - a.time
+                controls = (a.value + a.out_tangent * duration / 3,
+                            b.value - b.in_tangent * duration / 3)
+                if any(not minimum <= v <= maximum for v in controls):
+                    raise ValueError("Hermite control hull exceeds property bounds")
+            elif a.out_tangent is not None or b.in_tangent is not None:
+                raise ValueError("Non-Hermite segment must not specify tangents")
+        return cls(tuple(result), tuple(k.time for k in result))
+
+    def sample(self, time):
+        if not isinstance(time, Fraction):
+            raise ValueError("Exact envelope sampling requires a rational time")
+        if time <= self.times[0]:
+            return self.keys[0].value
+        if time >= self.times[-1]:
+            return self.keys[-1].value
+        i = bisect.bisect_right(self.times, time) - 1
+        a, b = self.keys[i], self.keys[i + 1]
+        width = b.time - a.time
+        u = (time - a.time) / width
+        if a.ease == "hold":
+            return a.value
+        if a.ease == "hermite":
+            return hermite(a.value, b.value, a.out_tangent * width, b.in_tangent * width, u)
+        if a.ease == "smoothstep":
+            u = u * u * (3 - 2 * u)
+        return a.value + u * (b.value - a.value)
+
+    def document(self):
+        return {"keys": [{"time": str(k.time), "value": str(k.value), "ease": k.ease,
+                          **({"in_tangent": str(k.in_tangent)} if k.in_tangent is not None else {}),
+                          **({"out_tangent": str(k.out_tangent)} if k.out_tangent is not None else {})}
+                         for k in self.keys]}

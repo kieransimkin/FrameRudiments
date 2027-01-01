@@ -79,11 +79,32 @@ video adapter. The layer supports opaque RGB decode, with optional explicit
 - `rotation`: authored degrees counterclockwise about the centered source.
 - `opacity`: 0–1 layer opacity, not an encoded source alpha channel.
 - `expected_source_size`: optional exact coded dimensions verified on load.
+- `animation`: per-channel exact rational keyframes with an explicit
+  `clock`: `clip` (elapsed edit time), `source` (media time including trim),
+  `timeline` (output time), or `beat` (the native beat context).
+
+For example, an authored two-beat fade:
+```json
+{"fit":"contain","animation":{"clock":"beat","channels":{
+  "opacity":{"keys":[{"time":"0","value":"0","ease":"smoothstep"},
+                      {"time":"2","value":"1"}]}}}}
+```
+Channels are scale_x, scale_y, offset_x, offset_y, rotation and opacity.
+Unkeyed channels keep their static values. Imported raw clocks should retain
+their exact time basis, not be snapped to the project's musical grid.
+Native envelopes accept integer, decimal or rational values, clamp only
+outside the keyed time interval, and support hold, linear, smoothstep and
+explicit cubic Hermite interpolation. Hermite tangents are property units
+per clock unit; outgoing and incoming tangents are required. A conservative
+exact control-hull bound rejects potentially out-of-range geometry.
+Sampling converts rational values to floats only at the native raster
+transform.
 
 The native associated-alpha affine renderer clips allocation to the visible
-canvas; only one transformed tile is cached per source ordinal. Non-square
+canvas; one transformed tile is cached per source ordinal and sampled
+placement. Changes in animated geometry do not restart the source decoder. Non-square
 known pixel aspect ratios and nonzero container display rotations are not
-silently compensated. Color transforms, animated geometry, source audio,
+silently compensated. Color transforms, encoded source alpha/audio,
 retiming and reduced adaptive preview require separate authored mappings. The bounded sequential decoder uses one owned FFmpeg process and one cached
 source frame per active clip; repeated samples reuse the frame, backward seeks
 restart by exact ordinal, and inactive clips release their decoders. It writes
