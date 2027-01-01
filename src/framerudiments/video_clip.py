@@ -76,9 +76,20 @@ class ClipClock:
         if type(frame) is not int or frame < 0:
             raise ValueError("Output frame must be a nonnegative integer")
         t = Fraction(frame, 1) / _rate(fps)
-        if not self.begin <= t < self.end:
+        return self.source_time_at(t)
+
+    def source_time_at(self,t):
+        """Exact local sequence time, including fractional nested frame positions."""
+        if not isinstance(t,Fraction) or t<0:
+            raise ValueError("Clip local time must be a nonnegative exact rational")
+        if not self.begin<=t<self.end:
             return None
-        return self.source_begin + (t - self.begin)
+        return self.source_begin+(t-self.begin)
+
+
+def clip_source_time(clock,ctx,fps):
+    local=getattr(ctx,"timeline_time",None)
+    return clock.source_time(ctx.frame,fps) if local is None else clock.source_time_at(local)
 
 
 def display_end(video, streams):
@@ -335,13 +346,13 @@ class VideoClipLayer:
         self.end, self.exclusive = display_end(self.video, streams)
         first, stop = self.clock.frame_interval(project.fps, output_limit=project.frame_count if getattr(project,"explicit_output_grid",False) else None,
             output_limit_slack=getattr(project,"_time_sampling_factor",1))
-        if first >= stop or stop > project.frame_count:
+        if (first>=stop and not getattr(project,"fractional_timeline_sampling",False)) or stop>project.frame_count:
             raise ValueError("Video clip must cover output frames within the native programme")
         if self.clock.source_end > self.end and self.exclusive:
             raise ValueError("Video source trim exceeds the verified display extent")
-        for n in (first, stop - 1):
-            source_frame(self.video, self.clock.source_time(n, project.fps), self.end,
-                         end_exclusive=self.exclusive)
+        times=(self.clock.source_time(first,project.fps),self.clock.source_time(stop-1,project.fps)) if first<stop else (self.clock.source_begin,)
+        for time in times:
+            source_frame(self.video,time,self.end,end_exclusive=self.exclusive)
         self.reader = self.video.sequential_reader(ffmpeg=self.ffmpeg)
         self._last_index = None
         self._last_placement = None
@@ -372,7 +383,10 @@ class VideoClipLayer:
 
     def before_draw(self, frame):
         """Release inactive decoders even if native layer pixels are cache hits."""
-        if self.clock.source_time(frame, self.project.fps) is None:
+        self.before_draw_time(self.clock.source_time(frame,self.project.fps))
+
+    def before_draw_time(self,time):
+        if time is None:
             if self._last_index is not None:
                 try:
                     self.reader.reset()
@@ -396,8 +410,8 @@ class VideoClipLayer:
             self.reader.check_unchanged()
 
     def draw(self, image, ctx):
-        self.before_draw(ctx.frame)
-        time = self.clock.source_time(ctx.frame, self.project.fps)
+        time=clip_source_time(self.clock,ctx,self.project.fps)
+        self.before_draw_time(time)
         index = source_frame(self.video, time, self.end, end_exclusive=self.exclusive)
         if index is None:
             return None

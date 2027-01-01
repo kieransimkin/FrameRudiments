@@ -102,6 +102,8 @@ def _read(source):
                  "ticks_per_second": TICKS, "timeline_count": len(timelines), "tracks": tracks}
     inventory.update(inventory_details(info, document, timelines, tracks, TICKS, MAX_CLIPS))
     inventory["observed_project_profiles"] = observed_project_profiles(document, timelines, inventory)
+    from .filmora_nested import nested_timeline_graph
+    inventory["nested_timeline_graph"] = nested_timeline_graph(document,timelines)
     return before, inventory, document, timelines
 
 

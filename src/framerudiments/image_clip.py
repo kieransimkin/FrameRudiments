@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image, ImageColor
 
 from .io import fields, sha256
-from .video_clip import ClipClock, VideoPlacement, VideoGeometryAnimation, validate_source_key, prepare_source_color
+from .video_clip import ClipClock, VideoPlacement, VideoGeometryAnimation, validate_source_key, prepare_source_color, clip_source_time
 from .effect_graph_blend import BLEND_MODES
 from .effect_graph_mattes import chroma_key
 from .color_correction import ColorCorrectionAnimation, validate_color_correction
@@ -88,7 +88,7 @@ class StillImageClipLayer:
                 raise ValueError("Image clip fill exceeds bounded canvas size")
         first, stop = self.clock.frame_interval(project.fps, output_limit=project.frame_count if getattr(project,"explicit_output_grid",False) else None,
             output_limit_slack=getattr(project,"_time_sampling_factor",1))
-        if first >= stop or stop > project.frame_count:
+        if (first>=stop and not getattr(project,"fractional_timeline_sampling",False)) or stop>project.frame_count:
             raise ValueError("Image clip must cover output frames within the native programme")
         self._source = None
         self._tile = None
@@ -145,7 +145,10 @@ class StillImageClipLayer:
         self._source = image
 
     def before_draw(self, frame):
-        if self.clock.source_time(frame, self.project.fps) is None:
+        self.before_draw_time(self.clock.source_time(frame,self.project.fps))
+
+    def before_draw_time(self,time):
+        if time is None:
             self._release()
             self.frame_report = None
         else:
@@ -184,8 +187,8 @@ class StillImageClipLayer:
             raise
 
     def draw(self, image, ctx):
-        self.before_draw(ctx.frame)
-        time = self.clock.source_time(ctx.frame, self.project.fps)
+        time=clip_source_time(self.clock,ctx,self.project.fps)
+        self.before_draw_time(time)
         if time is None:
             return None
         if self._source is None:

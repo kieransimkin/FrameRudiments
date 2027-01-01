@@ -972,3 +972,21 @@ Temporal supersampling uses the explicit video frame count times the exact
 subframe factor, while audio remains on its original sample clock. An
 explicit longer grid can expose the existing background beyond authored
 clip coverage, not an invented final-frame hold.
+
+
+### Native isolated timeline groups
+
+A `timeline-group` layer uses the same exact ticks-per-second,
+timeline_start/end and source_in/out clip clock as image/video clips.
+It additionally declares source_duration_ticks, source_size and ordered
+native image/video/timeline-group layers. Its children compose against
+a transparent sequence-sized surface; nested local time is an exact
+rational and is not rounded to a local output frame. The group's affine
+geometry (including animated controls), opacity and clip optics apply
+after the isolated composition. Child blend modes are evaluated within
+the group; the parent initially supports normal blend. Explicit beat
+envelopes continue to use the programme beat. Audio is not inferred:
+nested audio must be represented separately in the mix contract.
+The group is bounded to depth four, 64 aggregate child instances and
+33,554,432 aggregate sequence pixels. Inactive descendant decoders are
+released and source pins checked even when a cached group raster is used.
