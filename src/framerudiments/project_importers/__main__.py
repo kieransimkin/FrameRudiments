@@ -48,6 +48,9 @@ def main(argv=None):
             from .filmora_sharpen import PROFILE as SHARP_PROFILE
             from .filmora_wheels import PROFILE as WHEEL_PROFILE
             from .filmora_hdr import PROFILE as HDR_PROFILE
+            from .filmora_effects import PROFILE as EFFECTS_PROFILE
+            cmd.add_argument("--effects-profile", choices=(EFFECTS_PROFILE,),
+                             help="Explicit ordered post-placement static optical effect candidate")
             cmd.add_argument("--hdr-profile", choices=(HDR_PROFILE,),
                              help="Explicit SDR log-luminance zone grading candidate")
             cmd.add_argument("--wheel-profile", choices=(WHEEL_PROFILE,),
@@ -135,7 +138,7 @@ def main(argv=None):
                 if (args.visual_track_order is not None or args.still_fit is not None or args.numeric_zero_normal
                         or args.audio_tail_silence or args.omit_muted_audio or args.transform_profile is not None
                         or args.chroma_profile is not None or args.color_profile is not None
-                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None):
+                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None):
                     if adapter.name != "filmora":
                         raise ValueError("This adapter does not support explicit Filmora fit or track order")
                     if args.visual_track_order is not None:
@@ -147,6 +150,8 @@ def main(argv=None):
                         options["still_fit"] = args.still_fit
                     if args.numeric_zero_normal:
                         options["numeric_zero_normal"] = True
+                    if args.effects_profile is not None:
+                        options["effects_profile"] = args.effects_profile
                     if args.hdr_profile is not None:
                         options["hdr_profile"] = args.hdr_profile
                     if args.wheel_profile is not None:

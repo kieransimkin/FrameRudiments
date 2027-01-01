@@ -108,7 +108,7 @@ def crop_profile(effect):
             "parameter_names": names("paramList"), "curve_names": names("paramMapList")}
 
 
-def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None):
+def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None):
     chains = clip.get("effectChainList", [])
     if chains == []:
         return {"profile": "no-effect-chain", "payload_sha256": _digest(chains)}
@@ -124,6 +124,7 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
     inactive_color = []
     wheels = None
     hdr = None
+    clip_effects = []
     for index, chain in enumerate(chains):
         if not isinstance(chain, dict) or set(chain) != {"name", "effectList"}:
             raise ValueError("Unknown effect-chain metadata")
@@ -195,6 +196,16 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
                     rgb_curves = rgb_curve_candidate(effect)
                 else:
                     raise ValueError("Unmapped Color effect or unsupported Color-chain order")
+        elif index > 0 and name == "Effect" and effects_profile is not None and chain["effectList"] != []:
+            from .filmora_effects import PROFILE as EFFECTS_PROFILE, effect_candidate
+            from ..clip_optics import validate_clip_optics
+            effects=chain["effectList"]
+            if effects_profile!=EFFECTS_PROFILE or not isinstance(effects,list) or not 1<=len(effects)<=16:
+                raise ValueError("Unknown visual effect candidate or chain length")
+            if any(ch["name"] in ("Color","BasicFollow") and ch["effectList"] for ch in chains[index+1:]):
+                raise ValueError("Unsupported post-placement effect ordering")
+            clip_effects=[effect_candidate(effect,canvas) for effect in effects]
+            validate_clip_optics([e["native"] for e in clip_effects if e["native"] is not None],canvas)
         elif index > 0 and name in {"Effect", "Color", "BasicFollow", "Mask", "_wes_hold_effectchain_"}:
             if chain["effectList"] != []:
                 raise ValueError("Nonempty other effect chain requires mapping")
@@ -212,7 +223,8 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
             **({"sharpen": sharpen} if sharpen is not None else {}),
             **({"inactive_color": inactive_color} if inactive_color else {}),
             **({"color_wheels": wheels} if wheels is not None else {}),
-            **({"zone_grade": hdr} if hdr is not None else {})}
+            **({"zone_grade": hdr} if hdr is not None else {}),
+            **({"clip_effects": clip_effects} if clip_effects else {})}
 
 
 def _disabled_ai(value, expected):
