@@ -273,6 +273,11 @@ def _builtin_groups(app_root):
                 recipe=inspect_nested(item,record["name"])
                 if recipe is not None:
                     record["nested_recipe"]=recipe
+            if kind=="colour-lut-preset" and item.is_dir():
+                from .filmora_catalog_colour_presets import inspect_colour_preset
+                recipe=inspect_colour_preset(item,record["name"])
+                if recipe is not None:
+                    record["colour_preset_recipe"]=recipe
             if kind=="audio-transition" and item.is_dir():
                 from .filmora_catalog_audio_transitions import inspect_audio_transition
                 recipe=inspect_audio_transition(item,record["name"])
@@ -455,6 +460,9 @@ def annotate_native_comparisons(report):
               and identity in SHADER_MOTION_COMPARISONS):
             row.update(native_status="native-comparison",native_kind="shader-motion-optical",
                        native_style=SHADER_MOTION_COMPARISONS[identity],wfp_binding="not-observed",output_parity="unverified")
+        elif row.get("colour_preset_recipe"):
+            row.update(native_status="requires-local-colour-preset-descriptor",native_kind="colour-preset-graph",
+                       wfp_binding="not-observed",output_parity="unverified")
         elif row.get("audio_transition_recipe"):
             row.update(native_status="requires-local-audio-transition-descriptor",native_kind="audio-transition-graph",
                        wfp_binding="not-observed",output_parity="unverified")
@@ -533,11 +541,14 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
                           duration_seconds=None,start_beat=0,canvas=(1920,1080),audio_channels=2,bpm=None,visual_controls=None):
     """Generate a native EffectGraph, not a separate execution system."""
     candidates=[row for row in report.get("entries",[]) if row.get("key")==key]
-    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference","requires-local-visual-descriptor","requires-local-control-descriptor","requires-local-preset-descriptor","requires-mask-input","requires-local-nested-descriptor","requires-local-audio-transition-descriptor"):
+    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference","requires-local-visual-descriptor","requires-local-control-descriptor","requires-local-preset-descriptor","requires-mask-input","requires-local-nested-descriptor","requires-local-audio-transition-descriptor","requires-local-colour-preset-descriptor"):
         raise ValueError("No asset-independent native catalogue comparison is registered")
     row=candidates[0]
     if type(progress) not in (int,float) or not 0<=progress<=1:
         raise ValueError("Native catalogue preview progress must be in [0,1]")
+    if row.get("native_status")=="requires-local-colour-preset-descriptor":
+        from .filmora_catalog_colour_presets import colour_preset_graph
+        return colour_preset_graph(row,install_root=install_root)
     if row.get("native_status")=="requires-local-audio-transition-descriptor":
         from .filmora_catalog_audio_transitions import transition_graph
         return transition_graph(row,install_root=install_root,rate=sample_rate,channels=audio_channels,bpm=bpm,
