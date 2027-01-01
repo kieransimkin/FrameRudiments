@@ -3967,3 +3967,114 @@ def test_filmora_centered_audio_transition_only_omitted_when_muted(tmp_path,vari
     out=tmp_path/"muted-centered-output"
     assert publish(plan,out)["output_parity"]=="unverified"
     assert not (out/"audio-mix.wav").exists()
+
+
+def filmora_optical_transition(identity,begin,end,direction):
+    import base64
+    from framerudiments.project_importers.filmora_transitions import OPTICAL_RESOURCES
+    display,_,marker,resource=OPTICAL_RESOURCES[identity]
+    data={3:marker.ljust(64,b"\0"),8:direction.to_bytes(4,"little"),12:json.dumps(resource).encode(),80:b"\x01\0\0\0"}
+    return {"display":display,"id":identity,"virtualTransitionId":identity,"type":5,"placeholder":False,
+            "placeholderStatus":0,"includeTrimFrames":False,"thisUId":"0a8a5770-13f1-4ddc-bb61-9e7d75dce606",
+            "tlBegin":begin,"tlEnd":end,"userData":[{"key":k,"size":len(v),"data":base64.b64encode(v).decode()} for k,v in data.items()]}
+
+
+@pytest.mark.parametrize("identity",["525A2F77-AE65-4D88-8E86-B2D25E63D4B3","A8A82DED-3417-46B3-A6F0-0EAE189F53BB",
+    "0F5A6C6F-8359-4ECD-B828-B5ACEF9155BE","DD893BBE-B3E6-4702-848B-27F44C9871C9","0987B8A4-3D48-4EFF-933C-4378A1F518FE"])
+def test_filmora_optical_centered_transition_native_full_frame(tmp_path,identity):
+    from PIL import ImageDraw
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.effect_graph_transitions import render_transition
+    from framerudiments.project_importers.filmora_transitions import OPTICAL_PROFILE,CENTERED_PROFILE,OPTICAL_RESOURCES
+    original,media=fixture(tmp_path)
+    with wave.open(str(media["sound"]),"wb") as out:
+        out.setparams((1,2,48000,0,"NONE","not compressed"))
+        out.writeframes(bytes(7680*2))
+    media["second"]=tmp_path/"second.png"
+    with Image.new("RGB",(32,32),"red") as first, Image.new("RGB",(32,32),"blue") as second:
+        ImageDraw.Draw(first).rectangle((0,0,13,20),fill="white")
+        ImageDraw.Draw(second).rectangle((18,8,30,25),fill="yellow")
+        first.save(media["image"])
+        second.save(media["second"])
+    source=tmp_path/"optical-centered.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("project_info.json"):
+                info=json.loads(raw)
+                info["project_timeline_duration"]=1600000
+                raw=json.dumps(info)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                tracks=doc["timelineInfos"][0]["trackInfos"]
+                first=tracks[0]["clipList"][0]
+                second=dict(first,thisUId="second",sourceUuid="second",tlBegin=800000,tlEnd=1600000)
+                first["postTransition"]=filmora_optical_transition(identity,400000,1200000,3)
+                tracks[0]["clipList"].append(second)
+                tracks[1]["clipList"][0].update(tlEnd=1600000,outPoint=1600000)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,transition_profile=CENTERED_PROFILE).blockers
+    plan=adapter.compile(source,media,transition_profile=OPTICAL_PROFILE)
+    assert not plan.blockers,plan.blockers
+    style=OPTICAL_RESOURCES[identity][1]
+    assert plan.project["layers"][0]["source_dissolves"][0]["style"]==style
+    out=tmp_path/"optical-center-out"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        with Image.open(media["image"]) as a,Image.open(media["second"]) as b,\
+                a.convert("RGBA") as aa,b.convert("RGBA") as bb,render_transition(aa,bb,{"transition_style":style,"progress":.5}) as expected,\
+                Image.new("RGBA",(32,32),"black") as composed:
+            composed.alpha_composite(expected)
+            with comp.frame(2)[0] as actual:
+                assert actual.convert("RGB").tobytes()==composed.convert("RGB").tobytes()
+            report=comp.frame_reports()["filmora-clip-0"]["source_dissolve"]
+            assert report["style"]==style and report["progress"]=="1/2"
+    finally:
+        comp.close()
+
+
+@pytest.mark.parametrize("pre",[True,False])
+def test_filmora_optical_edge_transition_transparent_counterpart(tmp_path,pre):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.effect_graph_transitions import render_transition
+    from framerudiments.project_importers.filmora_transitions import OPTICAL_PROFILE
+    original,media=fixture(tmp_path)
+    source=tmp_path/"optical-edge.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                clip=doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0]
+                clip["preTransition" if pre else "postTransition"]=filmora_optical_transition("0987B8A4-3D48-4EFF-933C-4378A1F518FE",0,800000,1 if pre else 2)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    plan=importer_for(source).compile(source,media,transition_profile=OPTICAL_PROFILE)
+    assert not plan.blockers,plan.blockers
+    out=tmp_path/"optical-edge-out"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        with Image.new("RGBA",(32,32),"red") as plate,Image.new("RGBA",(32,32)) as blank,Image.new("RGBA",(32,32),"black") as expected:
+            with render_transition(blank if pre else plate,plate if pre else blank,{"transition_style":"cross_zoom","progress":.5}) as blend:
+                expected.alpha_composite(blend)
+            with comp.frame(1)[0] as actual:
+                assert actual.convert("RGB").tobytes()==expected.convert("RGB").tobytes()
+            report=comp.frame_reports()["filmora-clip-0"]["source_dissolve"]
+            assert report["style"]=="cross_zoom" and report["progress"]=="1/2"
+            assert report["from" if pre else "to"] is None
+    finally:
+        comp.close()
+
+
+def test_filmora_optical_transition_unknown_resource_rejected():
+    from framerudiments.project_importers.filmora_transitions import OPTICAL_PROFILE,transition_candidate
+    q=filmora_optical_transition("525A2F77-AE65-4D88-8E86-B2D25E63D4B3",400000,1200000,3)
+    q["userData"][2]["data"]="e30="
+    with pytest.raises(ValueError):
+        transition_candidate({"tlBegin":0,"tlEnd":800000,"postTransition":q},OPTICAL_PROFILE,10_000_000)

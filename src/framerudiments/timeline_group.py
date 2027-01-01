@@ -167,20 +167,23 @@ class TimelineGroupLayer:
         transition_report=None
         with Image.new("RGBA",self.size) as canvas:
             for layer in self.children:
-                if active is not None and layer is active[3]:
+                if active is not None and active[2] is not None and layer is active[3]:
                     continue
-                if active is not None and layer is active[2]:
-                    begin,end,first,second=active
+                if active is not None and layer is (active[2] or active[3]):
+                    begin,end,first,second,style=active
                     progress=(time-begin)/(end-begin)
-                    a,aside=SourceDissolves.child_time(first,time,side,active)
-                    b,bside=SourceDissolves.child_time(second,time,side,active)
+                    a,aside=SourceDissolves.child_time(first,time,side,active) if first is not None else (None,None)
+                    b,bside=SourceDissolves.child_time(second,time,side,active) if second is not None else (None,None)
                     with Image.new("RGBA",self.size) as left,Image.new("RGBA",self.size) as right:
-                        first.draw(left,replace(local_ctx,timeline_time=a,timeline_side=aside))
-                        second.draw(right,replace(local_ctx,timeline_time=b,timeline_side=bside))
-                        with self.dissolves.blend(left,right,progress) as mixed:
+                        if first is not None:
+                            first.draw(left,replace(local_ctx,timeline_time=a,timeline_side=aside))
+                        if second is not None:
+                            second.draw(right,replace(local_ctx,timeline_time=b,timeline_side=bside))
+                        with self.dissolves.blend(left,right,progress,style) as mixed:
                             canvas.alpha_composite(mixed)
-                    transition_report={"from":first.id,"to":second.id,"progress":str(progress),
-                        "from_time":str(a),"from_side":aside,"to_time":str(b),"to_side":bside}
+                    transition_report={"from":first.id if first is not None else None,"to":second.id if second is not None else None,
+                        "progress":str(progress),"style":style,"from_time":str(a) if a is not None else None,
+                        "from_side":aside,"to_time":str(b) if b is not None else None,"to_side":bside}
                 elif layer.blend_mode=="normal":
                     layer.draw(canvas,local_ctx)
                 else:
