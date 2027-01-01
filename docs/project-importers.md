@@ -742,3 +742,23 @@ frame position 15599.000004, exported 15600. The exports have different
 audio sample-rate/length evidence; matching reference video frames does
 not establish reference audio parity or authorize resampling. Exact
 programme audio sample and source conform requirements remain in place.
+
+
+### Explicit Filmora compound dependency inventory
+
+Inspection now includes `nested_timeline_graph`: directed type-6 visual
+and type-16 audio occurrences are recorded independently with their exact
+parent intervals, child source intervals and offsets, checked against
+observed child extents. Matching pairs, missing/dangling references,
+duplicate timeline IDs and cycles are explicit. Reachability is restricted
+to those direct compound links; title/template timelines are not inferred
+from graph absence or discarded.
+
+Dmitri has 25 timelines, four matched visual/audio compound occurrences
+(eight edges), root 38 with directly reached 40, 42, 43 and 62, and
+20 other timelines not directly reached. No explicit compound graph
+error was found. Lost Girls has one timeline and no compound edges.
+The native isolated timeline-group renderer now supports fractional
+child source times and parent geometry, but automatic compilation of
+Filmora compound graphs (including parent effect chains, audio, and
+title/template references) still requires evidence-backed mapping.

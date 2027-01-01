@@ -1,0 +1,157 @@
+"""Isolated visual sequence clips with exact local source clocks.
+
+Audio has a separate native mix contract; this group never infers audio,
+speed or editor-specific graph flattening. Each occurrence owns its children.
+"""
+from copy import copy
+from dataclasses import replace
+from fractions import Fraction
+from math import ceil, floor
+
+from PIL import Image
+
+from .io import fields, integer
+from .video_clip import ClipClock, VideoPlacement, VideoGeometryAnimation, clip_source_time, VideoClipLayer
+from .image_clip import StillImageClipLayer
+from .clip_optics import ClipOpticalStack, apply_clip_optics
+from .effects import transformed_bounds
+from .transforms import MAX_TRANSFORM_PIXELS
+from .effect_graph_blend import composite_blend
+
+MAX_DEPTH=4
+MAX_CHILDREN=64
+MAX_GROUP_PIXELS=33_554_432
+
+
+class TimelineGroupLayer:
+    def __init__(self,project,cfg,*,depth=1,budget=None):
+        fields(cfg,{"id","type","ticks_per_second","timeline_start","timeline_end","source_in","source_out",
+                    "source_duration_ticks","source_size","layers","geometry","clip_optics","blend_mode"},
+               "timeline group")
+        if depth>MAX_DEPTH:
+            raise ValueError("Timeline group nesting exceeds bound")
+        self.project,self.cfg,self.id,self.motion=project,cfg,cfg["id"],None
+        self.blend_mode=cfg.get("blend_mode","normal")
+        if self.blend_mode!="normal":
+            raise ValueError("Timeline group parent currently requires normal blend")
+        self.clock=ClipClock(*(cfg[k] for k in ("ticks_per_second","timeline_start","timeline_end","source_in","source_out")))
+        first,stop=self.clock.frame_interval(project.fps,output_limit=project.frame_count
+            if getattr(project,"explicit_output_grid",False) else None,
+            output_limit_slack=getattr(project,"_time_sampling_factor",1))
+        if (first>=stop and not getattr(project,"fractional_timeline_sampling",False)) or stop>project.frame_count:
+            raise ValueError("Timeline group must cover output frames within its parent")
+        duration=Fraction(integer(cfg["source_duration_ticks"],"sequence duration ticks",minimum=1,
+            maximum=86400*self.clock.ticks_per_second),self.clock.ticks_per_second)
+        if self.clock.source_end>duration:
+            raise ValueError("Timeline group source trim exceeds declared sequence duration")
+        size=cfg["source_size"]
+        if not isinstance(size,list) or len(size)!=2:
+            raise ValueError("Timeline group requires source canvas dimensions")
+        self.size=tuple(integer(v,"sequence dimension",minimum=16,maximum=7680) for v in size)
+        if any(v%2 for v in self.size) or self.size[0]*self.size[1]>MAX_TRANSFORM_PIXELS:
+            raise ValueError("Invalid or oversized sequence canvas")
+        children=cfg["layers"]
+        if not isinstance(children,list) or not 1<=len(children)<=MAX_CHILDREN:
+            raise ValueError("Timeline group requires bounded ordered child layers")
+        budget=budget if budget is not None else {"children":0,"pixels":0}
+        budget["children"]+=len(children)
+        budget["pixels"]+=self.size[0]*self.size[1]
+        if budget["children"]>MAX_CHILDREN or budget["pixels"]>MAX_GROUP_PIXELS:
+            raise ValueError("Nested sequence exceeds aggregate render budget")
+        canvas=(project.width,project.height)
+        self.placement=VideoPlacement.from_spec(cfg.get("geometry",{}),self.size,canvas)
+        animation=cfg.get("geometry",{}).get("animation")
+        self.animation=VideoGeometryAnimation.from_spec(animation) if animation is not None else None
+        self.optical_stack=ClipOpticalStack(cfg.get("clip_optics",[]),canvas)
+        local=copy(project)
+        local.width,local.height=self.size
+        local.duration=duration
+        local.frame_count=ceil(duration*project.fps)
+        local.explicit_output_grid=False
+        local.fractional_timeline_sampling=True
+        self.children=[]
+        seen=set()
+        try:
+            for child in children:
+                if not isinstance(child,dict) or not isinstance(child.get("id"),str) or child["id"] in seen:
+                    raise ValueError("Timeline group has duplicate/invalid child layer identity")
+                seen.add(child["id"])
+                typ=child.get("type")
+                if typ not in ("image-clip","video-clip","timeline-group"):
+                    raise ValueError("Timeline group requires native timed child clips")
+                clock=ClipClock(*(child[k] for k in ("ticks_per_second","timeline_start","timeline_end","source_in","source_out")))
+                if clock.end>duration:
+                    raise ValueError("Child clip exceeds declared sequence duration")
+                if typ=="timeline-group":
+                    layer=TimelineGroupLayer(local,child,depth=depth+1,budget=budget)
+                else:
+                    layer=(VideoClipLayer if typ=="video-clip" else StillImageClipLayer)(local,child)
+                self.children.append(layer)
+        except BaseException:
+            self.close()
+            raise
+        self.frame_report=None
+        self.bounds=None
+        self.evidence={"clock":{k:cfg[k] for k in ("ticks_per_second","timeline_start","timeline_end","source_in","source_out")},
+            "source_size":list(self.size),"source_duration_seconds":str(duration),
+            "output_frame_interval":[first,stop],"blend_mode":self.blend_mode,
+            "geometry":self.placement.document(),"clip_optics":self.optical_stack.config,
+            "children":{x.id:x.evidence for x in self.children}}
+
+    def before_draw(self,frame):
+        self.before_draw_time(self.clock.source_time(frame,self.project.fps))
+
+    def before_draw_time(self,time):
+        if time is None:
+            for layer in self.children:
+                layer.before_draw_time(None)
+            self.frame_report=None
+            self.bounds=None
+        else:
+            for layer in self.children:
+                layer.before_draw_time(layer.clock.source_time_at(time))
+
+    def draw(self,image,ctx):
+        time=clip_source_time(self.clock,ctx,self.project.fps)
+        self.before_draw_time(time)
+        if time is None:
+            return None
+        # Child sampled clocks use exact seconds, never rounded frame index;
+        # beat remains the parent's programme beat for explicit beat envelopes.
+        local_ctx=replace(ctx,frame=floor(time*self.project.fps),timeline_time=time)
+        with Image.new("RGBA",self.size) as canvas:
+            for layer in self.children:
+                if layer.blend_mode=="normal":
+                    layer.draw(canvas,local_ctx)
+                else:
+                    with Image.new("RGBA",self.size) as scratch:
+                        layer.draw(scratch,local_ctx)
+                        with composite_blend(canvas,scratch,layer.blend_mode) as mixed:
+                            canvas.paste(mixed)
+            placement=self.placement
+            if self.animation:
+                placement=self.animation.sample(placement,self.animation.sample_time(self.clock,time,ctx))
+            sample=placement.sample(canvas,(self.project.width,self.project.height))
+        stages,times=self.optical_stack.sample(self.clock,time,ctx)
+        sample=apply_clip_optics(sample,(self.project.width,self.project.height),stages)
+        self.bounds=None
+        if sample is not None:
+            tile,origin=sample
+            with tile:
+                image.alpha_composite(tile,origin)
+                self.bounds=transformed_bounds(tile,*origin)
+        self.frame_report={"source_time":str(time),"source_frame_position":str(time*self.project.fps),
+            "visible_bounds":self.bounds,"geometry":placement.document(),"sampled_clip_optics":stages,
+            "clip_optics_times":times,"children":{x.id:x.frame_report for x in self.children if x.frame_report is not None}}
+        return self.bounds
+
+    def close(self):
+        error=None
+        for layer in self.children:
+            try:
+                layer.close()
+            except Exception as exc:
+                if error is None:
+                    error=exc
+        if error is not None:
+            raise error
