@@ -422,3 +422,19 @@ source and target points in pixel metric and uses the existing transparent
 corner-pin and compositor. It deliberately does not guess vendor pose
 indices or BindingType enums. ai_combine_effect_end is inventoried as a
 workflow boundary, not falsely counted as a standalone rendered effect.
+
+### Installed path shape library
+
+The path_shape directory contains two ordered local manifests and twelve
+shape descriptors (seven normalized presets and five end-marker glyphs).
+The comparator verifies the exact manifest-selected local names and all
+SHA-256 digests, reads normalized points and paired cubic handles, and
+adapts them to the existing native path topology. Preset handles belong
+to vertices; the installed endpoint circle stores paired handles on
+each arriving segment. Endpoint coordinates are fitted to explicit
+caller bounds; vendor automatic glyph scaling and orientation are not
+guessed. Curves are tessellated into the native 128-vertex budget with
+up to 32 samples per cubic. A reusable closed-path fill uses the existing
+antialiased signed polygon coverage; open paths and explicit outlines
+reuse the existing physical-width path stroke. No vendor asset is
+redistributed, and output parity and marker placement remain unverified.

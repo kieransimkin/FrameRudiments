@@ -16,6 +16,8 @@ def spec(mode, **kwargs):
         kwargs.setdefault("optic_size", 0)
     if mode in ("path_trim_stroke", "path_texture_stamps"):
         kwargs.setdefault("optic_path_spec",{"points":[[.1,.5],[.9,.5]],"closed":False})
+    if mode=="path_fill_polygon":
+        kwargs.setdefault("optic_path_spec",{"points":[[.1,.2],[.9,.2],[.5,.8]],"closed":True})
     if mode=="point_lattice":
         kwargs.setdefault("optic_lattice_spec",{"counts":[3,3,2],"extents":[3,3,3],"camera":{},"color":"cyan"})
     if mode=="depth_path_stroke":

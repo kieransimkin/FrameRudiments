@@ -68,6 +68,9 @@ TRANSFORM={"transform","motion","transform_immediately"}
 
 
 def inspect_service(folder,kind,name):
+    if (kind,name)==("service-effect","path_shape"):
+        from .filmora_shape_library import inspect_shape_library
+        return inspect_shape_library(folder)
     try:
         rel,identity=(IDENTITIES | PATH_IDENTITIES | CORNER_IDENTITIES | PATH_STAGE_IDENTITIES | MERGE_UTILITY_IDENTITIES | STEREO_IDENTITIES | AI_IDENTITIES)[(kind,name)]
         rel=Path(rel)
@@ -118,6 +121,9 @@ def service_graph(row,*,install_root,source_matte,canvas,rate,channels,bpm,start
     recipe=row["service_recipe"]
     if inspect_service(_within(install_root,row["location"]),kind,name)!=recipe:
         raise ValueError("Installed service descriptor changed since catalogue audit")
+    if (kind,name)==("service-effect","path_shape"):
+        from .filmora_shape_library import shape_library_graph
+        return shape_library_graph(_within(install_root,row["location"]),recipe,canvas,visual_controls)
     if (kind,name) in AI_IDENTITIES:
         return ai_service_graph(name,recipe["observed_numeric_defaults"],canvas,source_matte,visual_controls)
     if (kind,name) in STEREO_IDENTITIES:
