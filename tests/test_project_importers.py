@@ -1087,6 +1087,11 @@ def observed_project_fixture(tmp_path, variant=None):
         effects.append(e)
     if variant == "neutral-subset":
         effects.pop()  # Observed audio default chain without an equalizer.
+    if variant in ("authored-audio","unknown-audio-param"):
+        effects[2]["paramList"]=[{"name":"VolumeGain","fxParam":{"paramType":2,"unValue":-20.0}}]
+        effects[4]["paramList"]=[{"name":"FadeOutTime","fxParam":{"paramType":2,"unValue":0.01}}]
+        if variant=="unknown-audio-param":
+            effects[2]["paramList"][0]["name"]="UnknownGain"
     audio_fields = {"effectChainList": [{"name": "Basic", "effectList": []},
                     {"name": "BasicFollow", "effectList": effects}, {"name": "Effect", "effectList": []},
                     {"name": "_wes_hold_effectchain_", "effectList": []}],
@@ -1094,6 +1099,8 @@ def observed_project_fixture(tmp_path, variant=None):
                     "volumeKeyframe": envelope, "audioDuckingframe": envelope,
                     "audio_cloud_algorithm": {"info": [{"type": "audio"}], "version": 1},
                     "userData": [n(1, 2), n(2, 0), u(3, brace), n(6, 1), u(10, brace), n(102, 0), n(103, 4)]}
+    if variant in ("authored-audio","zero107","nonzero107"):
+        audio_fields["userData"].append(u(107,b"\0"*8 if variant!="nonzero107" else b"\1"+b"\0"*7))
     source = tmp_path / f"observed-{variant}.wfp"
     with ZipFile(original) as src, ZipFile(source, "w") as dst:
         for name in src.namelist():
@@ -1137,6 +1144,38 @@ def test_observed_neutral_audio_subset_imports(tmp_path):
     plan = importer_for(source).compile(source, media)
     assert not plan.blockers
     assert plan.audio_mix is None
+
+
+def test_explicit_authored_audio_graph_materializes_actual_pcm(tmp_path,capsys):
+    from framerudiments.project_importers.__main__ import main
+    from framerudiments.project_importers.filmora_audio_effects import PROFILE
+    from test_audio_mix import read32
+    source,media=observed_project_fixture(tmp_path,"authored-audio")
+    wav(media["sound"],1000)
+    strict=importer_for(source).compile(source,media)
+    assert strict.blockers and strict.project is None
+    plan=importer_for(source).compile(source,media,audio_effects_profile=PROFILE)
+    assert not plan.blockers
+    fx=plan.audio_mix["clips"][0]["effect_graph"]
+    assert [n["type"] for n in fx["nodes"]]==["gain_db","gain"]
+    assert plan.inventory["project_profile_candidate"]["audio_effects"][0]["controls"][1]["samples"]==480
+    media_map=tmp_path/"media.json"
+    media_map.write_text(json.dumps({k:str(v) for k,v in media.items()}),encoding="utf-8")
+    out=tmp_path/"mapped"
+    assert main(["convert",str(source),"--media-map",str(media_map),"--output",str(out),
+                 "--audio-effects-profile",PROFILE])==0
+    capsys.readouterr()
+    pcm=read32(out/"audio-mix.wav")
+    assert pcm[0]==100<<16 and pcm[-1]==0 and pcm[3359]==100<<16
+    assert pcm[3599]==50<<16
+
+
+@pytest.mark.parametrize("variant,accepted", [("zero107",True),("nonzero107",False),("unknown-audio-param",False)])
+def test_audio_userdata_and_unknown_controls_are_bounded(tmp_path,variant,accepted):
+    from framerudiments.project_importers.filmora_audio_effects import PROFILE
+    source,media=observed_project_fixture(tmp_path,variant)
+    plan=importer_for(source).compile(source,media,audio_effects_profile=PROFILE)
+    assert (not plan.blockers)==accepted
 
 
 def test_observed_project_audio_defaults_and_hidden_tracks(tmp_path):

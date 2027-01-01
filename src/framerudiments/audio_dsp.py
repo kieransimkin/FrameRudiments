@@ -12,7 +12,7 @@ from .keyframes import exact_rational
 from .musical_timing import unit_value
 
 FILTERS = {"lowpass", "highpass", "bandpass", "notch", "peaking_eq", "low_shelf", "high_shelf"}
-DSP_KINDS = FILTERS | {"delay", "compressor"}
+DSP_KINDS = FILTERS | {"delay", "compressor", "gain_db"}
 MAX_STATE_BYTES = 64 * 1024**2
 PCM = 2**31
 
@@ -140,6 +140,16 @@ class Delay:
         return out
 
 
+class DecibelGain:
+    state_bytes = 0
+
+    def __init__(self, db):
+        self.factor = 10**(float(db)/20)
+
+    def process(self, data, headroom):
+        return [_round(x*self.factor,headroom) for x in data]
+
+
 class Compressor:
     state_bytes = 8
 
@@ -186,6 +196,12 @@ def compile_dsp(node, rate, channels, beat):
         if eq:
             normalized["gain_db"] = str(db)
         proc = Biquad(_biquad(kind,freq,shape,db,rate),channels)
+    elif kind == "gain_db":
+        if set(node)-base-{"gain_db"}:
+            raise ValueError("Unknown audio DSP decibel gain control")
+        db = _number(node.get("gain_db",0),"gain_db",-120,24)
+        normalized = {"gain_db":str(db)}
+        proc = DecibelGain(db)
     elif kind == "delay":
         if set(node)-base-{"duration","feedback"} or "duration" not in node:
             raise ValueError("Unknown audio DSP delay control")

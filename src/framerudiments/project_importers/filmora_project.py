@@ -172,11 +172,12 @@ def _empty_audio_envelope(raw):
         raise ValueError("Nonempty or unknown audio envelope")
 
 
-def neutral_audio_effects(effects):
+def neutral_audio_effects(effects, *, authored=False):
     """Strict observed neutral audio controls, allowing compound subset/order."""
     if not isinstance(effects,list) or len(effects)>len(AUDIO_EFFECTS):
         raise ValueError("Unknown audio effect chain")
     seen=set()
+    stages=[]
     for e in effects:
         eid=e.get("id") if isinstance(e,dict) else None
         if not isinstance(eid,str) or not eid.startswith("audio/effect/"):
@@ -187,7 +188,7 @@ def neutral_audio_effects(effects):
                 or e.get("display")!=name or type(e.get("type")) is not int or e["type"]!=3
                 or e.get("placeholder") is not False or type(e.get("placeholderStatus")) is not int
                 or e["placeholderStatus"]!=0 or not isinstance(e.get("thisUId"),str)
-                or not re.fullmatch(GUID,e["thisUId"]) or e.get("paramList",[])!=[] or e.get("paramMapList",[])!=[]
+                or not re.fullmatch(GUID,e["thisUId"]) or e.get("paramMapList",[])!=[]
                 or (name=="ducking" and e.get("enable") is not False)
                 or (name!="ducking" and e.get("enable",True) is not True)):
             raise ValueError("Audio effect has an active or unknown parameter")
@@ -196,17 +197,28 @@ def neutral_audio_effects(effects):
                 or data[7]!=b"\x01" or data.get(130,b"{}")!=b"{}"):
             raise ValueError("Unknown audio effect userdata")
         seen.add(name)
+        params=e.get("paramList",[])
+        if params!=[]:
+            if not authored:
+                raise ValueError("Audio effect has an active or unknown parameter")
+            from .filmora_audio_effects import authored_stage
+            stages.append(authored_stage(name,params))
+    return stages
 
 
-def audio_defaults_candidate(clip, timeline_id):
+def audio_defaults_candidate(clip, timeline_id, *, effects_profile=None):
+    from .filmora_audio_effects import PROFILE
+    if effects_profile not in (None,PROFILE):
+        raise ValueError("Unknown explicit audio effects profile")
     chains = clip.get("effectChainList", [])
+    stages=[]
     if chains != []:
         if (not isinstance(chains, list) or len(chains) != 4
                 or any(not isinstance(ch, dict) or set(ch) != {"name", "effectList"} for ch in chains)
                 or [ch["name"] for ch in chains] != ["Basic", "BasicFollow", "Effect", "_wes_hold_effectchain_"]
                 or any(chains[i]["effectList"] != [] for i in (0, 2, 3))):
             raise ValueError("Unknown or active audio effect chains")
-        neutral_audio_effects(chains[1]["effectList"])
+        stages=neutral_audio_effects(chains[1]["effectList"],authored=effects_profile==PROFILE)
     expected = {"placeholder": False, "placeholderStatus": 0, "denoiseV3Strength": 50.0,
                 "audio_cloud_algorithm": {"info": [{"type": "audio"}], "version": 1}}
     for k, v in expected.items():
@@ -219,14 +231,16 @@ def audio_defaults_candidate(clip, timeline_id):
         data = _userdata(clip["userData"])
         if data:
             required = {1, 2, 3, 6, 10, 102, 103}
-            if (not required <= set(data) <= required | {50}
+            if (not required <= set(data) <= required | {50,107}
+                    or data.get(107,b"\0"*8)!=b"\0"*8
                     or not (_guid(data[3], True) or _guid(data[3], False))
                     or not _guid(data[10], False) or (50 in data and not _label(data[50])) or data[102] != b"\0"*4
                     or data[2] != b"\0"*4 or data[1] != (2).to_bytes(4, "little")
                     or data[103] != (4).to_bytes(4, "little") or not _int(timeline_id, 0, 2**32 - 1)
                     or data[6] != timeline_id.to_bytes(4, "little")):
                 raise ValueError("Audio clip userdata differs from observed metadata")
-    return {"profile": "observed-neutral-audio-default-candidate" if chains else "no-audio-effect-chain",
+    return {"profile": PROFILE if stages else "observed-neutral-audio-default-candidate" if chains else "no-audio-effect-chain",
+            **({"authored_effects":stages,"output_parity":"unverified"} if stages else {}),
             "effects_sha256": _digest(chains),
             "metadata_sha256": _digest({k: clip[k] for k in AUDIO_METADATA_FIELDS if k in clip and k != "speed"})}
 

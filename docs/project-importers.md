@@ -917,3 +917,25 @@ has not been validated; this is explicitly varispeed, not silent
 pitch-preserving inference. Real metadata gives 3 Lost Girls and 74
 Dmitri ordinary retimed audio clock candidates plus one Dmitri compound
 audio clock candidate (the latter's composition is not yet mapped).
+
+### Observed authored audio effect candidate
+
+`--audio-effects-profile observed-volume-fade-v1` enables the narrowly
+observed **root ordinary audio clip** BasicFollow controls. It recognizes
+numeric Filmora type-2 `VolumeGain` as decibels, rendered by the native
+gain-dB node (including −100 dB as amplitude, not a presumed mute sentinel),
+and `FadeInTime` / `FadeOutTime` as seconds, compiled into ordered
+sample-clock gain envelopes, with the exact original rational duration,
+nearest half-up sample count and signed quantization error in evidence.
+A fade ends on the last sample, with no implicit source or programme
+extension. Unknown active controls, envelopes, parameter maps and effects
+remain blocked. The existing validated neutral metadata additionally
+accepts audio userdata key 107 **only** as eight zero bytes, observed on
+retimed audio clips. No assumption about nonzero values is made.
+
+The two real project metadata audits now recognize all five ordinary audio
+clips in one project as neutral, and 98 neutral plus three authored
+volume/fade candidates in the other. These are metadata mapping results,
+not proof of vendor PCM parity. Exact media layout, timing and source
+availability are separate requirements; compound audio effects still
+require a separate mapping that preserves clipped automation origins.

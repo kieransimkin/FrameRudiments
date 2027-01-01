@@ -434,7 +434,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None, audio_retime_profile=None, audio_grid_profile=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None, audio_retime_profile=None, audio_grid_profile=None, audio_effects_profile=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -545,6 +545,10 @@ class FilmoraImporter:
             return blocked("Unknown explicit audio retime or sample grid profile")
         inv["audio_retime_profile_candidate"]=audio_retime_profile
         inv["audio_grid_profile_candidate"]=audio_grid_profile
+        from .filmora_audio_effects import PROFILE as AUDIO_EFFECTS_PROFILE, native_effect_graph
+        if audio_effects_profile not in (None,AUDIO_EFFECTS_PROFILE):
+            return blocked("Unknown explicit audio effects profile")
+        inv["audio_effects_profile_candidate"]=audio_effects_profile
         from .filmora_adjustment import PROFILE as ADJUSTMENT_PROFILE
         if adjustment_profile not in (None,ADJUSTMENT_PROFILE) or (adjustment_profile is not None and effects_profile is None):
             return blocked("Adjustment candidate requires explicit supported optical effect profile")
@@ -635,7 +639,7 @@ class FilmoraImporter:
                                 raise ValueError("Compound occurrence has no output samples on selected grid")
                             video.append((begin,end,track_index,clip_index,layer))
                             visual_profiles[(track_index,clip_index)]={"compound":evidence}
-                        audio.extend(entries)
+                        audio.extend((*entry,None) for entry in entries)
                     except (ValueError,KeyError,TypeError,OverflowError,OSError) as exc:
                         return blocked(f"Compound sequence blocked: {exc}")
                     continue
@@ -664,7 +668,7 @@ class FilmoraImporter:
                         return blocked(f"Visual clip profile blocked: {exc}")
                 else:
                     try:
-                        audio_profile = audio_defaults_candidate(clip, root_timeline["timelineId"])
+                        audio_profile = audio_defaults_candidate(clip, root_timeline["timelineId"],effects_profile=audio_effects_profile)
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         return blocked(f"Audio clip profile blocked: {exc}")
                     audio_profiles.append({"track_index": track_index, "clip_index": clip_index, **audio_profile})
@@ -734,7 +738,7 @@ class FilmoraImporter:
                             audio_clock_candidate(clip,audio_retime_profile,pcm_tail_end=tail)
                     except (ValueError, KeyError, TypeError, OverflowError, wave.Error, OSError, EOFError) as exc:
                         return blocked(f"Audio clip clock blocked: {exc}")
-                    audio.append((begin,end,trim,out,ref,muted,tail is not None,audio_retime["native"] if audio_retime else None))
+                    audio.append((begin,end,trim,out,ref,muted,tail is not None,audio_retime["native"] if audio_retime else None,audio_profile.get("authored_effects")))
         if compound is not None:
             inv["project_profile_candidate"]["compound_occurrences"]=compound.receipts
         inv["project_profile_candidate"]["tracks"] = track_profiles
@@ -784,11 +788,12 @@ class FilmoraImporter:
             audio_mix = None
             grid_evidence=[]
             if (len(audio) == 1 and audio[0][:4] == (0, inv["duration_ticks"], 0, inv["duration_ticks"])
-                    and not audio[0][5] and audio[0][7] is None and whole_source):
+                    and not audio[0][5] and audio[0][7] is None and audio[0][8] is None and whole_source):
                 audio_doc["source"] = audio[0][4]
             else:
                 clips = []
-                for i, (begin,end,trim,out,ref,muted,tail_silence,retime) in enumerate(audio):
+                effect_evidence=[]
+                for i, (begin,end,trim,out,ref,muted,tail_silence,retime,stages) in enumerate(audio):
                     start,start_grid=grid_position(begin,sample_rate,audio_grid_profile)
                     stop,stop_grid=grid_position(end,sample_rate,audio_grid_profile)
                     if stop<=start:
@@ -804,13 +809,18 @@ class FilmoraImporter:
                         native_retime=None
                     else:
                         source_start,native_retime=mix_retime(retime,sample_rate)
+                    effect_graph,controls=native_effect_graph(stages,sample_rate,stop-start)
+                    if controls:
+                        effect_evidence.append({"id":f"filmora-audio-{i}","controls":controls,"output_parity":"unverified"})
                     clips.append({"id":f"filmora-audio-{i}","source":ref,
                                   "timeline_start_sample":start,"source_start_sample":source_start,
                                   "sample_count":stop-start,"mute":muted,"source_tail_silence":tail_silence,
-                                  **({"retime":native_retime} if native_retime is not None else {})})
+                                  **({"retime":native_retime} if native_retime is not None else {}),
+                                  **({"effect_graph":effect_graph} if effect_graph is not None else {})})
                     if audio_grid_profile is not None:
                         grid_evidence.append({"id":f"filmora-audio-{i}","start":start_grid,"end":stop_grid,
                                               "source":source_grid})
+                inv["project_profile_candidate"]["audio_effects"]=effect_evidence
                 audio_mix, _ = validate_mix({"schema": AUDIO_MIX_SCHEMA, "sample_rate": sample_rate,
                                              "sample_count": sample_count, "channels": channels,
                                              "clips": clips}, Path(source).resolve().parent)
