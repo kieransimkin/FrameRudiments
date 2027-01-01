@@ -365,7 +365,11 @@ def transition_candidate(clip,profile,ticks_per_second,*,assets=None):
         pre=field=="preTransition"
         mask_fields={}
         sound=None
-        if q.get("id")==SFX_GLITCH_ID:
+        from .filmora_energy_burst import is_energy_burst,energy_burst_candidate
+        if is_energy_burst(q):
+            mask_fields=energy_burst_candidate(q,1 if pre else 2,assets)
+            style="compound_graph"
+        elif q.get("id")==SFX_GLITCH_ID:
             sound=_glitch_sound(q,1 if pre else 2,assets)
             style="sfx_rgb_glitch"
         elif q.get("id")==VLOG_MASK_ID:
@@ -470,7 +474,7 @@ def group_centered_dissolves(rows,candidates,canvas,ticks):
                     pre=q["field"]=="preTransition"
                     declarations.append({"from":None if pre else label,"to":label if pre else None,
                         "begin_ticks":q["begin_ticks"],"end_ticks":q["end_ticks"],"outside_trim":"transparent-backdrop","style":q["style"],
-                        **{key:q[key] for key in ("mask_asset","mask_channel") if key in q}})
+                        **{key:q[key] for key in ("mask_asset","mask_channel","compound_recipe") if key in q}})
             declarations.sort(key=lambda q:q["begin_ticks"])
             if any(a["end_ticks"]>b["begin_ticks"] for a,b in zip(declarations,declarations[1:])):
                 raise ValueError("Source transition windows overlap")
