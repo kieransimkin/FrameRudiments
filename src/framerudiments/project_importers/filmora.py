@@ -371,7 +371,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -386,6 +386,10 @@ class FilmoraImporter:
             return blocked("Numeric zero blend candidate must be explicitly boolean")
         if type(audio_tail_silence) is not bool or type(omit_muted_audio) is not bool:
             return blocked("Audio candidate policies must be explicitly boolean")
+        from .filmora_transform import PROFILE
+        if transform_profile not in (None, PROFILE):
+            return blocked("Unknown Filmora transform candidate profile")
+        inv["transform_profile_candidate"] = transform_profile
         inv["audio_tail_silence_candidate"] = audio_tail_silence
         inv["omit_muted_audio_candidate"] = omit_muted_audio
         inv["numeric_zero_normal_candidate"] = numeric_zero_normal
@@ -448,7 +452,8 @@ class FilmoraImporter:
                     try:
                         unit_clip_clock(clip, TICKS)
                         visual_profiles[(track_index, clip_index)] = {
-                            "basic_effects": default_basic_candidate(clip),
+                            "basic_effects": default_basic_candidate(
+                                    clip, transform_profile=transform_profile, canvas=(width, height)),
                             "metadata": visual_metadata_candidate(clip, timelines[0]["timelineId"])}
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         return blocked(f"Visual clip profile blocked: {exc}")
@@ -475,6 +480,7 @@ class FilmoraImporter:
                     pinned_media[source_id] = pin(media[source_id])
                 ref = pinned_media[source_id]
                 if kind == 1:
+                    affine = visual_profiles[(track_index, clip_index)]["basic_effects"].get("transform", {})
                     if Path(ref["path"]).suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}:
                         # Native exact-clock full-canvas layer makes the candidate;
                         # its actual decoder/geometry/trim are verified by publish.
@@ -501,6 +507,8 @@ class FilmoraImporter:
                                 return blocked(f"Static PIP candidate blocked: {exc}")
                             layer["blend_mode"] = pip["blend_mode"]
                             layer.setdefault("geometry", {})["opacity"] = pip["opacity"]
+                        if affine:
+                            layer.setdefault("geometry", {}).update(affine["geometry"])
                         video.append((begin, end, track_index, clip_index, layer))
                         continue
                     try:
@@ -523,6 +531,8 @@ class FilmoraImporter:
                             layer["geometry"]["opacity"] = pip["opacity"]
                     except (ValueError, OSError) as exc:
                         return blocked(f"Still candidate blocked: {exc}")
+                    if affine:
+                        layer["geometry"].update(affine["geometry"])
                     video.append((begin, end, track_index, clip_index, layer))
                 else:
                     if Path(ref["path"]).suffix.lower() != ".wav":
