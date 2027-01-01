@@ -596,7 +596,7 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
         raise ValueError("Native catalogue preview progress must be in [0,1]")
     if row.get("native_status")=="requires-local-download-control-descriptor":
         from .filmora_downloaded_controls import downloaded_control_graph
-        return downloaded_control_graph(row,profile_root,visual_controls)
+        return downloaded_control_graph(row,profile_root,visual_controls,progress=progress,canvas=canvas,source_matte=source_matte)
     if row.get("native_status")=="requires-local-audio-visual-descriptor":
         from .filmora_catalog_audio_visuals import visual_plan
         return visual_plan(row,install_root=install_root,rate=sample_rate,channels=audio_channels,canvas=canvas,source_matte=source_matte,visual_controls=visual_controls)

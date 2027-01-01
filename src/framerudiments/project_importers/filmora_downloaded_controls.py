@@ -15,10 +15,18 @@ IDENTITIES={
     (3,1858902,"Allpurpose_Adjust"):("Allpurpose Adjust","B6BE61D7-DBE1-43E5-9B57-B1E5FDFCB3F7","Allpurpose Adjust.conf","adjust"),
     (3,1866698,"Allpurpose_Position"):("Allpurpose Position","FAC6E04D-ACC5-49D1-9D98-A491302ED0EB","Allpurpose Position.conf","position"),
     (3,61420282,"Resolution_Adaptation"):("ResolutionAdaptation","DDAA7AEF-93C4-4197-B315-F59F2BF18201","ResolutionAdaptation.conf","grid"),
+    (164,61515314,"Yellow_Purple_Light_1"):("Yellow Purple Light","AI-Light-FB3A4464-98CA-59EA-A23C-4916B4C53154","Yellow Purple Light.conf","relight"),
+    (3,59459130,"3D_Slideshow_Style_3"):("3D Slideshow Style Effect 3","58DDF9EA-72FB-47D1-8123-2DD731754BA6","3D Slideshow Style Effect 3.conf","slideshow-style"),
+    (28,63541238,"Motion_3D_Slideshow_5"):("Motion 3D Slideshow 5","6971AB4A-052E-D070-7144-54C7E8DAF5C5","Motion 3D Slideshow 5.conf","slideshow"),
+    (28,63546846,"Motion_3D_Slideshow_1"):("Motion 3D Slideshow 1","648C0440-F0D5-BCB5-6CA2-A8C18E6F9DD2","Motion 3D Slideshow 1.conf","slideshow"),
+    (28,63538350,"Motion_3D_Slideshow_3"):("Motion 3D Slideshow 3","3AFDF078-A37F-4124-560C-620EC19C677B","Motion 3D Slideshow 3.conf","slideshow"),
     (3,59474354,"AR_Lut_Color_Filter"):("Lut Color Filter","8A10115A-2F33-45C6-9D7D-A379D5C7D1BD","Lut Color Filter.conf","lut"),
 }
 EXPECTED={
-    "copy":set(),
+    "copy":set(),"slideshow":set(),"slideshow-style":{"Speed","Blur","Glow"},
+    "relight":{"Intensity"}|{key+str(i) for i in range(1,9)
+        for key in ("LightEnable","LightType","MainBody","LightColor","PositionXX","PositionYY",
+                    "LightDistance","LightIntensity","Highlight","LightRadius")},
     "empty-mosaic":{"Strength","Feather","Opacity","Reverse","FaceMosaicID"},
     "blend":{"TexWidth","TexHeight","Premultiplied","Blend","OverlayOpacity","Opacity"},
     "adjust":{"hue","saturation","brightness","contrast"},
@@ -59,9 +67,17 @@ def inspect_downloaded_control(directory,identity):
                 fields[key]={"default":"[]","type":"empty-selection"}
             else:
                 kind=p["TYPE"]
-                if kind not in ("float","int"):
+                if kind=="Choice" and mode=="relight":
+                    expected=("Directional,Point" if key.startswith("LightType") else
+                              "Both,People,Background" if key.startswith("MainBody") else None)
+                    if expected is None or p["LIST"]!=expected:
+                        return None
+                    low,high=0,len(expected.split(","))-1
+                    kind="int"
+                elif kind in ("float","int"):
+                    low,high=p["MIN"],p["MAX"]
+                else:
                     return None
-                low,high=p["MIN"],p["MAX"]
                 number(low,key)
                 number(high,key)
                 number(p["DEFAULT"],key,minimum=low,maximum=high)
@@ -87,7 +103,7 @@ def inspect_downloaded_control(directory,identity):
         return None
 
 
-def downloaded_control_graph(row,profile_root,controls):
+def downloaded_control_graph(row,profile_root,controls,*,progress=.5,canvas=(1920,1080),source_matte=False):
     from ..effect_graph_blend import COMPOSITE_MODES
     recipe=row["download_control_recipe"]
     identity=(row["resource_type"],row["resource_id"],row["slug"])
@@ -95,8 +111,15 @@ def downloaded_control_graph(row,profile_root,controls):
     if inspect_downloaded_control(directory,identity)!={k:v for k,v in recipe.items() if k!="data_directory"}:
         raise ValueError("Installed downloaded control descriptor changed")
     mode=recipe["mode"]
+    if mode in ("slideshow","slideshow-style"):
+        from .filmora_downloaded_slideshow import slideshow_graph
+        d={k:v["default"] for k,v in recipe["controls"].items()}
+        return slideshow_graph(mode,d,progress,canvas,controls)
     permitted={
-        "copy":set(),"empty-mosaic":set(),"blend":{"blend_mode","OverlayOpacity","Opacity"},
+        "copy":set(),"slideshow":set(),"slideshow-style":{"Speed","Blur","Glow"},
+    "relight":{"Intensity"}|{key+str(i) for i in range(1,9)
+        for key in ("LightEnable","LightType","MainBody","LightColor","PositionXX","PositionYY",
+                    "LightDistance","LightIntensity","Highlight","LightRadius")},"empty-mosaic":set(),"blend":{"blend_mode","OverlayOpacity","Opacity"},
         "adjust":EXPECTED["adjust"],"position":EXPECTED["position"],"grid":EXPECTED["grid"],"lut":EXPECTED["lut"],
     }[mode]
     controls={} if controls is None else controls
@@ -112,6 +135,9 @@ def downloaded_control_graph(row,profile_root,controls):
             raise ValueError("Integer downloaded control required")
         number(v,k,minimum=f["min"],maximum=f["max"])
         d[k]=v
+    if mode=="relight":
+        from .filmora_downloaded_lights import relight_comparison
+        return relight_comparison(d,source_matte)
     nodes=[{"id":"a","type":"source"}]
     def add(kind,*inputs,**cfg):
         uid=f"node-{len(nodes)}"
