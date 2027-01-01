@@ -6,6 +6,7 @@ from .filmora_catalog_assets import _within,_relative_file,MAX_DESCRIPTOR
 from .filmora_nested_beams import IDENTITIES as BEAM_IDENTITIES
 from .filmora_nested_compositing import IDENTITIES as COMPOSITE_IDENTITIES
 from .filmora_nested_particles import IDENTITIES as PARTICLE_IDENTITIES
+from .filmora_nested_paths import IDENTITIES as PATH_EFFECT_IDENTITIES
 
 IDENTITIES = {
     "Bad_TVSignal": ("Data/BadTV.conf", "9B5EFE7A-C286-406e-A286-681142AC8B66"),
@@ -54,7 +55,7 @@ DEPTH_FILTER_IDENTITIES = {'Bilateral Filter': ('Data/Bilateral Filter.conf', '7
 
 def inspect_nested(folder,name):
     try:
-        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES | BEAM_IDENTITIES | COMPOSITE_IDENTITIES | PARTICLE_IDENTITIES)[name]
+        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES | BEAM_IDENTITIES | COMPOSITE_IDENTITIES | PARTICLE_IDENTITIES | PATH_EFFECT_IDENTITIES)[name]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -86,7 +87,10 @@ def inspect_nested(folder,name):
                    if name in COMPOSITE_IDENTITIES else {}),
                 **({"comparison_scope":"native-bounded-source-fragment-reference",
                     "unverified_components":["vendor particle simulation, lifetime, size and count units","vendor 3D/temporal shader behaviour"]}
-                   if name in PARTICLE_IDENTITIES else {})}
+                   if name in PARTICLE_IDENTITIES else {}),
+                **({"comparison_scope":"native-explicit-pose-or-textured-path-reference",
+                    "unverified_components":["vendor path inference, texture UV placement, 3D and temporal units"]}
+                   if name in PATH_EFFECT_IDENTITIES else {})}
     except (KeyError,OSError,ValueError,TypeError,AttributeError):
         return None
 
@@ -104,6 +108,9 @@ def nested_graph(row,progress,*,install_root,canvas,source_matte=False,visual_co
     def optic(style,**controls):
         add("optical",optic=style,**{"optic_"+k:v for k,v in controls.items()})
     d=recipe["observed_defaults"]
+    if name in PATH_EFFECT_IDENTITIES:
+        from .filmora_nested_paths import path_effect_graph
+        return path_effect_graph(name,d,progress,canvas,visual_controls)
     if name in PARTICLE_IDENTITIES:
         from .filmora_nested_particles import particle_graph
         return particle_graph(name,d,progress,canvas,visual_controls)
