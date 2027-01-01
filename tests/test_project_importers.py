@@ -4078,3 +4078,86 @@ def test_filmora_optical_transition_unknown_resource_rejected():
     q["userData"][2]["data"]="e30="
     with pytest.raises(ValueError):
         transition_candidate({"tlBegin":0,"tlEnd":800000,"postTransition":q},OPTICAL_PROFILE,10_000_000)
+
+
+def filmora_pinned_asset_effect(eid,params=None):
+    import base64
+    from framerudiments.project_importers.filmora_effects import ASSET_EFFECTS,CONTRAST_ID
+    display,rid,name,sale,source,sub,rate,marker,label=ASSET_EFFECTS[eid]
+    info={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":sale,"source":source,
+          "res_sub_type":sub,"res_type":83,"smart_res_relative_path":"","related_slug":"","name":name,"resourceRate":rate,"user_string":{}}
+    data={3:marker.ljust(64,b"\0"),7:b"\0",12:json.dumps(info).encode(),50:label}
+    if eid==CONTRAST_ID:
+        data[2002]=json.dumps([{"name":"Allpurpose_Adjust","id":1858902,"res_type":3,"res_sub_type":0,"is_custom":0,"infoType":7,"sale_mode":0,"resourceRate":-1}]).encode()
+    return {"id":eid,"display":display,"type":3,"placeholder":False,"placeholderStatus":0,"thisUId":"0a8a5770-13f1-4ddc-bb61-9e7d75dce606",
+            "userData":[{"key":k,"size":len(v),"data":base64.b64encode(v).decode()} for k,v in data.items()],"paramList":params or []}
+
+
+def synthetic_swap_cube(path):
+    path.write_text('TITLE "Synthetic test cube"\nLUT_3D_SIZE 2\n'+"\n".join(f"{b} {g} {r}" for b in range(2) for g in range(2) for r in range(2))+"\n",encoding="utf-8")
+
+
+def test_filmora_pinned_cube_native_import_and_asset_ledger(tmp_path):
+    from framerudiments.project_importers.filmora_effects import ASSET_PROFILE,ANIMATED_PROFILE,MEMORIES_ID
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    original,media=fixture(tmp_path)
+    lut=tmp_path/"synthetic.cube"
+    synthetic_swap_cube(lut)
+    fields=clip_optics_fields()
+    fields["effectChainList"][-1]["effectList"]=[filmora_pinned_asset_effect(MEMORIES_ID)]
+    source=tmp_path/"lut.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,effects_profile=ASSET_PROFILE).blockers
+    media[f"effect-lut:{MEMORIES_ID}"]=lut
+    assert adapter.compile(source,media,effects_profile=ANIMATED_PROFILE).blockers
+    plan=adapter.compile(source,media,effects_profile=ASSET_PROFILE)
+    assert not plan.blockers,plan.blockers
+    out=tmp_path/"lut-native"
+    publish(plan,out)
+    project=Project.load(out/"project.json")
+    comp=Compositor(project,layer_cache=False)
+    try:
+        with comp.frame(0)[0] as image:
+            assert image.getpixel((15,15))[:3]==(0,0,255)
+        assert any(r["path"]==str(lut.resolve()) for r in project.inputs)
+        assert not list(out.glob("*.cube"))
+        lut.write_text("changed",encoding="utf-8")
+        with pytest.raises(ValueError):
+            project.verify_inputs()
+    finally:
+        comp.close()
+
+
+def test_native_synthetic_tiled_lut_alpha_and_axes(tmp_path):
+    import numpy as np
+    from framerudiments.cube_lut import render_lut
+    from framerudiments.project_importers import pin
+    y,x=np.indices((512,512))
+    b=(y//64)*8+x//64
+    pattern=np.stack((np.rint(b*255/63),np.rint((y%64)*255/63),np.rint((x%64)*255/63)),axis=-1).astype(np.uint8)
+    source=tmp_path/"synthetic-lut.png"
+    Image.fromarray(pattern).save(source)
+    with Image.new("RGBA",(2,1),(255,0,0,101)) as image:
+        image.putpixel((1,0),(0,255,0,20))
+        with render_lut(image,pin(source),"tiled-64-row-major-rgb") as output:
+            assert output.getpixel((0,0))==(0,0,255,101)
+            assert output.getpixel((1,0))==(0,255,0,20)
+
+
+def test_filmora_contrast_candidate_native_and_unknown_parameters():
+    from framerudiments.project_importers.filmora_effects import ASSET_PROFILE,CONTRAST_ID,WHITE_BALANCE_ID,effect_candidate
+    contrast=filmora_pinned_asset_effect(CONTRAST_ID,[{"name":"Contrast","fxParam":{"paramType":3,"unValue":77.32}}])
+    result=effect_candidate(contrast,(32,32),profile=ASSET_PROFILE)
+    assert result["native"]["optic"]=="color_correction" and result["native"]["optic_contrast"]==pytest.approx(.7732)
+    white=filmora_pinned_asset_effect(WHITE_BALANCE_ID,[{"name":"Enhance","fxParam":{"paramType":5,"unValue":0}}])
+    with pytest.raises(ValueError,match="Explicit local LUT asset binding"):
+        effect_candidate(white,(32,32),profile=ASSET_PROFILE)

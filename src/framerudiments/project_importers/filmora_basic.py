@@ -108,7 +108,7 @@ def crop_profile(effect):
             "parameter_names": names("paramList"), "curve_names": names("paramMapList")}
 
 
-def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None):
+def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, effect_assets=None):
     chains = clip.get("effectChainList", [])
     if chains == []:
         return {"profile": "no-effect-chain", "payload_sha256": _digest(chains)}
@@ -204,7 +204,7 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
                 raise ValueError("Unknown visual effect candidate or chain length")
             if any(ch["name"] in ("Color","BasicFollow") and ch["effectList"] for ch in chains[index+1:]):
                 raise ValueError("Unsupported post-placement effect ordering")
-            clip_effects=[effect_candidate(effect,canvas,profile=effects_profile) for effect in effects]
+            clip_effects=[effect_candidate(effect,canvas,profile=effects_profile,assets=effect_assets) for effect in effects]
             validate_clip_optics([e["native"] for e in clip_effects if e["native"] is not None],canvas)
         elif index > 0 and name in {"Effect", "Color", "BasicFollow", "Mask", "_wes_hold_effectchain_"}:
             if chain["effectList"] != []:

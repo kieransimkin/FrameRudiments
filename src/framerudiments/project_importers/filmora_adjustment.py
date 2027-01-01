@@ -6,7 +6,7 @@ PROFILE="type8-backdrop-optics"
 TICKS=10_000_000
 
 
-def adjustment_candidate(clip,timeline_id,canvas,*,profile,transform_profile,effects_profile,numeric_zero_normal):
+def adjustment_candidate(clip,timeline_id,canvas,*,profile,transform_profile,effects_profile,numeric_zero_normal,effect_assets=None):
     if profile!=PROFILE or effects_profile is None:
         raise ValueError("Effect-only clip needs explicit backdrop and optical candidate profiles")
     allowed={"type","thisUId","tlBegin","tlEnd","inPoint","outPoint","effectChainList",
@@ -30,7 +30,7 @@ def adjustment_candidate(clip,timeline_id,canvas,*,profile,transform_profile,eff
     chains=clip.get("effectChainList",[])
     if not any(isinstance(ch,dict) and ch.get("name")=="Effect" and ch.get("effectList") for ch in chains):
         raise ValueError("Effect-only clip requires authored optical effect chain")
-    basic=default_basic_candidate(clip,canvas=canvas,transform_profile=transform_profile,effects_profile=effects_profile)
+    basic=default_basic_candidate(clip,canvas=canvas,transform_profile=transform_profile,effects_profile=effects_profile,effect_assets=effect_assets)
     if set(basic)-{"profile","payload_sha256","effect_ids","transform","clip_effects"}:
         raise ValueError("Unknown effect-only parent source processing")
     geometry=basic.get("transform",{}).get("geometry",{})

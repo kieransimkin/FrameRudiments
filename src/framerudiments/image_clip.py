@@ -72,7 +72,7 @@ class StillImageClipLayer:
         self.source_sharpen = validate_sharpen(cfg["source_sharpen"]) if "source_sharpen" in cfg else None
         self.source_wheels = validate_color_wheels(cfg["color_wheels"]) if "color_wheels" in cfg else None
         self.source_zone_grade = validate_zone_grade(cfg["zone_grade"]) if "zone_grade" in cfg else None
-        self.optical_stack = ClipOpticalStack(cfg.get("clip_optics", []), (project.width,project.height))
+        self.optical_stack = ClipOpticalStack(cfg.get("clip_optics", []), (project.width,project.height),project)
         self.clip_optics = self.optical_stack.config
         self._last_optics = None
         self.source_key = validate_source_key(cfg["chroma_key"], self.size) if "chroma_key" in cfg else None

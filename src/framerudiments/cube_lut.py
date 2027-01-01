@@ -1,0 +1,91 @@
+"""Pinned local 3D LUTs using the same native Pillow trilinear cube sampler."""
+from functools import lru_cache
+from hashlib import sha256
+from math import isfinite
+from pathlib import Path
+import re
+
+from PIL import Image, ImageFilter
+
+MAX_LUT_BYTES=16*1024*1024
+
+
+def _identity(path):
+    st=path.stat()
+    if not path.is_file() or not 0<st.st_size<=MAX_LUT_BYTES:
+        raise ValueError("Invalid or oversized local LUT asset")
+    return st.st_size,st.st_mtime_ns,st.st_ctime_ns
+
+
+def load_lut(ref,encoding):
+    if (not isinstance(ref,dict) or set(ref)!={"path","sha256"} or not isinstance(ref["path"],str)
+            or not isinstance(ref["sha256"],str) or not re.fullmatch(r"[a-f0-9]{64}",ref["sha256"])):
+        raise ValueError("LUT requires an exact pinned local file")
+    p=Path(ref["path"]).resolve(strict=True)
+    return _load(str(p),ref["sha256"],encoding,_identity(p))
+
+
+@lru_cache(maxsize=2)
+def _load(path,digest,encoding,identity):
+    p=Path(path)
+    raw=p.read_bytes()
+    if sha256(raw).hexdigest()!=digest or _identity(p)!=identity:
+        raise ValueError("Pinned LUT asset changed")
+    if encoding=="cube-3d-red-fastest":
+        size=None
+        values=[]
+        seen=set()
+        for line in raw.decode("utf-8-sig").splitlines():
+            line=line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts=line.split()
+            key=parts[0]
+            if key in ("TITLE","LUT_3D_SIZE","DOMAIN_MIN","DOMAIN_MAX"):
+                if key in seen or values:
+                    raise ValueError("Duplicate or misplaced cube header")
+                seen.add(key)
+                if key=="TITLE":
+                    if not re.fullmatch(r'TITLE\s+"[^"\r\n]*"',line):
+                        raise ValueError("Invalid cube title")
+                elif key=="LUT_3D_SIZE":
+                    if len(parts)!=2 or not parts[1].isdigit() or not 2<=int(parts[1])<=65:
+                        raise ValueError("Cube size must be 2..65")
+                    size=int(parts[1])
+                elif len(parts)!=4 or tuple(map(float,parts[1:]))!=((0.,)*3 if key=="DOMAIN_MIN" else (1.,)*3):
+                    raise ValueError("Only unit-domain 3D cubes are supported")
+                continue
+            if size is None or len(parts)!=3 or len(values)>=size**3*3:
+                raise ValueError("Invalid cube RGB row or missing 3D size")
+            row=list(map(float,parts))
+            if any(not isfinite(v) or not 0<=v<=1 for v in row):
+                raise ValueError("Cube output outside bounded normalized RGB")
+            values.extend(row)
+        if size is None or len(values)!=size**3*3:
+            raise ValueError("Cube row count differs from declared size")
+    elif encoding=="tiled-64-row-major-rgb":
+        from io import BytesIO
+        import numpy as np
+        with Image.open(BytesIO(raw)) as image:
+            if image.format!="PNG" or image.mode!="RGB" or image.size!=(512,512) or getattr(image,"n_frames",1)!=1:
+                raise ValueError("64-step tiled LUT requires a single 512x512 RGB PNG")
+            # Blue slices in row-major tiles, green rows, red columns.
+            values=(np.asarray(image,dtype=np.float32).reshape(8,64,8,64,3).transpose(0,2,1,3,4).reshape(-1)/255).tolist()
+            size=64
+    else:
+        raise ValueError("Unknown local LUT encoding")
+    return ImageFilter.Color3DLUT(size,values)
+
+
+def render_lut(image,ref,encoding,mix=1):
+    if type(mix) not in (int,float) or not isfinite(mix) or not 0<=mix<=1:
+        raise ValueError("Invalid LUT mix")
+    if image.mode!="RGBA":
+        raise ValueError("Native LUT requires straight RGBA")
+    lut=load_lut(ref,encoding)
+    if not mix:
+        return image.copy()
+    with image.convert("RGB") as rgb,rgb.filter(lut) as graded:
+        result=(graded.copy() if mix==1 else Image.blend(rgb,graded,mix)).convert("RGBA")
+        result.putalpha(image.getchannel("A"))
+    return result

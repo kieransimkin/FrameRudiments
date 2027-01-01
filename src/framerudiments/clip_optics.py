@@ -4,6 +4,7 @@ from PIL import Image
 from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time, clip_animation_side
 
 from . import optics
+from .cube_lut import load_lut,render_lut
 from .transforms import MAX_TRANSFORM_PIXELS
 
 # Only intrinsically time-independent operators may be animated through exact sampled controls.
@@ -15,7 +16,7 @@ STATIC_MODES = {"hue","hue_shift","rgb_split","channel_offset","highlight","hala
 class ClipOpticalStack:
     """Compile exact clip/source/timeline/beat curves once, sample before cache lookup."""
 
-    def __init__(self,config,canvas):
+    def __init__(self,config,canvas,project=None):
         if not isinstance(config,list) or len(config)>16:
             raise ValueError("Clip optics require at most 16 ordered effects")
         if config and canvas[0]*canvas[1]>MAX_TRANSFORM_PIXELS:
@@ -23,6 +24,15 @@ class ClipOpticalStack:
         self.config=deepcopy(config)
         self.stages=[]
         for stage in self.config:
+            if isinstance(stage,dict) and stage.get("optic")=="pinned_lut":
+                if set(stage)!={"optic","asset","encoding","optic_mix"} or not isinstance(stage["encoding"],str) or type(stage["optic_mix"]) not in (int,float) or not 0<=stage["optic_mix"]<=1:
+                    raise ValueError("Local LUT stage requires asset, explicit encoding and bounded mix")
+                if project is not None:
+                    ref=project.ref(stage["asset"])
+                    stage["asset"]={"path":ref["path"],"sha256":ref["sha256"]}
+                load_lut(stage["asset"],stage["encoding"])
+                self.stages.append((stage,None,{}))
+                continue
             if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES
                     or set(stage)-optics.FIELDS-{"animation"} or stage.get("optic_keys") or stage.get("optic_easing")):
                 raise ValueError("Clip optics require a static supported optical mode and explicit animation clock")
@@ -69,7 +79,7 @@ def apply_clip_optics(sampled, canvas, stages):
             current.alpha_composite(tile,origin)
     try:
         for stage in stages:
-            new=optics.render(current,stage)
+            new=(render_lut(current,stage["asset"],stage["encoding"],stage["optic_mix"]) if stage["optic"]=="pinned_lut" else optics.render(current,stage))
             current.close()
             current=new
         return current,(0,0)

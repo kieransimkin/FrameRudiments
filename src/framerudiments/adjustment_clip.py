@@ -25,7 +25,7 @@ class AdjustmentClipLayer:
             output_limit_slack=getattr(project,"_time_sampling_factor",1))
         if (first>=stop and not getattr(project,"fractional_timeline_sampling",False)) or stop>project.frame_count:
             raise ValueError("Adjustment clip must cover output frames within its parent")
-        self.stack=ClipOpticalStack(cfg["clip_optics"],(project.width,project.height))
+        self.stack=ClipOpticalStack(cfg["clip_optics"],(project.width,project.height),project)
         self.opacity=number(cfg.get("opacity",1),"adjustment opacity",minimum=0,maximum=1)
         self.frame_report=None
         self.bounds=None
