@@ -2570,7 +2570,7 @@ def test_explicit_grid_temporal_supersampling_preserves_video_domain(tmp_path):
 
 
 
-def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=None,parent_fill=None):
+def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=None,parent_fill=None,parent_speed=None):
     original,media=fixture(tmp_path)
     import struct
     for name,color in (("red","red"),("blue","blue")):
@@ -2601,6 +2601,8 @@ def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=No
                     parent["effectChainList"]=parent_chain
                 if parent_fill is not None:
                     parent.update(parent_fill)
+                if parent_speed is not None:
+                    parent["speed"]=parent_speed
                 if bad_speed:
                     parent["speed"]={"reverse":True}
                 if bad_effect:
@@ -3033,3 +3035,106 @@ def test_filmora_effect_only_unknown_payload_is_blocked(change):
     with pytest.raises(ValueError):
         adjustment_candidate(clip,1,(32,32),profile=PROFILE,effects_profile=ANIMATED_PROFILE,
                              transform_profile=None,numeric_zero_normal=True)
+
+def forward_speed(initial=3,total=.3,offset=0,offset_end=.24):
+    derivative=(1-initial)/total
+    return {"offset":offset,"offsetEnd":offset_end,"reverse":False,
+        "speedParam":json.dumps({"Version":3,"ParameterType":0,"_totalTime":total,"MD5":"a"*32,
+            "keyframeSets":[{"_time":0,"Interpolation":6,"_value":initial,"_rightDerivative":derivative},
+                            {"_time":total,"Interpolation":6,"_value":1,"_leftDerivative":derivative}]})}
+
+
+def test_filmora_forward_affine_video_profile_and_exact_pts(tmp_path,capsys):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_retime import PROFILE
+    from framerudiments.project_importers.__main__ import main
+    try:
+        ffmpeg,_=binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe required")
+    original,media=fixture(tmp_path)
+    media["image"]=tmp_path/"retime.mkv"
+    with Image.new("RGB",(32,32),"red") as a,Image.new("RGB",(32,32),(0,255,0)) as b,Image.new("RGB",(32,32),"blue") as c:
+        subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32",
+            "-r","10","-i","pipe:0","-c:v","ffv1","-threads","1",str(media["image"])],
+            input=a.tobytes()+b.tobytes()+c.tobytes(),check=True,timeout=30)
+    source=tmp_path/"forward-speed.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                d=json.loads(raw)
+                d["timelineInfos"][0]["trackInfos"][0]["clipList"][0]["speed"]=forward_speed()
+                raw=json.dumps(d)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media).blockers
+    plan=adapter.compile(source,media,retime_profile=PROFILE)
+    assert not plan.blockers,plan.blockers
+    layer=plan.project["layers"][0]
+    assert layer["retime"]=={"mode":"affine-forward","source_start":"0","source_end":"6/25"}
+    media_map=tmp_path/"media.json"
+    media_map.write_text(json.dumps({k:str(v) for k,v in media.items()}),encoding="utf-8")
+    out=tmp_path/"retime-output"
+    assert main(["convert",str(source),"--media-map",str(media_map),"--output",str(out),"--retime-profile",PROFILE])==0
+    assert json.loads(capsys.readouterr().out)["output_parity"]=="unverified"
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n,expected in ((0,(255,0,0)),(1,(0,255,0)),(0,(255,0,0))):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((16,16))[:3]==expected
+                report=comp.frame_reports()["filmora-clip-0"]
+                assert report["source_time"]==("3/25" if n else "0")
+    finally:
+        comp.close()
+
+
+@pytest.mark.parametrize("variant",["reverse","wrong_offset","wrong_tangent","unknown_interpolation","animated"])
+def test_forward_affine_candidate_rejects_unproven_speed(variant):
+    from framerudiments.project_importers.filmora_retime import affine_candidate,PROFILE,validate_static_retimed_effects
+    clip={"type":1,"tlBegin":0,"tlEnd":800000,"inPoint":0,"outPoint":800000,"speed":forward_speed()}
+    speed=clip["speed"]
+    d=json.loads(speed["speedParam"])
+    if variant=="reverse":
+        speed["reverse"]=True
+    elif variant=="wrong_offset":
+        speed["offsetEnd"]=.2
+    elif variant=="wrong_tangent":
+        d["keyframeSets"][0]["_rightDerivative"]=0
+    elif variant=="unknown_interpolation":
+        d["keyframeSets"][0]["Interpolation"]=15
+    elif variant=="animated":
+        with pytest.raises(ValueError,match="Animated retimed"):
+            validate_static_retimed_effects({"geometry":{"animation":{}}})
+        return
+    speed["speedParam"]=json.dumps(d)
+    with pytest.raises(ValueError):
+        affine_candidate(clip,PROFILE)
+
+def test_filmora_affine_compound_visual_preserves_independent_audio(tmp_path):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_compound import PROFILE as NESTED
+    from framerudiments.project_importers.filmora_retime import PROFILE
+    source,media=compound_fixture(tmp_path,parent_speed=forward_speed(initial=1.5,total=.12,offset=.02,offset_end=.11))
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,nested_profile=NESTED).blockers
+    plan=adapter.compile(source,media,nested_profile=NESTED,retime_profile=PROFILE)
+    assert not plan.blockers,plan.blockers
+    layer=plan.project["layers"][0]
+    assert layer["type"]=="timeline-group" and layer["retime"]["source_end"]=="11/100"
+    entries=plan.audio_mix["clips"]
+    nested=next(c for c in entries if c["timeline_start_sample"]==960)
+    assert nested["source_start_sample"]==960 and nested["sample_count"]==2880
+    out=tmp_path/"retimed-compound"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        with comp.frame(1)[0] as image:
+            assert image.getpixel((15,15))[:3]==(0,0,255)
+            assert comp.frame_reports()["filmora-clip-0"]["source_time"]=="1/20"
+    finally:
+        comp.close()

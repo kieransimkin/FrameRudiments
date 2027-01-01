@@ -55,7 +55,7 @@ def compound_background_candidate(clip,profile):
     raise ValueError("Unknown compound background fill; explicit observed type-2 candidate required")
 
 
-def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,background_profile=None):
+def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,background_profile=None,retime_profile=None):
     common={"thisUId","type","timelineId","tlBegin","tlEnd","inPoint","outPoint","effectChainList",
             "placeholder","placeholderStatus","speed","userData"}
     extra=({"isAudio","isSourceMode","pipBuf","pipBufSize","backgroundFillEnable","backgroundFillType",
@@ -66,7 +66,12 @@ def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,back
     if (clip.get("placeholder",False) is not False or type(clip.get("placeholderStatus",0)) is not int
             or clip.get("placeholderStatus",0)!=0):
         raise ValueError("Unknown compound placeholder status")
-    unit_clip_clock(clip,TICKS)
+    retime=None
+    if role=="visual":
+        from .filmora_retime import visual_clock_candidate
+        retime=visual_clock_candidate(clip,retime_profile)
+    else:
+        unit_clip_clock(clip,TICKS)
     if "userData" in clip:
         d=_userdata(clip["userData"])
         if d:
@@ -75,7 +80,7 @@ def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,back
                     or not _guid(d[10],False)
                     or any(len(d[k])!=4 or int.from_bytes(d[k],"little")!=v for k,v in expected.items())):
                 raise ValueError("Unknown compound clip userdata")
-    result={"profile":PROFILE,"payload_sha256":_digest(clip)}
+    result={"profile":PROFILE,"payload_sha256":_digest(clip),"retime":retime}
     if role=="audio":
         if clip.get("streamId")!=1 or clip.get("denoiseV3Strength",50.0)!=50.0:
             raise ValueError("Unknown compound audio stream or denoise")
@@ -127,7 +132,7 @@ def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,back
 
 class CompoundCompiler:
     """Compile child visual sequences once; map paired audio intervals separately."""
-    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None,subtitle_bindings=None,adjustment_profile=None):
+    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None,subtitle_bindings=None,adjustment_profile=None,retime_profile=None):
         self.timelines={t["timelineId"]:t for t in timelines}
         self.inv=inventory
         self.media=media
@@ -139,6 +144,7 @@ class CompoundCompiler:
         self.background_profile=background_profile
         self.subtitle_bindings=subtitle_bindings
         self.adjustment_profile=adjustment_profile
+        self.retime_profile=retime_profile
         self.omit_muted_audio=omit_muted_audio
         self.cache={}
         self.graph=inventory["nested_timeline_graph"]
@@ -180,7 +186,12 @@ class CompoundCompiler:
                 self.expanded+=1
                 if self.expanded>4096:
                     raise ValueError("Compound compile clip budget exceeded")
-                unit_clip_clock(c,TICKS)
+                retime=None
+                if kind==1 and c.get("type") in (1,6):
+                    from .filmora_retime import visual_clock_candidate
+                    retime=visual_clock_candidate(c,self.retime_profile)
+                else:
+                    unit_clip_clock(c,TICKS)
                 begin,end,trim,out=(c[k] for k in ("tlBegin","tlEnd","inPoint","outPoint"))
                 if end>extent:
                     raise ValueError("Child clip exceeds sequence extent")
@@ -217,7 +228,7 @@ class CompoundCompiler:
                     basic=default_basic_candidate(c,canvas=canvas,**self.profiles)
                     visual_metadata_candidate(c,tid)
                     layer=visual_media_candidate(c,self.media_ref(c),basic,canvas,self.inv["resources"].get(c["sourceUuid"],{}),
-                                                 still_fit=self.still_fit,numeric_zero_normal=self.numeric_zero_normal)
+                                                 still_fit=self.still_fit,numeric_zero_normal=self.numeric_zero_normal,retime=retime)
                     rows.append((begin,end,i,j,layer))
                 else:
                     audio_defaults_candidate(c,tid)
@@ -246,13 +257,15 @@ class CompoundCompiler:
 
     def occurrence(self,clip,parent,track_kind,parent_canvas,muted,path):
         role="visual" if track_kind==1 else "audio"
-        candidate=compound_parent(clip,parent,role,parent_canvas,self.profiles,self.numeric_zero_normal,self.background_profile)
+        candidate=compound_parent(clip,parent,role,parent_canvas,self.profiles,self.numeric_zero_normal,self.background_profile,self.retime_profile)
         tid=clip["timelineId"]
         begin,end,trim,out=(clip[k] for k in ("tlBegin","tlEnd","inPoint","outPoint"))
         if role=="audio" and muted and self.omit_muted_audio:
             return None,[],{"child":tid,"role":role,"parent_profile":candidate,"omitted":"explicit-muted"}
         layers,audio,size,extent=self.sequence(tid,path)
-        if out>extent:
+        from ..video_clip import ClipClock
+        clock=ClipClock(TICKS,begin,end,trim,out,retime=candidate["retime"]["native"] if candidate["retime"] is not None else None)
+        if clock.source_end*TICKS>extent:
             raise ValueError("Compound trim exceeds actual source duration")
         evidence={"child":tid,"role":role,"timeline_ticks":[begin,end],"source_ticks":[trim,out],
                   "parent_profile":candidate}
@@ -275,6 +288,10 @@ class CompoundCompiler:
                    **candidate["source_grade"]}
             if "background_fill" in candidate:
                 layer["canvas_fill"]=candidate["background_fill"]["native"]
+            if candidate["retime"] is not None:
+                from .filmora_retime import validate_static_retimed_effects
+                validate_static_retimed_effects(layer)
+                layer["retime"]=candidate["retime"]["native"]
             return layer,[],evidence
         entries=[]
         for cb,ce,si,so,ref,child_muted,tail in audio:

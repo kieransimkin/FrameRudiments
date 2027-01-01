@@ -1040,3 +1040,18 @@ than alpha-over compositing a duplicate image. Upper layers are not
 affected. Inside a timeline group, the group-local backdrop is the input.
 The same restrictions as other backdrop-dependent layers apply to
 isolated matte/routing targets.
+
+
+### Exact forward affine visual retiming
+
+Native image, video and timeline-group clips accept an explicit
+`retime` record `{"mode":"affine-forward","source_start":"1/10",
+"source_end":"3/10"}` with rational media seconds. The clip retains the
+authored integer timeline/raw trim fields; the explicit media endpoints
+define its forward affine playback rate over the half-open output
+interval. The unit-speed contract is unchanged when retime is absent.
+Media presentation timestamps use the native floor selector; nested
+source time stays rational. Native source-clock animation samples media
+seconds, clip-clock animation samples elapsed output time, and
+timeline-clock animation samples the exact parent output position.
+Audio time-stretch and reverse playback are not inferred by this mode.
