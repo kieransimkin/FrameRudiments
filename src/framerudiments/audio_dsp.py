@@ -12,7 +12,7 @@ from .keyframes import exact_rational
 from .musical_timing import unit_value
 
 FILTERS = {"lowpass", "highpass", "bandpass", "notch", "peaking_eq", "low_shelf", "high_shelf"}
-DSP_KINDS = FILTERS | {"delay", "compressor", "gain_db"}
+DSP_KINDS = FILTERS | {"delay", "compressor", "gain_db", "modulated_delay", "modulation", "expander", "limiter", "channel_map"}
 MAX_STATE_BYTES = 64 * 1024**2
 PCM = 2**31
 
@@ -117,10 +117,11 @@ def _biquad(kind, freq, shape, db, rate):
 
 
 class Delay:
-    def __init__(self, samples, feedback, channels):
+    def __init__(self, samples, feedback, channels, selected="all"):
         self.n = samples*channels
         self.channels = channels
         self.feedback = float(feedback)
+        self.selected=selected
         self.state_bytes = self.n*8
         self.buffer = None
         self.pos = 0
@@ -136,7 +137,93 @@ class Delay:
                 raise ValueError("Audio graph exceeds internal headroom")
             self.buffer[self.pos] = value
             self.pos = (self.pos+1) % self.n
-            out.append(_round(old, headroom))
+            ch=(self.pos-1)%self.channels
+            out.append(_round(old if self.selected=="all" or ch==("left","right").index(self.selected) else sample, headroom))
+        return out
+
+class ModulatedDelay:
+    """Fractional ring delay with a continuous sample-clock sinusoidal phase."""
+    def __init__(self,delay,depth,period,feedback,channels,stereo_phase):
+        self.delay=float(delay)
+        self.depth=float(depth)
+        self.period=float(period)
+        self.feedback=float(feedback)
+        self.channels=channels
+        self.stereo_phase=stereo_phase
+        self.n=math.ceil(self.delay+self.depth)+2
+        self.state_bytes=self.n*channels*8
+        self.buffer=None
+        self.pos=0
+        self.phase=0.
+
+    def process(self,data,headroom):
+        if self.buffer is None:
+            self.buffer=array("d",[0.])*(self.n*self.channels)
+        out=[]
+        for i in range(0,len(data),self.channels):
+            for ch,sample in enumerate(data[i:i+self.channels]):
+                angle=math.tau*self.phase+(math.pi if ch and self.stereo_phase else 0)
+                position=self.pos-self.delay-self.depth*math.sin(angle)
+                lo_unwrapped=math.floor(position)
+                f=position-lo_unwrapped
+                lo=lo_unwrapped%self.n
+                prior=self.buffer[lo*self.channels+ch]*(1-f)+self.buffer[((lo+1)%self.n)*self.channels+ch]*f
+                value=sample+self.feedback*prior
+                if not math.isfinite(value) or abs(value)>headroom:
+                    raise ValueError("Audio graph exceeds internal headroom")
+                self.buffer[self.pos*self.channels+ch]=value
+                out.append(_round(prior,headroom))
+            self.pos=(self.pos+1)%self.n
+            self.phase=(self.phase+1/self.period)%1
+        return out
+
+
+class AmplitudeModulation:
+    state_bytes=8
+
+    def __init__(self,mode,period,depth,channels):
+        self.mode=mode
+        self.period=float(period)
+        self.depth=float(depth)
+        self.channels=channels
+        self.phase=0.
+
+    def process(self,data,headroom):
+        out=[]
+        for i in range(0,len(data),self.channels):
+            wave=math.sin(math.tau*self.phase)
+            if self.mode=="tremolo":
+                gains=[1-self.depth*(1-wave)/2]*self.channels
+            elif self.mode=="ring":
+                gains=[1-self.depth+self.depth*wave]*self.channels
+            else:
+                pan=self.depth*wave
+                gains=[1-max(pan,0),1+min(pan,0)]
+            out.extend(_round(sample*gain,headroom) for sample,gain in zip(data[i:i+self.channels],gains))
+            self.phase=(self.phase+1/self.period)%1
+        return out
+
+
+class ChannelMap:
+    state_bytes=0
+
+    def __init__(self,mode):
+        self.mode=mode
+
+    def process(self,data,headroom):
+        out=[]
+        for i in range(0,len(data),2):
+            a,b=data[i:i+2]
+            if self.mode=="swap":
+                values=b,a
+            elif self.mode=="left":
+                values=a,a
+            elif self.mode=="right":
+                values=b,b
+            else:
+                m=_round((a+b)/2,headroom)
+                values=m,m
+            out.extend(values)
         return out
 
 
@@ -153,9 +240,10 @@ class DecibelGain:
 class Compressor:
     state_bytes = 8
 
-    def __init__(self, threshold_db, ratio, attack, release, rate, channels):
+    def __init__(self, threshold_db, ratio, attack, release, rate, channels, mode="compressor"):
         self.threshold = 10**(float(threshold_db)/20)*PCM
-        self.exponent = 1/float(ratio)-1
+        self.mode=mode
+        self.exponent = float(ratio)-1 if mode=="expander" else 1/float(ratio)-1
         self.attack = math.exp(-1/(float(attack)*rate))
         self.release = math.exp(-1/(float(release)*rate))
         self.peak = 0.
@@ -168,7 +256,13 @@ class Compressor:
             peak = max(abs(x) for x in frame)
             coeff = self.attack if peak > self.peak else self.release
             self.peak = peak + coeff*(self.peak-peak)
-            gain = (self.peak/self.threshold)**self.exponent if self.peak > self.threshold else 1.
+            if self.mode=="expander":
+                gain=(self.peak/self.threshold)**self.exponent if self.peak<self.threshold else 1.
+            elif self.mode=="limiter":
+                # Instantaneous linked ceiling, with a smoothed release.
+                gain=min(1.,self.threshold/max(peak,self.peak,1.))
+            else:
+                gain=(self.peak/self.threshold)**self.exponent if self.peak>self.threshold else 1.
             out.extend(_round(x*gain, headroom) for x in frame)
         return out
 
@@ -203,14 +297,48 @@ def compile_dsp(node, rate, channels, beat):
         normalized = {"gain_db":str(db)}
         proc = DecibelGain(db)
     elif kind == "delay":
-        if set(node)-base-{"duration","feedback"} or "duration" not in node:
+        if set(node)-base-{"duration","feedback","channel"} or "duration" not in node:
             raise ValueError("Unknown audio DSP delay control")
         duration, sec = _duration(node["duration"],beat,rate,"delay",maximum=10)
         samples = sec*rate
         count = (2*samples.numerator+samples.denominator)//(2*samples.denominator)
         feedback = _number(node.get("feedback",0), "feedback", 0, Fraction(19,20))
+        selected=node.get("channel","all")
+        if selected not in ("all","left","right") or selected!="all" and channels!=2:
+            raise ValueError("Audio delay channel routing requires stereo")
         normalized = {"duration":duration,"feedback":str(feedback)}
-        proc = Delay(count,feedback,channels)
+        if "channel" in node:
+            normalized["channel"]=selected
+        proc = Delay(count,feedback,channels,selected)
+    elif kind=="modulated_delay":
+        if set(node)-base-{"duration","depth","period","feedback","stereo_phase"} or not {"duration","depth","period"}<=set(node):
+            raise ValueError("Unknown modulated delay controls")
+        duration,d=_duration(node["duration"],beat,rate,"base delay",maximum=1)
+        depth,h=_duration(node["depth"],beat,rate,"delay depth",maximum=1)
+        period,p=_duration(node["period"],beat,rate,"modulation period",maximum=60)
+        if (d-h)*rate<1:
+            raise ValueError("Modulated delay minimum must be one sample")
+        feedback=_number(node.get("feedback",0),"feedback",0,Fraction(19,20))
+        stereo=node.get("stereo_phase",False)
+        if type(stereo) is not bool or stereo and channels!=2:
+            raise ValueError("Modulated delay phase requires stereo")
+        normalized={"duration":duration,"depth":depth,"period":period,"feedback":str(feedback),"stereo_phase":stereo}
+        proc=ModulatedDelay(d*rate,h*rate,p*rate,feedback,channels,stereo)
+    elif kind=="modulation":
+        if set(node)-base-{"mode","period","depth"} or not {"period","mode"}<=set(node):
+            raise ValueError("Unknown audio modulation controls")
+        mode=node["mode"]
+        if mode not in ("tremolo","ring","pan") or mode=="pan" and channels!=2:
+            raise ValueError("Unknown modulation mode or stereo requirement")
+        period,p=_duration(node["period"],beat,rate,"modulation period",maximum=60)
+        depth=_number(node.get("depth",1),"depth",0,1)
+        normalized={"mode":mode,"period":period,"depth":str(depth)}
+        proc=AmplitudeModulation(mode,p*rate,depth,channels)
+    elif kind=="channel_map":
+        if set(node)-base-{"mode"} or node.get("mode") not in ("swap","left","right","mono") or channels!=2:
+            raise ValueError("Audio channel map requires explicit stereo routing")
+        normalized={"mode":node["mode"]}
+        proc=ChannelMap(node["mode"])
     else:
         if set(node)-base-{"threshold_db","ratio","attack","release"}:
             raise ValueError("Unknown audio DSP compressor control")
@@ -219,6 +347,6 @@ def compile_dsp(node, rate, channels, beat):
         attack, a = _duration(node.get("attack",{"seconds":"1/100"}),beat,rate,"attack",maximum=10)
         release, r = _duration(node.get("release",{"seconds":"1/5"}),beat,rate,"release",maximum=10)
         normalized = {"threshold_db":str(threshold),"ratio":str(ratio),"attack":attack,"release":release}
-        proc = Compressor(threshold,ratio,a,r,rate,channels)
+        proc = Compressor(threshold,ratio,a,r,rate,channels,kind)
     node.update(normalized)
     return proc

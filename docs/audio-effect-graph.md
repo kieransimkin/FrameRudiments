@@ -150,3 +150,21 @@ are bounded to 32 named ports and one million total bins. No PCM stems are
 written as side effects. This is a native typed **audio-to-control** connection;
 raw PCM-consuming video shaders and frequency spectra are not implied. Use
 an explicit filter branch in the audio graph for band-specific sensitivity.
+
+### Additional native processors
+
+- `modulated_delay`: bounded fractional circular delay; `duration`, `depth`
+  and `period` use the existing samples/seconds/beat/tick/pip duration units.
+  Optional feedback and opposite stereo modulation phase; minimum delay is one
+  sample. Use a native crossfade node for dry/wet chorus.
+- `modulation`: `mode` tremolo, ring or stereo pan; `period` uses the
+  same time-unit contract, `depth` is 0..1. Phase is continuous across blocks.
+- `delay` optionally routes only the left or right stereo channel; other
+  channels pass through. This permits a Haas comparison without a new delay.
+- `expander` uses the linked detector and below-threshold downward gain;
+  `limiter` uses the instantaneous linked ceiling with smoothed release.
+- `channel_map` supports stereo swap, duplicate left, duplicate right or mono
+  average to both channels, preserving the graph's fixed channel count.
+
+All processors share the existing graph state-memory and PCM headroom
+checks. They use the same recurrence in portable and NumPy block processing.

@@ -383,6 +383,7 @@ def annotate_native_comparisons(report):
     """Native support is separate from actual WFP and reference-render evidence."""
     registered_effects=registered_effect_resources()
     from .filmora_catalog_effects import DOWNLOAD_COMPARISONS
+    from .filmora_catalog_audio import AUDIO_COMPARISONS,STEREO_ONLY
     known=resource_comparisons()
     for row in report["entries"]:
         row["native_status"]="unmapped"
@@ -445,6 +446,9 @@ def annotate_native_comparisons(report):
         elif row["kind"]=="audio-effect" and row["name"] in BUILTIN_AUDIO:
             row.update(native_status="native-comparison",native_kind="audio-dag",
                        native_chain=list(BUILTIN_AUDIO[row["name"]]),wfp_binding="not-observed",output_parity="unverified")
+        elif row["kind"]=="audio-effect" and row["name"] in AUDIO_COMPARISONS:
+            row.update(native_status="native-comparison",native_kind="audio-dag-recipe",
+                       stereo_required=row["name"] in STEREO_ONLY,wfp_binding="not-observed",output_parity="unverified")
         elif (row["kind"],row["name"]) in BUILTIN_OPTICS:
             row.update(native_status="native-comparison",native_kind="optical",
                        native_style=BUILTIN_OPTICS[(row["kind"],row["name"])],
@@ -458,7 +462,7 @@ def annotate_native_comparisons(report):
 
 def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_root=None,
                           sample_rate=48000,source_matte=False,duration_beats=None,
-                          duration_seconds=None,start_beat=0,canvas=(1920,1080)):
+                          duration_seconds=None,start_beat=0,canvas=(1920,1080),audio_channels=2,bpm=None):
     """Generate a native EffectGraph, not a separate execution system."""
     candidates=[row for row in report.get("entries",[]) if row.get("key")==key]
     if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference"):
@@ -494,6 +498,10 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
         return {"nodes":[{"id":"a","type":"source"},{"id":"b","type":"source"},
                          {"id":"result","type":"transition","inputs":["a","b"],"transition_style":style,
                           "progress":progress}],"output":"result"}
+    if row["native_kind"]=="audio-dag-recipe":
+        from .filmora_catalog_audio import audio_comparison_graph
+        return audio_comparison_graph(row["name"],sample_rate,audio_channels,bpm=bpm,start_beat=start_beat,
+                                      duration_beats=duration_beats,duration_seconds=duration_seconds)
     if row["native_kind"]=="audio-dag":
         from ..audio_effect_graph import SCHEMA
         stages=BUILTIN_AUDIO.get(row["name"])

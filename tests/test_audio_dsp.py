@@ -107,3 +107,49 @@ def test_large_delay_state_rejected_before_allocation():
                 node("c","delay",["b"],duration={"seconds":10})])
     with pytest.raises(ValueError,match="memory budget"):
         AudioEffectGraph(spec,2,rate=192000)
+
+
+@pytest.mark.parametrize("kind,params",[
+    ("modulated_delay",{"duration":{"samples":8},"depth":{"samples":3},"period":{"samples":32},"feedback":"1/3","stereo_phase":True}),
+    ("modulation",{"mode":"ring","period":{"samples":8},"depth":"3/4"}),
+    ("modulation",{"mode":"tremolo","period":{"samples":32},"depth":"3/4"}),
+    ("modulation",{"mode":"pan","period":{"samples":32},"depth":"3/4"}),
+    ("expander",{"threshold_db":-24,"ratio":3}),
+    ("limiter",{"threshold_db":-6,"ratio":20}),
+    ("delay",{"duration":{"samples":2},"channel":"right"}),
+    ("channel_map",{"mode":"swap"}),
+])
+def test_new_native_audio_operators_are_chunk_and_array_exact(kind,params):
+    import numpy as np
+    spec=graph([node("fx",kind,["input"],**params)])
+    rate=8000
+    samples=[(i%11-5)*3*10**8 for i in range(256)]
+    full=AudioEffectGraph(spec,2,rate=rate).process(samples,first=0,offset=0,rate=rate)
+    partial=AudioEffectGraph(spec,2,rate=rate)
+    got=[]
+    for first,stop in [(0,19),(19,73),(73,128)]:
+        part=np.array(samples[first*2:stop*2],dtype=np.int64).reshape(-1,2)
+        got.extend(partial.process(part,first=first,offset=first,rate=rate,numpy=np).ravel().tolist())
+    assert full==got
+    assert full!=samples
+
+
+def test_stereo_haas_and_limiter_have_real_channel_semantics():
+    rate=8000
+    a=AudioEffectGraph(graph([node("fx","delay",["input"],duration={"samples":2},channel="right")]),2,rate=rate)
+    assert a.process([6,10,0,0,0,0],first=0,offset=0,rate=rate)==[6,0,0,0,0,10]
+    ceiling=10**(-6/20)*2**31
+    limiter=AudioEffectGraph(graph([node("fx","limiter",["input"],threshold_db=-6)]),2,rate=rate)
+    got=limiter.process([2**31-1,2**30]*8,first=0,offset=0,rate=rate)
+    assert max(got)<=math.ceil(ceiling)
+    assert abs(got[0]-2*got[1])<=2
+
+
+def test_modulation_uses_musical_units_and_bounded_minimum_delay():
+    spec=graph([node("fx","modulation",["input"],mode="tremolo",period={"beats":1})],
+               beat_clock={"bpm":120,"zero_sample":0})
+    a=AudioEffectGraph(spec,1,rate=8)
+    assert a.process([100]*5,first=0,offset=0,rate=8)==[50,100,50,0,50]
+    with pytest.raises(ValueError,match="minimum"):
+        AudioEffectGraph(graph([node("fx","modulated_delay",["input"],duration={"samples":1},
+                                     depth={"samples":1},period={"samples":3})]),1,rate=8000)
