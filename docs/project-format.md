@@ -126,6 +126,32 @@ again at teardown and before successful export publication. See
 [the sequential reader contract](video-io-m11-4.md#bounded-sequential-source-reading).
 No parity claim follows from creating a native layer alone.
 
+## Exact-clock native still-image clips
+
+A pinned `image-clip` shares native video fit, transforms, optional exact
+keyframe animation, opacity, source chroma key and alpha-aware blend modes.
+It accepts a bounded single RGB/RGBA PNG, not an animated image or sequence;
+explicit color interpretation is required for unsupported source metadata.
+It preserves the integer source and timeline ticks but always reads the
+same still image (a virtual media trim does not seek the file).
+
+```json
+{"id":"cover","type":"image-clip",
+ "asset":{"path":"cover.png","sha256":"<actual SHA-256>"},
+ "ticks_per_second":10000000,"timeline_start":0,"timeline_end":50000000,
+ "source_in":36000000000,"source_out":36050000000,
+ "geometry":{"fit":"contain"},"canvas_fill":"#000000"}
+```
+
+`canvas_fill` is an optional opaque RGB color across the output canvas.
+The fitted source is composited onto that fill before clip-level opacity
+and blending; with no fill, unpainted pixels are transparent. Source alpha
+is preserved by default; `source_alpha: "opaque_rgb"` explicitly discards
+the source alpha channel, never implicitly. Pixel dimensions and file
+identity are checked, the full source is loaded lazily on first activation,
+and one rendered placement is cached rather than preparing frame copies.
+Both source and tile are released when the clip becomes inactive.
+
 ## Prepared exact-sample audio mix
 
 For a neutral editable PCM arrangement, prepare a pinned native audio source

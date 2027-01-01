@@ -36,6 +36,7 @@ from .sonic_visualisers import SonicVisualiserLayer
 from .type_choreography import TypeChoreographyLayer
 from .sprite_animation import SpriteSheet
 from .video_clip import VideoClipLayer
+from .image_clip import StillImageClipLayer
 from .transforms import sample_rgba_tile, place_rgba
 
 
@@ -399,6 +400,8 @@ class Compositor:
             if cfg.get("type") == "type-choreography"
             else VideoClipLayer(project, cfg)
             if cfg.get("type") == "video-clip"
+            else StillImageClipLayer(project, cfg)
+            if cfg.get("type") == "image-clip"
             else Sprite(project, cfg)
             for cfg in project.data.get("layers", [])
         ]
@@ -724,7 +727,7 @@ class Compositor:
             return actual
 
         for layer in self.layers:
-            if isinstance(layer, VideoClipLayer):
+            if isinstance(layer, (VideoClipLayer, StillImageClipLayer)):
                 layer.before_draw(ctx.frame)
             key = f"layer:{layer.id}"
             if getattr(layer, "reads_backdrop", False):
@@ -931,7 +934,7 @@ class Compositor:
             if image.size != self.background.size or image.mode != "RGBA":
                 raise ValueError("Custom scene hook must return frame-sized RGBA")
         for layer in self.layers:
-            if isinstance(layer, VideoClipLayer):
+            if isinstance(layer, (VideoClipLayer, StillImageClipLayer)):
                 layer.before_draw(ctx.frame)
             bounds = (self.layer_surfaces.direct(image, f"layer:{layer.id}", ctx,
                         lambda canvas, layer=layer: layer.draw(canvas, ctx),
@@ -1005,7 +1008,7 @@ class Compositor:
             layer.id: layer.frame_report
             for layer in self.layers
             if isinstance(layer, (RudimentLayer, ParticleEmitter, NaturalMaterialLayer, NoteLayer,
-                                  ShootingStarLayer, SpriteGroupLayer, SonicVisualiserLayer, TypeChoreographyLayer, VideoClipLayer))
+                                  ShootingStarLayer, SpriteGroupLayer, SonicVisualiserLayer, TypeChoreographyLayer, VideoClipLayer, StillImageClipLayer))
             and layer.frame_report is not None
         }
         if self.word_indicator and self.word_indicator.frame_report is not None:
@@ -1021,7 +1024,7 @@ class Compositor:
         # Stop every owned decoder even if one source's final pin fails.
         video_error = None
         for layer in self.layers:
-            if isinstance(layer, VideoClipLayer):
+            if isinstance(layer, (VideoClipLayer, StillImageClipLayer)):
                 try:
                     layer.close()
                 except Exception as exc:
@@ -1126,6 +1129,8 @@ class Compositor:
                if any(isinstance(x, TypeChoreographyLayer) for x in self.layers) else {}),
             **({"video_clips": {x.id: x.evidence for x in self.layers if isinstance(x, VideoClipLayer)}}
                if any(isinstance(x, VideoClipLayer) for x in self.layers) else {}),
+            **({"image_clips": {x.id: x.evidence for x in self.layers if isinstance(x, StillImageClipLayer)}}
+               if any(isinstance(x, StillImageClipLayer) for x in self.layers) else {}),
             **({'note_layers': {x.id: x.evidence for x in self.layers if isinstance(x, NoteLayer)}}
                if any(isinstance(x, NoteLayer) for x in self.layers) else {}),
             **(
