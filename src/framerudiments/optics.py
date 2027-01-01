@@ -90,6 +90,7 @@ FIELDS = {"optic", "optic_keys", "optic_easing", "optic_curves", "optic_hue_curv
 MODES = {
     **optical_studio.MODES,
     "transform": "scale_x scale_y angle x y",
+    "edge_antialias": "amount size softness",
     "prism": "amount spread softness size",
     "zoom_blur": "amount",
     "spin_blur": "amount",
@@ -262,6 +263,12 @@ def render(im, c, seconds=0):
     m = c["optic"]
     if m in optical_studio.MODES:
         return optical_studio.render(im, c, float(seconds))
+    if m=="edge_antialias":
+        # Reuse the presentation-quality implementation as a native graph node.
+        from .quality_effects import edge_aware_antialias
+        return edge_aware_antialias(im,strength=base(c,"optic_amount")*base(c,"optic_mix"),
+                                    radius=.25+2.75*base(c,"optic_size"),
+                                    threshold=.95*base(c,"optic_softness"),passes=1).copy()
 
     def v(k):
         return base(c, "optic_" + k)
