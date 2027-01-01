@@ -111,7 +111,8 @@ MODES = {
     "prism": "amount spread softness size",
     "zoom_blur": "amount",
     "spin_blur": "amount",
-    "radial_spin_blur": "amount size",
+    "radial_spin_blur": "amount size x y",
+    "radial_zoom_blur": "amount size x y",
     "directional": "amount angle",
     "drawing_blur": "amount angle",
     "hue": "amount",
@@ -345,23 +346,29 @@ def render(im, c, seconds=0):
     if not v("mix") or (m=="tinted_halation" and (not a or not v("glow"))) or (m=="shine_flare" and not a) or (m=="light_beam" and (not a or not v("sensitivity"))):
         return im.copy()
 
-    def affine(z=1, r=0, dx=0, dy=0, sy=None):
+    def affine(z=1, r=0, dx=0, dy=0, sy=None, pivot=None):
         co, si = math.cos(r) / z, math.sin(r) / z
         u, b = -math.sin(r) / (sy or z), math.cos(r) / (sy or z)
         cx, cy = w * (0.5 + dx), h * (0.5 + dy)
+        if pivot is None:
+            # Preserve the existing centred transform exactly.
+            px,py=w/2,h/2
+        else:
+            px,py=w*(.5+pivot[0]),h*(.5+pivot[1])
+            cx,cy=px+w*dx,py+h*dy
         return src.transform(
             im.size,
             Image.Transform.AFFINE,
-            (co, si, w / 2 - co * cx - si * cy, u, b, h / 2 - u * cx - b * cy),
+            (co, si, px - co * cx - si * cy, u, b, py - u * cx - b * cy),
             Image.Resampling.BILINEAR,
         )
 
-    def smear(zoom=0, spin=0, length=0):
+    def smear(zoom=0, spin=0, length=0, pivot=None):
         acc = None
         for i in range(13):
             f = i / 12 - 0.5
             p = affine(
-                1 + zoom * f, spin * f, length * f * math.cos(angle), length * f * math.sin(angle) * w / h
+                1 + zoom * f, spin * f, length * f * math.cos(angle), length * f * math.sin(angle) * w / h, pivot=pivot
             )
             acc = p if i == 0 else Image.blend(acc, p, 1 / (i + 1))
         return acc
@@ -425,10 +432,12 @@ def render(im, c, seconds=0):
         out = smear(zoom=0.6 * a)
     elif m == "spin_blur":
         out = smear(spin=a)
-    elif m == "radial_spin_blur":
-        with smear(spin=a) as blurred:
-            ys=np.linspace(-1,1,h,dtype=np.float32)[:,None]
-            xs=np.linspace(-1,1,w,dtype=np.float32)[None,:]
+    elif m in ("radial_spin_blur","radial_zoom_blur"):
+        pivot=(x,y) if x or y else None
+        with smear(spin=a if m=="radial_spin_blur" else 0,
+                   zoom=.6*a if m=="radial_zoom_blur" else 0,pivot=pivot) as blurred:
+            ys=np.linspace(-1,1,h,dtype=np.float32)[:,None]-2*y
+            xs=np.linspace(-1,1,w,dtype=np.float32)[None,:]-2*x
             radius=np.sqrt(xs*xs+ys*ys)/math.sqrt(2)
             focus=v("size")
             u=np.clip((radius-focus)/max(1e-6,1-focus),0,1)
