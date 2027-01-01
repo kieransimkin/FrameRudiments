@@ -26,7 +26,7 @@ def spec(mode, **kwargs):
             dict(
                 id="lens",
                 type="optical",
-                inputs=["background"] * (2 if mode in ("cube_strip","history_shutter","stereo_anaglyph","stereo_side_by_side","depth_path_stroke") else 1),
+                inputs=["background"] * (3 if mode=="masked_mix" else 2 if mode in ("cube_strip","history_shutter","stereo_anaglyph","stereo_side_by_side","depth_path_stroke") else 1),
                 optic=mode,
                 **kwargs,
             ),

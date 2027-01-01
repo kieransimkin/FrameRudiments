@@ -103,6 +103,7 @@ FIELDS = {"optic", "optic_path_spec", "optic_stamp_seed", "optic_world_path_spec
 MODES = {
     **optical_studio.MODES,
     "transform": "scale_x scale_y angle x y",
+    "masked_mix": "",
     "point_lattice": "amount pitch yaw angle lattice_diameter_px",
     "depth_path_stroke": "amount path_trim_start path_trim_end path_stroke_width path_taper_start path_taper_end path_alpha_start path_alpha_end path_depth_bias",
     "path_texture_stamps": "amount angle path_progress path_reverse path_taper_start path_taper_end path_alpha_start path_alpha_end stamp_size_px stamp_spacing_px stamp_size_jitter stamp_opacity_jitter stamp_angle_jitter stamp_diffusion_px",
@@ -196,7 +197,7 @@ def validate(c, n):
         not isinstance(mode, str)
         or mode not in MODES
         or (
-            not 2<=n<=9 if mode=="history_shutter" else n != 2
+            not 2<=n<=9 if mode=="history_shutter" else n!=3 if mode=="masked_mix" else n != 2
             if mode in ("cube_strip","stereo_anaglyph","stereo_side_by_side","depth_path_stroke")
             else n != 1 and not (n == 2 and mode in ("depth_focus", "depth_haze"))
         )
@@ -298,6 +299,9 @@ def render(im, c, seconds=0):
     m = c["optic"]
     if m in optical_studio.MODES:
         return optical_studio.render(im, c, float(seconds))
+    if m=="masked_mix":
+        from .effect_graph_mattes import masked_mix
+        return masked_mix(im,c["_reference"],c["_mask"],base(c,"optic_mix"))
     if m=="point_lattice":
         from .point_lattice import render_point_lattice
         return render_point_lattice(im,c,lambda key:base(c,"optic_"+key))

@@ -13,6 +13,7 @@ from .filmora_nested_3d import IDENTITIES as THREE_D_IDENTITIES
 from .filmora_nested_history import IDENTITIES as HISTORY_IDENTITIES
 from .filmora_nested_colour import IDENTITIES as COLOUR_EFFECT_IDENTITIES
 from .filmora_nested_text_volume import IDENTITIES as TEXT_VOLUME_IDENTITIES,descriptor_route
+from .filmora_nested_faces import IDENTITIES as FACE_IDENTITIES
 
 IDENTITIES = {
     "Astral": ("Astral.conf", "2BD0B96E-DCC2-7BFF-1263-0B14A9CFC1F6"),
@@ -103,7 +104,7 @@ def inspect_nested(folder,name):
     if name in HDR_CUBES:
         return inspect_hdr_cube(folder,name)
     try:
-        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES | BEAM_IDENTITIES | COMPOSITE_IDENTITIES | PARTICLE_IDENTITIES | PATH_EFFECT_IDENTITIES | THREE_D_IDENTITIES | HISTORY_IDENTITIES | COLOUR_EFFECT_IDENTITIES | TEXT_VOLUME_IDENTITIES)[name]
+        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES | BEAM_IDENTITIES | COMPOSITE_IDENTITIES | PARTICLE_IDENTITIES | PATH_EFFECT_IDENTITIES | THREE_D_IDENTITIES | HISTORY_IDENTITIES | COLOUR_EFFECT_IDENTITIES | TEXT_VOLUME_IDENTITIES | FACE_IDENTITIES)[name]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -111,6 +112,8 @@ def inspect_nested(folder,name):
         raw=path.read_bytes()
         doc=parse_json(raw.decode("utf-8-sig"))
         if doc.get("GUID","").casefold()!=guid.casefold():
+            return None
+        if name in FACE_IDENTITIES and doc.get("NAME")!=name:
             return None
         if name in TEXT_VOLUME_IDENTITIES and not descriptor_route(name,doc):
             return None
@@ -155,6 +158,9 @@ def inspect_nested(folder,name):
                 **({"comparison_scope":"native-seeded-colour-field-on-alpha-contour",
                     "unverified_components":["vendor random colour distribution, temporal segment duration and distortion"]}
                    if name=="Beam Saber FireRandom" else {}),
+                **({"comparison_scope":"native-explicit-face-map-or-skin-matte-component",
+                    "unverified_components":["vendor detection, landmarks, learned beauty model, profile tracking and parameter transfer functions"]}
+                   if name in FACE_IDENTITIES else {}),
                 **({"comparison_scope":"native-explicit-raster-text-relief-component",
                     "source_requirement":"explicit pre-rendered text/vector alpha plate and native geometry",
                     "unverified_components":["vendor mesh topology, materials, lighting and animation"]}
@@ -187,6 +193,9 @@ def nested_graph(row,progress,*,install_root,canvas,source_matte=False,visual_co
         nodes[-1]=validate_lut_node(nodes[-1])
         return {"nodes":nodes,"output":"result"}
     d=recipe["observed_defaults"]
+    if name in FACE_IDENTITIES:
+        from .filmora_nested_faces import face_graph
+        return face_graph(name,d,visual_controls)
     if name in TEXT_VOLUME_IDENTITIES:
         from .filmora_nested_text_volume import relief_graph
         return relief_graph(name,d,visual_controls)
