@@ -38,13 +38,23 @@ TONAL={
     "variation_voice_enhance":(("highpass",100,0),("peaking_eq",1850,3)),
     "variation_voice_enhance3":(("highpass",130,0),("peaking_eq",2850,4),("low_shelf",250,-2)),
 }
+# Explicit creative pitch choices. The local generic pitchshifter descriptor
+# exposes -12..12 semitones with zero neutral; its independent demo is +4.
+# Fixed voice type IDs do not provide a semitone, so these are native choices.
+PITCH={
+    "audio_deep":(-5,220,-3),"audio_evil":(-7,180,-4),"audio_helium":(8,320,4),
+    "voice_change_child":(5,300,2),"voice_change_chipmunk":(10,420,4),
+    "voice_change_husky":(-3,170,-2),"voice_change_man":(-4,200,-2),"voice_change_woman":(4,250,3),
+    "pitchshifter":(4,0,0),
+}
 SPECIAL={
     "audio_circular","audio_rotating","audio_surround360","audio_electrical","audio_trembling",
     "chorus","stereo_haas","variation_wide_voice","variation_magnetic","voice_change_robot",
     "voice_change_robot2","voice_change_transformers","voice_change_water","expander","limiter",
-    "change_channel","fade",
+    "change_channel","fade","click_removal","speech_enhance","speech_enhance_v2",
+    "reverb_denoise","audio_rain","audio_wind","audio_ducking",
 }
-AUDIO_COMPARISONS=set(ROOMS)|set(TONAL)|SPECIAL
+AUDIO_COMPARISONS=set(ROOMS)|set(TONAL)|set(PITCH)|SPECIAL
 STEREO_ONLY={"audio_circular","audio_rotating","audio_surround360","stereo_haas","variation_wide_voice","change_channel"}
 
 
@@ -102,6 +112,38 @@ def audio_comparison_graph(name,rate,channels=2,*,bpm=None,start_beat=0,duration
     elif name in ("audio_circular","audio_rotating","audio_surround360"):
         setting={"audio_circular":("2","1"),"audio_rotating":("1","1/2"),"audio_surround360":("4","2")}[name]
         x=mod(x,"pan",period(*setting),"9/10")
+    elif name in PITCH:
+        semitone,frequency,db=PITCH[name]
+        x=add("pitch_shift",x,semitones=semitone,window=sec("1/20"))
+        if frequency:
+            x=eq(x,"low_shelf",frequency,db)
+        if name=="audio_evil":
+            x=blend(x,add("delay",x,duration=sec("1/35"),feedback="1/3"),"1/4")
+        elif name=="voice_change_husky":
+            x=eq(x,"lowpass",4500)
+    elif name=="click_removal":
+        x=add("declick",x,detection_multiplier=8,window_samples=10)
+    elif name in ("speech_enhance","speech_enhance_v2"):
+        x=eq(x,"highpass",90 if name=="speech_enhance" else 125)
+        x=eq(x,"peaking_eq",2200 if name=="speech_enhance" else 3000,3)
+        x=add("expander",x,threshold_db=-42,ratio=2)
+        x=add("compressor",x,threshold_db=-20,ratio=3)
+        x=add("limiter",x,threshold_db=-1)
+    elif name=="reverb_denoise":
+        # Independent late low-level tail attenuation, not blind neural
+        # dereverberation. Keep the processor and evidence labelled.
+        x=add("expander",x,threshold_db=-35,ratio=3,release=sec("1/10"))
+    elif name in ("audio_rain","audio_wind"):
+        x=eq(x,"highpass",100 if name=="audio_rain" else 220)
+        x=eq(x,"lowpass",4800 if name=="audio_rain" else 6800)
+        x=add("expander",x,threshold_db=-38,ratio=2)
+    elif name=="audio_ducking":
+        # Two explicit master graph ports. The detector can alternatively be
+        # any other upstream graph node; neither signal is mixed implicitly.
+        spec["inputs"]=["clip:programme","clip:detector"]
+        x=add("sidechain_duck","clip:programme","clip:detector",threshold_db=-30,depth="1/2",
+              attack=period("1/16","1/50"),release=period("1/2","1/4"))
+        x=add("sum",x,"clip:detector")
     elif name=="audio_electrical":
         x=mod(x,"ring",sec("1/50"),"1/2")
         x=eq(x,"bandpass",2200)
@@ -147,5 +189,5 @@ def audio_comparison_graph(name,rate,channels=2,*,bpm=None,start_beat=0,duration
         x=add("gain",x,gain=1,animation={"clock":clock,"keys":[
             {"time":str(start),"value":"0","ease":"smoothstep"},{"time":str(start+length),"value":"1"}]})
     spec["output"]=x
-    AudioEffectGraph(spec,channels,rate=rate)
+    AudioEffectGraph(spec,channels,rate=rate,master=bool(spec.get("inputs")))
     return spec

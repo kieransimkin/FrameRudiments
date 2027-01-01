@@ -197,3 +197,17 @@ boundaries. These are independent comparisons, not Filmora filter parity;
 the tonal speech/hiss filters do not claim learned denoising or enhancement.
 Pitch-shifting, sidechain ducking and specialised cleanup require separate
 native implementations or verified existing tools.
+
+The generic pitch shifter and eight voice-change names now use the native
+dual-window granular pitch processor. The generic pitch preview uses +4
+semitones (the installed descriptor's neutral default is 0); voice-type
+IDs do not encode an observed semitone, so the per-name settings are
+independent native choices. Click removal uses a causal isolated-spike
+processor with a detection multiplier of 8 and bounded 10-sample predictor.
+Speech enhancement, rain/wind and reverb-denoise names have conservative
+native spectral/dynamic comparisons, not claims about proprietary neural
+cleanup, source separation or blind dereverberation. Audio ducking now binds two explicit upstream audio DAG branches:
+the programme and detector. The catalogue master graph declares the
+`clip:programme` and `clip:detector` port names; bind those to the corresponding
+real clip IDs in the mix. Detector audio is audible only if the graph
+explicitly sums it back in. The ordinary mixed input remains available.

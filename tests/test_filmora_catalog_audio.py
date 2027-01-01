@@ -15,14 +15,16 @@ def test_audio_catalogue_graphs_reuse_native_processors(name):
     sample=[round(10**7*math.sin(i*.519)) for i in range(800)]
     source=[s for i in range(800) for s in (sample[i],sample[799-i])]
     graph=catalog_preview_graph(report,"a",sample_rate=rate,bpm="142")
-    fx=AudioEffectGraph(graph,2,rate=rate)
-    got=fx.process(source,first=0,offset=0,rate=rate)
+    fx=AudioEffectGraph(graph,2,rate=rate,master=bool(graph.get("inputs")))
+    branches={uid:source if uid=="clip:programme" else list(reversed(source)) for uid in graph.get("inputs",[])}
+    got=fx.process(source,first=0,offset=0,rate=rate,source_values=branches)
     assert len(got)==len(source)
     if name in STEREO_ONLY:
         with pytest.raises(ValueError,match="stereo"):
             catalog_preview_graph(report,"a",sample_rate=rate,audio_channels=1)
     else:
-        assert AudioEffectGraph(catalog_preview_graph(report,"a",sample_rate=rate,audio_channels=1),1,rate=rate)
+        mono=catalog_preview_graph(report,"a",sample_rate=rate,audio_channels=1)
+        assert AudioEffectGraph(mono,1,rate=rate,master=bool(mono.get("inputs")))
 
 
 def test_room_uses_real_dry_and_delayed_branches_and_musical_fade():

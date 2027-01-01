@@ -15,7 +15,7 @@ MAX_NODES = 32
 HEADROOM = 2**45
 CONTROLS = {"gain": ("gain", 0, 16, 1), "balance": ("balance", -1, 1, 0),
             "crossfade": ("mix", 0, 1, Fraction(1, 2))}
-KINDS = {"copy": 1, "gain": 1, "balance": 1, "polarity": 1, "sum": 2, "crossfade": 2, **dict.fromkeys(DSP_KINDS, 1)}
+KINDS = {"copy": 1, "gain": 1, "balance": 1, "polarity": 1, "sum": 2, "crossfade": 2, **dict.fromkeys(DSP_KINDS, 1), "sidechain_duck": 2}
 
 
 def _rational(value, label, low, high):
@@ -32,15 +32,21 @@ def _scale(value, factor):
 
 
 class AudioEffectGraph:
-    """One input, arbitrary acyclic branching, one output. No external plugins."""
+    """Default mixed input, explicit master clip ports, arbitrary acyclic branches and one output."""
 
     def __init__(self, spec, channels, *, master=False, rate=None):
-        if (not isinstance(spec, dict) or set(spec) - {"schema", "nodes", "output", "beat_clock", "visual_outputs"}
+        if (not isinstance(spec, dict) or set(spec) - {"schema", "nodes", "output", "beat_clock", "visual_outputs", "inputs"}
                 or spec.get("schema") != SCHEMA or not isinstance(spec.get("nodes"), list)
                 or not 1 <= len(spec["nodes"]) <= MAX_NODES):
             raise ValueError("Invalid native audio effect graph")
         self.channels = channels
         self.config = deepcopy(spec)
+        external=spec.get("inputs",[])
+        if (not isinstance(external,list) or len(external)>16 or (external and not master)
+                or any(not isinstance(uid,str) or not uid.startswith("clip:") or not 6<=len(uid)<=128 for uid in external)
+                or len(set(external))!=len(external)):
+            raise ValueError("Audio graph additional inputs require distinct explicit master clip branches")
+        self.external_inputs=tuple(external)
         self.nodes = {}
         self.order = []
         self.dsp = {}
@@ -59,7 +65,7 @@ class AudioEffectGraph:
             if not isinstance(node, dict):
                 raise ValueError("Audio graph node needs an object")
             uid, kind, inputs = node.get("id"), node.get("type"), node.get("inputs")
-            if (not isinstance(uid, str) or not uid or len(uid) > 128 or uid == "input" or uid in self.nodes
+            if (not isinstance(uid, str) or not uid or len(uid) > 128 or uid == "input" or uid in self.external_inputs or uid in self.nodes
                     or not isinstance(kind, str) or kind not in KINDS or not isinstance(inputs, list)
                     or len(inputs) != KINDS[kind] or any(not isinstance(x, str) for x in inputs)):
                 raise ValueError("Invalid or duplicate audio graph node")
@@ -97,9 +103,12 @@ class AudioEffectGraph:
         self.output = spec.get("output")
         if not isinstance(self.output, str) or self.output not in self.nodes:
             raise ValueError("Audio graph output must name a node")
-        visiting, done = set(), {"input"}
+        visiting, done = set(), {"input",*self.external_inputs}
+        used_external=set()
 
         def visit(uid):
+            if uid in self.external_inputs:
+                used_external.add(uid)
             if uid in done:
                 return
             if uid in visiting or uid not in self.nodes:
@@ -120,8 +129,8 @@ class AudioEffectGraph:
         visit(self.output)
         for uid in self.visual_outputs:
             visit(uid)
-        if len(self.order) != len(self.nodes):
-            raise ValueError("Audio graph has unreachable nodes")
+        if len(self.order) != len(self.nodes) or used_external!=set(self.external_inputs):
+            raise ValueError("Audio graph has unreachable nodes or declared input branches")
 
     def _factor(self, clock, curve, value, absolute, offset, rate):
         if curve is None:
@@ -139,9 +148,15 @@ class AudioEffectGraph:
                 time *= PIPS_PER_BEAT
         return curve.sample(time)
 
-    def process(self, values, *, first, offset, rate, numpy=None, visual_sink=None):
+    def process(self, values, *, first, offset, rate, numpy=None, visual_sink=None, source_values=None):
         """Process interleaved Python PCM or a (samples, channels) NumPy block."""
-        signals = {"input": values}
+        branches={} if source_values is None else source_values
+        if not isinstance(branches,dict) or set(branches)!=set(self.external_inputs):
+            raise ValueError("Audio graph requires exactly its declared clip input branches")
+        for branch in branches.values():
+            if len(branch)!=len(values) or numpy is not None and branch.shape!=values.shape:
+                raise ValueError("Audio graph branch must share programme sample grid")
+        signals = {"input": values,**branches}
         channels = self.channels
         if self.dsp:
             frames = len(values) if numpy is not None else len(values)//channels
@@ -164,7 +179,13 @@ class AudioEffectGraph:
                 data = a.ravel().tolist() if numpy is not None else a
                 if any(abs(x) > HEADROOM for x in data):
                     raise ValueError("Audio graph exceeds internal headroom")
-                out = self.dsp[uid].process(data, HEADROOM)
+                if kind=="sidechain_duck":
+                    detector=b.ravel().tolist() if numpy is not None else b
+                    if any(abs(x)>HEADROOM for x in detector):
+                        raise ValueError("Audio graph detector exceeds internal headroom")
+                    out=self.dsp[uid].process(data,HEADROOM,detector)
+                else:
+                    out = self.dsp[uid].process(data, HEADROOM)
                 if numpy is not None:
                     out = numpy.asarray(out,dtype=numpy.int64).reshape(-1,channels)
             elif numpy is not None and curve is None:
