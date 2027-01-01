@@ -9,6 +9,7 @@ from .io import fields, sha256
 from .video_clip import ClipClock, VideoPlacement, VideoGeometryAnimation, validate_source_key
 from .effect_graph_blend import BLEND_MODES
 from .effect_graph_mattes import chroma_key
+from .color_correction import color_correction, validate_color_correction
 from .effects import alpha_scaled, transformed_bounds
 from .transforms import MAX_TRANSFORM_PIXELS
 
@@ -39,7 +40,8 @@ def _identity(path):
 class StillImageClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
-                     "source_in", "source_out", "geometry", "blend_mode", "chroma_key", "canvas_fill", "source_alpha"},
+                     "source_in", "source_out", "geometry", "blend_mode", "chroma_key", "canvas_fill", "source_alpha",
+                     "color_correction"},
                "native image clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.clock = ClipClock(*(cfg[k] for k in ("ticks_per_second", "timeline_start", "timeline_end",
@@ -55,6 +57,7 @@ class StillImageClipLayer:
         self.placement = VideoPlacement.from_spec(cfg.get("geometry", {}), self.size, canvas)
         animation = cfg.get("geometry", {}).get("animation")
         self.animation = VideoGeometryAnimation.from_spec(animation) if animation is not None else None
+        self.source_color = validate_color_correction(cfg["color_correction"]) if "color_correction" in cfg else None
         self.source_key = validate_source_key(cfg["chroma_key"], self.size) if "chroma_key" in cfg else None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -84,6 +87,7 @@ class StillImageClipLayer:
                          "output_frame_interval": [first, stop], "geometry": self.placement.document(),
                          "animation": self.animation.document() if self.animation else None,
                          "blend_mode": self.blend_mode, "source_chroma_key": self.source_key,
+                         "source_color_correction": self.source_color,
                          "canvas_fill": cfg.get("canvas_fill"), "source_alpha": self.source_alpha}
 
     def _check(self):
@@ -106,6 +110,10 @@ class StillImageClipLayer:
                 keyed = chroma_key(image, self.source_key)
                 image.close()
                 image = keyed
+            if self.source_color is not None:
+                corrected = color_correction(image, self.source_color)
+                image.close()
+                image = corrected
         except BaseException:
             image.close()
             raise
@@ -173,7 +181,7 @@ class StillImageClipLayer:
         self.frame_report = {"source_time": str(time), "source_frame": 0, "geometry": placement.document(),
                              "animation_time": str(animation_time) if animation_time is not None else None,
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,
-                             "source_chroma_key": self.source_key, "canvas_fill": self.cfg.get("canvas_fill"),
+                             "source_chroma_key": self.source_key, "source_color_correction": self.source_color, "canvas_fill": self.cfg.get("canvas_fill"),
                              "source_alpha": self.source_alpha}
         return self.bounds
 

@@ -828,3 +828,13 @@ controls remain native. No already-authored numeric values, external timing
 receipts or immutable render jobs are rewritten.
 
 Native still/video `chroma_key` accepts `matte_pedestal` (0..1, default 0) to raise the soft keep-mask black point before edge refinement. Source alpha remains a limiting mask.
+
+Native still/video clips also accept a static `color_correction` object.
+It runs after any chroma key and before crop/fit/affine placement, preserving
+straight source alpha. Available signed controls (-1..1, neutral zero)
+are brightness, contrast, saturation, warmth, tint, vibrance, highlights,
+shadows, white_level and black_level; exposure is -3..3 stops. The same
+bounded SDR correction is available as an `optical` graph node with
+`optic: color_correction` and prefixed controls (e.g. `optic_brightness`).
+Native graph amount/mix modulate correction strength and graph timing
+can animate the controls. Legacy optical grade remains unchanged.

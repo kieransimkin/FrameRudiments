@@ -42,6 +42,9 @@ def main(argv=None):
             cmd.add_argument("--frame", type=int, required=True)
         if name == "convert":
             from .filmora_chroma import PROFILES as CHROMA_PROFILES
+            from .filmora_color import PROFILE as COLOR_PROFILE
+            cmd.add_argument("--color-profile", choices=(COLOR_PROFILE,),
+                             help="Explicit Filmora global SDR correction candidate")
             from .filmora_transform import PROFILE
             cmd.add_argument("--chroma-profile", choices=CHROMA_PROFILES,
                              help="Explicit Filmora RGB24 native distance and edge candidate")
@@ -116,7 +119,7 @@ def main(argv=None):
                 options = {}
                 if (args.visual_track_order is not None or args.still_fit is not None or args.numeric_zero_normal
                         or args.audio_tail_silence or args.omit_muted_audio or args.transform_profile is not None
-                        or args.chroma_profile is not None):
+                        or args.chroma_profile is not None or args.color_profile is not None):
                     if adapter.name != "filmora":
                         raise ValueError("This adapter does not support explicit Filmora fit or track order")
                     if args.visual_track_order is not None:
@@ -128,6 +131,8 @@ def main(argv=None):
                         options["still_fit"] = args.still_fit
                     if args.numeric_zero_normal:
                         options["numeric_zero_normal"] = True
+                    if args.color_profile is not None:
+                        options["color_profile"] = args.color_profile
                     if args.chroma_profile is not None:
                         options["chroma_profile"] = args.chroma_profile
                     if args.transform_profile is not None:

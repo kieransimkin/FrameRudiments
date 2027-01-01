@@ -1601,3 +1601,85 @@ def test_filmora_pedestal_candidate_through_native_clip(tmp_path):
             assert comp.frame_reports()["filmora-clip-0"]["source_chroma_key"]["matte_pedestal"] == .5
     finally:
         comp.close()
+
+
+def global_color_fields():
+    from copy import deepcopy
+    fields = default_basic_clip_fields()
+    effect = deepcopy(fields["effectChainList"][0]["effectList"][0])
+    effect.update(id="662E16ED-4524-4D13-AAE9-11DBA0C63E17", display="AdjustColor")
+    flags = ("bEnableNewColor", "bEnableNewLight", "bEnableColor", "bEnableWB", "bEnableHSL", "bEnableAutoColor")
+    effect["paramList"] = [{"name":"bEnableNewHSL", "fxParam":{"paramType":5,"unValue":2}}]
+    effect["paramList"] += [{"name":name,"fxParam":{"paramType":5,"unValue":1}} for name in flags]
+    effect["paramList"].append({"name":"u_brightness","fxParam":{"paramType":3,"unValue":50}})
+    fields["effectChainList"].insert(1,{"name":"Color","effectList":[effect]})
+    return fields
+
+
+@pytest.mark.parametrize("kind", ["image", "video"])
+def test_filmora_global_color_profile_native_clip(tmp_path, kind, capsys):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.__main__ import main
+
+    original, media = fixture(tmp_path)
+    with Image.new("RGB",(32,32),(100,100,100)) as image:
+        if kind == "image":
+            image.save(media["image"])
+        else:
+            try:
+                ffmpeg, _ = binaries()
+            except ValueError:
+                pytest.skip("FFmpeg and FFprobe required")
+            media["image"] = tmp_path / "grade.mkv"
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24",
+                            "-s","32x32","-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",
+                            str(media["image"])], input=image.tobytes()*3, check=True, timeout=30)
+    source = tmp_path / "grade.wfp"
+    with ZipFile(original) as src, ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(global_color_fields())
+                raw = json.dumps(doc)
+            dst.writestr(name,raw)
+    assert importer_for(source).compile(source,media).blockers
+    media_map = tmp_path/"media-map.json"
+    media_map.write_text(json.dumps({k:str(v) for k,v in media.items()}),encoding="utf-8")
+    out = tmp_path/"native-grade"
+    assert main(["convert",str(source),"--media-map",str(media_map),"--output",str(out),
+                 "--color-profile","global-sdr-controls"]) == 0
+    assert json.loads(capsys.readouterr().out)["output_parity"] == "unverified"
+    comp = Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((5,5))[:3] == (178,178,178)
+                assert comp.frame_reports()["filmora-clip-0"]["source_color_correction"] == {"brightness":.5}
+    finally:
+        comp.close()
+
+
+@pytest.mark.parametrize("variant", ["selective","curve","unknown_flag","range","duplicate","second_effect"])
+def test_filmora_global_color_rejects_unmapped_semantics(variant):
+    from framerudiments.project_importers.filmora_basic import default_basic_candidate
+
+    clip = global_color_fields()
+    effect = clip["effectChainList"][1]["effectList"][0]
+    if variant == "selective":
+        effect["paramList"][-1]["name"] = "Red_hueVal"
+    elif variant == "curve":
+        effect["paramMapList"] = [{"name":"u_brightness"}]
+    elif variant == "unknown_flag":
+        effect["paramList"][0]["fxParam"]["unValue"] = 1
+    elif variant == "range":
+        effect["paramList"][-1]["fxParam"]["unValue"] = 101
+    elif variant == "duplicate":
+        effect["paramList"].append(effect["paramList"][-1])
+    else:
+        clip["effectChainList"][1]["effectList"].append({"id":"other"})
+    with pytest.raises(ValueError):
+        default_basic_candidate(clip,color_profile="global-sdr-controls")
