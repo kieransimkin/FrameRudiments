@@ -1,0 +1,189 @@
+"""Identity-bound comparisons for installed core, service and default effects."""
+from pathlib import Path
+from hashlib import sha256
+import math
+
+from ..io import parse_json
+from .filmora_catalog_assets import _within,_relative_file,MAX_DESCRIPTOR
+
+IDENTITIES={
+    ("default-effect-normal", "audio_ducking"): ("description.json", "audio/effect/ducking"),
+    ("default-effect-normal", "dehum"): ("description.json", "audio/effect/dehum"),
+    ("default-effect-normal", "dewind"): ("description.json", "audio/effect/dewind"),
+    ("default-effect-advanced", "Cinema_219"): ("Cinema 21_9.conf", "78226871-9C6D-453B-B259-5FD4B63C05BC"),
+    ("default-effect-advanced", "HumanSegmentationBackChange"): ("HumanSegmentationBackChange.conf", "496B0B93-9A49-4280-BB77-E939E2D51139"),
+    ("default-effect-advanced", "HumanSegmentationCaptureBlur"): ("HumanSegmentationCaptureBlur.conf", "1AEA14C6-59BC-491F-A1D1-EB02009706B7"),
+    ("default-effect-advanced", "HumanSegmentationHairEffect"): ("Data/HumanSegmentationHairEffect.conf", "B4CF1D0F-D10A-1613-6EF4-A4F0D0364978"),
+    ("default-effect-advanced", "Mosaic"): ("roiBlur.conf", "43E7D729-DCA4-420D-A6CB-0DDCA64F8C51"),
+    ("default-effect-advanced", "pipBorder"): ("PipBorder.conf", "7565A3DC-6BE2-48BA-9080-886E34EC497D"),
+    ("core-effect", "crop_pan_zoom"): ("description.json", "video/effect/crop-pan-zoom"),
+    ("core-effect", "panoramicrectify"): ("description.json", "video/effect/panoramicrectify"),
+    ("core-effect", "trackmatte"): ("description.json", "video/effect/trackmatte"),
+    ("core-effect", "transform"): ("description.json", "video/effect/transform"),
+    ("service-effect", "ai_mask"): ("description.json", "video/effect/aimask"),
+    ("service-effect", "complex_mask"): ("description.json", "video/effect/complexmask"),
+    ("service-effect", "custom_mask"): ("description.json", "video/effect/custommask"),
+    ("service-effect", "DoubleLineMask"): ("description.json", "video/effect/doublelinemask"),
+    ("service-effect", "effect_chain_mask"): ("description.json", "video/effect/effectchainmask"),
+    ("service-effect", "EllipseMask"): ("description.json", "video/effect/ellipsemask"),
+    ("service-effect", "FiveStarMask"): ("description.json", "video/effect/fivestarmask"),
+    ("service-effect", "HeartMask"): ("description.json", "video/effect/heartmask"),
+    ("service-effect", "horizontal_filp"): ("description.json", "video/effect/horizontal_filp"),
+    ("service-effect", "motion"): ("description.json", "video/effect/motion"),
+    ("service-effect", "path_dropshadow"): ("description.json", "graphic/effect/path_dropshadow"),
+    ("service-effect", "path_fill"): ("description.json", "graphic/effect/path_fill"),
+    ("service-effect", "path_innershadow"): ("description.json", "graphic/effect/path_innershadow"),
+    ("service-effect", "path_stroke"): ("description.json", "graphic/effect/path_stroke"),
+    ("service-effect", "RoundRectMask"): ("description.json", "video/effect/roundrectmask"),
+    ("service-effect", "SingleLineMask"): ("description.json", "video/effect/singlelinemask"),
+    ("service-effect", "TextMask"): ("description.json", "video/effect/textmask"),
+    ("service-effect", "transform_immediately"): ("description.json", "video/effect/transform_immediately"),
+    ("service-effect", "vertical_filp"): ("description.json", "video/effect/vertical_filp"),
+    ("video-merge", "colorBlending"): ("colorBlending.conf", "66C81C1A-CE2F-44EB-977B-0AFBD6063A7C"),
+    ("video-merge", "overlay"): ("overlay.conf", "56D37319-8F37-4593-BBAF-9FF0A6318D02"),
+}
+SHAPES={"DoubleLineMask":"band","EllipseMask":"ellipse","FiveStarMask":"star","HeartMask":"heart",
+        "RoundRectMask":"rectangle","SingleLineMask":"wipe"}
+MASK_INPUT={"trackmatte","ai_mask","complex_mask","custom_mask","effect_chain_mask","TextMask",
+            "HumanSegmentationBackChange","HumanSegmentationCaptureBlur","HumanSegmentationHairEffect"}
+ALPHA_PLATE={"path_dropshadow","path_fill","path_innershadow","path_stroke","pipBorder"}
+TRANSFORM={"transform","motion","transform_immediately"}
+
+
+def inspect_service(folder,kind,name):
+    try:
+        rel,identity=IDENTITIES[(kind,name)]
+        rel=Path(rel)
+        path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf",".json"})
+        if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
+            return None
+        raw=path.read_bytes()
+        doc=parse_json(raw.decode("utf-8-sig"))
+        if (doc.get("GUID") or doc.get("unique_name"))!=identity:
+            return None
+        defaults={}
+        for p in doc.get("PARAMS",doc.get("params",[])):
+            key=p.get("NAME",p.get("name"))
+            v=p.get("DEFAULT",p.get("default_value"))
+            if type(v) in (int,float) and math.isfinite(v):
+                defaults[key]=v
+        return {"kind":"installed-service-graph","identity":identity,"descriptor_sha256":sha256(raw).hexdigest(),
+                "observed_numeric_defaults":defaults,
+                "input_scope":"audio-dag" if kind=="default-effect-normal" else "source-matte" if name in MASK_INPUT else
+                "alpha-plate" if name in ALPHA_PLATE else "two-source" if kind=="video-merge" else "visual-source",
+                "comparison_scope":"mask-component-only" if name=="HumanSegmentationHairEffect" else "native-comparison"}
+    except (KeyError,OSError,ValueError,TypeError,AttributeError):
+        return None
+
+
+def service_graph(row,*,install_root,source_matte,canvas,rate,channels,bpm,start_beat,duration_beats,duration_seconds,visual_controls=None):
+    kind,name=row["kind"],row["name"]
+    recipe=row["service_recipe"]
+    if inspect_service(_within(install_root,row["location"]),kind,name)!=recipe:
+        raise ValueError("Installed service descriptor changed since catalogue audit")
+    controls={} if visual_controls is None else visual_controls
+    allowed=({"Position_x":(0,1),"Position_y":(0,1),"Scale_x":(1,1000),"Scale_y":(1,1000),
+              "Rotation":(-3600,3600),**({"Opacity":(0,100)} if name=="motion" else {})} if name in TRANSFORM else
+             {key:(0,1) for key in ("crop_x","crop_y","crop_width","crop_height")} if name=="crop_pan_zoom" else {})
+    if not isinstance(controls,dict) or set(controls)-set(allowed):
+        raise ValueError("Unknown service comparison control")
+    if any(type(v) not in (int,float) or not math.isfinite(v) or not allowed[k][0]<=v<=allowed[k][1]
+           for k,v in controls.items()):
+        raise ValueError("Service comparison control outside native bounds")
+    if kind=="default-effect-normal":
+        from .filmora_catalog_audio import audio_comparison_graph
+        if name=="dehum":
+            from .filmora_catalog import BUILTIN_AUDIO
+            from ..audio_effect_graph import AudioEffectGraph,SCHEMA
+            spec={"schema":SCHEMA,"nodes":[{"id":"effect","inputs":["input"],**BUILTIN_AUDIO[name][0]}],"output":"effect"}
+            AudioEffectGraph(spec,channels,rate=rate)
+            return spec
+        return audio_comparison_graph(name,rate,channels,bpm=bpm,start_beat=start_beat,
+                                      duration_beats=duration_beats,duration_seconds=duration_seconds)
+    if not isinstance(canvas,(tuple,list)) or len(canvas)!=2 or any(type(v) is not int or not 16<=v<=7680 for v in canvas):
+        raise ValueError("Service comparison needs bounded canvas")
+    d={**recipe["observed_numeric_defaults"],**controls}
+    nodes=[{"id":"a","type":"source"}]
+    def add(node_type,*inputs,**controls):
+        uid=f"effect-{len(nodes)}"
+        nodes.append({"id":uid,"type":node_type,"inputs":list(inputs),**controls})
+        return uid
+    def optic(source,mode,**controls):
+        return add("optical",source,optic=mode,**{"optic_"+k:v for k,v in controls.items()})
+    def colour(v):
+        return "#{:06x}".format(int(v))
+    def source(uid):
+        nodes.append({"id":uid,"type":"source"})
+        return uid
+    out="a"
+    if name in MASK_INPUT:
+        if not source_matte:
+            raise ValueError("Explicit source matte required for installed mask/segmentation comparison")
+        matte=source("source-matte")
+        channel="alpha" if name=="trackmatte" else "luminance"
+        subject=add("matte",out,matte,matte_channel=channel,
+                    invert=bool(d.get("Track_matte_invert",d.get("PathInvMask",d.get("InvMask",0)))),
+                    mask_opacity=d.get("PathOpacity",1),feather=d.get("Edge Feather",0))
+        if name=="HumanSegmentationBackChange":
+            out=add("composite",source("b"),subject,mode="over")
+        elif name=="HumanSegmentationCaptureBlur":
+            background=optic("a","box_blur",amount=1,size=d["Back Blur"]/30)
+            out=add("composite",background,subject,mode="over")
+        else:
+            out=subject
+    elif name in SHAPES:
+        out=optic(out,"mask_"+SHAPES[name],amount=1,size=d.get("Scale",.5),softness=d["Feather"],
+                  x=d["Position_x"]-.5,y=d["Position_y"]-.5,angle=d["Rotation"],
+                  scale_x=d.get("Horizontal",1),scale_y=d.get("Vertical",1))
+    elif name in ("horizontal_filp","vertical_filp"):
+        out=optic(out,"mirror_x" if name=="horizontal_filp" else "mirror_y")
+    elif name in TRANSFORM:
+        out=optic(out,"transform",x=d["Position_x"]-.5,y=d["Position_y"]-.5,
+                  scale_x=d["Scale_x"]/100,scale_y=d["Scale_y"]/100,angle=d["Rotation"])
+        if name=="motion":
+            out=add("opacity",out,opacity=d["Opacity"]/100)
+    elif name=="crop_pan_zoom":
+        # Static normalized crop-to-fill using the existing optical transform.
+        # Authored motion scripts remain the existing geometry-animation importer's domain.
+        x,y,w,h=(d[key] for key in ("crop_x","crop_y","crop_width","crop_height"))
+        if not (.1<=w<=1 and .1<=h<=1 and x+w<=1+1e-9 and y+h<=1+1e-9):
+            raise ValueError("Crop ROI outside supported native bounds")
+        tx,ty=(.5-x-w/2)/w,(.5-y-h/2)/h
+        if abs(tx)>1 or abs(ty)>1:
+            raise ValueError("Crop translation exceeds native transform bounds")
+        out=optic(out,"transform",scale_x=1/w,scale_y=1/h,x=tx,y=ty)
+    elif name=="panoramicrectify":
+        out=optic(out,"panorama",amount=1,angle=d["yaw"],pitch=d["pitch"],size=d["fov"]/180)
+    elif name=="Cinema_219":
+        pad=max(0.,(canvas[1]-canvas[0]*9/21)/2)
+        out=optic(out,"film_bars",amount=d["alpha"],size=min(1,pad/(canvas[1]*.4)))
+    elif name=="Mosaic":
+        patch=optic(out,"mosaic",amount=d["Opacity"]/100,size=d["Intensity"]/100)
+        k=min(canvas)
+        patch=optic(patch,"mask_rectangle",amount=1,size=1,softness=0,angle=d["angle"],
+                    x=d["x"]-.5,y=d["y"]-.5,scale_x=d["width"]*canvas[0]/(1.37*k),
+                    scale_y=d["height"]*canvas[1]/(1.37*k))
+        out=add("composite",out,patch,mode="over")
+    elif name=="pipBorder":
+        if d["Start"]!=d["End"]:
+            raise ValueError("Nonuniform border needs explicit native gradient mapping")
+        out=add("layer_style",out,style_type="outline",style_color=colour(d["Start"]),
+                style_width=d["Size"],style_blur=d["Blur"],style_strength=d["Opacity"]/100)
+    elif name in ("path_dropshadow","path_innershadow"):
+        angle=math.radians(d["angle"])
+        out=add("layer_style",out,style_type="drop_shadow" if name=="path_dropshadow" else "inner_shadow",
+                style_offset=[math.cos(angle)*d["distance"],math.sin(angle)*d["distance"]],
+                style_color=colour(d["color"]),style_blur=d["blur"],style_strength=d["alpha"]/100)
+    elif name=="path_fill":
+        out=add("layer_style",out,style_type="color_overlay",style_color=colour(d["color"]),
+                style_strength=d["alpha"]/100)
+    elif name=="path_stroke":
+        out=add("layer_style",out,style_type="outline",style_color=colour(d["color"]),style_width=d["lineSize"],
+                style_blur=d["blur"],style_strength=d["alpha"]/100,outline_position="center")
+    elif name in ("colorBlending","overlay"):
+        if d["blendingMode"]!=0:
+            raise ValueError("Unmapped installed blend enum")
+        out=add("composite",out,source("b"),mode="over")
+    else:
+        raise ValueError("Unknown installed service comparison")
+    return {"nodes":nodes,"output":out}
