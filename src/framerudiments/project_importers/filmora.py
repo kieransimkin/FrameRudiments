@@ -610,7 +610,7 @@ class FilmoraImporter:
                       "effects_profile":effects_profile,"effect_assets":media}
             compound=CompoundCompiler(timelines,inv,media,pinned_media,profiles=profiles,still_fit=still_fit,
                 numeric_zero_normal=numeric_zero_normal,track_order=nested_track_order,omit_muted_audio=omit_muted_audio,
-                background_profile=compound_background_profile,subtitle_bindings=subtitle_bindings,adjustment_profile=adjustment_profile,retime_profile=retime_profile,audio_retime_profile=audio_retime_profile,frame_interpolation_profile=frame_interpolation_profile,transition_profile=transition_profile)
+                background_profile=compound_background_profile,subtitle_bindings=subtitle_bindings,adjustment_profile=adjustment_profile,retime_profile=retime_profile,audio_retime_profile=audio_retime_profile,frame_interpolation_profile=frame_interpolation_profile,transition_profile=transition_profile,source_archive=source)
         tracks = root_timeline["trackInfos"]
         for track_index, track in enumerate(tracks):
             kind = track.get("trackType")
@@ -697,7 +697,7 @@ class FilmoraImporter:
                                     clip, transform_profile=transform_profile, canvas=(width, height),
                                     chroma_profile=chroma_profile, color_profile=color_profile,
                                     tone_curve_profile=tone_curve_profile, hue_curve_profile=hue_curve_profile, sharpen_profile=sharpen_profile, wheel_profile=wheel_profile, hdr_profile=hdr_profile, effects_profile=effects_profile,effect_assets=media),
-                            "metadata": visual_metadata_candidate(clip, root_timeline["timelineId"]),
+                            "metadata": visual_metadata_candidate(clip, root_timeline["timelineId"],source_archive=source),
                             "retime":retime,"source_interpolation":interpolation,"transition":transition}
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         return blocked(f"Visual clip profile blocked: {exc}")

@@ -106,7 +106,7 @@ def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,back
 
 class CompoundCompiler:
     """Compile child visual sequences once; map paired audio intervals separately."""
-    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None,subtitle_bindings=None,adjustment_profile=None,retime_profile=None,audio_retime_profile=None,frame_interpolation_profile=None,transition_profile=None):
+    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None,subtitle_bindings=None,adjustment_profile=None,retime_profile=None,audio_retime_profile=None,frame_interpolation_profile=None,transition_profile=None,source_archive=None):
         self.timelines={t["timelineId"]:t for t in timelines}
         self.inv=inventory
         self.media=media
@@ -122,6 +122,7 @@ class CompoundCompiler:
         self.audio_retime_profile=audio_retime_profile
         self.frame_interpolation_profile=frame_interpolation_profile
         self.transition_profile=transition_profile
+        self.source_archive=source_archive
         self.omit_muted_audio=omit_muted_audio
         self.cache={}
         self.graph=inventory["nested_timeline_graph"]
@@ -209,7 +210,9 @@ class CompoundCompiler:
                     if c.get("picSequence",False) is not False:
                         raise ValueError("Child image sequence unsupported")
                     basic=default_basic_candidate(c,canvas=canvas,**self.profiles)
-                    visual_metadata_candidate(c,tid)
+                    metadata=visual_metadata_candidate(c,tid,source_archive=self.source_archive)
+                    if metadata.get("disabled_cutout") or metadata.get("observed_auxiliary_flags"):
+                        self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"visual_metadata":metadata})
                     interpolation=interpolation_candidate(c,self.frame_interpolation_profile)
                     transition=transition_candidate(c,self.transition_profile,TICKS)
                     transition_candidates[(i,j)]=transition

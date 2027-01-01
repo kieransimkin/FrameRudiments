@@ -17,6 +17,7 @@ TRANSFORM_ID = "video/effect/transform"
 OBSERVED_VISUAL_METADATA_FIELDS = {
     "backgroundFillBluredness", "placeholder", "placeholderStatus", "image_denoise",
     "stabilization", "stabilizeAnalysisData", "face_cluster", "video_cloud_algorithm", "userData",
+    "intelligenceSegmentSerializeToJson", "maskFileName",
 }
 
 
@@ -253,7 +254,44 @@ def _disabled_ai(value, expected):
         raise ValueError("Unknown disabled AI effect identities")
 
 
-def visual_metadata_candidate(clip, timeline_id):
+def disabled_cutout_candidate(clip,data,source_archive):
+    fields={"intelligenceSegmentSerializeToJson","maskFileName"}
+    if not (fields.intersection(clip) or 30316 in data):
+        return None
+    if not fields<=set(clip) or 30316 not in data or not isinstance(clip["intelligenceSegmentSerializeToJson"],str) or len(clip["intelligenceSegmentSerializeToJson"])>262144:
+        raise ValueError("Unmapped segmentation metadata or missing original mask")
+    state=parse_json(clip["intelligenceSegmentSerializeToJson"])
+    if not isinstance(state,dict) or state.get("enable") is not False:
+        raise ValueError("Active source cutout requires native mask rendering")
+    expected={"version":"2.0","enable":False,"feather":0.0,"boarder":0.0,"invert_mask":False,
+              "color_r":85,"color_g":229,"color_b":197,"color_a":127,"working_mode":2,"preview_mode":1,
+              "fr.den":1,"fr.num":60,"fr.duration":166667}
+    other={"inpoint","outpoint","current_inpoint","current_outpoint","interactive_infos","section_infos"}
+    if (set(state)!=set(expected)|other or any(_digest(state[k])!=_digest(v) for k,v in expected.items())
+            or any(type(state[k]) is not int for k in ("inpoint","outpoint","current_inpoint","current_outpoint"))
+            or not 0<=state["inpoint"]<state["outpoint"] or state["current_inpoint"]!=state["inpoint"]
+            or state["current_outpoint"]!=state["outpoint"] or not all(isinstance(state[k],list) and len(state[k])<=4096 for k in ("interactive_infos","section_infos"))):
+        raise ValueError("Unmapped disabled cutout controls")
+    metadata=parse_json(data[30316].decode("utf-8"))
+    if not isinstance(metadata,dict) or set(metadata)!={"smart_cutout"} or not isinstance(metadata["smart_cutout"],str):
+        raise ValueError("Unmapped smart cutout preset metadata")
+    preset=parse_json(metadata["smart_cutout"])
+    expected_preset={"effect_payment_attri":"standard","effect_slug_name":"Flashing_Border","extra_data":{"is_feature_enabled":False},
+        "panel_effect_module":"smart_cutout","primary_category":"subject_smart_cutout_preset","primary_category_id":809530,
+        "res_id":"59903122","second_category":"","second_category_id":0,"third_category":"","third_category_id":0}
+    if _digest(preset)!=_digest(expected_preset):
+        raise ValueError("Unmapped or active smart cutout preset")
+    if source_archive is None:
+        raise ValueError("Disabled cutout needs original archive mask validation")
+    from .filmora_ivos import decode_ivos
+    _,mask=decode_ivos(source_archive,clip["maskFileName"])
+    if mask["flag"]!=0:
+        raise ValueError("Disabled cutout conflicts with stored mask flag")
+    return {"policy":"explicit-disabled-cutout","mask":mask,"state_sha256":_digest(state),"preset_sha256":_digest(preset),
+            "applied":False,"output_parity":"unverified"}
+
+
+def visual_metadata_candidate(clip, timeline_id,source_archive=None):
     # Values observed in the default-only real clips. Unknown keys or
     # non-default status remain explicit blockers even when names resemble metadata.
     expected = {"backgroundFillBluredness": 20, "placeholder": False, "placeholderStatus": 0,
@@ -265,11 +303,17 @@ def visual_metadata_candidate(clip, timeline_id):
     for key, value in expected.items():
         if key in clip and _digest(clip[key]) != _digest(value):
             raise ValueError(f"Non-default visual metadata: {key}")
+    data={}
     if "userData" in clip:
         data = _userdata(clip["userData"])
         if data:
-            if set(data) != {1, 2, 3, 6, 10, 50, 73, 74, 102, 103}:
+            required={1,2,3,6,10,50,73,74,102,103}
+            if not required<=set(data)<=required|{13003,13008,30315,30316}:
                 raise ValueError("Clip userdata has unmapped keys")
+            if (bool({13003,13008}&set(data)) and not ({13003,13008}<=set(data) and data[13003]==data[13008]==b"\0")):
+                raise ValueError("Unmapped nonzero visual auxiliary flags")
+            if 30315 in data and data[30315] not in (b"0",b"2",b"3"):
+                raise ValueError("Unmapped visual selector flag")
             if (data[102] != b"\0"*4 or data[2] != b"\0"*4
                     or data[1] not in tuple(i.to_bytes(4, "little") for i in (1, 3, 4))
                     or data[103] not in tuple(i.to_bytes(4, "little") for i in (2, 3))
@@ -285,9 +329,12 @@ def visual_metadata_candidate(clip, timeline_id):
                 raise ValueError("Invalid clip display label") from exc
             _disabled_ai(data[73], ["video/effect/ai_image_stylizer"])
             _disabled_ai(data[74], ["video/effect/ai_image_video_stylizer", "video/effect/ai_template_generate"])
+    cutout=disabled_cutout_candidate(clip,data,source_archive)
     selected = {k: clip[k] for k in OBSERVED_VISUAL_METADATA_FIELDS if k in clip}
+    auxiliary={str(k):data[k].hex() for k in (13003,13008,30315) if k in data}
     return {"profile": "observed-default-visual-metadata-candidate", "fields": sorted(selected),
-            "payload_sha256": _digest(selected)}
+            "payload_sha256": _digest(selected),**({"observed_auxiliary_flags":auxiliary} if auxiliary else {}),
+            **({"disabled_cutout":cutout} if cutout else {})}
 
 
 def observed_visual_profile(clip, timeline_id):
