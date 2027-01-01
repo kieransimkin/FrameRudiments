@@ -215,7 +215,7 @@ class CompoundCompiler:
                     if metadata.get("disabled_cutout") or metadata.get("active_cutout") or metadata.get("observed_auxiliary_flags"):
                         self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"visual_metadata":metadata})
                     interpolation=interpolation_candidate(c,self.frame_interpolation_profile)
-                    transition=transition_candidate(c,self.transition_profile,TICKS)
+                    transition=transition_candidate(c,self.transition_profile,TICKS,assets=self.media)
                     transition_candidates[(i,j)]=transition
                     if transition is not None:
                         self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"transition":transition})

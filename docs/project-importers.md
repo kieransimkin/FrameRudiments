@@ -1388,3 +1388,7 @@ normal/screen/multiply blend, and exact clip-time looping.
 ### Filmora Gaga mirror repeat comparison
 
 The observed Gaga resource (42069, exact resource marker and integer alpha) uses the native ordered optical graph `mirror_repeat_2x2`: two horizontal repetitions of the full input, a vertically reflected upper row, and an upright lower row. The installed silent preview establishes the layout; the authored alpha is retained as the premultiplied optical mix. The native comparison supports odd dimensions, transparent inputs and deterministic seeks. It does not reproduce the proprietary shader or establish original-editor pixel parity. Unknown metadata, parameters and animation are rejected.
+
+### Vlog animated mask transition
+
+The exact My Daily Vlog Vol2 Pack Transition 02_L0 resource (119113) is supported by an explicit media-map entry `transition-mask:B9DE5D35-4C24-489A-A656-822DB775B1AF` pointing at the installed local 1920×1080 25 fps 50-frame mask. Its pinned SHA-256 and presentation geometry must match. Its actual red channel progresses from black to red; red coverage (not grayscale luminance) selects the incoming surface. The animation is sampled at the exact normalized authored transition fraction, with unmodified endpoints and premultiplied alpha. With an edge transition the second input is transparent, preserving the existing underlying tracks; disjoint pre/post declarations remain ordered. Native comparison only, not vendor shader or verified original-editor pixel parity. The file is not redistributed.

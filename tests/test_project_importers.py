@@ -5910,3 +5910,75 @@ def test_mirror_repeat_odd_size_and_transparency():
         with render(src,{"optic":"mirror_repeat_2x2"}) as out:
             assert out.size==(7,5)
             assert out.getchannel("A").getextrema()==(127,127)
+
+
+def test_filmora_vlog_pinned_red_mask_native_edge(tmp_path,monkeypatch):
+    import hashlib
+    import subprocess
+    from fractions import Fraction
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers import filmora_transitions as tr
+    from framerudiments.source_dissolves import SourceDissolves
+    from framerudiments.pinned_overlay import validated_single
+
+    original,media=fixture(tmp_path)
+    ffmpeg,_=binaries()
+    asset=tmp_path/"mask.mkv"
+    # Synthetic exact red-channel mask: black, split red, all red.
+    # No vendor asset is distributed with the test.
+    with Image.new("RGB",(32,32),"black") as a,Image.new("RGB",(32,32),"black") as b,Image.new("RGB",(32,32),"red") as c:
+        b.paste("red",(16,0,32,32))
+        subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32",
+                        "-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",str(asset)],
+                       input=a.tobytes()+b.tobytes()+c.tobytes(),check=True,timeout=30)
+    digest=hashlib.sha256(asset.read_bytes()).hexdigest()
+    monkeypatch.setattr(tr,"VLOG_MASK_SHA256",digest)
+    monkeypatch.setattr(tr,"VLOG_MASK_GEOMETRY",(32,32,3,25))
+    q=transition_payload(tr.VLOG_MASK_ID,tr.VLOG_MASK_DISPLAY,2,tr.VLOG_MASK_MARKER,tr.VLOG_MASK_RESOURCE,0,800000)
+    binding=f"transition-mask:{tr.VLOG_MASK_ID}"
+    clip={"tlBegin":0,"tlEnd":800000,"postTransition":q}
+    with pytest.raises(ValueError,match="binding required"):
+        tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000)
+    candidate=tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000,assets={binding:asset})
+    edge=candidate["optical_edges"][0]
+    assert edge["mask_channel"]=="red" and edge["mask_asset"]["sha256"]==digest
+    ref,video=validated_single(edge["mask_asset"],"rgb")
+    with Image.new("RGBA",(32,32),(255,255,255,128)) as a,Image.new("RGBA",(32,32)) as b:
+        with SourceDissolves.blend(a,b,Fraction(1,2),"pinned_mask",(ref,"red",video)) as mid:
+            assert mid.getpixel((4,4))==(255,255,255,128)
+            assert mid.getpixel((28,4))==(0,0,0,0)
+        with SourceDissolves.blend(a,b,Fraction(0),"pinned_mask",(ref,"red",video)) as first:
+            assert first.tobytes()==a.tobytes()
+        with SourceDissolves.blend(a,b,Fraction(1),"pinned_mask",(ref,"red",video)) as last:
+            assert last.tobytes()==b.tobytes()
+    media[binding]=asset
+    with Image.new("RGB",(32,32),"white") as image:
+        image.save(media["image"])
+    source=tmp_path/"vlog-edge.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0]["postTransition"]=q
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    plan=importer_for(source).compile(source,media,transition_profile=tr.OPTICAL_PROFILE)
+    assert not plan.blockers,plan.blockers
+    out=tmp_path/"vlog-output"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n in (1,0,1):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((4,4))==(255,255,255)
+                assert image.getpixel((28,4))==((0,0,0) if n else (255,255,255))
+            report=comp.frame_reports()["filmora-clip-0"]["source_dissolve"]
+            assert report["mask_sha256"]==digest and report["mask_channel"]=="red"
+    finally:
+        comp.close()
+    monkeypatch.setattr(tr,"VLOG_MASK_SHA256","0"*64)
+    with pytest.raises(ValueError,match="fingerprint"):
+        tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000,assets={binding:asset})
