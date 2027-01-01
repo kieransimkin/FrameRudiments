@@ -1,4 +1,11 @@
 {
+  "path_arrow": {"nodes":[{"id":"plate","type":"source"},{"id":"shape","type":"optical","inputs":["plate"],"optic":"path_arrow","optic_amount":1,"optic_path_width":0.7,"optic_path_height":0.7}],"output":"shape"},
+  "path_ellipse": {"nodes":[{"id":"plate","type":"source"},{"id":"shape","type":"optical","inputs":["plate"],"optic":"path_ellipse","optic_amount":1,"optic_path_width":0.7,"optic_path_height":0.7}],"output":"shape"},
+  "path_rectangle": {"nodes":[{"id":"plate","type":"source"},{"id":"shape","type":"optical","inputs":["plate"],"optic":"path_rectangle","optic_amount":1,"optic_path_width":0.7,"optic_path_height":0.7}],"output":"shape"},
+  "path_polygon": {"nodes":[{"id":"plate","type":"source"},{"id":"shape","type":"optical","inputs":["plate"],"optic":"path_polygon","optic_amount":1,"optic_path_width":0.7,"optic_path_height":0.7}],"output":"shape"},
+  "path_star": {"nodes":[{"id":"plate","type":"source"},{"id":"shape","type":"optical","inputs":["plate"],"optic":"path_star","optic_amount":1,"optic_path_width":0.7,"optic_path_height":0.7}],"output":"shape"},
+  "path_triangle": {"nodes":[{"id":"plate","type":"source"},{"id":"shape","type":"optical","inputs":["plate"],"optic":"path_triangle","optic_amount":1,"optic_path_width":0.7,"optic_path_height":0.7}],"output":"shape"},
+  "path_slider": {"nodes":[{"id":"plate","type":"source"},{"id":"shape","type":"optical","inputs":["plate"],"optic":"path_slider","optic_amount":1,"optic_path_width":0.7,"optic_path_height":0.7,"optic_path_progress":0.6}],"output":"shape"},
   "afterglow": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","type":"optical","inputs":["plate"],"optic":"afterglow"}],"output":"fx0"},
   "alpha_fill": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","inputs":["plate"],"type":"optical","optic":"alpha_fill","optic_angle":197,"optic_saturation":0.58,"optic_amount":1}],"output":"fx0"},
   "amber_blast": {"nodes":[{"id":"plate","type":"source"},{"id":"next","type":"source"},{"id":"join","type":"transition","inputs":["plate","next"],"transition_style":"amber_blast","progress":0.42}],"output":"join"},
