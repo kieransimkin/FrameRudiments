@@ -56,6 +56,8 @@ def test_tiles_determinism_alpha_and_immutable_inputs(surface, kind, border):
     # exercise a real projective transform for the interpolation assertions.
     if kind == 'corner_pin':
         cfg['warp_top_left'] = [.15, .1]
+    if kind == 'plane_project':
+        cfg['plane_rotate_y'] = 25
     saved = deepcopy(cfg)
     source_bytes = surface.tobytes()
     map_image = Image.new('RGBA', surface.size, (200, 40, 0, 123)) if kind == 'displacement' else None

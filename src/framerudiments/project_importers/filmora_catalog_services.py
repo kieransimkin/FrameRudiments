@@ -42,6 +42,7 @@ IDENTITIES={
     ("video-merge", "colorBlending"): ("colorBlending.conf", "66C81C1A-CE2F-44EB-977B-0AFBD6063A7C"),
     ("video-merge", "overlay"): ("overlay.conf", "56D37319-8F37-4593-BBAF-9FF0A6318D02"),
 }
+STEREO_IDENTITIES={("service-effect","Stereoscopic"):("description.json","video/effect/stereoscopic")}
 CORNER_IDENTITIES = {("service-effect","path_graphic_cornerpin"):("description.json","graphic/effect/corner_pin")}
 MERGE_UTILITY_IDENTITIES = {
     ("video-merge","channelControl"):("channelControl.conf","80770BC9-904D-437F-9521-51C4B91B3B09"),
@@ -67,7 +68,7 @@ TRANSFORM={"transform","motion","transform_immediately"}
 
 def inspect_service(folder,kind,name):
     try:
-        rel,identity=(IDENTITIES | PATH_IDENTITIES | CORNER_IDENTITIES | PATH_STAGE_IDENTITIES | MERGE_UTILITY_IDENTITIES)[(kind,name)]
+        rel,identity=(IDENTITIES | PATH_IDENTITIES | CORNER_IDENTITIES | PATH_STAGE_IDENTITIES | MERGE_UTILITY_IDENTITIES | STEREO_IDENTITIES)[(kind,name)]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf",".json"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -92,10 +93,10 @@ def inspect_service(folder,kind,name):
                 defaults[key]=v
         return {"kind":"installed-service-graph","identity":identity,"descriptor_sha256":sha256(raw).hexdigest(),
                 "observed_numeric_defaults":defaults,
-                "input_scope":"explicit-native-raster-controls" if (kind,name) in MERGE_UTILITY_IDENTITIES else
+                "input_scope":"explicit-stereo-eye-plates" if (kind,name) in STEREO_IDENTITIES else "explicit-native-raster-controls" if (kind,name) in MERGE_UTILITY_IDENTITIES else
                 "audio-dag" if kind=="default-effect-normal" else "source-matte" if name in MASK_INPUT else
                 "alpha-plate" if name in ALPHA_PLATE else "two-source" if kind=="video-merge" else "visual-source",
-                "comparison_scope":"mask-component-only" if name=="HumanSegmentationHairEffect" else
+                "comparison_scope":"native-two-eye-presentation" if (kind,name) in STEREO_IDENTITIES else "mask-component-only" if name=="HumanSegmentationHairEffect" else
                 "parameterized-path-alpha-plate" if (kind,name) in PATH_IDENTITIES else
                 "projective-corner-pin" if (kind,name) in CORNER_IDENTITIES else
                 "path-workflow-stage" if name in PATH_INFRASTRUCTURE else
@@ -110,6 +111,24 @@ def service_graph(row,*,install_root,source_matte,canvas,rate,channels,bpm,start
     recipe=row["service_recipe"]
     if inspect_service(_within(install_root,row["location"]),kind,name)!=recipe:
         raise ValueError("Installed service descriptor changed since catalogue audit")
+    if (kind,name) in STEREO_IDENTITIES:
+        from ..effect_graph import EffectGraph
+        controls={} if visual_controls is None else visual_controls
+        if not isinstance(controls,dict) or set(controls)-{"mode","convergence_px"}:
+            raise ValueError("Unknown stereo comparison control")
+        mode=controls.get("mode")
+        if mode not in ("anaglyph","side_by_side"):
+            raise ValueError("Explicit native stereo mode required")
+        defaults=recipe["observed_numeric_defaults"]
+        if defaults["Convergence"]!=0 and "convergence_px" not in controls:
+            raise ValueError("Explicit convergence_px required; vendor convergence units unverified")
+        graph={"nodes":[{"id":"a","type":"source"},{"id":"b","type":"source"},
+                        {"id":"stereo","type":"optical","optic":"stereo_"+mode,"inputs":["a","b"],
+                         "optic_stereo_shift_px":controls.get("convergence_px",0),
+                         "optic_stereo_fit":defaults["AutoScale"],"optic_stereo_swap":defaults["SwapEyes"]}],
+               "output":"stereo"}
+        EffectGraph(graph)
+        return graph
     if (kind,name) in MERGE_UTILITY_IDENTITIES:
         from .filmora_merge_utilities import merge_utility_graph
         return merge_utility_graph(name,canvas,visual_controls)

@@ -15,9 +15,10 @@ from PIL import Image
 from .effect_graph_transition_geometry import _sample, _rotate
 from .effect_graph_layer_overlays import _texture_paint
 from .effect_graph_ripples import MAX_RIPPLE_SOURCES, RIPPLE_VARIANTS, ripple_vectors
+from .plane_projection import PLANE_DEFAULTS, PLANE_RANGES, plane_identity, project_plane, validate_camera
 
 WARP_TYPES = frozenset({'wave', 'turbulence', 'swirl', 'radial', 'mirror', 'kaleidoscope', 'displacement',
-                        'polar_unwrap', 'polar_wrap', 'raindrop_ripples', 'corner_pin'})
+                        'polar_unwrap', 'polar_wrap', 'raindrop_ripples', 'corner_pin', 'plane_project'})
 GPU_WARP_TYPES = ('wave', 'turbulence', 'swirl', 'radial', 'mirror', 'kaleidoscope',
                   'polar_unwrap', 'polar_wrap', 'displacement', 'raindrop_ripples')
 GPU_RIPPLE_MAX_AMPLITUDE = 128
@@ -41,12 +42,13 @@ WARP_RANGES = {
     'warp_amount': (-2, 2), 'warp_phase': (-64 * math.pi, 64 * math.pi),
     'warp_octaves': (1, 6), 'warp_seed': (0, 10000), 'warp_segments': (2, MAX_RIPPLE_SOURCES),
     'warp_neutral': (1 / 255, 254 / 255),
+    **PLANE_RANGES,
 }
 CORNER_NAMES = ('warp_top_left', 'warp_top_right', 'warp_bottom_right', 'warp_bottom_left')
 CORNER_DEFAULTS = dict(zip(CORNER_NAMES, ([0, 0], [1, 0], [1, 1], [0, 1])))
 WARP_RANGES.update({f'{name}.{axis}': (-3, 3) for name in CORNER_NAMES for axis in 'xy'})
 WARP_DEFAULTS = {
-    **CORNER_DEFAULTS,
+    **CORNER_DEFAULTS, **PLANE_DEFAULTS,
     'warp_type': 'wave', 'warp_border': 'transparent', 'warp_mix': 1,
     'warp_amplitude': [16, 16], 'warp_scale': [64, 64],
     'warp_center': [.5, .5], 'warp_angle': 90, 'warp_radius': 128,
@@ -93,6 +95,8 @@ def validate_spatial(config, input_count=None):
     if config.get('warp_type') == 'corner_pin':
         from .corner_pin import inverse_homography
         inverse_homography([config.get(name, CORNER_DEFAULTS[name]) for name in CORNER_NAMES])
+    if config.get('warp_type') == 'plane_project':
+        validate_camera(config)
     expected = 2 if config.get('warp_type', 'wave') == 'displacement' else 1
     if input_count is not None and (type(input_count) is not int or input_count != expected):
         raise ValueError(f'spatial_warp {config.get("warp_type", "wave")} requires {expected} inputs')
@@ -141,6 +145,7 @@ def _active(kind):
         'polar_unwrap': {'warp_center', 'warp_radius', 'warp_angle'},
         'polar_wrap': {'warp_center', 'warp_radius', 'warp_angle'},
         'corner_pin': set(CORNER_NAMES),
+        'plane_project': set(PLANE_DEFAULTS),
         'raindrop_ripples': {'warp_center', 'warp_amplitude', 'warp_scale', 'warp_radius',
                              'warp_phase', 'warp_seed', 'warp_segments', 'warp_ripple_variant'},
     }
@@ -165,7 +170,9 @@ def spatial_parameter_descriptors(config=None, *, input_count=None):
             item.update(type='enum', choices=sorted(choices), interpolation='discrete', animatable=len(choices) > 1)
         else:
             units = ('pixels' if base in {'warp_amplitude', 'warp_scale', 'warp_radius'} else
-                     'degrees' if name == 'warp_angle' else 'radians' if name == 'warp_phase' else
+                     'degrees' if name == 'warp_angle' or name.startswith('plane_rotate_') or name=='plane_fov' else
+                     'world_units' if name=='plane_height' or name.startswith(('plane_eye_','plane_target_','plane_translate_')) else
+                     'radians' if name == 'warp_phase' else
                      'integer' if name in _INTEGER_CONTROLS else 'ratio')
             item.update(type='integer' if name in _INTEGER_CONTROLS else 'number', units=units,
                         range=list((0, 1) if name == 'opacity' else WARP_RANGES[name]),
@@ -336,6 +343,8 @@ def spatial_is_identity(config):
         return True
     if kind == 'radial' and config.get('warp_amount', .5) == 0:
         return True
+    if kind == 'plane_project' and plane_identity(config):
+        return True
     if kind == 'corner_pin' and all(list(config.get(name, CORNER_DEFAULTS[name])) == CORNER_DEFAULTS[name]
                                     for name in CORNER_NAMES):
         return True
@@ -398,9 +407,10 @@ def render_spatial_warp_with_alpha(image, config, *, map_image=None, original_al
         raise ValueError('tile_rows must be 1..256')
     if spatial_is_identity(config) or spatial_map_is_transparent(map_image):
         return image.copy(), original_alpha.copy() if original_alpha is not None else None
-    if config.get('warp_type') == 'corner_pin':
+    if config.get('warp_type') in ('corner_pin','plane_project'):
         from .corner_pin import inverse_homography, inverse_coordinates
-        matrix = inverse_homography([config.get(name, CORNER_DEFAULTS[name]) for name in CORNER_NAMES])
+        corners=project_plane(image.size,config) if config.get('warp_type')=='plane_project' else [config.get(name, CORNER_DEFAULTS[name]) for name in CORNER_NAMES]
+        matrix = inverse_homography(corners)
         def inverse(x, y, field):
             return inverse_coordinates(x, y, image.size, matrix)
     else:

@@ -1,4 +1,7 @@
 {
+  "stereo_anaglyph": {"nodes":[{"id":"plate","type":"source"},{"id":"next","type":"source"},{"id":"stereo","type":"optical","optic":"stereo_anaglyph","inputs":["plate","next"]}],"output":"stereo"},
+  "stereo_side_by_side": {"nodes":[{"id":"plate","type":"source"},{"id":"next","type":"source"},{"id":"stereo","type":"optical","optic":"stereo_side_by_side","inputs":["plate","next"]}],"output":"stereo"},
+  "plane_project": {"nodes":[{"id":"plate","type":"source"},{"id":"plane","type":"spatial_warp","warp_type":"plane_project","inputs":["plate"],"plane_rotate_y":35,"plane_rotate_x":12}],"output":"plane"},
   "particle_drift": {"nodes":[{"id":"plate","type":"source"},{"id":"fragments","type":"layer_transition","inputs":["plate"],"transition_style":"particle_drift","progress":0.42,"fragment_size":8,"fragment_wind_x":0.4,"fragment_wind_y":-0.15}],"output":"fragments"},
   "alpha_erode": {"nodes":[{"id":"plate","type":"source"},{"id":"erode","type":"raster_effect","inputs":["plate"],"raster_type":"alpha_erode","erode_radius":2}],"output":"erode"},
   "path_beam": {"nodes":[{"id":"plate","type":"source"},{"id":"stroke","type":"optical","inputs":["plate"],"optic":"path_trim_stroke","optic_amount":1,"optic_path_spec":{"points":[[0.12,0.5],[0.88,0.5]],"closed":false},"optic_path_stroke_width":18,"optic_path_taper_start":0,"optic_path_taper_end":0,"optic_path_alpha_start":0.2,"optic_path_wave_amplitude":12,"optic_path_wave_cycles":3}],"output":"stroke"},
