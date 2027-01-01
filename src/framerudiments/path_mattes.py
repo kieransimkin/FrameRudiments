@@ -225,3 +225,47 @@ def stroke_coverage(x,y,segments,width,*,taper=(1,1),alpha=(1,1),depth_pairs=Non
         else:
             d=np.minimum(d,distance)
     return coverage if variable else np.clip(width/2+.5-d,0,1)
+
+
+def flatten_cubic_path(segments,closed):
+    """Convert bounded absolute cubic control vertices into native path spec.
+
+    Keep straight edges exact and distribute the existing 128-vertex
+    budget evenly across curved edges. At most 32 samples per curve.
+    Each segment contains (start, control1, control2, end); use None for
+    both controls on a straight edge. Closed paths own their final join.
+    """
+    if not isinstance(segments,list) or not 1<=len(segments)<=127 or type(closed) is not bool:
+        raise ValueError("Expected bounded cubic path segments")
+    for seg in segments:
+        if not isinstance(seg,(tuple,list)) or len(seg)!=4 or (seg[1] is None)!=(seg[2] is None):
+            raise ValueError("Expected paired cubic controls")
+        for p in (q for q in seg if q is not None):
+            if len(p)!=2 or any(type(v) not in (float,int) or not math.isfinite(v) or not 0<=v<=1 for v in p):
+                raise ValueError("Cubic path vertices must be normalized")
+    if any(a[-1]!=b[0] for a,b in zip(segments,segments[1:])) or closed and segments[-1][-1]!=segments[0][0]:
+        raise ValueError("Cubic path must be contiguous")
+    curves=sum(seg[1] is not None for seg in segments)
+    straight=len(segments)-curves
+    budget=MAX_PATH_POINTS-straight-(not closed)
+    steps=min(32,budget//curves) if curves else 1
+    if steps<1:
+        raise ValueError("Cubic path exceeds vertex budget")
+    pts=[]
+    for a,b,c,d in segments:
+        if b is None:
+            pts.append(list(a))
+            continue
+        for i in range(steps):
+            t=i/steps
+            pts.append([min(1,max(0,(1-t)**3*x+3*(1-t)**2*t*y+3*(1-t)*t*t*z+t**3*v))
+                        for x,y,z,v in zip(a,b,c,d)])
+    if not closed:
+        pts.append(list(segments[-1][-1]))
+    return validate_path_spec({"points":pts,"closed":closed})
+
+
+def filled_path_coverage(x,y,vertices):
+    """Render exact native _polygon_distance antialias coverage for a path."""
+    import numpy as np
+    return np.clip(.5-_polygon_distance(x,y,vertices),0,1)

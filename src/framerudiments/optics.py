@@ -205,10 +205,12 @@ def validate(c, n):
         raise ValueError("invalid optical node")
     active = targets(mode)
     extra = {"optic_curves"} if mode == "tone_curves" else {"optic_hue_curves"} if mode == "hue_curves" else set()
-    if mode in ("path_trim_stroke","path_texture_stamps"):
+    if mode in ("path_trim_stroke","path_texture_stamps","path_fill_polygon"):
         from .path_mattes import validate_path_spec
         extra = {"optic_path_spec"}
-        validate_path_spec(c.get("optic_path_spec"))
+        spec=validate_path_spec(c.get("optic_path_spec"))
+        if mode=="path_fill_polygon" and not spec["closed"]:
+            raise ValueError("Filled path requires a closed contour")
         if mode=="path_texture_stamps":
             extra.add("optic_stamp_seed")
             from .io import integer

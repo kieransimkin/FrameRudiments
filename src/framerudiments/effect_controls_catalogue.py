@@ -56,10 +56,12 @@ def _graph_entry(kind, config=None):
               config.get('optic') in ('cube_strip','stereo_anaglyph','stereo_side_by_side','history_shutter','depth_path_stroke') or config.get('warp_type') == 'displacement' else ['a'])
     node = {'id': 'effect', 'type': kind, 'inputs': inputs,
             **DISCOVERY_ASSETS.get(kind, {}), **config}
-    if config.get('optic') in ('path_trim_stroke','path_texture_stamps'):
+    if config.get('optic') in ('path_trim_stroke','path_texture_stamps','path_fill_polygon'):
         # Validate discovery against an explicit representative polyline, not
         # a fabricated project asset. The caller still supplies real geometry.
-        node['optic_path_spec'] = {'points': [[.1, .5], [.9, .5]], 'closed': False}
+        node['optic_path_spec'] = ({'points': [[.1,.2],[.9,.2],[.5,.8]], 'closed': True}
+                                  if config.get('optic')=='path_fill_polygon' else
+                                  {'points': [[.1, .5], [.9, .5]], 'closed': False})
     if config.get('optic') == 'point_lattice':
         node['optic_lattice_spec']={'counts':[3,3,2],'extents':[3,3,3],'camera':{},'color':'white'}
     if config.get('optic') == 'depth_path_stroke':
@@ -78,7 +80,7 @@ def _graph_entry(kind, config=None):
              'parameters': graph.control_descriptors('effect'),
              'fixed': ['id', 'inputs', 'asset/shader references', 'band/stop array topology'],
              'validation': 'native_graph_with_frame_local_joint_constraints'}
-    if config.get('optic') in ('path_trim_stroke','path_texture_stamps'):
+    if config.get('optic') in ('path_trim_stroke','path_texture_stamps','path_fill_polygon'):
         entry['configuration_required'] = 'explicit normalized points and closed flag'
     if config.get('optic') == 'point_lattice':
         entry['configuration_required']='explicit world-space lattice count, extents, camera and color'
