@@ -9,7 +9,8 @@ from .filmora_basic import _digest
 
 PROFILE="standard-edge-dissolve-comparison"
 CENTERED_PROFILE="standard-dissolve-hold-trim-comparison"
-PROFILES=(PROFILE,CENTERED_PROFILE)
+OPTICAL_PROFILE="observed-optical-transitions-hold-trim-comparison"
+PROFILES=(PROFILE,CENTERED_PROFILE,OPTICAL_PROFILE)
 FIELDS={"preTransition","postTransition"}
 TRANSITION_ID="2981D185-D52E-44f4-ABD5-3CE83890E32E"
 RESOURCE={"id":39146,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":0,
@@ -21,9 +22,13 @@ def validate_standard_dissolve(q,direction):
     known_guids={b"{E7FC0AAA-D8DD-4ff2-B435-B0052E3B28F0}"}
     if direction==3:
         known_guids.update({b"{8C8BB7B0-CD50-49c6-ADE2-2E6F73E3F493}",b"{544708E1-2937-4e06-8B2A-2A56BE383860}",b"{83D96EDE-D951-4f75-9D14-F572638E17B3}"})
+    validate_transition_resource(q,direction,TRANSITION_ID,"Dissolve",RESOURCE,known_guids)
+
+
+def validate_transition_resource(q,direction,identity,display,resource,known_guids):
     if (not isinstance(q,dict) or set(q)!={"display","id","includeTrimFrames","placeholder","placeholderStatus",
             "thisUId","tlBegin","tlEnd","type","userData","virtualTransitionId"}
-            or q["id"]!=TRANSITION_ID or q["virtualTransitionId"]!=TRANSITION_ID or q["display"]!="Dissolve"
+            or q["id"]!=identity or q["virtualTransitionId"]!=identity or q["display"]!=display
             or type(q["type"]) is not int or q["type"]!=5 or q["includeTrimFrames"] is not False
             or q["placeholder"] is not False or type(q["placeholderStatus"]) is not int or q["placeholderStatus"]!=0):
         raise ValueError("Unmapped Filmora transition identity or settings")
@@ -48,7 +53,7 @@ def validate_standard_dissolve(q,direction):
         data[row["key"]]=value
     if (data[3] not in {v.ljust(64,b"\0") for v in known_guids}
             or data[8]!=direction.to_bytes(4,"little") or data[80]!=b"\x01\0\0\0"
-            or json.loads(data[12])!=RESOURCE):
+            or json.loads(data[12])!=resource):
         raise ValueError("Unmapped transition resource or direction")
 
 
@@ -85,15 +90,40 @@ def edge_dissolve_candidate(clip,profile,ticks_per_second):
             "comparison":"linear-alpha-to-current-backdrop"}
 
 
-def transition_candidate(clip,profile,ticks_per_second):
-    if profile!=CENTERED_PROFILE:
+def _resource(number,name,*,sale,source,rate,smart=0):
+    return {"id":number,"infoType":7,"is_custom":0,"smart_resource":smart,"sale_mode":sale,
+            "source":source,"res_sub_type":0,"res_type":2,"smart_res_relative_path":"","related_slug":"",
+            "name":name,"resourceRate":rate,"user_string":{}}
+
+
+OPTICAL_RESOURCES={
+    "525A2F77-AE65-4D88-8E86-B2D25E63D4B3":("RGB Spin","rgb_spin",b"{D93F8FE9-AFD0-4613-BA4D-158DD0C2A29F}",
+        _resource(59030370,"RGB_Spin",sale=1,source=5,rate=-1)),
+    "A8A82DED-3417-46B3-A6F0-0EAE189F53BB":("Rotary Zoom","spin_zoom",b"{E0C20AEF-C84E-4960-86DD-8F51BE6D3AEF}",
+        _resource(1925290,"Rotary_Zoom_478082",sale=1,source=5,rate=6)),
+    "0F5A6C6F-8359-4ECD-B828-B5ACEF9155BE":("Phantom parallax zoom 02","phantom_in",b"{D8443497-1B93-470c-844B-787370043C6F}",
+        _resource(1925310,"Phantom_parallax_zoom_in_672913",sale=1,source=5,rate=6,smart=1)),
+    "DD893BBE-B3E6-4702-848B-27F44C9871C9":("ColourDistance","colour_distance",b"{7B193916-353B-492a-B624-3AC1DB3F8206}",
+        _resource(39118,"Colour_Distance",sale=0,source=0,rate=-1)),
+    "0987B8A4-3D48-4EFF-933C-4378A1F518FE":("Parallax Smooth Zoom In","cross_zoom",b"{1B35ACC9-6DB7-47df-8D8F-EB975D8D31B9}",
+        _resource(1938550,"Parallax_Smooth_Zoom_In_822950",sale=0,source=5,rate=6,smart=1)),
+}
+
+
+def _transition_candidate_core(clip,profile,ticks_per_second):
+    if profile not in (CENTERED_PROFILE,OPTICAL_PROFILE):
         return edge_dissolve_candidate(clip,profile,ticks_per_second)
     q=clip.get("postTransition")
     cut=clip["tlEnd"]
     if not isinstance(q,dict) or not (type(q.get("tlBegin")) is int and type(q.get("tlEnd")) is int
             and q["tlBegin"]<cut<q["tlEnd"]):
         return edge_dissolve_candidate(clip,PROFILE,ticks_per_second)
-    validate_standard_dissolve(q,3)
+    style="dissolve"
+    if profile==OPTICAL_PROFILE and q.get("id") in OPTICAL_RESOURCES:
+        display,style,marker,resource=OPTICAL_RESOURCES[q["id"]]
+        validate_transition_resource(q,3,q["id"],display,resource,{marker})
+    else:
+        validate_standard_dissolve(q,3)
     a,b=q["tlBegin"],q["tlEnd"]
     if a<clip["tlBegin"] or abs(a+b-2*cut)>1:
         raise ValueError("Centered dissolve is not at the exact authored cut")
@@ -101,9 +131,38 @@ def transition_candidate(clip,profile,ticks_per_second):
     edge=edge_dissolve_candidate(rest,PROFILE,ticks_per_second)
     if edge is not None and rest["preTransition"]["tlEnd"]>a:
         raise ValueError("Overlapping edge and centered dissolves are unsupported")
-    return {"profile":CENTERED_PROFILE,"native":edge["native"] if edge else None,"edge":edge,
-            "centered":{"begin_ticks":a,"end_ticks":b,"cut_ticks":cut,"payload_sha256":_digest(q)},
-            "comparison":"premultiplied-linear-dissolve-hold-inward-trim-endpoints","output_parity":"unverified"}
+    return {"profile":profile,"native":edge["native"] if edge else None,"edge":edge,
+            "centered":{"begin_ticks":a,"end_ticks":b,"cut_ticks":cut,"payload_sha256":_digest(q),"style":style},
+            "comparison":f"native-{style}-hold-inward-trim-endpoints","output_parity":"unverified"}
+
+
+def transition_candidate(clip,profile,ticks_per_second):
+    if profile!=OPTICAL_PROFILE:
+        return _transition_candidate_core(clip,profile,ticks_per_second)
+    rest=clip.copy()
+    edges=[]
+    for field in ("preTransition","postTransition"):
+        q=rest.get(field)
+        if not isinstance(q,dict) or q.get("id")!="0987B8A4-3D48-4EFF-933C-4378A1F518FE":
+            continue
+        if field=="postTransition" and type(q.get("tlEnd")) is int and q["tlEnd"]>clip["tlEnd"]:
+            continue  # centered optical resource is validated in the core
+        pre=field=="preTransition"
+        display,style,marker,resource=OPTICAL_RESOURCES[q["id"]]
+        validate_transition_resource(q,1 if pre else 2,q["id"],display,resource,{marker})
+        a,b=q["tlBegin"],q["tlEnd"]
+        if (type(a) is not int or type(b) is not int or not clip["tlBegin"]<=a<b<=clip["tlEnd"]
+                or (a!=clip["tlBegin"] if pre else b!=clip["tlEnd"])):
+            raise ValueError("Unmapped optical edge transition bounds")
+        edges.append({"field":field,"style":style,"begin_ticks":a,"end_ticks":b,"payload_sha256":_digest(q)})
+        rest.pop(field)
+    core=_transition_candidate_core(rest,profile,ticks_per_second)
+    if not edges:
+        return core
+    if core is not None and core.get("native") is not None:
+        raise ValueError("Optical and standard edge composition needs explicit comparison")
+    result=core or {"profile":profile,"native":None,"output_parity":"unverified"}
+    return {**result,"optical_edges":edges,"edge_comparison":"native-optical-transition-to-transparent-backdrop"}
 
 
 def group_centered_dissolves(rows,candidates,canvas,ticks):
@@ -136,8 +195,21 @@ def group_centered_dissolves(rows,candidates,canvas,ticks):
                 if declarations and q["begin_ticks"]<declarations[-1]["end_ticks"]:
                     raise ValueError("Centered dissolve windows overlap")
                 declarations.append({"from":f"source-{first[3]}","to":f"source-{second[3]}",
-                    "begin_ticks":q["begin_ticks"],"end_ticks":q["end_ticks"],"outside_trim":"hold-inward-endpoint"})
+                    "begin_ticks":q["begin_ticks"],"end_ticks":q["end_ticks"],"outside_trim":"hold-inward-endpoint",
+                    **({"style":q["style"]} if q.get("style","dissolve")!="dissolve" else {})})
                 chain.append(second)
+            for row in chain:
+                candidate=candidates.get((track,row[3])) or {}
+                for q in candidate.get("optical_edges",[]):
+                    if row[4].get("type") not in ("image-clip","video-clip") or row[4].get("blend_mode","normal")!="normal":
+                        raise ValueError("Optical edge transition needs a normal source-backed clip")
+                    label=f"source-{row[3]}"
+                    pre=q["field"]=="preTransition"
+                    declarations.append({"from":None if pre else label,"to":label if pre else None,
+                        "begin_ticks":q["begin_ticks"],"end_ticks":q["end_ticks"],"outside_trim":"transparent-backdrop","style":q["style"]})
+            declarations.sort(key=lambda q:q["begin_ticks"])
+            if any(a["end_ticks"]>b["begin_ticks"] for a,b in zip(declarations,declarations[1:])):
+                raise ValueError("Source transition windows overlap")
             if not declarations:
                 groups.append(chain[0])
             else:
