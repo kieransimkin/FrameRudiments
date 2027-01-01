@@ -26,9 +26,27 @@ IDENTITIES = {
 }
 
 
+# Installed beam descriptors whose colour, radius and falloff can be compared
+# against native alpha-derived outline/glow. No vendor shader parity claimed.
+CONTOUR_IDENTITIES = {
+    'Beam Edge Flow1': ('Data/Beam Edge Flow.conf', 'A0C9415F-3BD6-8E5C-E553-BE076A275459'),
+    'Beam Saber Arc': ('Data/Beam Saber Arc.conf', 'D0AF64B4-D133-4B73-B64D-AF3470F10E06'),
+    'Beam Saber Burning': ('Data/Beam Saber Burning.conf', '51F31FE6-4B01-6EE3-1FEA-F3819CFA27E6'),
+    'Beam Saber Cellular': ('Data/Beam Saber Cellular.conf', 'DC701355-0655-CD4A-7065-D8AA346394E7'),
+    'Beam Saber Default': ('Data/Beam Saber Default.conf', '8BA75A82-9A5A-3D05-B156-2155BC1E123E'),
+    'Beam Saber Energize': ('Data/Beam Saber Energize.conf', 'A653EECF-24EF-988F-7029-345FD0E4A774'),
+    'Beam Saber Fire': ('Data/Beam Saber Fire.conf', '66DD6E22-4209-F8FF-A312-B09CBAA94D4C'),
+    'Beam Saber Fog': ('Data/Beam Saber Fog.conf', '2964EE3E-BF3F-1AF9-6B56-147206F18197'),
+    'Beam Text Saber Default': ('Data/Beam Text Saber Default.conf', 'B1343948-FFC7-F439-79C5-E6EEDE141138'),
+    'Beam Text Saber Line Arc': ('Data/Beam Text Saber Line Arc.conf', 'B15EA5FA-CDA9-4AE5-AB71-136298D4AEF7'),
+    'Beam Text Saber Line Default': ('Data/Beam Text Saber Line Default.conf', '9144F888-15A5-42BC-9509-081D19C92D7C'),
+    'Beam Text Saber Line Fire': ('Data/Beam Text Saber Line Fire.conf', '6488D488-A959-4DA2-A082-7A0D061A06A4'),
+}
+
+
 def inspect_nested(folder,name):
     try:
-        rel,guid=IDENTITIES[name]
+        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES)[name]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -39,7 +57,11 @@ def inspect_nested(folder,name):
             return None
         defaults={p["NAME"]:p.get("DEFAULT") for p in doc.get("PARAMS",[]) if isinstance(p,dict)}
         return {"kind":"nested-utility-graph","guid":guid,"descriptor_sha256":sha256(raw).hexdigest(),
-                "observed_defaults":defaults}
+                "observed_defaults":defaults,
+                **({"comparison_scope":"alpha-contour-core-and-glow-only",
+                    "source_requirement":"transparent or explicitly keyed input; no automatic segmentation",
+                    "unverified_components":["vendor distortion","temporal path animation","vector path reconstruction"]}
+                   if name in CONTOUR_IDENTITIES else {})}
     except (KeyError,OSError,ValueError,TypeError,AttributeError):
         return None
 
@@ -57,7 +79,26 @@ def nested_graph(row,progress,*,install_root,canvas):
     def optic(style,**controls):
         add("optical",optic=style,**{"optic_"+k:v for k,v in controls.items()})
     d=recipe["observed_defaults"]
-    if name=="Copy":
+    if name in CONTOUR_IDENTITIES:
+        from ..clip_contour import append_contour, validate_contour
+        # Use the same reusable alpha contour DAG as ordinary keyed clips.
+        # A caller supplies the subject/text alpha; never infer a segmentation
+        # result from an opaque source. Descriptor units are comparison units.
+        radius=float(d["uRadius"])
+        extent=float(d["uEclosion"])
+        color=f'#{int(d["color"]):06x}'
+        secondary=f'#{int(d.get("color1",d["color"])):06x}'
+        if not 0<=radius<=64 or not 0<=extent<=100:
+            raise ValueError("Installed contour controls outside native comparison bounds")
+        stage={"optic":"alpha_contour","width":radius if d.get("uShowCoreLine",1) else 0,
+               "spread":min(64,radius),"blur":extent/5,
+               "strength":min(1,max(0,float(d.get("uAlphaEndNode",1)))),
+               "palette":[color,secondary],"core_color":secondary}
+        validate_contour(stage)
+        nodes.append({"id":"source","type":"copy","inputs":["a"]})
+        result=append_contour(nodes,stage,"beam","a")
+        return {"nodes":nodes,"output":result}
+    elif name=="Copy":
         add("copy")
     elif name=="Bad_TVSignal":
         optic("vcr",amount=d["Amplitude"]/100,phase=progress,spread=.5)
