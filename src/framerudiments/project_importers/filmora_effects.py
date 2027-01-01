@@ -23,6 +23,12 @@ CHROMA_ID="50D37319-8F37-4593-BBAF-9FF0A6307C01"
 GLOW_ID="25E4478A-C617-4c60-B95A-F378D2923E17"
 HALATION_ID="7F4D5B7E-E11E-428E-BF51-2945B49C695E"
 SHINE_ID="18627CF6-C351-428C-9086-AED900E8B8AC"
+PARALLAX_LEFT_ID="05395B0B-A566-4017-AE2B-CEEAE846E5F2"
+PARALLAX_IN_ID="A225427F-4665-474A-91C3-8F121CA73962"
+COMPACT_PARALLAX={
+    PARALLAX_LEFT_ID:("Parallax Smooth Zoom Left",1925326,"Parallax_Smooth_Zoom_Left_534842"),
+    PARALLAX_IN_ID:("Parallax Smooth Zoom In",1938558,"Parallax_Smooth_Zoom_In_313974"),
+}
 IDENTITIES={HUE_ID:("HueShift",38919,"Hue_Shift"),RGB_ID:("RGB Split",1872806,"RGB_Split"),
             CHROMA_ID:("Chromatic Aberration",38888,"Chromatic_Aberration"),
             GLOW_ID:("Glow",38912,"Glow"),
@@ -104,7 +110,8 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         raise ValueError("Unknown visual effect metadata")
     data=_userdata(effect["userData"])
     radial=effect["id"]==RADIAL_ID and profile in ANIMATED_PROFILES and set(data)=={12}
-    if not radial and (not {3,7,12,50}<=set(data)<={3,7,12,50,130,2002} or not _guid(data[3],True)
+    parallax=effect["id"] in COMPACT_PARALLAX and profile in ANIMATED_PROFILES and set(data)=={12}
+    if not (radial or parallax) and (not {3,7,12,50}<=set(data)<={3,7,12,50,130,2002} or not _guid(data[3],True)
             or data[7]!=b"\x00" or data.get(130,b"{}")!=b"{}"):
         raise ValueError("Unknown visual effect userdata")
     info=parse_json(data[12].decode("utf-8").rstrip("\0"))
@@ -112,6 +119,12 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         if (not isinstance(info,dict) or set(info)!={"id","infoType","is_custom","name","res_sub_type","res_type","resourceRate","sale_mode"}
                 or info["infoType"]!=7 or info["is_custom"]!=0 or info["res_type"]!=4):
             raise ValueError("Unknown radial blur resource metadata")
+    elif parallax:
+        display,rid,name=COMPACT_PARALLAX[effect["id"]]
+        expected={"id":rid,"infoType":7,"is_custom":0,"name":name,"res_sub_type":0,
+                  "res_type":3,"resourceRate":-1,"sale_mode":1}
+        if _digest(info)!=_digest(expected) or effect["display"]!=display:
+            raise ValueError("Parallax compact resource identity mismatch")
     elif (profile in ASSET_PROFILES and effect["id"] in ASSET_EFFECTS) or (profile==REACTIVE_PROFILE and effect["id"] in REACTIVE_EFFECTS):
         if not isinstance(info,dict):
             raise ValueError("Unknown pinned asset resource metadata")
@@ -122,7 +135,7 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
             or info["res_type"] not in ((3,) if effect.get("enable",True) else (3,4,14,34,164))
             or not isinstance(info["name"],str) or info["user_string"]!={}):
         raise ValueError("Unknown visual effect resource metadata")
-    if not radial and not 0<len(data[50].decode("utf-8"))<=256:
+    if not (radial or parallax) and not 0<len(data[50].decode("utf-8"))<=256:
         raise ValueError("Unknown visual effect display label")
     if 2002 in data and not isinstance(parse_json(data[2002].decode("utf-8").rstrip("\0")),list):
         raise ValueError("Unknown effect resource auxiliary payload")
@@ -147,6 +160,22 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                "effect_id":effect["id"],"status":"explicit-candidate-editor-parity-unverified"}
     if not candidate["enabled"]:
         return {**candidate,"native":None,"status":"explicit-disabled-effect-candidate"}
+    if parallax:
+        if maps or set(values)!={"Speed"} or values["Speed"]["paramType"]!=3 or number(values["Speed"]["unValue"],"Speed",minimum=0,maximum=100)!=100:
+            raise ValueError("Unknown compact parallax speed or authored animation")
+        # The observed resource has no vendor control curve. Explicitly use
+        # a smooth clip-relative native comparison, not a recreated shader.
+        def ramp(a,b):
+            return {"keys":[{"time":"0","value":a,"ease":"smoothstep"},{"time":"1","value":b}]}
+        pan="3/50" if effect["id"]==PARALLAX_LEFT_ID else "0"
+        native={"optic":"transform","optic_scale_x":1,"optic_scale_y":1,
+                "optic_x":0,"optic_y":0,"optic_angle":0,
+                "animation":{"clock":"clip_fraction","channels":{
+                    "optic_scale_x":ramp("1","59/50"),"optic_scale_y":ramp("1","59/50"),
+                    "optic_x":ramp("0",pan)}}}
+        validate_clip_optics([native],canvas)
+        return {**candidate,"native":native,"comparison":"clip-relative-2d-zoom-pan-not-vendor-parallax",
+                "comparison_controls":{"Speed":100,"scale_end":"59/50","pan_x_end":pan}}
     if profile in ASSET_PROFILES and effect["id"] in ASSET_EFFECTS:
         return {**candidate,**pinned_asset_effect(effect,info,data,values,maps,canvas,assets)}
     if profile==REACTIVE_PROFILE and effect["id"] in REACTIVE_EFFECTS:

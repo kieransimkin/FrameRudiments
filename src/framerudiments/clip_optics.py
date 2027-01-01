@@ -53,13 +53,15 @@ class ClipOpticalStack:
             curves={}
             if animation is not None:
                 if (not isinstance(animation,dict) or set(animation)!={"clock","channels"}
-                        or animation["clock"] not in CLIP_CLOCKS or not isinstance(animation["channels"],dict)
+                        or animation["clock"] not in (*CLIP_CLOCKS,"clip_fraction") or not isinstance(animation["channels"],dict)
                         or not animation["channels"] or set(animation["channels"])-(optics.targets(base["optic"])-{"opacity"})):
                     raise ValueError("Unknown clip optical animation channels or clock")
                 clock=animation["clock"]
                 for name,spec in animation["channels"].items():
                     low,high=optics.BOUNDS[name[6:]]
                     curves[name]=ExactEnvelope.from_spec(spec,minimum=low,maximum=high)
+                    if clock=="clip_fraction" and curves[name].times[-1]>1:
+                        raise ValueError("Clip fraction animation keys must be in [0,1]")
             audio=stage.get("audio_drive")
             driver=None
             if audio is not None:
@@ -105,8 +107,14 @@ class ClipOpticalStack:
     def sample(self,clip_clock,source_time,ctx):
         result,times=[],[]
         for base,clock,curves,driver in self.stages:
-            time=clip_animation_time(clock,clip_clock,source_time,ctx) if clock else None
-            side=clip_animation_side(clock,clip_clock,ctx) if clock else "right"
+            if clock=="clip_fraction":
+                # The exact output duration, not source duration, also supports
+                # affine-retimed clips and seeks in either timeline direction.
+                time=clip_clock.clip_time_at_source(source_time)/(clip_clock.end-clip_clock.begin)
+                side=clip_animation_side("clip",clip_clock,ctx)
+            else:
+                time=clip_animation_time(clock,clip_clock,source_time,ctx) if clock else None
+                side=clip_animation_side(clock,clip_clock,ctx) if clock else "right"
             sampled={**base,**{k:float(curve.sample(time,side=side)) for k,curve in curves.items()}}
             if driver is not None:
                 motion,channels,axis,interval=driver

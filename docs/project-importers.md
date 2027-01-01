@@ -1240,3 +1240,17 @@ operator preserves source alpha, ignores hidden RGB beneath transparent pixels,
 and uses bounded directional taps. This is a comparison hypothesis, not a
 reproduction of Filmora's proprietary shader. Unknown interpolation or resource
 metadata remain blocked.
+
+
+### Compact parallax zoom effects
+
+The observed compact resource declarations Parallax Smooth Zoom Left and
+Parallax Smooth Zoom In, with explicit Speed=100 and no authored parameter
+curves, now map to native ordered 2D transform comparison stages. Each uses a
+smoothstep scale of 1 to 1.18 across the actual clip duration; the left variant
+adds a synchronized horizontal camera offset of 0 to 0.06. This is a
+named comparison recipe, not an inferred vendor curve or depth-aware parallax.
+The reusable clip-optics clock `clip_fraction` samples an exact rational
+fraction of the effective timeline duration, including retimed or reverse
+source playback, and rejects keys outside [0,1]. Other speed values and
+unknown resources remain unmapped.
