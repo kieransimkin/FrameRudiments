@@ -107,7 +107,8 @@ def test_nested_utilities(tmp_path,name):
               "shadow":10,"direction":0,"blur_length":10,"uSigma":4,"uOffset":1,"uIterations":2,
               "PositionX":.5,"PositionY":.5,"Width":30,"Height":30,"Rotate":0,"uRadius":4,"uStrength":1,
               "BlurWidth":.2,"BlurIntension":3.5,"BlurRadius":1,"Size":2,"alpha":100,
-              "Color":16777215,"Intensity":50,"Range":50,"uComplexity":2}
+              "Color":16777215,"Intensity":50,"Range":50,"uComplexity":2,
+              "fdog_n":1,"fdog_sigma_e":1,"fdog_sigma_r":1.6,"fdog_tau":.99,"fdog_sigma_m":3,"fdog_phi":2,"radio":100}
     path.write_text(json.dumps({"GUID":guid,"PARAMS":[{"NAME":k,"DEFAULT":v} for k,v in defaults.items()]}))
     report=annotate_native_comparisons({"entries":_builtin_groups(tmp_path)})
     row=next(r for r in report["entries"] if r["kind"]=="nested-video-effect")

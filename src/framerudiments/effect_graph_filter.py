@@ -12,7 +12,7 @@ import math
 from PIL import Image
 
 BILATERAL_TYPES = frozenset({'bilateral', 'oriented_bilateral'})
-FILTER_TYPES = frozenset({'blur', 'bloom'}) | BILATERAL_TYPES
+FILTER_TYPES = frozenset({'blur', 'bloom'}) | BILATERAL_TYPES | {'flow_dog'}
 FILTER_ENUMS = {
     'filter_type': FILTER_TYPES,
     'filter_border': frozenset({'clamp', 'transparent'}),
@@ -21,11 +21,15 @@ FILTER_DEFAULTS = {
     'filter_type': 'blur', 'filter_radius': 1.5, 'filter_mix': 1.0,
     'filter_threshold': 0.7, 'filter_strength': 1.0, 'filter_border': 'clamp',
     'filter_range_sigma': .12, 'filter_anisotropy': .35,
+    'filter_dog_ratio': 1.6, 'filter_dog_tau': .99,
+    'filter_dog_tangent_sigma': 3., 'filter_dog_phi': 2.,
 }
 FILTER_RANGES = {
     'filter_radius': (0, 4), 'filter_mix': (0, 1),
     'filter_threshold': (0, .99), 'filter_strength': (0, 4),
     'filter_range_sigma': (.005, 1), 'filter_anisotropy': (.1, 1),
+    'filter_dog_ratio': (1.01, 3), 'filter_dog_tau': (0, 1),
+    'filter_dog_tangent_sigma': (0, 4), 'filter_dog_phi': (.1, 32),
 }
 FILTER_FIELDS = frozenset(FILTER_DEFAULTS)
 FILTER_CONTROLS = FILTER_FIELDS
@@ -77,6 +81,8 @@ def filter_parameter_descriptors(config=None):
         active.add('filter_range_sigma')
     if config.get('filter_type') == 'oriented_bilateral':
         active.add('filter_anisotropy')
+    if config.get('filter_type') == 'flow_dog':
+        active |= {'filter_dog_ratio', 'filter_dog_tau', 'filter_dog_tangent_sigma', 'filter_dog_phi'}
     result = {}
     for key in sorted(FILTER_CONTROLS | {'opacity'}):
         value = config.get(key, FILTER_DEFAULTS.get(key, 1))
@@ -86,7 +92,7 @@ def filter_parameter_descriptors(config=None):
             row.update(type='enum', choices=sorted(FILTER_ENUMS[key]), interpolation='discrete')
         else:
             row.update(type='number', range=list(FILTER_RANGES.get(key, (0, 1))),
-                       units='pixels' if key == 'filter_radius' else 'ratio', interpolation='linear')
+                       units='pixels' if key in {'filter_radius', 'filter_dog_tangent_sigma'} else 'ratio', interpolation='linear')
         result[key] = row
     return deepcopy(result)
 
@@ -95,11 +101,12 @@ def filter_capabilities(config=None):
     config = {} if config is None else config
     validate_filter(config, 1)
     bilateral = config.get('filter_type') in BILATERAL_TYPES
+    cpu_only = bilateral or config.get('filter_type') == 'flow_dog'
     return {
         'schema': 'framerudiments.effect-filter-capabilities.v1',
         'filter_type': config.get('filter_type', 'blur'),
-        'gpu_native': not bilateral, 'gpu_bridge': not bilateral, 'gpu_resident_graph': False,
-        'deterministic': True, 'alpha': 'preserved-alpha-weighted-colour' if bilateral else 'premultiplied-separable-rgba8',
+        'gpu_native': not cpu_only, 'gpu_bridge': not cpu_only, 'gpu_resident_graph': False,
+        'deterministic': True, 'alpha': 'preserved-alpha-weighted-colour' if cpu_only else 'premultiplied-separable-rgba8',
         'colour_space': 'display-referred', 'temporal_history': False,
         'max_pixels': MAX_FILTER_PIXELS, 'max_dimension': MAX_FILTER_DIMENSION,
         'controls': filter_parameter_descriptors(config),
@@ -156,6 +163,9 @@ def render_filter(image, config):
     radius = config.get('filter_radius', 1.5)
     if mix == 0 or kind == 'blur' and radius == 0 or (kind == 'bloom' and config.get('filter_strength', 1) == 0):
         return image.copy()
+    if kind == 'flow_dog':
+        from .flow_dog_filter import render_flow_dog
+        return render_flow_dog(image, config)
     if kind in BILATERAL_TYPES:
         from .bilateral_filter import render_bilateral
         return render_bilateral(image, config)
