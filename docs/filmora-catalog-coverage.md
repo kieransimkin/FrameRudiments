@@ -546,3 +546,15 @@ contrast pivot, white-balance slope/bias and unknown clarity kernel factors
 are retained in the audit but rejected as overrides. The native graphs
 are component comparisons, not a reconstruction of vendor processing order,
 flag semantics or proprietary kernels.
+
+### Background-fill plugin components
+
+The installed BackgroundFill group exposes six native comparisons:
+copy, box blur, directional blur, radial focus blur, directional grain
+blur and independent alpha-safe RGB channel blur. Radial spin and the
+new radial zoom mode share fractional smear sampling at a user-selected
+centre; a named native mode is mandatory instead of guessing the vendor
+Type enum. Grain Smoothness remains unverified, and channel blur radii
+are bounded by the existing native implementation. Beam Eclosion has
+insufficient independent render semantics; its exact descriptor is
+recorded as reference-required.

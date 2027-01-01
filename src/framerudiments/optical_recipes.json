@@ -325,6 +325,7 @@
   "quick_push": {"nodes":[{"id":"plate","type":"source"},{"id":"next","type":"source"},{"id":"join","type":"transition","inputs":["plate","next"],"transition_style":"quick_push","progress":0.42}],"output":"join"},
   "radial_scan": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","inputs":["plate"],"type":"optical","optic":"radial_scan"}],"output":"fx0"},
   "radial_scan_golden_shafts": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","inputs":["plate"],"type":"optical","optic":"radial_scan"},{"id":"fx1","inputs":["fx0"],"type":"optical","optic":"golden_shafts"}],"output":"fx1"},
+  "radial_zoom_blur": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","type":"optical","inputs":["plate"],"optic":"radial_zoom_blur"}],"output":"fx0"},
   "rain": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","type":"optical","inputs":["plate"],"optic":"rain"}],"output":"fx0"},
   "rainbow": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","type":"optical","inputs":["plate"],"optic":"rainbow"}],"output":"fx0"},
   "random_dissolve": {"nodes":[{"id":"plate","type":"source"},{"id":"next","type":"source"},{"id":"join","type":"transition","inputs":["plate","next"],"transition_style":"random_dissolve","progress":0.42}],"output":"join"},
