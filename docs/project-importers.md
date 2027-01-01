@@ -1313,3 +1313,18 @@ completion. These units and shapes are comparison choices, not vendor claims.
 Highlight Glow uses the alpha-preserving tinted highlight operator with exact
 Intensity animation; the observed Psychedelic Waves RGB-only configuration
 uses the native RGB split, requiring all other controls at zero.
+
+
+### Compact shake, zoom, spin and colour comparisons
+
+The compact Extreme effect preserves exact source-time Frequency, Pos_X, Pos_Y
+and optional Rot_Z controls. A rational integral of supported native keyframe
+envelopes drives the periodic shake phase, including Hermite curves, rather than
+multiplying seek time by instantaneous frequency. Frequency/100 cycles per
+second and rotational turns are named native comparison units. Compact Fast
+Zoom compares Speed=75 (or explicitly documented default 100) with a cosine
+pulse local to the clip. RotateBlur uses a bounded radial spin smear with an
+unblurred center controlled by BlurRadius and authored intensity curves. The
+Hue adjustment validates its auxiliary Allpurpose_Adjust resource and retains
+the exact original source-time hue keys. The observed HumanClone5 zero-alpha
+variant is an explicit no-op only, not segmentation or clone synthesis.

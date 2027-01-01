@@ -1,5 +1,6 @@
 """Ordered post-placement static optical effects shared by native clips."""
 from copy import deepcopy
+from fractions import Fraction
 from math import isfinite, tau
 from pathlib import Path
 from PIL import Image
@@ -11,7 +12,7 @@ from .transforms import MAX_TRANSFORM_PIXELS
 
 # Time-independent modes use sampled controls; temporal modes require an explicit sampled phase clock.
 STATIC_MODES = {"hue","hue_shift","rgb_split","channel_offset","highlight","halation","tinted_halation","zoom_blur",
-                "spin_blur","directional","drawing_blur","mini_zoom","color_correction",
+                "spin_blur","radial_spin_blur","directional","drawing_blur","mini_zoom","color_correction",
                 "tone_curves","hue_curves","color_wheels","zone_grade","sharpen","transform","channel_blur","pulse_blur","shine_flare"}
 
 
@@ -43,11 +44,11 @@ class ClipOpticalStack:
                 load_lut(stage["asset"],stage["encoding"])
                 self.stages.append((stage,None,{},None,None))
                 continue
-            if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES|{"light_beam","pulse_zoom"}
+            if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES|{"light_beam","pulse_zoom","phase_shake"}
                     or set(stage)-optics.FIELDS-{"animation","audio_drive","phase_clock"} or stage.get("optic_keys") or stage.get("optic_easing")):
                 raise ValueError("Clip optics require a static supported optical mode and explicit animation clock")
             phase_clock=stage.get("phase_clock")
-            if stage["optic"] in ("light_beam","pulse_zoom"):
+            if stage["optic"] in ("light_beam","pulse_zoom","phase_shake"):
                 if phase_clock not in ("source","clip","timeline") or "optic_phase" in stage:
                     raise ValueError("Clip temporal optic requires an explicit phase clock")
             elif "phase_clock" in stage:
@@ -112,6 +113,9 @@ class ClipOpticalStack:
                 raise ValueError("Phase clock conflicts with an explicit phase driver")
             if base["optic"]=="pulse_zoom" and ("optic_frequency" in curves or driver and "optic_frequency" in driver[1]):
                 raise ValueError("Pulse zoom frequency must be constant for a source-phase comparison")
+            if base["optic"]=="phase_shake" and (("optic_frequency" in curves and clock!=phase_clock)
+                    or driver and "optic_frequency" in driver[1]):
+                raise ValueError("Shake frequency curve must use its phase clock")
             self.stages.append((base,clock,curves,driver,phase_clock))
 
     def sample(self,clip_clock,source_time,ctx):
@@ -140,7 +144,14 @@ class ClipOpticalStack:
                 phase_time=clip_animation_time(phase_clock,clip_clock,source_time,ctx)
                 # The native light-beam cosine repeats every tau/4 seconds.
                 # Reduce phase to keep even hour-offset clips within bounds.
-                if base["optic"]=="pulse_zoom":
+                if base["optic"]=="phase_shake":
+                    # Integrate frequency rather than multiplying by the
+                    # current value, preventing phase jumps on animated rate.
+                    frequency=curves.get("optic_frequency")
+                    cycles=(frequency.integral_from_zero(phase_time) if frequency else
+                            phase_time*Fraction(str(optics.base(sampled,"optic_frequency"))))
+                    sampled["optic_phase"]=float(cycles%1)
+                elif base["optic"]=="pulse_zoom":
                     sampled["optic_phase"]=(float(phase_time)*optics.base(sampled,"optic_frequency"))%1
                 else:
                     sampled["optic_phase"]=float(phase_time)%(tau/4)

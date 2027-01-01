@@ -160,6 +160,35 @@ class ExactEnvelope:
             u = u * u * (3 - 2 * u)
         return a.value + u * (b.value - a.value)
 
+    def integral_from_zero(self,time):
+        """Exact area of the authored envelope on [0,time] with held endpoints."""
+        if not isinstance(time,Fraction) or time<0:
+            raise ValueError("Exact envelope integral requires nonnegative rational time")
+        total=min(time,self.times[0])*self.keys[0].value
+        if time<=self.times[0]:
+            return total
+        for a,b in zip(self.keys,self.keys[1:]):
+            width=b.time-a.time
+            u=min(Fraction(1),(time-a.time)/width)
+            if u<=0:
+                break
+            if a.ease=="hold":
+                area=a.value*u
+            elif a.ease=="linear":
+                area=a.value*u+(b.value-a.value)*u*u/2
+            elif a.ease=="smoothstep":
+                area=a.value*u+(b.value-a.value)*(u**3-u**4/2)
+            else:
+                # Integrals of the four cubic Hermite basis polynomials.
+                area=(a.value*(u**4/2-u**3+u)
+                      + b.value*(-u**4/2+u**3)
+                      + a.out_tangent*width*(u**4/4-2*u**3/3+u**2/2)
+                      + b.in_tangent*width*(u**4/4-u**3/3))
+            total+=width*area
+            if time<=b.time:
+                return total
+        return total+(time-self.times[-1])*self.keys[-1].value
+
     def document(self):
         return {"keys": [{"time": str(k.time), "value": str(k.value), "ease": k.ease,
                           **({"in_tangent": str(k.in_tangent)} if k.in_tangent is not None else {}),
