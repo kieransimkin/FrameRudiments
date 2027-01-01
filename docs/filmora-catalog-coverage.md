@@ -388,3 +388,21 @@ center and beat-clock cycle. The existing SpriteSheet and BeatSpriteLoop
 validate and render the sequence. The caller chooses a source or
 continuous beat clock; there is no second animation engine or invented
 frame rate. Vendor UV rules and pixel parity are not claimed.
+
+### Explicit animated image and overlay plates
+
+AE Bodymovin Json Node and Animated Overlay pin the exact installed JSON
+alongside their descriptor. Both use the existing native corner-pin
+sampler, compositor and matte graph, with the shared cubic Bezier time
+easing (including authored overshoot). The supported single-plate subset
+samples position, anchor, scale, rotation and opacity, with spatial cubic
+tangents. AE uses the existing native perspective camera and requires an
+explicit camera FOV and caller-supplied image plate; the referenced
+installed image is absent. Animated Overlay requires caller-supplied
+colour and mask frames and an explicit mask channel; its installed
+descriptor leaves media paths blank. Neither automatically loads assets
+from the JSON. Plate inputs fill the source canvas; the declared layer
+size and anchor define the resulting projected footprint. Progress
+samples the declared composition frames from the first to last visible
+frame at matching aspect ratio. Vendor playback speed, auto-orientation,
+spatial arc-length, blur, camera and pixel parity remain unverified.

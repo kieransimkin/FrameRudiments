@@ -259,14 +259,24 @@ class CubicBezierEnvelope:
         if time==a:
             return v0
         u=(time-a)/(b-a)
-        def cubic(t,p,q):
-            return 3*(1-t)**2*t*p+3*(1-t)*t*t*q+t**3
-        low,high=Fraction(0),Fraction(1)
-        # Monotone x inversion with fixed precision independent of seek order.
-        for _ in range(48):
-            mid=(low+high)/2
-            if cubic(mid,x1,x2)<u:
-                low=mid
-            else:
-                high=mid
-        return v0+(v1-v0)*cubic((low+high)/2,y1,y2)
+        return v0+(v1-v0)*cubic_bezier_ease(u,x1,y1,x2,y2)
+
+
+def cubic_bezier_ease(u,x1,y1,x2,y2):
+    """Shared monotone-time Bezier inversion; y controls may overshoot.
+
+    Callers validate their authored range and time controls. Fraction inputs
+    retain the exact deterministic precision used by native envelopes.
+    """
+    if u<=0 or u>=1:
+        return u
+    def cubic(t,p,q):
+        return 3*(1-t)**2*t*p+3*(1-t)*t*t*q+t**3
+    low,high=Fraction(0),Fraction(1)
+    for _ in range(48):
+        mid=(low+high)/2
+        if cubic(mid,x1,x2)<u:
+            low=mid
+        else:
+            high=mid
+    return cubic((low+high)/2,y1,y2)
