@@ -43,11 +43,19 @@ class TimedSubtitleLayer:
                 or not 1<=len(k)<=128 or not isinstance(v,dict) or "font" not in v for k,v in styles.items())):
             raise ValueError("Subtitle styles need explicit pinned fonts")
         self.styles={}
+        self.unit_animations={}
         self.fonts={}
         for key,style in styles.items():
             if style.get("mode","current")!="current" or style.get("word_mode","off")!="off":
                 raise ValueError("Timed subtitle style does not infer lyric neighbour or word timing")
-            block=text_block(project,style,label="timed subtitle")
+            from .text_unit_animation import TextUnitAnimation
+            appearance=dict(style)
+            animation=appearance.pop("unit_animation",None)
+            block=text_block(project,appearance,label="timed subtitle")
+            if animation is not None:
+                self.unit_animations[key]=TextUnitAnimation(animation)
+                if block.rich is not None or block.config.get("panel") or block.word_mode!="off":
+                    raise ValueError("Unit animation requires a plain timed subtitle style")
             ref=block.font_ref
             self.fonts[ref["path"]]=(ref["sha256"],_identity(ref["path"]))
             self.styles[key]=block
@@ -107,7 +115,17 @@ class TimedSubtitleLayer:
             with Image.new("RGBA",image.size) as tile:
                 # Reuse established caption layout, rich appearance and
                 # supersampling; do not reproduce its glyph rendering here.
-                boxes=self.styles[c["style"]].draw(tile,c["text"])
+                block=self.styles[c["style"]]
+                animation=self.unit_animations.get(c["style"])
+                animation_report=None
+                if animation:
+                    from fractions import Fraction
+                    progress=animation.progress(ctx,cue_time=(ticks-c["start"])/self.clock.ticks_per_second,
+                        cue_duration=Fraction(c["end"]-c["start"],self.clock.ticks_per_second))
+                    boxes,shaping=animation.draw(block,tile,c["text"],progress)
+                    animation_report={"progress":progress,"shaping":shaping,"clock":animation.clock}
+                else:
+                    boxes=block.draw(tile,c["text"])
                 bounds=tile.getbbox()
                 if bounds:
                     image.alpha_composite(tile)
@@ -117,7 +135,7 @@ class TimedSubtitleLayer:
                     else:
                         self.bounds=bounds
                 active.append({"index":index,"layer":c["layer"],"style":c["style"],
-                    "text_sha256":digest,"text_bounds":boxes})
+                    "text_sha256":digest,"text_bounds":boxes,**({"unit_animation":animation_report} if animation_report else {})})
         self._check()
         self.frame_report={"source_time":str(time),"source_side":side,"active_cues":active,"visible_bounds":self.bounds}
         return self.bounds

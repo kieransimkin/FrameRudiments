@@ -496,3 +496,26 @@ def test_reversed_group_timed_subtitle_left_boundary(tmp_path):
                 assert report["active_cues"][0]["index"]==1-n
     finally:
         comp.close()
+
+
+def test_timed_subtitle_unit_animation_is_native_and_seekable(tmp_path):
+    font=subtitle_font()
+    doc=native_document(tmp_path)
+    style=subtitle_style(font,"white")
+    style["unit_animation"]={"clock":"cue_seconds","duration":"2/25","scene":"in","stagger":.8,"opacity":0}
+    doc["layers"]=[{"id":"subtitle","type":"timed-subtitles","ticks_per_second":1000,
+        "timeline_start":0,"timeline_end":80,"source_in":0,"source_out":80,
+        "styles":{"plain":style},"cues":[{"start":0,"end":80,"layer":0,"style":"plain","text":"AB"}]}]
+    comp=Compositor(Project(doc,tmp_path),layer_cache=False)
+    try:
+        with comp.frame(0)[0] as im:
+            assert not im.convert("RGB").getbbox()
+        with comp.frame(1)[0] as im:
+            assert im.convert("RGB").getbbox()
+            expected=im.tobytes()
+        report=comp.frame_reports()["subtitle"]["active_cues"][0]["unit_animation"]
+        assert report["progress"]==.5
+        with comp.frame(1)[0] as im:
+            assert im.tobytes()==expected
+    finally:
+        comp.close()
