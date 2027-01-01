@@ -1,4 +1,5 @@
 {
+  "path_texture_stamps": {"nodes":[{"id":"plate","type":"source"},{"id":"stamps","type":"optical","inputs":["plate"],"optic":"path_texture_stamps","optic_path_spec":{"points":[[0.1,0.65],[0.3,0.25],[0.65,0.75],[0.9,0.35]],"closed":false},"optic_amount":1,"optic_stamp_size_px":20,"optic_stamp_spacing_px":34,"optic_stamp_size_jitter":0.15,"optic_stamp_angle_jitter":15,"optic_stamp_seed":42}],"output":"stamps"},
   "structure_tensor": {"nodes":[{"id":"plate","type":"source"},{"id":"tensor","type":"raster_effect","inputs":["plate"],"raster_type":"structure_tensor","tensor_sigma":2}],"output":"tensor"},
   "history_shutter": {"nodes":[{"id":"plate","type":"source"},{"id":"next","type":"source"},{"id":"history","type":"optical","optic":"history_shutter","inputs":["plate","next"],"optic_amount":0.7}],"output":"history"},
   "stereo_anaglyph": {"nodes":[{"id":"plate","type":"source"},{"id":"next","type":"source"},{"id":"stereo","type":"optical","optic":"stereo_anaglyph","inputs":["plate","next"]}],"output":"stereo"},

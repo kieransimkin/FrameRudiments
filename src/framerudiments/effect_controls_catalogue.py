@@ -56,7 +56,7 @@ def _graph_entry(kind, config=None):
               config.get('optic') in ('cube_strip','stereo_anaglyph','stereo_side_by_side','history_shutter') or config.get('warp_type') == 'displacement' else ['a'])
     node = {'id': 'effect', 'type': kind, 'inputs': inputs,
             **DISCOVERY_ASSETS.get(kind, {}), **config}
-    if config.get('optic') == 'path_trim_stroke':
+    if config.get('optic') in ('path_trim_stroke','path_texture_stamps'):
         # Validate discovery against an explicit representative polyline, not
         # a fabricated project asset. The caller still supplies real geometry.
         node['optic_path_spec'] = {'points': [[.1, .5], [.9, .5]], 'closed': False}
@@ -74,7 +74,7 @@ def _graph_entry(kind, config=None):
              'parameters': graph.control_descriptors('effect'),
              'fixed': ['id', 'inputs', 'asset/shader references', 'band/stop array topology'],
              'validation': 'native_graph_with_frame_local_joint_constraints'}
-    if config.get('optic') == 'path_trim_stroke':
+    if config.get('optic') in ('path_trim_stroke','path_texture_stamps'):
         entry['configuration_required'] = 'explicit normalized points and closed flag'
     if kind in ASSET_REQUIREMENTS:
         entry['configuration_required'] = ASSET_REQUIREMENTS[kind]

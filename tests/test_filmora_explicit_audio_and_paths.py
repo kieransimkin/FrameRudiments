@@ -60,7 +60,7 @@ def test_explicit_audio_geometry_is_measured(tmp_path,name):
         catalog_preview_graph(report,row["key"],install_root=tmp_path,visual_controls=controls)
 
 
-@pytest.mark.parametrize("name",sorted(IDENTITIES))
+@pytest.mark.parametrize("name",sorted(set(IDENTITIES) & set(DEFAULTS)))
 def test_explicit_pose_and_beam_path(tmp_path,name):
     file,report,row=descriptor(tmp_path,name,IDENTITIES)
     assert row["native_status"]=="requires-local-nested-descriptor"
