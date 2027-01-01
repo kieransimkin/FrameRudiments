@@ -285,3 +285,7 @@ In temporal_fx.time_remap set output_end and supply rate_keys such as [[0,2],[60
 ## Compositing
 
 Use composite mode linear_dodge for clipped addition in overlapping coverage. vivid_light burns below mid-grey and dodges above it. Both respect layer alpha.
+
+### Mirrored repeat
+
+Use an optical graph node with `"optic": "mirror_repeat_2x2"` to repeat an input twice horizontally and mirror the upper row vertically against the upright lower row. `optic_mix` (0–1) blends the repeated layout with the original; transparent pixels are resampled in premultiplied colour. It also works in ordered native clip optics.
