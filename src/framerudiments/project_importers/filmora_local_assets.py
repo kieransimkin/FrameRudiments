@@ -4,12 +4,17 @@ from pathlib import Path
 
 from . import pin
 from .filmora_catalog_assets import _within
-from .filmora_effects import DARK_SPELL_ID, ENERGY_OVERLAY_ID, FILM_GLOW_ID, KUAI_SUO_ID, ASSET_PROFILES
+from .filmora_effects import DARK_SPELL_ID, ENERGY_OVERLAY_ID, FILM_GLOW_ID, KUAI_SUO_ID, PSYCHEDELIC_GLITCH_ID, ASSET_PROFILES
 from .filmora_transitions import OPTICAL_PROFILE, VLOG_MASK_ID, SFX_GLITCH_ID
 
 # Known package-relative filename and observed SHA256. No external lookup,
 # no filename-only fallback, and no traversal of unrelated user data.
 COMPONENTS = {
+    PSYCHEDELIC_GLITCH_ID: {
+        f"effect-graph:{PSYCHEDELIC_GLITCH_ID}": (
+            "filter/3_Psychedelic_Glitch/Data/Psychedelic Glitch.conf",
+            "63cd40bd5d93c148ad79280f007072ac7e36eb4898544dd8525766bd5e8a7f3a"),
+    },
     VLOG_MASK_ID: {
         f"transition-mask:{VLOG_MASK_ID}": (
             "transition/2_My_Daily_Vlog_Vol2_Pack_Transition_02/Data/My Daily Vlog Vol2 Pack Transition 02_L0.mp4",
@@ -73,7 +78,7 @@ def bind_installed_assets(timelines, media, *, root, effects_profile=None, trans
         return result, {}
     eligible = set()
     if effects_profile in ASSET_PROFILES:
-        eligible.update((ENERGY_OVERLAY_ID, KUAI_SUO_ID, DARK_SPELL_ID, FILM_GLOW_ID))
+        eligible.update((ENERGY_OVERLAY_ID, KUAI_SUO_ID, DARK_SPELL_ID, FILM_GLOW_ID, PSYCHEDELIC_GLITCH_ID))
     if transition_profile == OPTICAL_PROFILE:
         eligible.add(VLOG_MASK_ID)
         if f"transition-audio-decode:{SFX_GLITCH_ID}" in media:

@@ -24,6 +24,7 @@ GLOW_ID="25E4478A-C617-4c60-B95A-F378D2923E17"
 HALATION_ID="7F4D5B7E-E11E-428E-BF51-2945B49C695E"
 SHINE_ID="18627CF6-C351-428C-9086-AED900E8B8AC"
 MOTION_BLUR_ID="6B22A29D-97F8-45FB-8CF2-BD15F4BB4582"
+PSYCHEDELIC_GLITCH_ID="429EF8B5-CFBB-486D-8130-1CEAE70ACFFC"
 UNDERGROUND_PRISM_ID="BEDB35AF-E8AE-4741-89C5-7C1D845C19C1"
 CHROMATIC_ZOOM_ID="3A78057A-3398-474F-A29D-827428A37C06"
 MILD_SHAKE_ID="B84A6B57-861A-4931-815D-4B52E1C5CA23"
@@ -456,6 +457,16 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         return {**candidate,**pinned_asset_effect(effect,info,data,values,maps,canvas,assets)}
     if profile==REACTIVE_PROFILE and effect["id"] in REACTIVE_EFFECTS:
         return {**candidate,**reactive_candidate(effect,info,data,values,maps,canvas,assets)}
+    if effect["id"]==PSYCHEDELIC_GLITCH_ID and profile in ASSET_PROFILES:
+        expected={"id":15784394,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":6,
+                  "sale_mode":1,"source":0,"res_sub_type":0,"res_type":3,"smart_res_relative_path":"",
+                  "related_slug":"","name":"Psychedelic_Glitch","user_string":{}}
+        if (effect["display"]!="Psychedelic Glitch" or _digest(info)!=_digest(expected) or set(data)!={3,7,12,50}
+                or data[3]!=b"{125DE729-8500-459d-A4A3-26B801BA36B0}".ljust(64,b"\0")
+                or data[50]!=b"Psychedelic Glitch" or values or maps):
+            raise ValueError("Unknown Psychedelic Glitch authored resource")
+        from .filmora_glitch_sequence import glitch_sequence_candidate
+        return {**candidate,**glitch_sequence_candidate(assets,canvas)}
     if effect["id"] in (MILD_SHAKE_ID,CHAOS_SHAKE_ID,RAINBOW_ID) and profile in ANIMATED_PROFILES:
         eid=effect["id"]
         rainbow=eid==RAINBOW_ID
