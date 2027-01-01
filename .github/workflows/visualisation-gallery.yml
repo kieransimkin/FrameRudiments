@@ -126,6 +126,11 @@ jobs:
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_edge_mesh_morph.py
           python scripts/generate_edge_mesh_gallery.py --output _site/edge-mesh-morph
           test -s _site/edge-mesh-morph/index.html && test -s _site/edge-mesh-morph/video.mp4 && test -s _site/edge-mesh-morph/evidence.json
+          ruff check scripts/generate_edge_mesh_art_gallery.py
+          python scripts/generate_edge_mesh_art_gallery.py --output _site/edge-mesh-morph/original-scenes --font "$FRAMERUDIMENTS_TEST_FONT"
+          for file in index.html evidence.json comparison.mp4 mesh-points.mp4 comparison-poster.png mesh-points-poster.png; do
+            test -s "_site/edge-mesh-morph/original-scenes/$file"
+          done
       - name: Generate high-quality anti-aliasing and motion-blur gallery
         run: python scripts/generate_quality_gallery.py --output _site
       - name: Generate sprite and vector comparison gallery

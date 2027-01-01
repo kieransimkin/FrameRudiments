@@ -91,7 +91,7 @@ def render(output,ffmpeg="ffmpeg",ffprobe="ffprobe"):
 <title>Edge mesh scene morph</title><style>body{background:#101d2d;color:#e5f8ff;font:18px system-ui;max-width:1100px;margin:40px auto;padding:20px}video{width:100%}a{color:#72d9ff}</style>
 <h1>Continuous edge-fitted mesh morph</h1><p>The same topology is fitted to edge contours in both scenes. Shared handles move continuously, with reviewed contour masks give geometry-driven region occlusion without generated intermediate images.</p>
 <video controls muted loop playsinline poster="poster.png" src="video.mp4"></video>
-<p><a href="evidence.json">Mesh fit, no-fold proof, and visibility evidence</a> · <a href="../">Gallery index</a></p></html>""",encoding="utf-8")
+<p><a href="evidence.json">Mesh fit, no-fold proof, and visibility evidence</a> · <a href="original-scenes/">Original mountain-to-bird comparison and mesh points</a> · <a href="../">Gallery index</a></p></html>""",encoding="utf-8")
     return evidence
 
 

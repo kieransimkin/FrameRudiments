@@ -1,0 +1,23 @@
+{
+  "origin": "Original AI-generated mountain and tropical bird diptych, created for FrameRudiments morph demo; approved for CI gallery by project owner 2027-01-01.",
+  "source_diptych_sha256": "f2dcce9cf96d859a43fb3059e8e349bdd3264823ede45bd9a96e66730b412e8f",
+  "preparation": "1774x887 diptych split at x=887; each crop resized using LANCZOS to 480x480 RGBA; stored losslessly. Endpoint region masks from reviewed GrabCut-guided selections, not generated intermediate frames.",
+  "assets": {
+    "bird-mask.png": {
+      "sha256": "3306f034dccc2d5a324359c1f4d77151fe8f2899ff3c629239c9a4d856b9f147",
+      "decoded_pixels_sha256": "e509bb1208eaa6ab7e078ffe32aada2d34bdbb273038559ab1fab82b324964d2"
+    },
+    "bird.webp": {
+      "sha256": "e483584ca5c236cce1a318cbab818aa40ff4d2f55c71b759f9670b0689eed4ba",
+      "decoded_pixels_sha256": "e5928a64f507d195d0ed13a86258407c69d0c6d1435e613b9c838f374dee5e06"
+    },
+    "mountain-mask.png": {
+      "sha256": "a4870d8eb755fb55013ab4e26e05726d040f822aff9c1562d32219ab74613843",
+      "decoded_pixels_sha256": "5c3e455361010fed71e8dc18c85eeb132d06b139bc5a3cc3cc4be9636eda3723"
+    },
+    "mountain.webp": {
+      "sha256": "00cca478cd838e38f0c125a2b0b124b53bcaa11b07fd963dfcc82981c7f7cc52",
+      "decoded_pixels_sha256": "5a6b68436366187834fb6417229cbbb5f74d805e7d1dada410b84bdd34cb47d1"
+    }
+  }
+}
