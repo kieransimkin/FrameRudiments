@@ -6,7 +6,7 @@ provenance is changed. Replan every descendant from the exact selected crop.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, replace
 import hashlib
 import math
 
@@ -174,6 +174,53 @@ class PannedOverscanPlan:
         return _digest(self.manifest())
 
 
+
+@dataclass(frozen=True)
+class SweptPannedOverscanPlan(PannedOverscanPlan):
+    """Geometry-only, exact expanded/native dyadic grid; real bytes required separately."""
+
+    sweep_receipt_sha256: str
+
+    def manifest(self):
+        result = super().manifest()
+        result["schema"] = "framerudiments.swept-detail-following-overscan/1"
+        result["sweep_receipt_sha256"] = self.sweep_receipt_sha256
+        return result
+
+
+def expanded_swept_plan(integrated, receipt):
+    """Replan on exact parent-compatible pixel boundaries without creating pixels."""
+    if (receipt.get("schema") != "framerudiments.smooth-fast-pan-sweep/1"
+            or receipt.get("geometry_sha256") != integrated.sha256
+            or receipt.get("receipt_sha256") != _digest({k:v for k,v in receipt.items() if k != "receipt_sha256"})):
+        raise ValueError("Swept geometry receipt does not match the actual starting plan")
+    if receipt["fields"][0]["extension_pixels_ltrb"] != [0]*4:
+        raise ValueError("Actual wider root source required before camera-first generation")
+    from .raster_overscan_zoom import _from_xywh
+    depths = []
+    for d, r in zip(integrated.depths, receipt["fields"], strict=True):
+        if d.ordinal != r["ordinal"] or d.zoom != r["zoom"]:
+            raise ValueError("Swept field ordinal or zoom mismatch")
+        left, top, right, bottom = r["extension_pixels_ltrb"]
+        if any(type(v) is not int or v < 0 or v % 2 for v in (left, top, right, bottom)):
+            raise ValueError("Expected exact parent-aligned swept pixel expansion")
+        px, py = d.output_size[0]/d.full_bounds.width, d.output_size[1]/d.full_bounds.height
+        x, y = d.full_bounds.x0-left/px, d.full_bounds.y0-top/py
+        expected = Rect(x, y, d.full_bounds.x1+right/px, d.full_bounds.y1+bottom/py)
+        actual = _from_xywh(r["required_full_bounds"])
+        from .raster_overscan_zoom import _same_rect
+        if not _same_rect(actual, expected):
+            raise ValueError("Expanded field is not the exact native pixel grid")
+        size = (d.output_size[0]+left+right, d.output_size[1]+top+bottom)
+        crop = (d.nominal_crop[0]+left, d.nominal_crop[1]+top,
+                d.nominal_crop[2]+left, d.nominal_crop[3]+top)
+        if list(size) != r["required_output_size"] or list(crop) != r["required_nominal_crop"]:
+            raise ValueError("Expanded native size or crop mismatch")
+        depths.append(replace(d, full_bounds=expected, output_size=size, nominal_crop=crop))
+    return SweptPannedOverscanPlan(tuple(depths), getattr(integrated.source_plan, "decisions", ()),
+                                  receipt["receipt_sha256"])
+
+
 def plan_detail_following(parent_zoom, parent_bounds, nominal_size, decisions):
     """Build extent for each genuinely selected crop; following field is that crop.
 
@@ -217,6 +264,9 @@ def detail_following_pose(plan, clock, t, *, aspect, peak_zoom=None, authored_po
     """Stable squared-quintic pan per log octave, exact reverse and musical clock."""
     if authored_pose is not None:
         return authored_pose(t)
+    from .smooth_fast_pan import PROFILE, SmoothFastPanCamera
+    if clock.get("recipe_profile") == PROFILE:
+        return SmoothFastPanCamera(plan, clock, aspect=aspect, peak_zoom=peak_zoom)(t)
     if (
         t > clock["hold_end_frame"]
         and clock["last_frame"] - clock["hold_end_frame"] == clock["apex_frame"] - clock["first_frame"]
@@ -243,6 +293,8 @@ def prepare_detail_following_camera(
     declared_final_zoom=None,
     peak_zoom=None,
     samples_per_interval=3,
+    pan_segments=None,
+    pan_mode="independent-time-quintic-v1",
     **clock_options,
 ):
     """Preflight actual positive integrated contributions at all shutter samples."""
@@ -251,6 +303,16 @@ def prepare_detail_following_camera(
         clock_options["recipe_profile"] = "legacy-fast-v1"
     clock = fast_zoom_clock(**clock_options)
     integrated = IntegratedFieldPlan(plan, handoff_zoom, declared_final_zoom)
+    from .smooth_fast_pan import PROFILE, SmoothFastPanCamera, prepare_smooth_fast_pan
+    if authored_pose is None and clock.get("recipe_profile") == PROFILE:
+        if plan.depths[0].output_size[0] < 2*w or plan.depths[0].output_size[1] < 2*h:
+            raise ValueError("Require actual nominal source at least 2x output dimensions")
+        return prepare_smooth_fast_pan(
+            integrated, SmoothFastPanCamera(plan, clock, aspect=w/h, peak_zoom=peak_zoom, segments=pan_segments, mode=pan_mode),
+            samples_per_interval=samples_per_interval)[0]
+
+    if pan_segments is not None or pan_mode != "independent-time-quintic-v1":
+        raise ValueError("Smooth pan settings require the new explicit recipe profile")
 
     def pose(t):
         return detail_following_pose(

@@ -1,15 +1,59 @@
-# Raised-cosine two-beat fast zoom replay
+# Camera-first smooth fast AI zoom (default)
 
-Canonical starting point for every newly authored AI fast zoom: resolve
-`raised-cosine-2beat-v1` with the paired
+For all new known-BPM fast AI zooms, the canonical FrameRudiments profile is
+`raised-cosine-2beat-smooth-pan-v2`, paired with RasterMoves
+`raised-cosine-2beat-native-detail-swept-pan-v2`. The former
+`raised-cosine-2beat-v1` timing and pan remains explicit and unchanged;
+existing pinned projects are not migrated.
+
+Two beats in, no hold, two beats out; 142 BPM at 60fps resolves 0/51/51/101
+(102 frames). Keep physical 216° shutter, 2× oversampling, registered static
+full-field taper, sharp exact endpoints, and exact native structure/detail.
+The independent time-quintic pan leaves the raised-cosine log-depth clock
+unchanged. A new pan proposal lasts 37/60 seconds at actual FPS (bounded to
+the authored leg); freeze the explicit independent windows and world deltas
+before final generation. Actual low-detail content selection and artist
+locked targets remain authoritative. Multiple pan windows may overlap
+without creating a stop at intermediate depth boundaries.
+
+`SmoothFastPanCamera(plan, clock, aspect=..., segments=...)` uses optional
+`PanSegment(start,end,dx,dy,power=1)` rows in inward-leg frame/world units.
+`swept_pan_requirements(IntegratedFieldPlan(...),camera)` includes all
+positive fractional-exposure contributors and dense 100 samples per frame,
+including conservative contributors before later alpha discard. It rounds
+required world bounds outward to the existing native grid in pairs of pixels
+for exact 2× parent source registration, propagates requirements backward, and
+reports explicit expansion. `expanded_swept_plan` binds this geometry only;
+generate actual native structure and detail in the expanded full fields with
+true accepted parent pixels, exact hash/provenance and reviewed real assets.
+If the root must widen, obtain a real wider root source. Padding and clipped
+positive contribution are not alternatives.
+
+Native in-memory and bounded disk-backed integrated compositors consume
+`SweptPannedOverscanPlan` with exact integer same-world parent crops and
+actual image sizes/hashes; use the existing registered target taper and
+backward residual. `prepare_smooth_fast_pan` requires exact dense and
+fractional full-viewport proof; it never silently switches paths. Explicit
+reuse via `select_reused_smooth_pan` tests independent camera first, then
+a wide squared-quintic time path (pre 1.5, post 1 octave, mass 16 frames
+at 60 fps; approved reference 20.02-frame interval) followed by bounded C2
+depth-Hermite (endpoint .6, pre/post .15, mass 6 at 60 fps). Reuse requires
+actual registered coverage, candidate selection recorded and creative visual
+approval. Otherwise retain the independent path and generate expansion.
+A geometry proof is not inference, artistic qualification, or render success.
+
+## Historic explicit v1 recipe (preserved)
+
+
+For explicit historic replay, resolve
+`raised-cosine-2beat-v1` with its historical paired
 [RasterMoves native generation recipe](https://github.com/kieransimkin/RasterMoves/blob/main/docs/fast-native-full-field-recipe.md).
 Discover the complete pair through
 [WorkflowMoves fast AI zoom guidance](https://github.com/kieransimkin/WorkflowMoves/blob/main/workflows/framerudiments-fast-ai-zoom.md)
-before setting up a new shot. Clone the resolved defaults, supply actual
-project inputs, and record intentional deviations and their reason in the
+before reproducing an existing shot. Preserve the resolved historic inputs, and record intentional deviations and their reason in the
 project manifest with fresh bounded review. Do not silently migrate existing
-authored, frozen or explicit legacy projects. New un-authored fast zooms with a
-justified musical clock default to **2 beats push, zero hold, 2 beats pull**.
+authored, frozen or explicit legacy projects. This explicitly selected v1 profile with a
+justified musical clock uses **2 beats push, zero hold, 2 beats pull**.
 Use the existing clock's cumulative rounding, including variable tempo; no
 extra endpoint frame is added to elapsed clock time (both endpoints sampled).
 Unknown tempo retains the existing clock-time fallback. Explicit authored

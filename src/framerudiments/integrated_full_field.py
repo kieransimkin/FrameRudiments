@@ -143,6 +143,22 @@ def _declared_box(parent, child, psize, box):
     return tuple(box)
 
 
+
+def _registered_parent_box(plan, child_index):
+    """Exact old nominal crop, or actual expanded child crop on parent grid."""
+    from .detail_following_zoom import SweptPannedOverscanPlan
+
+    parent, child = plan.depths[child_index-1:child_index+1]
+    if not isinstance(plan, SweptPannedOverscanPlan):
+        return parent.nominal_crop
+    actual = _box(parent.full_bounds, child.full_bounds, parent.output_size)
+    box = tuple(round(v) for v in actual)
+    _declared_box(parent.full_bounds, child.full_bounds, parent.output_size, box)
+    if child.output_size != (2*(box[2]-box[0]), 2*(box[3]-box[1])):
+        raise ValueError("Swept field must have exact native 2x registered parent pixels")
+    return box
+
+
 def _anchor(child, world_anchor):
     x, y = world_anchor
     # A target at the exact edge is valid. Use the limiting radial field
@@ -234,14 +250,14 @@ def integrate_full_fields(plan, images, *, anchor=None, max_display_pixels=64_00
                 depths[i - 1].full_bounds,
                 depths[i].full_bounds,
                 world,
-                box=depths[i - 1].nominal_crop,
+                box=_registered_parent_box(plan, i),
                 field_anchor=_field_target_anchor(depths[i]) if registered_targets else None,
             )
         )
     for i in range(len(depths) - 2, 0, -1):
         old = out[i]
         out[i] = backward_full_field(
-            old, out[i + 1], depths[i].full_bounds, depths[i + 1].full_bounds, box=depths[i].nominal_crop
+            old, out[i + 1], depths[i].full_bounds, depths[i + 1].full_bounds, box=_registered_parent_box(plan, i + 1)
         )
         old.close()
     return out
@@ -287,6 +303,8 @@ def _prepare_integrated_camera(
     timing=None,
     samples_per_interval=3,
     recipe_profile=None,
+    pan_segments=None,
+    pan_mode="independent-time-quintic-v1",
 ):
     from .raster_overscan_zoom import fast_zoom_clock, fast_zoom_pose, prepare_camera_exposure, CameraPose
     from .raster_pan_atlas import Rect
@@ -301,9 +319,20 @@ def _prepare_integrated_camera(
         timing=timing,
         recipe_profile="legacy-fast-v1" if pose_at is not None and recipe_profile is None else recipe_profile,
     )
+    if pan_segments is not None or pan_mode != "independent-time-quintic-v1":
+        from .smooth_fast_pan import PROFILE
+        from .detail_following_zoom import PannedOverscanPlan
+        if (pose_at is not None or clock.get("recipe_profile") != PROFILE
+                or not isinstance(self.plan.source_plan, PannedOverscanPlan)):
+            raise ValueError("Smooth pan settings require a new panned fast recipe")
     if pose_at is None:
         from .detail_following_zoom import PannedOverscanPlan, detail_following_pose
 
+        from .smooth_fast_pan import PROFILE, SmoothFastPanCamera, prepare_smooth_fast_pan
+        if clock.get("recipe_profile") == PROFILE and not hasattr(self.plan.source_plan, "anchor"):
+            camera = SmoothFastPanCamera(self.plan.source_plan, clock, aspect=w/h, peak_zoom=peak_zoom,
+                                         segments=pan_segments, mode=pan_mode)
+            return prepare_smooth_fast_pan(self.plan, camera, samples_per_interval=samples_per_interval)[0]
         if isinstance(self.plan.source_plan, PannedOverscanPlan):
 
             def panned_pose(t):
