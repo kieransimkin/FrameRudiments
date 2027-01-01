@@ -53,7 +53,7 @@ MODES = {
     "vertical_stretch": "phase frequency",
     "shock_ring": "phase size softness",
     "lightning": "phase x y",
-    "sparkles": "phase size",
+    "sparkles": "phase size sparkle_density",
     "petals": "phase size",
     "snow": "phase size",
     "fog": "phase size",
@@ -109,7 +109,7 @@ def render(im, c, t):
         return optical_textures.render(im, c, t)
     a = value("amount")
     mix = value("mix")
-    if not mix or not a:
+    if not mix or not a or (m=="sparkles" and not value("sparkle_density")):
         return im.copy()
     w, h = im.size
     t += value("phase")
@@ -409,7 +409,7 @@ def render(im, c, t):
             amp = 0.16 + 0.7 * abs(math.sin(t * freq + j * 0.25))
             draw.rectangle((j * w / 32, h * (1 - amp), (j + 0.8) * w / 32, h), (44, 211, 255))
     elif m in ("sparkles", "snow", "petals", "bokeh"):
-        for i, (px, py, s) in enumerate(rng.random((120, 3))):
+        for i, (px, py, s) in enumerate(rng.random((round(120*value("sparkle_density")) if m=="sparkles" else 120, 3))):
             xx = (px + 0.035 * math.sin(i + t)) % 1 * w
             yy = ((py + t * (0.04 + 0.16 * s)) % 1) * h
             radius = 1 + size * w * 0.022 * s

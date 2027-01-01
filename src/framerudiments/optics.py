@@ -55,7 +55,7 @@ DEFAULTS = dict(
     path_wave_amplitude=0, path_wave_cycles=3, path_wave_phase=0,
     stereo_shift_px=0, stereo_swap=0, stereo_fit=0, history_falloff=1,
     stamp_size_px=20, stamp_spacing_px=20, stamp_size_jitter=0, stamp_opacity_jitter=0,
-    stamp_angle_jitter=0, stamp_diffusion_px=0, path_depth_bias=0,
+    stamp_angle_jitter=0, stamp_diffusion_px=0, path_depth_bias=0, sparkle_density=1,
 )
 DEFAULTS.update(dict.fromkeys(BAND_CONTROLS, 0))
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))

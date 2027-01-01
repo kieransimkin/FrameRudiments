@@ -14,6 +14,7 @@ from .filmora_nested_history import IDENTITIES as HISTORY_IDENTITIES
 from .filmora_nested_colour import IDENTITIES as COLOUR_EFFECT_IDENTITIES
 
 IDENTITIES = {
+    "Astral": ("Astral.conf", "2BD0B96E-DCC2-7BFF-1263-0B14A9CFC1F6"),
     "Bad_TVSignal": ("Data/BadTV.conf", "9B5EFE7A-C286-406e-A286-681142AC8B66"),
     "Basic 3D": ("Data/basic_3d.conf", "7DD3CCB1-96BB-4705-B273-F65F046838CC"),
     "Bloom": ("Data/bloom.conf", "D8450CCC-B075-43D2-BD5A-72E4A69C255C"),
@@ -39,6 +40,7 @@ IDENTITIES = {
 # Installed beam descriptors whose colour, radius and falloff can be compared
 # against native alpha-derived outline/glow. No vendor shader parity claimed.
 CONTOUR_IDENTITIES = {
+    'Beam Saber FireRandom': ('Data/Beam Saber FireRandom.conf', '14ECBC85-F9E7-DB9A-3733-17EE8240A8D6'),
     'Beam Edge Flow1': ('Data/Beam Edge Flow.conf', 'A0C9415F-3BD6-8E5C-E553-BE076A275459'),
     'Beam Saber Arc': ('Data/Beam Saber Arc.conf', 'D0AF64B4-D133-4B73-B64D-AF3470F10E06'),
     'Beam Saber Burning': ('Data/Beam Saber Burning.conf', '51F31FE6-4B01-6EE3-1FEA-F3819CFA27E6'),
@@ -142,6 +144,11 @@ def inspect_nested(folder,name):
                 **({"comparison_scope":"native-explicit-observed-history-reference",
                     "unverified_components":["vendor history interval, recurrence and random-colour semantics"]}
                    if name in HISTORY_IDENTITIES else {}),
+                **({"comparison_scope":"native-sparkle-density-size-opacity-reference",
+                    "unverified_components":["vendor particle motion, count and size units"]} if name=="Astral" else {}),
+                **({"comparison_scope":"native-seeded-colour-field-on-alpha-contour",
+                    "unverified_components":["vendor random colour distribution, temporal segment duration and distortion"]}
+                   if name=="Beam Saber FireRandom" else {}),
                 **({"comparison_scope":"native-explicit-colour-signal-tensor-or-lut-reference",
                     "unverified_components":["vendor colour enums and tone mapping, EFG orientation encoding, LUT interpolation"]}
                    if name in COLOUR_EFFECT_IDENTITIES else {})}
@@ -197,6 +204,9 @@ def nested_graph(row,progress,*,install_root,canvas,source_matte=False,visual_co
     if name in FIELD_IDENTITIES:
         from .filmora_nested_fields import field_graph
         return field_graph(name,d,progress,canvas)
+    if name=="Beam Saber FireRandom":
+        from .filmora_nested_beams import random_contour_graph
+        return random_contour_graph(d,progress,visual_controls)
     if name in CONTOUR_IDENTITIES:
         from ..clip_contour import append_contour, validate_contour
         # Use the same reusable alpha contour DAG as ordinary keyed clips.
@@ -218,6 +228,12 @@ def nested_graph(row,progress,*,install_root,canvas,source_matte=False,visual_co
         return {"nodes":nodes,"output":result}
     elif name=="Copy":
         add("copy")
+    elif name=="Astral":
+        if visual_controls:
+            raise ValueError("Astral uses observed density, size and alpha defaults")
+        from ..effect_graph import EffectGraph
+        optic("sparkles",amount=d["alpha"]/100,size=d["size"]/100,sparkle_density=d["density"]/100,phase=progress)
+        EffectGraph({"nodes":nodes,"output":"result"})
     elif name=="Bad_TVSignal":
         optic("vcr",amount=d["Amplitude"]/100,phase=progress,spread=.5)
     elif name=="Basic 3D":
