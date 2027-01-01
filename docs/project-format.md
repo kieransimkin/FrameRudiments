@@ -1003,3 +1003,12 @@ nested audio must be represented separately in the mix contract.
 The group is bounded to depth four, 64 aggregate child instances and
 33,554,432 aggregate sequence pixels. Inactive descendant decoders are
 released and source pins checked even when a cached group raster is used.
+
+
+Native optical mode `tinted_halation` adds a visible-highlight halo
+without changing source alpha. Its numeric controls are
+`optic_radius_px` (0–128 output pixels), `optic_glow` (0–1 gain),
+`optic_amount` (0–1 effect strength), and normalized
+`optic_tint_red`, `optic_tint_green`, `optic_tint_blue` (0–1),
+plus the usual `optic_mix`. These controls are seekable and can use
+the exact clip optical envelopes. It does not replace legacy halation.

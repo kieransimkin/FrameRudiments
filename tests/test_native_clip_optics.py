@@ -66,3 +66,22 @@ def test_invalid_curve_channel_and_hull():
         with pytest.raises(ValueError):
             ClipOpticalStack([{"optic":"hue_shift","animation":{"clock":"source","channels":{
                   channel:{"keys":keys}}}}],(32,32))
+
+
+def test_tinted_halation_alpha_and_zero_controls():
+    from framerudiments.optics import render,validate
+    from PIL import Image
+    config={"optic":"tinted_halation","optic_amount":1,"optic_radius_px":4,"optic_glow":1,
+            "optic_tint_red":0,"optic_tint_green":1,"optic_tint_blue":0}
+    validate(config,1)
+    with Image.new("RGBA",(32,32),(0,0,0,255)) as source:
+        source.paste((255,255,255,255),(12,12,20,20))
+        source.paste((255,255,255,0),(0,0,4,4))
+        with render(source,config) as result:
+            assert result.getchannel("A").tobytes()==source.getchannel("A").tobytes()
+            r,g,b,a=result.getpixel((10,16))
+            assert r==b==0 and g>0 and a==255
+            assert result.getpixel((4,1))[:3]==(0,0,0)
+        for control in ("optic_amount","optic_glow","optic_mix"):
+            with render(source,{**config,control:0}) as result:
+                assert result.tobytes()==source.tobytes()

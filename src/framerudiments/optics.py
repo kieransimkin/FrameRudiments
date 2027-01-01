@@ -39,6 +39,11 @@ DEFAULTS = dict(
     red_offset=0,
     green_offset=0,
     blue_offset=0,
+    radius_px=16,
+    glow=1,
+    tint_red=1,
+    tint_green=.235,
+    tint_blue=.059,
 )
 DEFAULTS.update(dict.fromkeys(BAND_CONTROLS, 0))
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))
@@ -70,6 +75,7 @@ BOUNDS.update(
     red_offset=(-1, 1),
     green_offset=(-1, 1),
     blue_offset=(-1, 1),
+    radius_px=(0,128),
 )
 BOUNDS.update(BAND_CONTROLS)
 FIELDS = {"optic", "optic_keys", "optic_easing", "optic_curves", "optic_hue_curves", "optic_color_wheels", "optic_zone_grade", *("optic_" + k for k in DEFAULTS)}
@@ -98,6 +104,7 @@ MODES = {
     "light_beam": "amount sensitivity phase",
     "highlight": "amount",
     "halation": "amount",
+    "tinted_halation": "amount radius_px glow tint_red tint_green tint_blue",
     "tile": "size",
     "waves": "amount phase",
     "signal": "amount phase",
@@ -252,7 +259,7 @@ def render(im, c, seconds=0):
     x, y = v("x"), v("y")
     angle = math.radians(v("angle"))
     src = im.convert("RGBa")
-    if not v("mix"):
+    if not v("mix") or (m=="tinted_halation" and (not a or not v("glow"))):
         return im.copy()
 
     def affine(z=1, r=0, dx=0, dy=0, sy=None):
@@ -423,7 +430,19 @@ def light(im, c, t):
     a = base(c, "optic_amount")
     w, h = im.size
     rgb = im.convert("RGB")
-    if m in ("halation", "highlight"):
+    if m=="tinted_halation":
+        # Highlight energy comes only from visible source pixels; keep
+        # existing alpha coverage rather than lighting the programme canvas.
+        with im.convert("L") as luma, im.getchannel("A") as alpha:
+            with luma.point([min(255,max(0,(i-160)*2)) for i in range(256)]) as threshold:
+                with ImageChops.multiply(threshold,alpha) as visible:
+                    with visible.filter(ImageFilter.GaussianBlur(base(c,"optic_radius_px"))) as blurred:
+                        with blurred.point([round(i*base(c,"optic_glow")) for i in range(256)]) as mask:
+                            color=tuple(round(base(c,"optic_tint_"+k)*255) for k in ("red","green","blue"))
+                            with Image.new("RGB",im.size,color) as tint, Image.new("RGB",im.size) as black:
+                                with Image.composite(tint,black,mask) as halo:
+                                    fx=ImageChops.screen(rgb,halo)
+    elif m in ("halation", "highlight"):
         mask = (
             im.convert("L")
             .point([max(0, (i - 160) * 2) for i in range(256)])
