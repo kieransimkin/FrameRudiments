@@ -344,3 +344,29 @@ overrides for the named geometry controls. Animated source crop/motion
 continues to use the existing native geometry animation infrastructure.
 The unaudited vendor mode enumerations and nondefault controls are not
 claimed; all comparisons remain distinct from WFP and output parity.
+
+### Audio visualiser comparisons driven by actual audio DAG outputs
+
+Thirty-five installed nested visualiser descriptors now bind to a native
+rudiment layer and native audio effect graph together. The audible
+programme passes through unchanged; separate parallel Biquad bandpass
+branches publish their real post-graph RMS through the existing causal
+visual-output capture infrastructure. The new generic
+`audio-graph-bands` motion binds ordered explicit named ports to
+`graph-band-display` rudiment geometry (bars, dots, line, radial bars,
+ring or radial dots). The compositor samples the latest completed
+programme bin, including explicit programme time in repeated excerpts.
+It never synthesizes a fake signal or uses the video frame number as audio.
+
+Use the returned `audio_effect_graph` in the programme audio mix and
+`rudiment_layer` in the native project layers. The current per-graph
+visual port budget admits up to 16 separately measured bands; the
+display may interpolate up to 256 geometry elements to retain the
+installed preset's observed count. Frequency intervals, measured port
+count and requested/display counts are explicit in the comparison plan.
+This is a filter-band view, **not** an FFT or calibrated StemLab spectral
+measurement. The original StemLab Fourier spectrum renderers still
+require their own calibrated recording. Unresolved subject-contour
+visualizers and ambiguous non-geometric descriptors remain separate.
+The installed gradient stop palette, alpha, intensity and frequency
+ranges inform native comparisons, not exact vendor-rendered parity.

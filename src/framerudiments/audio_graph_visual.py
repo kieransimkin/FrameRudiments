@@ -130,3 +130,38 @@ class AudioGraphMotion:
         if i<0 or i>=len(self.row["rms"]):
             return (-1.,-1.)
         return tuple(2*min(1.,self.row[axis][i]/2**31)-1 for axis in self.value_dimensions)
+
+
+class AudioGraphBandsMotion:
+    """Ordered approximate filter-band levels from explicit existing graph ports.
+
+    These are causal RMS/peak measurements, not FFT bins or StemLab Fourier
+    calibration. Keep them separate from the calibrated spectral renderers.
+    """
+    kind="audio-graph-bands"
+    recording=None
+
+    def __init__(self,config,project):
+        fields(config,{"kind","ports"},"audio graph band motion")
+        ports=config.get("ports")
+        if config.get("kind")!=self.kind or not isinstance(ports,list) or not 1<=len(ports)<=30:
+            raise ValueError("Audio band motion needs 1..30 explicit exposed graph ports")
+        self.config=config
+        self.files=[]
+        self.ports=[]
+        names=[]
+        for port in ports:
+            fields(port,{"name","motion","axis"},"audio graph band port")
+            name,axis=port.get("name"),port.get("axis","rms")
+            if not isinstance(name,str) or not name or name in names or axis not in ("rms","peak"):
+                raise ValueError("Audio band motion needs unique named RMS/peak axes")
+            names.append(name)
+            self.ports.append((AudioGraphMotion(port["motion"],project),0 if axis=="rms" else 1))
+        if len({motion_key(m.config) for m,_ in self.ports})!=len(ports):
+            raise ValueError("Audio band motion needs distinct graph ports")
+        self.value_dimensions=tuple(names)
+        self.evidence={"kind":self.kind,"ports":[m.evidence for m,_ in self.ports],
+                       "sampling":"causal completed programme bins; not FFT calibration"}
+
+    def values_at_context(self,context):
+        return tuple(m.values_at_context(context)[axis] for m,axis in self.ports)

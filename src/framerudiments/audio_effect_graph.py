@@ -12,6 +12,7 @@ from .musical_timing import TICKS_PER_BEAT, PIPS_PER_BEAT
 
 SCHEMA = "framerudiments.audio-effect-graph.v1"
 MAX_NODES = 32
+MAX_VISUAL_OUTPUTS = 16
 HEADROOM = 2**45
 CONTROLS = {"gain": ("gain", 0, 16, 1), "balance": ("balance", -1, 1, 0),
             "crossfade": ("mix", 0, 1, Fraction(1, 2))}
@@ -121,7 +122,7 @@ class AudioEffectGraph:
             self.order.append(uid)
 
         visual_outputs=spec.get("visual_outputs",[])
-        if (not isinstance(visual_outputs,list) or len(visual_outputs)>16
+        if (not isinstance(visual_outputs,list) or len(visual_outputs)>MAX_VISUAL_OUTPUTS
                 or any(not isinstance(uid,str) or uid not in self.nodes for uid in visual_outputs)
                 or len(set(visual_outputs))!=len(visual_outputs)):
             raise ValueError("Audio graph visual_outputs must name distinct existing nodes")
