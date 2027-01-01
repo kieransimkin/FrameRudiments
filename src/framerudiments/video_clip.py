@@ -5,6 +5,7 @@ speed curves or audio. Explicit authored native geometry is optional. It uses th
 PTS index and one owned RGB frame rather than preparing PNG frame directories.
 """
 from contextlib import ExitStack
+from bisect import bisect_left
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import ceil, isfinite
@@ -14,7 +15,7 @@ from .video_adapters import VideoInput, _rate
 from .encoding import binaries, probe
 from .transforms import sample_rgba_tile
 from .effects import alpha_scaled, transformed_bounds
-from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time, exact_rational
+from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time, exact_rational, clip_animation_side
 from .effect_graph_blend import BLEND_MODES
 from .effect_graph_mattes import chroma_key, validate_key
 from .color_correction import ColorCorrectionAnimation, color_correction, validate_color_correction
@@ -25,6 +26,12 @@ from .color_wheels import validate_color_wheels, color_wheels
 from .zone_grade import validate_zone_grade, zone_grade
 from .clip_optics import ClipOpticalStack, apply_clip_optics
 from .clip_canvas_fill import ClipCanvasFill
+
+
+def media_offset_rational(raw,label):
+    # Observed editor offsets include small scientific-notation decimals
+    # with a denominator of 2e21. Bound this exception to media endpoints.
+    return exact_rational(raw,label,numerator_limit=10**28,denominator_limit=10**22)
 
 
 @dataclass(frozen=True)
@@ -49,9 +56,9 @@ class ClipClock:
                 raise ValueError("Native neutral clip requires exact 1x source duration")
             a,b=Fraction(self.source_in,self.ticks_per_second),Fraction(self.source_out,self.ticks_per_second)
         else:
-            if not isinstance(self.retime,dict) or set(self.retime)!={"mode","source_start","source_end"} or self.retime["mode"]!="affine-forward":
-                raise ValueError("Native retime needs an explicit forward affine source interval")
-            a,b=(exact_rational(self.retime[k],f"retime {k}") for k in ("source_start","source_end"))
+            if not isinstance(self.retime,dict) or set(self.retime)!={"mode","source_start","source_end"} or self.retime["mode"] not in ("affine-forward","affine-reverse"):
+                raise ValueError("Native retime needs an explicit affine source interval and direction")
+            a,b=(media_offset_rational(self.retime[k],f"retime {k}") for k in ("source_start","source_end"))
             if not 0<=a<b<=86400:
                 raise ValueError("Invalid retimed media source interval")
         rate=(b-a)/(self.end-self.begin)
@@ -59,7 +66,8 @@ class ClipClock:
             raise ValueError("Native affine rate outside 1/128..128")
         object.__setattr__(self,"_media_begin",a)
         object.__setattr__(self,"_media_end",b)
-        object.__setattr__(self,"_rate",rate)
+        reverse=self.retime is not None and self.retime["mode"]=="affine-reverse"
+        object.__setattr__(self,"_rate",-rate if reverse else rate)
 
     @classmethod
     def from_spec(cls,cfg):
@@ -70,8 +78,17 @@ class ClipClock:
     def rate(self):
         return self._rate
 
+    @property
+    def playback_start(self):
+        return self.source_end if self.rate<0 else self.source_begin
+
+    def source_side(self,timeline_side="right"):
+        if timeline_side not in ("right","left"):
+            raise ValueError("Unknown exact sampling side")
+        return ("left" if timeline_side=="right" else "right") if self.rate<0 else timeline_side
+
     def clip_time_at_source(self,source_time):
-        return (source_time-self.source_begin)/self.rate
+        return (source_time-self.playback_start)/self.rate
 
     @property
     def begin(self):
@@ -106,18 +123,21 @@ class ClipClock:
         t = Fraction(frame, 1) / _rate(fps)
         return self.source_time_at(t)
 
-    def source_time_at(self,t):
-        """Exact local sequence time, including fractional nested frame positions."""
+    def source_time_at(self,t,*,side="right"):
+        """Exact time and inward sampling side for nested forward/reverse clips."""
         if not isinstance(t,Fraction) or t<0:
             raise ValueError("Clip local time must be a nonnegative exact rational")
-        if not self.begin<=t<self.end:
+        if side not in ("right","left"):
+            raise ValueError("Unknown exact sampling side")
+        visible=self.begin<=t<self.end if side=="right" else self.begin<t<=self.end
+        if not visible:
             return None
-        return self.source_begin+(t-self.begin)*self.rate
+        return self.playback_start+(t-self.begin)*self.rate
 
 
 def clip_source_time(clock,ctx,fps):
     local=getattr(ctx,"timeline_time",None)
-    return clock.source_time(ctx.frame,fps) if local is None else clock.source_time_at(local)
+    return clock.source_time(ctx.frame,fps) if local is None else clock.source_time_at(local,side=getattr(ctx,"timeline_side","right"))
 
 
 def display_end(video, streams):
@@ -140,12 +160,19 @@ def display_end(video, streams):
     return end, True
 
 
-def source_frame(video, time, end, *, end_exclusive):
+def source_frame(video, time, end, *, end_exclusive, side="right"):
     """Floor PTS selection only over independently bounded source presentation."""
     if time is None:
         return None
-    if time < 0 or time > end or (end_exclusive and time == end):
+    if side not in ("left","right"):
+        raise ValueError("Unknown exact video sampling side")
+    if time < 0 or time > end or (side=="right" and end_exclusive and time==end) or (side=="left" and time==0):
         raise ValueError("Requested clip sample lies outside the verified video extent")
+    if side=="left":
+        # The reverse traversal samples the open upper endpoint from
+        # inside the interval. At an exact PTS use the preceding frame,
+        # without subtracting an epsilon or rounding to a media tick.
+        return bisect_left(video.timestamps,time)-1
     # The existing adapter's clamp is used only after the exact stream extent
     # check above, so the final decoded image may cover its actual display tail.
     return video.frame_at(time, policy="floor", boundary="clamp")
@@ -272,8 +299,8 @@ class VideoGeometryAnimation:
     def sample_time(self, clip_clock, source_time, ctx):
         return clip_animation_time(self.clock, clip_clock, source_time, ctx)
 
-    def sample(self, base, time):
-        values = {name: float(curve.sample(time)) for name, curve in self.curves}
+    def sample(self, base, time, *, side="right"):
+        values = {name: float(curve.sample(time,side=side)) for name, curve in self.curves}
         return replace(base, scale=(values.get("scale_x", base.scale[0]), values.get("scale_y", base.scale[1])),
                        offset=(values.get("offset_x", base.offset[0]), values.get("offset_y", base.offset[1])),
                        rotation=values.get("rotation", base.rotation), opacity=values.get("opacity", base.opacity))
@@ -378,9 +405,9 @@ class VideoClipLayer:
             raise ValueError("Video clip must cover output frames within the native programme")
         if self.clock.source_end > self.end and self.exclusive:
             raise ValueError("Video source trim exceeds the verified display extent")
-        times=(self.clock.source_time(first,project.fps),self.clock.source_time(stop-1,project.fps)) if first<stop else (self.clock.source_begin,)
+        times=(self.clock.source_time(first,project.fps),self.clock.source_time(stop-1,project.fps)) if first<stop else (self.clock.playback_start,)
         for time in times:
-            source_frame(self.video,time,self.end,end_exclusive=self.exclusive)
+            source_frame(self.video,time,self.end,end_exclusive=self.exclusive,side=self.clock.source_side())
         self.reader = self.video.sequential_reader(ffmpeg=self.ffmpeg)
         self._last_index = None
         self._last_placement = None
@@ -441,18 +468,19 @@ class VideoClipLayer:
     def draw(self, image, ctx):
         time=clip_source_time(self.clock,ctx,self.project.fps)
         self.before_draw_time(time)
-        index = source_frame(self.video, time, self.end, end_exclusive=self.exclusive)
+        side=self.clock.source_side(getattr(ctx,"timeline_side","right"))
+        index = source_frame(self.video,time,self.end,end_exclusive=self.exclusive,side=side)
         if index is None:
             return None
         placement = self.placement
         animation_time = None
         if self.animation:
             animation_time = self.animation.sample_time(self.clock, time, ctx)
-            placement = self.animation.sample(placement, animation_time)
+            placement = self.animation.sample(placement,animation_time,side=clip_animation_side(self.animation.clock,self.clock,ctx))
         color, color_time = self.source_color, None
         if self.color_animation:
             color_time = self.color_animation.sample_time(self.clock, time, ctx)
-            color = self.color_animation.sample(color, color_time)
+            color = self.color_animation.sample(color,color_time,side=clip_animation_side(self.color_animation.clock,self.clock,ctx))
         effects, effect_times = self.optical_stack.sample(self.clock,time,ctx)
         if (index != self._last_index or placement != self._last_placement or color != self._last_color
                 or effects != self._last_optics):
@@ -483,7 +511,7 @@ class VideoClipLayer:
             self.reader.check_unchanged()
         if self._image is not None:
             image.alpha_composite(self._image, self._origin)
-        self.frame_report = {"source_time": str(time), "source_frame": index,
+        self.frame_report = {"source_time": str(time), "source_side":side, "source_frame": index,
                              "source_pts": self.video.pts[index], "geometry": placement.document(),
                              "animation_time": str(animation_time) if animation_time is not None else None,
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,

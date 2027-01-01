@@ -11,6 +11,7 @@ from math import ceil, floor
 from PIL import Image
 
 from .io import fields, integer
+from .keyframes import clip_animation_side
 from .video_clip import ClipClock, VideoPlacement, VideoGeometryAnimation, clip_source_time, VideoClipLayer
 from .video_clip import validate_source_key, prepare_source_color
 from .color_correction import ColorCorrectionAnimation, validate_color_correction
@@ -132,9 +133,9 @@ class TimelineGroupLayer:
             "children":{x.id:x.evidence for x in self.children}}
 
     def before_draw(self,frame):
-        self.before_draw_time(self.clock.source_time(frame,self.project.fps))
+        self.before_draw_time(self.clock.source_time(frame,self.project.fps),side=self.clock.source_side())
 
-    def before_draw_time(self,time):
+    def before_draw_time(self,time,*,side="right"):
         if time is None:
             for layer in self.children:
                 layer.before_draw_time(None)
@@ -142,16 +143,21 @@ class TimelineGroupLayer:
             self.bounds=None
         else:
             for layer in self.children:
-                layer.before_draw_time(layer.clock.source_time_at(time))
+                child_time=layer.clock.source_time_at(time,side=side)
+                if isinstance(layer,TimelineGroupLayer):
+                    layer.before_draw_time(child_time,side=layer.clock.source_side(side))
+                else:
+                    layer.before_draw_time(child_time)
 
     def draw(self,image,ctx):
         time=clip_source_time(self.clock,ctx,self.project.fps)
-        self.before_draw_time(time)
+        side=self.clock.source_side(getattr(ctx,"timeline_side","right"))
+        self.before_draw_time(time,side=side)
         if time is None:
             return None
         # Child sampled clocks use exact seconds, never rounded frame index;
         # beat remains the parent's programme beat for explicit beat envelopes.
-        local_ctx=replace(ctx,frame=floor(time*self.project.fps),timeline_time=time)
+        local_ctx=replace(ctx,frame=floor(time*self.project.fps),timeline_time=time,timeline_side=side)
         with Image.new("RGBA",self.size) as canvas:
             for layer in self.children:
                 if layer.blend_mode=="normal":
@@ -163,11 +169,12 @@ class TimelineGroupLayer:
                             canvas.paste(mixed)
             placement=self.placement
             if self.animation:
-                placement=self.animation.sample(placement,self.animation.sample_time(self.clock,time,ctx))
+                placement=self.animation.sample(placement,self.animation.sample_time(self.clock,time,ctx),
+                    side=clip_animation_side(self.animation.clock,self.clock,ctx))
             color,color_time=self.source_color,None
             if self.color_animation:
                 color_time=self.color_animation.sample_time(self.clock,time,ctx)
-                color=self.color_animation.sample(color,color_time)
+                color=self.color_animation.sample(color,color_time,side=clip_animation_side(self.color_animation.clock,self.clock,ctx))
             if any(v is not None for v in (self.source_key,color,self.source_curves,self.source_hue_curves,
                                            self.source_sharpen,self.source_wheels,self.source_zone_grade)):
                 with prepare_source_color(canvas,self.source_key,color,self.source_curves,self.source_hue_curves,
@@ -183,7 +190,7 @@ class TimelineGroupLayer:
             with tile:
                 image.alpha_composite(tile,origin)
                 self.bounds=transformed_bounds(tile,*origin)
-        self.frame_report={"source_time":str(time),"source_frame_position":str(time*self.project.fps),
+        self.frame_report={"source_time":str(time),"source_side":side,"source_frame_position":str(time*self.project.fps),
             "visible_bounds":self.bounds,"geometry":placement.document(),"canvas_fill":self.fill.config,"sampled_clip_optics":stages,
             **self.source_grade_evidence,"source_color_correction":color,
             "color_animation_time":str(color_time) if color_time is not None else None,

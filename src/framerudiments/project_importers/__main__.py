@@ -53,10 +53,10 @@ def main(argv=None):
             from .filmora_effects import PROFILES as EFFECTS_PROFILES
             from .filmora_compound import PROFILE as COMPOUND_PROFILE, BACKGROUND_PROFILE
             from .filmora_adjustment import PROFILE as ADJUSTMENT_PROFILE
-            from .filmora_retime import PROFILE as RETIME_PROFILE
+            from .filmora_retime import PROFILES as RETIME_PROFILES
             cmd.add_argument("--nested-profile",choices=(COMPOUND_PROFILE,))
             cmd.add_argument("--nested-track-order",choices=("file-forward","file-reverse"))
-            cmd.add_argument("--retime-profile",choices=(RETIME_PROFILE,),help="Explicit forward affine visual offset candidate")
+            cmd.add_argument("--retime-profile",choices=RETIME_PROFILES,help="Explicit affine visual offset candidate and direction")
             cmd.add_argument("--adjustment-profile",choices=(ADJUSTMENT_PROFILE,),help="Explicit type-8 backdrop optical candidate")
             cmd.add_argument("--subtitle-style-map",type=Path,help="Explicit hash-bound native lyric styles with pinned fonts")
             cmd.add_argument("--compound-background-profile",choices=(BACKGROUND_PROFILE,),

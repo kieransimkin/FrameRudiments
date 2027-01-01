@@ -62,6 +62,7 @@ class FrameContext:
     smooth_beat: float | None = None
     smooth_source_beat: float | None = None
     timeline_time: Fraction | None = None
+    timeline_side: str = "right"
 
 
 class TextBlock:

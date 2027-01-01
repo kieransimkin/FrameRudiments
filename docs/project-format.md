@@ -1054,4 +1054,12 @@ Media presentation timestamps use the native floor selector; nested
 source time stays rational. Native source-clock animation samples media
 seconds, clip-clock animation samples elapsed output time, and
 timeline-clock animation samples the exact parent output position.
-Audio time-stretch and reverse playback are not inferred by this mode.
+The explicit `affine-reverse` mode traverses the same ordered media
+endpoints backwards. A rightward output sample maps to the left limit
+of the source: at an exact PTS it selects the preceding frame rather
+than sampling outside an exclusive upper extent. Nested reversal
+propagates the approaching side, so child intervals and subtitle cues
+use (start,end] when sampled from the left; reversal twice restores
+[start,end). Held keyframes likewise use the approached side, while
+continuous curves retain exact boundary values. No epsilon or tick
+rounding is introduced. Audio time-stretch remains separately authored.

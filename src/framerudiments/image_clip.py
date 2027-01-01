@@ -5,6 +5,7 @@ from pathlib import Path
 from PIL import Image
 
 from .io import fields, sha256
+from .keyframes import clip_animation_side
 from .video_clip import ClipClock, VideoPlacement, VideoGeometryAnimation, validate_source_key, prepare_source_color, clip_source_time
 from .effect_graph_blend import BLEND_MODES
 from .effect_graph_mattes import chroma_key
@@ -166,11 +167,11 @@ class StillImageClipLayer:
         placement, animation_time = self.placement, None
         if self.animation:
             animation_time = self.animation.sample_time(self.clock, time, ctx)
-            placement = self.animation.sample(placement, animation_time)
+            placement = self.animation.sample(placement,animation_time,side=clip_animation_side(self.animation.clock,self.clock,ctx))
         color, color_time = self.source_color, None
         if self.color_animation:
             color_time = self.color_animation.sample_time(self.clock, time, ctx)
-            color = self.color_animation.sample(color, color_time)
+            color = self.color_animation.sample(color,color_time,side=clip_animation_side(self.color_animation.clock,self.clock,ctx))
         effects, effect_times = self.optical_stack.sample(self.clock,time,ctx)
         if placement != self._placement or color != self._last_color or effects != self._last_optics:
             if self.color_animation:
