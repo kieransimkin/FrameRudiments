@@ -91,9 +91,9 @@ def edge_dissolve_candidate(clip,profile,ticks_per_second):
             "comparison":"linear-alpha-to-current-backdrop"}
 
 
-def _resource(number,name,*,sale,source,rate,smart=0):
+def _resource(number,name,*,sale,source,rate,smart=0,sub=0,resource_path=True):
     return {"id":number,"infoType":7,"is_custom":0,"smart_resource":smart,"sale_mode":sale,
-            "source":source,"res_sub_type":0,"res_type":2,"smart_res_relative_path":"","related_slug":"",
+            "source":source,"res_sub_type":sub,"res_type":2,**({"smart_res_relative_path":""} if resource_path else {}),"related_slug":"",
             "name":name,"resourceRate":rate,"user_string":{}}
 
 
@@ -111,6 +111,47 @@ OPTICAL_RESOURCES={
 }
 
 
+# Explicit observed Dmitri resource versions, exact paired marker and direction.
+# Native named optical comparisons only; no vendor shader is reproduced.
+DMITRI_OPTICAL_RESOURCES={
+    "C7C1627B-49C1-4863-B17F-A5D3DBD1FCDB":("Dissolve 02","soft_dissolve",[(2,b"{5AAFD23F-3C4D-4663-8E3C-5521247DEC1E}",_resource(1479502,"Dissolve_02",sale=1,source=5,rate=6))]),
+    "8E84F124-DC5B-475B-A8B8-518393DB1AE4":("Fade Dissolve Up","rise_dissolve",[
+        (1,b"{128B5D6F-4308-49e7-BEDA-8CBD60D6405C}",_resource(15734546,"Fade_Dissolve_Up",sale=1,source=0,rate=-1,sub=201)),
+        (1,b"{54208C8D-4BE6-4f6c-9440-1F5CEDE2F47B}",_resource(15734546,"Fade_Dissolve_Up",sale=1,source=0,rate=6,sub=201)),
+        (2,b"{54208C8D-4BE6-4f6c-9440-1F5CEDE2F47B}",_resource(15734546,"Fade_Dissolve_Up",sale=1,source=0,rate=6,sub=201))]),
+    "AF3B9CF3-CB2F-4FC4-A9C7-6A1A9CA8B5B7":("Blur Dissolve Transition","blur_dissolve",[
+        (1,b"{E3D120A0-E49B-4912-B17F-1FDEAEA06440}",_resource(31011814,"Blur_Dissolve_Transition",sale=1,source=0,rate=6,sub=201)),
+        (3,b"{5DD480ED-AF33-4adf-9648-A7A3F43051AC}",_resource(31011814,"Blur_Dissolve_Transition",sale=1,source=0,rate=-1,sub=201))]),
+    "83039FFB-A8B2-470E-B8B0-5AF2383A28ED":("Fade Dissolve","soft_dissolve",[(1,b"{F8A88E5E-C543-4015-8E43-8F4F87F0B111}",_resource(15660294,"Fade_Dissolve",sale=1,source=0,rate=6,sub=201))]),
+    "09009453-4474-4742-959D-1EA7EE351CCC":("dispersionblur","dispersion",[(2,b"{31B3488F-5E70-4b06-86F5-E30F7D3AD681}",_resource(39145,"Dispersion_Blur",sale=0,source=1,rate=-1))]),
+    "CD7399B5-7AEB-4249-8474-5764398FECC9":("Epic Shockwave Pack Transition 06","shockwave",[(1,b"{E7B7D376-18FB-4d90-93F7-8D36CF6C182B}",_resource(2388572,"Epic_Shockwave_Pack_Transition_06",sale=1,source=1,rate=-1))]),
+    "F6D14E9E-3C55-4A59-AB16-F3481F4A4E82":("Epic Shockwave Pack Transition 11","shockwave",[(2,b"{2E562212-752D-4e37-974A-33F18E42AFFE}",_resource(2388484,"Epic_Shockwave_Pack_Transition_11",sale=1,source=1,rate=-1))]),
+    "9D40242C-9282-4BB3-9BFF-DBD6F4D82B6C":("Abstract Glass Transition 03","glass_pan",[(2,b"{D117613F-2C96-4c82-B195-0EC321EC1055}",_resource(1488542,"Abstract_Glass_Transition_03",sale=1,source=1,rate=6,resource_path=False))]),
+    "CB8E0E8B-F4F1-4DDA-84BC-0F919258FDDD":("Exposure Zoom","exposure_zoom",[(2,b"{EB60B771-6880-42fd-9B31-192F48B44B26}",_resource(1872554,"Exposur_Zoom_165154",sale=1,source=5,rate=6))]),
+    "29f23b28-0d38-2bd6-9fee-a8b6608e3e5c":("Floral Pack - Transition 1","petal",[(2,b"{8A07B511-D0AD-44c7-8D4C-42C049358C4C}",_resource(57660,"Floral_Transition_1",sale=0,source=1,rate=-1))]),
+    "220BA8EC-80AC-4D0C-8AED-347B0A04CD7A":("Y2K Pink Star Transition 01","star_iris",[(3,b"{76E63E46-0D54-4db3-AA12-D0857484FF14}",_resource(6496654,"Y2K_Pink_Star_Transition_01",sale=1,source=0,rate=6))]),
+    "3B49DBEE-9A15-4844-B613-E2C2497EA236":("fade_black","dip_black",[(2,b"{72C596CA-8B33-4094-BB15-7544980AAB3F}",_resource(39154,"Fade",sale=0,source=0,rate=-1))]),
+}
+
+
+def _optical_style(q,direction):
+    eid=q.get("id")
+    if eid in DMITRI_OPTICAL_RESOURCES:
+        display,style,variants=DMITRI_OPTICAL_RESOURCES[eid]
+        for observed,marker,resource in variants:
+            if direction!=observed:
+                continue
+            try:
+                validate_transition_resource(q,direction,eid,display,resource,{marker})
+                return style
+            except ValueError:
+                pass
+        raise ValueError("Unmapped Dmitri optical transition resource version or direction")
+    display,style,marker,resource=OPTICAL_RESOURCES[eid]
+    validate_transition_resource(q,direction,eid,display,resource,{marker})
+    return style
+
+
 def _transition_candidate_core(clip,profile,ticks_per_second):
     if profile not in (CENTERED_PROFILE,OPTICAL_PROFILE):
         return edge_dissolve_candidate(clip,profile,ticks_per_second)
@@ -120,9 +161,8 @@ def _transition_candidate_core(clip,profile,ticks_per_second):
             and q["tlBegin"]<cut<q["tlEnd"]):
         return edge_dissolve_candidate(clip,PROFILE,ticks_per_second)
     style="dissolve"
-    if profile==OPTICAL_PROFILE and q.get("id") in OPTICAL_RESOURCES:
-        display,style,marker,resource=OPTICAL_RESOURCES[q["id"]]
-        validate_transition_resource(q,3,q["id"],display,resource,{marker})
+    if profile==OPTICAL_PROFILE and q.get("id") in OPTICAL_RESOURCES.keys()|DMITRI_OPTICAL_RESOURCES.keys():
+        style=_optical_style(q,3)
     else:
         validate_standard_dissolve(q,3)
     a,b=q["tlBegin"],q["tlEnd"]
@@ -144,13 +184,12 @@ def transition_candidate(clip,profile,ticks_per_second):
     edges=[]
     for field in ("preTransition","postTransition"):
         q=rest.get(field)
-        if not isinstance(q,dict) or q.get("id")!="0987B8A4-3D48-4EFF-933C-4378A1F518FE":
+        if not isinstance(q,dict) or q.get("id") not in DMITRI_OPTICAL_RESOURCES.keys()|{"0987B8A4-3D48-4EFF-933C-4378A1F518FE"}:
             continue
         if field=="postTransition" and type(q.get("tlEnd")) is int and q["tlEnd"]>clip["tlEnd"]:
             continue  # centered optical resource is validated in the core
         pre=field=="preTransition"
-        display,style,marker,resource=OPTICAL_RESOURCES[q["id"]]
-        validate_transition_resource(q,1 if pre else 2,q["id"],display,resource,{marker})
+        style=_optical_style(q,1 if pre else 2)
         a,b=q["tlBegin"],q["tlEnd"]
         if (type(a) is not int or type(b) is not int or not clip["tlBegin"]<=a<b<=clip["tlEnd"]
                 or (a!=clip["tlBegin"] if pre else b!=clip["tlEnd"])):

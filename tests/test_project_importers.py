@@ -4767,3 +4767,52 @@ def test_sampled_reference_seek_keeps_nonzero_original_pts(tmp_path):
     raw,pts=_reference_rgb(target,83,25,tb,(32,32),ffmpeg)
     assert Fraction(pts)*tb==Fraction(83,25)
     assert raw==bytes([83,172,83])*32*32
+
+
+
+@pytest.mark.parametrize("eid,direction,variant",[
+    ("C7C1627B-49C1-4863-B17F-A5D3DBD1FCDB",2,0),
+    ("8E84F124-DC5B-475B-A8B8-518393DB1AE4",1,0),
+    ("8E84F124-DC5B-475B-A8B8-518393DB1AE4",1,1),
+    ("8E84F124-DC5B-475B-A8B8-518393DB1AE4",2,2),
+    ("AF3B9CF3-CB2F-4FC4-A9C7-6A1A9CA8B5B7",1,0),
+    ("AF3B9CF3-CB2F-4FC4-A9C7-6A1A9CA8B5B7",3,1),
+    ("83039FFB-A8B2-470E-B8B0-5AF2383A28ED",1,0),
+    ("09009453-4474-4742-959D-1EA7EE351CCC",2,0),
+    ("CD7399B5-7AEB-4249-8474-5764398FECC9",1,0),
+    ("F6D14E9E-3C55-4A59-AB16-F3481F4A4E82",2,0),
+    ("9D40242C-9282-4BB3-9BFF-DBD6F4D82B6C",2,0),
+    ("CB8E0E8B-F4F1-4DDA-84BC-0F919258FDDD",2,0),
+    ("29f23b28-0d38-2bd6-9fee-a8b6608e3e5c",2,0),
+    ("220BA8EC-80AC-4D0C-8AED-347B0A04CD7A",3,0),
+    ("3B49DBEE-9A15-4844-B613-E2C2497EA236",2,0),
+])
+def test_dmitri_observed_optical_transition_variants(eid,direction,variant):
+    import base64
+    from framerudiments.project_importers.filmora_transitions import DMITRI_OPTICAL_RESOURCES,OPTICAL_PROFILE,transition_candidate,group_centered_dissolves
+    from framerudiments.source_dissolves import SourceDissolves
+    from fractions import Fraction
+    display,style,variants=DMITRI_OPTICAL_RESOURCES[eid]
+    observed,marker,resource=variants[variant]
+    assert observed==direction
+    data={3:marker.ljust(64,b"\0"),8:direction.to_bytes(4,"little"),12:json.dumps(resource).encode(),80:b"\x01\0\0\0"}
+    begin,end=(0,400000) if direction==1 else (400000,800000) if direction==2 else (400000,1200000)
+    q={"display":display,"id":eid,"virtualTransitionId":eid,"type":5,"placeholder":False,"placeholderStatus":0,
+       "includeTrimFrames":False,"thisUId":"0a8a5770-13f1-4ddc-bb61-9e7d75dce606","tlBegin":begin,"tlEnd":end,
+       "userData":[{"key":k,"size":len(v),"data":base64.b64encode(v).decode()} for k,v in data.items()]}
+    clip={"tlBegin":0,"tlEnd":800000,"preTransition" if direction==1 else "postTransition":q}
+    candidate=transition_candidate(clip,OPTICAL_PROFILE,10_000_000)
+    rows=[(0,800000,0,0,{"type":"image-clip"})]
+    if direction==3:
+        rows.append((800000,1600000,0,1,{"type":"video-clip"}))
+    groups,_=group_centered_dissolves(rows,{(0,0):candidate},(32,32),10_000_000)
+    declared=groups[0][4]["source_dissolves"][0]
+    assert declared["style"]==style and declared["begin_ticks"]==begin and declared["end_ticks"]==end
+    with Image.new("RGBA",(32,32),(255,0,0,127)) as left,Image.new("RGBA",(32,32),(0,0,255,255)) as right:
+        with SourceDissolves.blend(left,right,Fraction(0),style) as a,SourceDissolves.blend(left,right,Fraction(1),style) as b:
+            assert a.tobytes()==left.tobytes() and b.tobytes()==right.tobytes()
+        with SourceDissolves.blend(left,right,Fraction(1,2),style) as first,SourceDissolves.blend(left,right,Fraction(1,2),style) as again:
+            assert first.mode=="RGBA" and first.tobytes()==again.tobytes()
+    q["userData"][0]["data"]=base64.b64encode(b"x"*64).decode()
+    with pytest.raises(ValueError,match="resource version or direction"):
+        transition_candidate(clip,OPTICAL_PROFILE,10_000_000)

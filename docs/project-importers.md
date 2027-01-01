@@ -1201,3 +1201,17 @@ media pins. Diagnostic sampled equality never qualifies full output or audio
 parity; use `compare` on all decoded frames and PCM when exact comparison is
 required. Color conversion and editor-export compression may differ, so these
 are decoded comparisons, not proof of the proprietary processing order.
+
+
+Dmitri My Talisman's named transition resource comparisons now recognize
+Dissolve 02, Fade Dissolve, Fade Dissolve Up, Blur Dissolve Transition,
+fade_black, dispersionblur, both observed Epic Shockwave presets, Abstract
+Glass, Exposure Zoom, Floral, and Y2K Pink Star. Exact observed combinations
+of resource ID, marker, direction and resource version are required. Native
+soft/rise/blur dissolve, dip-black, prism, shockwave, glass, exposure, petal
+and star optical joins retain exact source windows and inherited shared
+blend modes. These are native comparisons of named motion families, not
+measured vendor parity (notably dip-black versus the authored fade-black,
+and the stylized resource-specific appearances). Opaque timeline-backed
+resources and transitions carrying embedded audio or unrecognized auxiliary
+resource chains remain blocked rather than silently discarded.
