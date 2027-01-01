@@ -627,3 +627,14 @@ rather than silently discarded by the default RGB decoder. Fractional native
 pose, aspect-preserving fit, mix and source-over blend are explicit. Existing
 filter overlays retain their input-coverage semantics. No audio is decoded,
 no source assets are copied, and vendor timing/layout parity is unverified.
+
+### Remaining downloaded title and subject effects
+
+AI Horizontal Blur recognizes its exact GPU descriptor and renders an explicit
+asymmetric native pixel grid through a supplied alpha/luminance segmentation
+matte, feather, opacity and reverse. Vendor Strength/FaceMosaicID calibration
+and tracking are not inferred. Basic 1 and Subtitle 3 retain their exact 25 fps
+125-frame clock, one/two caption-slot identities and source transform metadata;
+explicit pinned native styles and replacement text produce ordinary
+timed-subtitle layers. DJ and Explosive thumbnail templates are recognized
+reference-required boundaries, not guessed face tracking or thumbnail rendering.

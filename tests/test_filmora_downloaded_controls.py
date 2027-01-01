@@ -8,6 +8,7 @@ from framerudiments.project_importers.filmora_catalog import annotate_native_com
 DEFAULTS={
  "copy":{},
  "empty-mosaic":{"Strength":25,"Feather":50,"Opacity":100,"Reverse":0,"FaceMosaicID":"[]"},
+ "masked-mosaic":{"Strength":25,"Feather":50,"Opacity":100,"Reverse":0,"FaceMosaicID":"[]"},
  "blend":{"TexWidth":0,"TexHeight":0,"Premultiplied":1,"Blend":0,"OverlayOpacity":100,"Opacity":100},
  "adjust":{"hue":0,"saturation":0,"brightness":-100,"contrast":0},
  "position":{"scale":1.5,"rotate":0,"position_x":0,"position_y":0},
@@ -55,12 +56,22 @@ def test_downloaded_resource_graph(tmp_path,identity):
         inputs["overlay"]=Image.new("RGBA",a.size,(200,10,30,200))
         with pytest.raises(ValueError,match="blend_mode"):
             downloaded_control_graph(row,tmp_path,None)
-    g=catalog_preview_graph(report,row["key"],profile_root=tmp_path,visual_controls=controls)
+    if mode=="masked-mosaic":
+        controls={"native_grid_size":[8,32],"native_feather":0,"matte_channel":"alpha","Opacity":100,"Reverse":0}
+        inputs["source-matte"]=Image.new("RGBA",a.size)
+        from PIL import ImageDraw
+        ImageDraw.Draw(inputs["source-matte"]).rectangle((20,10,70,55),fill="white")
+        with pytest.raises(ValueError,match="source matte"):
+            downloaded_control_graph(row,tmp_path,controls)
+    g=catalog_preview_graph(report,row["key"],profile_root=tmp_path,visual_controls=controls,source_matte=mode=="masked-mosaic")
     out=EffectGraph(g).render(inputs)
     if mode in ("copy","empty-mosaic"):
         assert out.tobytes()==a.tobytes()
     else:
         assert out.tobytes()!=a.tobytes()
+    if mode=="masked-mosaic":
+        assert out.getpixel((0,0))==a.getpixel((0,0))
+        assert out.getchannel("A").tobytes()==a.getchannel("A").tobytes()
     if mode=="lut":
         assert out.getpixel((30,20))==(120,80,60,180)
     conf.write_bytes(conf.read_bytes()+b" ")

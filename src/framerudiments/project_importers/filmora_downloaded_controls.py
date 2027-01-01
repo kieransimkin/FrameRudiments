@@ -10,6 +10,7 @@ from .filmora_catalog_assets import _descriptor,_relative_file,_within,MAX_DESCR
 IDENTITIES={
     (3,59828906,"Copy"):("Copy","8B7D80EA-09CE-4B5B-A510-F1B83B4752B1","Copy.conf","copy"),
     (164,61501166,"None_AIRelight"):("None","8E932927-BFA4-4DB1-8762-F8DDA6C20C0B","Copy.conf","copy"),
+    (16,31004034,"AIMosaic_AI_Longitudinal_Mosaic"):("AI Longitudinal Mosaic","AIMosaic-04B6C277-6CAB-4AC2-8A30-D3BB44D4535A","AI Longitudinal Mosaic.conf","masked-mosaic"),
     (167,61540506,"AIMosaic_None"):("AI Mosaic None","F5E78A4F-8B65-4427-B9FD-73C33AF2191D","AI Mosaic None.conf","empty-mosaic"),
     (3,34544702,"Allpurpose_BlendMode"):("Allpurpose BlendMode","7016EEB2-792D-4931-AB00-CCDF0A1AF5EF","Allpurpose BlendMode.conf","blend"),
     (3,1858902,"Allpurpose_Adjust"):("Allpurpose Adjust","B6BE61D7-DBE1-43E5-9B57-B1E5FDFCB3F7","Allpurpose Adjust.conf","adjust"),
@@ -28,6 +29,7 @@ EXPECTED={
         for key in ("LightEnable","LightType","MainBody","LightColor","PositionXX","PositionYY",
                     "LightDistance","LightIntensity","Highlight","LightRadius")},
     "empty-mosaic":{"Strength","Feather","Opacity","Reverse","FaceMosaicID"},
+    "masked-mosaic":{"Strength","Feather","Opacity","Reverse","FaceMosaicID"},
     "blend":{"TexWidth","TexHeight","Premultiplied","Blend","OverlayOpacity","Opacity"},
     "adjust":{"hue","saturation","brightness","contrast"},
     "position":{"scale","rotate","position_x","position_y"},
@@ -111,6 +113,23 @@ def downloaded_control_graph(row,profile_root,controls,*,progress=.5,canvas=(192
     if inspect_downloaded_control(directory,identity)!={k:v for k,v in recipe.items() if k!="data_directory"}:
         raise ValueError("Installed downloaded control descriptor changed")
     mode=recipe["mode"]
+    if mode=="masked-mosaic":
+        if not source_matte or not isinstance(controls,dict) or set(controls)!={"native_grid_size","native_feather","matte_channel","Opacity","Reverse"}:
+            raise ValueError("Explicit source matte and native mosaic grid controls required")
+        if controls["matte_channel"] not in ("alpha","luminance") or type(controls["Reverse"]) is not int or controls["Reverse"] not in (0,1):
+            raise ValueError("Explicit native mosaic matte channel and reverse switch required")
+        opacity=number(controls["Opacity"],"Opacity",minimum=0,maximum=100)/100
+        nodes=[{"id":"a","type":"source"},{"id":"source-matte","type":"source"},
+               {"id":"pixelated","type":"raster_effect","inputs":["a"],"raster_type":"nearest_grid",
+                "nearest_grid_size":controls["native_grid_size"]},
+               {"id":"carrier","type":"procedural_field","inputs":["a"],"field_type":"constant","field_value":1,
+                "field_alpha_source":"opaque"},
+               {"id":"coverage","type":"matte","inputs":["carrier","source-matte"],"matte_channel":controls["matte_channel"],
+                "feather":controls["native_feather"],"invert":bool(controls["Reverse"])},
+               {"id":"result","type":"optical","inputs":["a","pixelated","coverage"],"optic":"masked_mix","optic_mix":opacity}]
+        graph={"nodes":nodes,"output":"result"}
+        EffectGraph(graph)
+        return graph
     if mode in ("slideshow","slideshow-style"):
         from .filmora_downloaded_slideshow import slideshow_graph
         d={k:v["default"] for k,v in recipe["controls"].items()}
