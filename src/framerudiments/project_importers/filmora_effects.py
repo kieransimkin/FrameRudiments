@@ -34,6 +34,77 @@ KUAI_SUO_ID="463536D2-5215-41EE-9883-0C014C6FAEF0"
 DARK_SPELL_ID="26FD3F44-5DB0-42C1-BA84-5645CC8C6715"
 FILM_GLOW_ID="CF3EC7FF-10F3-4E85-A5FF-4814FEAFAB6C"
 GAGA_ID="6895A7C7-928E-48e2-8CA3-DC0485646A5B"
+HUMAN_BORDER_ID="391B5862-8487-4DC1-834F-AAC9773E87B6"
+FLASHING_OUTLINE_ID="FC2709BC-89C3-B916-F4E7-058F4304D3D4"
+BURNING_OUTLINE_ID="A653EECF-24EF-988F-7029-345FD0E4A774"
+SUBJECT_OUTLINES={
+    HUMAN_BORDER_ID:("Human_Border",414156,"Human_Border",1,b"{DD4E0A12-6DC1-4fbd-A1CE-8CDC7A7A998E}",b"Human Border"),
+    FLASHING_OUTLINE_ID:("Beam Edge Flow FireAfterimage",1457908,"14_Flashing_Outline_7",1,b"{23004035-1CDF-487e-B59D-2D0B44973841}",b"Flashing Outline 7"),
+    BURNING_OUTLINE_ID:("Beam Saber Energize",1457952,"14_Burning_Outline_5",0,b"{5A8EAFA6-A7F6-4686-A0D6-9F24D685B4D6}",b"Burning Outline 5"),
+}
+
+
+def subject_outline_candidate(effect,info,data,values,maps,canvas):
+    eid=effect["id"]
+    display,rid,name,source,marker,label=SUBJECT_OUTLINES[eid]
+    expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":4,"source":source,
+              "res_sub_type":0,"res_type":14,"smart_res_relative_path":"","related_slug":"","name":name,"resourceRate":-1,"user_string":{}}
+    if (_digest(info)!=_digest(expected) or set(data)!={3,7,12,50} or maps or effect["display"]!=display
+            or data[3]!=marker.ljust(64,b"\0") or data[50]!=label):
+        raise ValueError("Unknown active subject outline resource or animation")
+    def value(key,kind,lo,hi):
+        raw=values[key]
+        if raw["paramType"]!=kind or (kind==5 and type(raw["unValue"]) is not int):
+            raise ValueError("Unknown subject outline parameter type")
+        return number(raw["unValue"],key,minimum=lo,maximum=hi)
+    def color(key):
+        packed=int(value(key,5,-2**31,2**31-1))&0xffffffff
+        if packed>>24!=255:
+            raise ValueError("Unknown nonopaque subject outline color")
+        return f"#{packed&0xffffff:06x}"
+    defaults={}
+    if eid==HUMAN_BORDER_ID:
+        if set(values)!={"Size","Blur","Edge_Thickness","Edge_Feather","Start","End"}:
+            raise ValueError("Unmapped Human Border parameters")
+        size=value("Size",3,0,10)
+        blur=value("Blur",3,0,10)
+        thickness=value("Edge_Thickness",3,0,64)
+        feather=value("Edge_Feather",3,0,100)
+        native={"optic":"alpha_contour","width":size+thickness/4,"spread":thickness/2,
+                "blur":blur+feather/4,"strength":1,"palette":[color("Start"),color("End")],"core_color":None}
+        defaults={"Opacity":100,"Gradient Direction":0}
+        comparison="native-gradient-outline-and-glow-from-authored-key-not-vendor-kernel"
+    elif eid==FLASHING_OUTLINE_ID:
+        if values:
+            raise ValueError("Unmapped Flashing Outline parameters")
+        # Registered preview exposes alternating coloured glow with a light core.
+        # Radius/defaults are declared in the local metadata. Cycle frequency
+        # and glow geometry below are explicit native comparison choices.
+        defaults={"uRadius":0,"duration":.07,"uEclosion":57,"segment":13.7,"accum_ratio":.778,
+                  "randomColor":1,"uShowCoreLine":1}
+        native={"optic":"alpha_contour","width":2,"spread":defaults["uEclosion"]/10,
+                "blur":defaults["uEclosion"]*.15,"strength":defaults["accum_ratio"],
+                "palette":["#6be8ff","#ff435b","#ffffff","#ffd45a"],"core_color":"#ffffff",
+                "clock":"source","period_seconds":defaults["duration"]*defaults["segment"],"pulse_depth":.35}
+        comparison="native-cycling-glow-not-vendor-accumulated-frame-afterimage"
+    else:
+        if set(values)!={"uRadius","duration","uEclosion","segment"}:
+            raise ValueError("Unmapped Burning Outline parameters")
+        radius=value("uRadius",3,0,20)
+        duration=value("duration",3,.001,5)
+        eclosion=value("uEclosion",5,15,100)
+        segment=value("segment",3,1,100)
+        defaults={"color":16762368,"glow_intensity":4.573,"glow_density":2.811,"uShowCoreLine":1}
+        hue=f"#{defaults['color']:06x}"
+        native={"optic":"alpha_contour","width":radius,"spread":radius+eclosion/10,
+                "blur":defaults["glow_density"]+eclosion/10,"strength":defaults["glow_intensity"]/5,
+                "palette":[hue,hue],"core_color":"#fff2c4","clock":"source",
+                "period_seconds":min(60,max(.125,duration*segment)),"pulse_depth":.15}
+        comparison="native-gold-pulsing-contour-not-vendor-distorted-fire-kernel"
+    validate_clip_optics([native],canvas)
+    return {"native":native,"requires_source_matte":True,"comparison":comparison,"comparison_defaults":defaults,
+            "raw_controls":{k:v["unValue"] for k,v in values.items()}}
+
 DARK_GRAPH_SHA="2d5d21ac84496b1d7e36ece4882cbc2045872898e9bf4394294f9868d4f0ec73"
 GLOW_GRAPH_SHA="16a664c7b41e1bb4fd9c6ae75c86c70edbeaf971f7576c3acea21e83fd95b741"
 KUAI_GRAPH_SHA="82354931d5da35adf91c329a538629a71c95bf58ebe044c015f193c3136e9201"
@@ -181,7 +252,7 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
     elif (profile in ASSET_PROFILES and effect["id"] in ASSET_EFFECTS) or (profile==REACTIVE_PROFILE and effect["id"] in REACTIVE_EFFECTS):
         if not isinstance(info,dict):
             raise ValueError("Unknown pinned asset resource metadata")
-    elif effect["id"] in (ROTATE_BLUR_ID,CLONE_ID) and profile in ANIMATED_PROFILES:
+    elif effect["id"] in (ROTATE_BLUR_ID,CLONE_ID,*SUBJECT_OUTLINES) and profile in ANIMATED_PROFILES:
         if not isinstance(info,dict):
             raise ValueError("Unknown rotate blur or clone resource")
     elif (not isinstance(info,dict) or set(info)-RESOURCE_FIELDS-({"resourceState"} if effect["id"]==PHASE_BLUR_ID and profile in ANIMATED_PROFILES else set())
@@ -216,6 +287,8 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                "effect_id":effect["id"],"status":"explicit-candidate-editor-parity-unverified"}
     if not candidate["enabled"]:
         return {**candidate,"native":None,"status":"explicit-disabled-effect-candidate"}
+    if effect["id"] in SUBJECT_OUTLINES and profile in ANIMATED_PROFILES:
+        return {**candidate,**subject_outline_candidate(effect,info,data,values,maps,canvas)}
     if effect["id"] in (DARK_SPELL_ID,FILM_GLOW_ID) and profile in ASSET_PROFILES:
         from . import pin
         eid=effect["id"]

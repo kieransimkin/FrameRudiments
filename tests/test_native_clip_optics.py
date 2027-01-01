@@ -85,3 +85,22 @@ def test_tinted_halation_alpha_and_zero_controls():
         for control in ("optic_amount","optic_glow","optic_mix"):
             with render(source,{**config,control:0}) as result:
                 assert result.tobytes()==source.tobytes()
+
+
+def test_contour_native_beat_clock_exact_period():
+    from fractions import Fraction
+    from types import SimpleNamespace
+    from framerudiments.clip_optics import ClipOpticalStack
+    from framerudiments.video_clip import ClipClock
+    spec={"optic":"alpha_contour","width":2,"spread":4,"blur":3,"strength":1,
+          "palette":["#ff0000","#0000ff"],"core_color":"#ffffff",
+          "clock":"beat","period_beats":2,"pulse_depth":.5}
+    stack=ClipOpticalStack([spec],(32,32))
+    clock=ClipClock(1,0,4,0,4)
+    first,_=stack.sample(clock,Fraction(0),SimpleNamespace(beat=0))
+    mid,_=stack.sample(clock,Fraction(0),SimpleNamespace(beat=1))
+    again,_=stack.sample(clock,Fraction(2),SimpleNamespace(beat=2))
+    assert first==again and first!=mid
+    assert mid[0]["strength"]==.5 and mid[0]["palette"]==["#0000ff"]*2
+    with pytest.raises(ValueError,match="beat clock"):
+        ClipOpticalStack([{**spec,"clock":"source"}],(32,32))

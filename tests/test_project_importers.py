@@ -5982,3 +5982,80 @@ def test_filmora_vlog_pinned_red_mask_native_edge(tmp_path,monkeypatch):
     monkeypatch.setattr(tr,"VLOG_MASK_SHA256","0"*64)
     with pytest.raises(ValueError,match="fingerprint"):
         tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000,assets={binding:asset})
+
+
+@pytest.mark.parametrize("family",["gradient","flashing","burning"])
+def test_dmitri_subject_outline_keyed_native_clip(tmp_path,family):
+    from framerudiments.project_importers import filmora_effects as fx
+    from framerudiments.project_importers.filmora_basic import default_basic_candidate
+    from framerudiments.project_importers.filmora_chroma import PROFILE as CHROMA_PROFILE
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    eid={"gradient":fx.HUMAN_BORDER_ID,"flashing":fx.FLASHING_OUTLINE_ID,"burning":fx.BURNING_OUTLINE_ID}[family]
+    display,rid,name,source,marker,label=fx.SUBJECT_OUTLINES[eid]
+    info={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":4,"source":source,
+          "res_sub_type":0,"res_type":14,"smart_res_relative_path":"","related_slug":"",
+          "name":name,"resourceRate":-1,"user_string":{}}
+    params={"gradient":[("Size",3,3.069999933),("Blur",3,3.730000019),("Edge_Thickness",3,12.0),
+                        ("Edge_Feather",3,17.4699993),("Start",5,-65336),("End",5,-2253279)],
+            "flashing":[],
+            "burning":[("uRadius",3,1.860000014),("duration",3,.001000000047),("uEclosion",5,46),("segment",3,1.0)]}[family]
+    effect=zoom_family_effect(eid,display,params,info,marker,label)
+    result=fx.effect_candidate(effect,(32,32),profile=fx.ANIMATED_PROFILE)
+    assert result["requires_source_matte"] and result["raw_controls"]=={k:v for k,_,v in params}
+    stage=result["native"]
+    stack=ClipOpticalStack([stage],(32,32))
+    clock=ClipClock(10,0,10,0,10)
+    sampled,_=stack.sample(clock,Fraction(0),SimpleNamespace())
+    sampled_later,_=stack.sample(clock,Fraction(1,16),SimpleNamespace())
+    if family!="gradient":
+        assert sampled!=sampled_later
+    with Image.new("RGBA",(32,32)) as image:
+        image.paste((255,0,0,255),(12,12,20,20))
+        graph=clip_optical_graph(sampled)
+        with graph.render({"source":image}) as out:
+            assert out.getpixel((16,16))==(255,0,0,255)
+            assert out.getpixel((11,16))[3]>0
+        # A preceding effect must not redefine original subject coverage.
+        earlier={"optic":"layer_style","style":{"style_type":"outline","style_width":2,"style_color":"#ffffff"}}
+        graph=clip_optical_graph([earlier,*sampled])
+        assert any(n.kind=="layer_style" and n.inputs==("source",) for n in graph.nodes.values())
+        with graph.render({"source":image}) as out:
+            assert out.getpixel((16,16))==(255,0,0,255)
+    # Active outline import must not infer a subject from RGB edges.
+    no_key=default_basic_clip_fields()
+    no_key["effectChainList"].insert(1,{"name":"Effect","effectList":[effect]})
+    with pytest.raises(ValueError,match="active source chroma matte"):
+        default_basic_candidate(no_key,canvas=(32,32),effects_profile=fx.ANIMATED_PROFILE)
+    fields=chroma_clip_fields()
+    fields["effectChainList"]=[c for c in fields["effectChainList"] if c["name"]!="Effect"]
+    fields["effectChainList"].insert(2,{"name":"Effect","effectList":[effect]})
+    original,media=fixture(tmp_path)
+    with Image.new("RGB",(32,32),(0x12,0x34,0x56)) as image:
+        image.paste("red",(12,12,20,20))
+        image.save(media["image"])
+    source=tmp_path/"outline.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    plan=importer_for(source).compile(source,media,chroma_profile=CHROMA_PROFILE,effects_profile=fx.ANIMATED_PROFILE)
+    assert not plan.blockers,plan.blockers
+    out=tmp_path/"outline-native"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((16,16))==(255,0,0)
+                assert image.getpixel((11,16))!=(0,0,0)
+    finally:
+        comp.close()

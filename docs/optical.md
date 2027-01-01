@@ -289,3 +289,7 @@ Use composite mode linear_dodge for clipped addition in overlapping coverage. vi
 ### Mirrored repeat
 
 Use an optical graph node with `"optic": "mirror_repeat_2x2"` to repeat an input twice horizontally and mirror the upper row vertically against the upright lower row. `optic_mix` (0–1) blends the repeated layout with the original; transparent pixels are resampled in premultiplied colour. It also works in ordered native clip optics.
+
+### Original-alpha contours
+
+An `alpha_contour` clip-optics stage creates independent outline and halo branches from the originally placed/keyed or segmented source, then composites them underneath the current ordered clip effects. Provide `width`, `spread`, `blur`, `strength`, a 2–8 colour `palette`, and `core_color` (null uses a gradient). Optional `clock: "beat"` and `period_beats` give palette cycling and `pulse_depth` aligned to the programme beat clock; prefer beat periods when the BPM is known. An authored source-, clip- or timeline-clock period in seconds remains available for editor imports. This is a reusable key/matte-driven contour, not RGB edge detection.
