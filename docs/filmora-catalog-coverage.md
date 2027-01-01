@@ -438,3 +438,19 @@ up to 32 samples per cubic. A reusable closed-path fill uses the existing
 antialiased signed polygon coverage; open paths and explicit outlines
 reuse the existing physical-width path stroke. No vendor asset is
 redistributed, and output parity and marker placement remain unverified.
+
+### Downloaded control descriptors
+
+Eight additional downloaded entries are bound by exact resource type, ID,
+slug, filter XML and matching GPU configuration GUID and name. Copy and
+None relight preserve source bytes; AI Mosaic None is an explicit empty
+face selection, not a learned face detector. Allpurpose Adjust and Position
+use native SDR colour/hue correction and normalized affine geometry;
+ResolutionAdaptation exposes the declared grid through the existing
+nearest-grid comparison, without claiming the proprietary resampler.
+Allpurpose BlendMode requires an explicit caller-supplied straight RGBA
+overlay and named native blend mode, avoiding the placeholder texture and
+unverified numeric vendor enum. Lut Color Filter uses its actual local
+tiled colour table through the existing pinned LUT loader, then native SDR
+controls. Observed descriptor defaults remain recorded; their precise
+vendor transfer functions and effect ordering remain unverified.
