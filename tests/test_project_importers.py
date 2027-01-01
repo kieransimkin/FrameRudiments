@@ -2570,7 +2570,7 @@ def test_explicit_grid_temporal_supersampling_preserves_video_domain(tmp_path):
 
 
 
-def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False):
+def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=None):
     original,media=fixture(tmp_path)
     import struct
     for name,color in (("red","red"),("blue","blue")):
@@ -2597,6 +2597,8 @@ def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False):
                 d=json.loads(raw)
                 root=d["timelineInfos"][0]
                 parent=compound(1,2,200000,800000,200000,800000)
+                if parent_chain is not None:
+                    parent["effectChainList"]=parent_chain
                 if bad_speed:
                     parent["speed"]={"reverse":True}
                 if bad_effect:
@@ -2656,3 +2658,39 @@ def test_compound_importer_blocks_unknown_parent(tmp_path,options,reason):
     source,media=compound_fixture(tmp_path,**options)
     plan=importer_for(source).compile(source,media,nested_profile=PROFILE)
     assert plan.project is None and any(reason.lower() in b.lower() for b in plan.blockers)
+
+@pytest.mark.parametrize("animated",[False,True])
+def test_compound_importer_maps_explicit_parent_grade(tmp_path,animated):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_compound import PROFILE
+    from framerudiments.project_importers.filmora_color import ANIMATED_PROFILE
+    chains=global_color_fields()["effectChainList"]
+    if animated:
+        effect=chains[1]["effectList"][0]
+        effect["paramList"][-1]["fxParam"]["unValue"]=0
+        raw='{"Version":3,"ParameterType":0,"keyframeSets":[{"_time":0.0,"Interpolation":1,'             '"_value":0.0,"_rightDerivative":2500.0},{"_time":0.02000000,"Interpolation":1,'             '"_value":50.0,"_leftDerivative":2500.0}],"MD5":"0123456789abcdef0123456789abcdef"}'
+        effect["paramMapList"]=[{"key":3,"name":"u_brightness","keyFrame":{"parameter":raw}}]
+    source,media=compound_fixture(tmp_path,parent_chain=chains)
+    for name in ("red","blue"):
+        with Image.new("RGB",(32,32),(100,100,100)) as image:
+            image.save(media[name])
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,nested_profile=PROFILE).blockers
+    plan=adapter.compile(source,media,nested_profile=PROFILE,
+                         color_profile=ANIMATED_PROFILE if animated else "global-sdr-controls")
+    assert not plan.blockers,plan.blockers
+    layer=plan.project["layers"][0]
+    assert layer["type"]=="timeline-group"
+    assert ("color_animation" in layer)==animated
+    out=tmp_path/"native-graded-compound"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        with comp.frame(1)[0] as image:
+            assert image.getpixel((15,15))[:3]==(178,178,178)
+            report=comp.frame_reports()["filmora-clip-0"]
+            assert report["source_color_correction"]=={"brightness":.5}
+            assert report["color_animation_time"]==("1/50" if animated else None)
+    finally:
+        comp.close()

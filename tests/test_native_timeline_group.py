@@ -109,3 +109,35 @@ def test_nested_video_uses_fractional_source_clock(tmp_path):
             assert report["source_frame"]==1
     finally:
         comp.close()
+
+
+def test_group_matte_is_applied_after_child_composition(tmp_path):
+    doc=native_document(tmp_path)
+    doc["background"]["colour"]="#ffffff"
+    doc["layers"]=[group([still(tmp_path,"red","red",0,80),still(tmp_path,"green","#00ff00",0,80)],
+                         chroma_key={"key_color":"#00ff00","tolerance":0,"softness":0})]
+    comp=Compositor(Project(doc,tmp_path),layer_cache=False)
+    try:
+        with comp.frame(1)[0] as image:
+            assert image.getpixel((16,16))[:3]==(255,255,255)
+            assert comp.frame_reports()["compound"]["source_chroma_key"]["key_color"]=="#00ff00"
+    finally:
+        comp.close()
+
+
+def test_group_source_grade_animation_before_parent_opacity(tmp_path):
+    doc=native_document(tmp_path)
+    doc["layers"]=[group([still(tmp_path,"grey",(100,100,100,255),0,80)],
+        geometry={"opacity":.5},color_animation={"clock":"source","channels":{"brightness":{
+            "keys":[{"time":"3/200","value":"0"},{"time":"9/200","value":"1/2"}]}}})]
+    comp=Compositor(Project(doc,tmp_path),layer_cache=False)
+    try:
+        for frame in (1,0,1):
+            with comp.frame(frame)[0] as image:
+                assert image.getpixel((16,16))[:3]==((89,89,89) if frame else (0,0,0))
+                if frame:
+                    report=comp.frame_reports()["compound"]
+                    assert report["color_animation_time"]=="9/200"
+                    assert report["source_color_correction"]=={"brightness":.5}
+    finally:
+        comp.close()
