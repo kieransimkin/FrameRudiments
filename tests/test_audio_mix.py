@@ -108,3 +108,96 @@ def test_float_wav_audit_preserves_raw_sample_bits_and_rejects_partial_frame(tmp
         stream.write(struct.pack("<I", len(data) - 1))
     with pytest.raises(ValueError, match="sample alignment"):
         FloatWav.open(p)
+
+
+def float32_wav(path, values, *, rate=44100):
+    data = struct.pack(f"<{len(values)}f", *values)
+    fmt = struct.pack("<HHIIHH", 3, 1, rate, rate * 4, 4, 32)
+    body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(data)) + data
+    path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
+    return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def test_explicit_float_quantization_mono_mapping_tail_and_fallback(tmp_path, monkeypatch):
+    import framerudiments.audio_mix as module
+
+    a = float32_wav(tmp_path / "mono.wav", [0.125, -0.25, 2**-32, -2**-32])
+    spec = mix_plan(8, [clip("float", a, 1, 0, 6, channel_mapping="mono_duplicate",
+                             float_quantization="pcm32_nearest_away", source_tail_silence=True)], rate=44100)
+    spec["channels"] = 2
+    fast = tmp_path / "fast.wav"
+    receipt, _ = render_mix(spec, fast, base=tmp_path)
+    with wave.open(str(fast), "rb") as wav:
+        assert wav.getnchannels() == 2
+        assert struct.unpack("<16i", wav.readframes(8)) == (
+            0, 0, 2**28, 2**28, -2**29, -2**29, 1, 1, -1, -1, 0, 0, 0, 0, 0, 0)
+    assert receipt["plan"]["clips"][0]["source_tail_silence"] is True
+    monkeypatch.setattr(module, "np", None)
+    portable = tmp_path / "portable.wav"
+    render_mix(spec, portable, base=tmp_path)
+    assert portable.read_bytes() == fast.read_bytes()
+
+
+def test_source_conversion_policies_are_explicit(tmp_path):
+    a = float32_wav(tmp_path / "mono.wav", [0.5, 0.25])
+    target = tmp_path / "mix.wav"
+    spec = mix_plan(3, [clip("float", a, 0, 0, 3)], rate=44100)
+    with pytest.raises(ValueError, match="explicit PCM32 quantization"):
+        render_mix(spec, target, base=tmp_path)
+    item = spec["clips"][0]
+    item["float_quantization"] = "pcm32_nearest_away"
+    with pytest.raises(ValueError, match="no implicit padding"):
+        render_mix(spec, target, base=tmp_path)
+    item["source_tail_silence"] = True
+    spec["channels"] = 2
+    with pytest.raises(ValueError, match="explicit conversion"):
+        render_mix(spec, target, base=tmp_path)
+    item["channel_mapping"] = "mono_duplicate"
+    render_mix(spec, target, base=tmp_path)
+    assert target.exists()
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -16.25, 17.0])
+def test_float_quantization_rejects_invalid_unmuted_samples(tmp_path, value):
+    a = float32_wav(tmp_path / "bad.wav", [0.5, value])
+    target = tmp_path / "mix.wav"
+    spec = mix_plan(2, [clip("float", a, 0, 0, 2, float_quantization="pcm32_nearest_away")], rate=44100)
+    with pytest.raises(ValueError, match="nonfinite or out-of-range"):
+        render_mix(spec, target, base=tmp_path)
+    assert not target.exists()
+
+
+def test_float_headroom_is_attenuated_before_output_clipping(tmp_path):
+    a = float32_wav(tmp_path / "headroom.wav", [1.5, -1.25, 1.0])
+    target = tmp_path / "mix.wav"
+    spec = mix_plan(3, [clip("float", a, 0, 0, 3, float_quantization="pcm32_nearest_away")], rate=44100)
+    with pytest.raises(ValueError, match="would clip"):
+        render_mix(spec, target, base=tmp_path)
+    assert not target.exists()
+    spec["clips"][0]["gain"] = [1, 2]
+    render_mix(spec, target, base=tmp_path)
+    assert read32(target) == (3 * 2**29, -5 * 2**28, 2**30)
+
+
+def test_serialized_clock_candidates_do_not_change_authoritative_ticks():
+    from framerudiments.audio_mix import sample_grid_candidate
+
+    assert sample_grid_candidate(400000, 10000000, 48000) == {
+        "sample": 1920, "alignment": "exact", "tick_error": "0"}
+    assert sample_grid_candidate(227, 10000000, 44100) == {
+        "sample": 1, "alignment": "rounded_tick", "tick_error": "107/441"}
+    assert sample_grid_candidate(200, 10000000, 44100)["sample"] is None
+    with pytest.raises(ValueError, match="exactly on the sample grid"):
+        sample_position(227, 10000000, 44100)
+
+
+def test_accelerated_large_headroom_and_long_fades_do_not_overflow():
+    from framerudiments.audio_mix import _scale, _scale_python, np
+
+    if np is None:
+        pytest.skip("optional accelerated path not installed")
+    values = np.asarray([2**39, -(2**39), 2**39 - 1], dtype=np.int64)
+    denomin = 192000 * 120
+    numer = np.asarray([denomin, denomin - 1, denomin - 2], dtype=np.int64)
+    assert _scale(values, numer, denomin).tolist() == [
+        _scale_python(int(v), int(n), denomin) for v, n in zip(values, numer, strict=True)]

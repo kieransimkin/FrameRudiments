@@ -124,8 +124,10 @@ The audio audit preserves exact rational source and project sample positions,
 explicit track mute state, declared-versus-actual source format/extent and
 speed offset agreement, and hashes up to three small raw PCM blocks from the
 nominated source. It reads integer PCM and raw IEEE float WAV source metadata
-without quantization; float/encoded audio, channel layout changes, default
-Filmora effect chains and rate conversion are not silently mixed. Two private
+without quantization; encoded audio, channel layout changes, default
+Filmora effect chains and rate conversion are not silently mixed. The report
+classifies exact, nearest-rounded-tick and genuinely off-grid sample positions,
+without modifying source ticks or automatically selecting native policies. Two private
 real 15.4 projects illustrate why: one project has a single audio clip not
 explicitly muted and a master trim 566 samples beyond its actual 44.1kHz PCM
 source; the other has 99 explicitly muted audio clips and six not explicitly
@@ -134,6 +136,33 @@ has an export audio rate that differs from its project rate. These are
 observations, not assumptions about Filmora padding, upmixing or processing.
 Tiny isolated native mix tests on both real integer PCM masters independently
 verified all 3,072 channel samples; temporary test artifacts were removed.
+
+Native audio mix v1 accepts optional per-clip explicit policies:
+- `channel_mapping: "mono_duplicate"` duplicates a mono signal into stereo
+  without a pan law or level change (default `identity`).
+- `float_quantization: "pcm32_nearest_away"` interprets IEEE float32 as
+  normalized PCM32 units with symmetric nearest rounding, supporting finite
+  input headroom up to 16 times unity before gain and overlap summation.
+  Nonfinite/excessive input and final clipping are rejected, not normalized.
+- `source_tail_silence: true` explicitly fills the portion of a clip beyond
+  its actual source samples with silence, preserving its authored length.
+  The source start must still address a real sample. Default is false.
+
+These are explicit native editing capabilities, not claimed Filmora defaults.
+Bounded comparisons of the two private reference AAC exports against their
+source masters, decoded to the same 44.1kHz sample rate, found zero lag and
+correlations above 0.9998 in four non-silent windows. Near-silent tails were
+not an informative alignment test. An actual float noise source had finite
+samples beyond unity (greater than 1.5 absolute in sampled windows), requiring
+gain before output clipping. Its serialized start and source-out are within
+half a tick of exact sample positions, but its timeline end is two thirds of
+a tick away and remains off-grid rather than being silently rounded. Isolated
+checks verified 8,192 converted mono-to-stereo samples and 1,388 output
+samples from an explicit source-tail test (including 566 silent stereo
+frames). The source gain, channel law, sample rounding,
+source tail policy and resampling algorithm still need controlled reference
+evidence. No private inputs or extracted PCM are included in the repository.
+
 
 The media map is an operator-authored JSON object mapping Filmora source
 UUIDs (from inspection) to actual local paths. Relative paths resolve against
@@ -175,8 +204,8 @@ not exact decoded parity.
    rather than silently approximate.
 3. Map opacity, transforms, crop, easing, transitions, text/fonts, color,
    compositing, compound clips and audio envelopes to native effects. Extend
-   the native neutral PCM mix to proven float/encoded formats, explicit rate
-   and channel mapping, documented padding and real Filmora audio effects. For
+   the native neutral PCM mix to encoded formats, explicit rate conversion,
+   source-verified channel mapping/tail policy and real Filmora audio effects. For
    unknown opaque effects report the source identifier and block exact claims.
 4. Automate original/native export comparison with independently verified
    per-frame presentation timestamps and channel/sample layouts. Add
