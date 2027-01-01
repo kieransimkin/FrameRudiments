@@ -1160,3 +1160,15 @@ requires one unprocessed full-programme audible clip with that pin. Native
 programme band-RMS drives the sampled effect-graph controls. These are
 comparison mappings, not the proprietary dynamic shaders or their exact
 response curves. Missing source evidence fails explicitly.
+
+
+The reactive comparison profile now accepts the observed Basic transform
+with an enabled, opaque black, zero-blur drop shadow (distance token 2),
+followed by the explicitly disabled InnerShadow resource. The source affine
+geometry is retained, and the shadow becomes a native unary `layer_style`
+graph node before later post-placement effects. The diagonal `(2, 2)` canvas
+pixel offset is an explicit comparison hypothesis, not a verified Filmora
+angle or distance-unit conversion. The original signed ARGB and shadow
+controls are preserved in evidence. Unknown settings, active inner shadows,
+and unbound `dropShadow` selectors remain blocked. All four Lost Girls
+root occurrences (tracks 21, 23, 25, 27) use this observed payload family.

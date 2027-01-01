@@ -126,6 +126,7 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
     wheels = None
     hdr = None
     clip_effects = []
+    basic_effect_ids = [CROP_ID, TRANSFORM_ID]
     source_order = []
     inactive_follow = []
     for index, chain in enumerate(chains):
@@ -137,9 +138,11 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
         seen.add(name)
         if index == 0 and name == "Basic":
             effects = chain["effectList"]
-            if not isinstance(effects, list) or len(effects) != 2:
+            if not isinstance(effects, list) or len(effects) not in (2,3):
                 raise ValueError("Unknown Basic effect ordering")
             _default_effect(effects[0], CROP_ID)
+            if len(effects)==3 and transform_profile is None:
+                raise ValueError("Unknown Basic effect ordering")
             if transform_profile is None:
                 _default_effect(effects[1], TRANSFORM_ID)
             else:
@@ -157,6 +160,18 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
                     {"name": "EnableTransform", "fxParam": {"paramType": 5, "unValue": 1}}],
                     paramMapList=[])
                 _default_effect(neutral, TRANSFORM_ID)
+                if len(effects)==3:
+                    from .filmora_reactive_effects import PROFILE as REACTIVE_PROFILE
+                    from .filmora_shadow import split_shadow, disabled_inner, INNER_ID
+                    from ..clip_optics import validate_clip_optics
+                    if effects_profile!=REACTIVE_PROFILE:
+                        raise ValueError("Filmora Basic shadow requires explicit reactive comparison profile")
+                    original,shadow=split_shadow(original)
+                    if shadow is None:
+                        raise ValueError("Missing active Basic drop shadow")
+                    clip_effects.extend([shadow,disabled_inner(effects[2])])
+                    basic_effect_ids.append(INNER_ID)
+                    validate_clip_optics([shadow["native"]],canvas)
                 transform = affine_candidate(original, canvas)
         elif index > 0 and name == "BasicFollow" and chroma_profile is not None and chain["effectList"] != []:
             from .filmora_chroma import PROFILES, CHROMA_ID, AUTO_ENHANCE_ID, chroma_candidate, neutral_auto_enhance
@@ -224,7 +239,7 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
                 raise ValueError("Unknown visual effect candidate or chain length")
             if any(ch["name"] in ("Color","BasicFollow") and ch["effectList"] for ch in chains[index+1:]):
                 raise ValueError("Unsupported post-placement effect ordering")
-            clip_effects=[effect_candidate(effect,canvas,profile=effects_profile,assets=effect_assets) for effect in effects]
+            clip_effects.extend(effect_candidate(effect,canvas,profile=effects_profile,assets=effect_assets) for effect in effects)
             validate_clip_optics([e["native"] for e in clip_effects if e["native"] is not None],canvas)
         elif index > 0 and name in {"Effect", "Color", "BasicFollow", "Mask", "_wes_hold_effectchain_"}:
             if chain["effectList"] != []:
@@ -234,7 +249,7 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
     if "Basic" not in seen:
         raise ValueError("Missing Basic effect chain")
     return {"profile": "observed-explicit-basic-default-candidate", "payload_sha256": _digest(chains),
-            "effect_ids": [CROP_ID, TRANSFORM_ID],
+            "effect_ids": basic_effect_ids,
             **({"source_effect_order": source_order} if source_order else {}),
             **({"inactive_basicfollow": inactive_follow} if inactive_follow else {}),
             **({"profile": "observed-affine-transform-candidate", "transform": transform} if transform else {}),
@@ -332,10 +347,12 @@ def visual_metadata_candidate(clip, timeline_id,source_archive=None,cutout_profi
         data = _userdata(clip["userData"])
         if data:
             required={1,2,3,6,10,50,73,74,102,103}
-            if not required<=set(data)<=required|{13003,13008,30315,30316}:
+            if not required<=set(data)<=required|{13003,13008,30303,30315,30316}:
                 raise ValueError("Clip userdata has unmapped keys")
             if (bool({13003,13008}&set(data)) and not ({13003,13008}<=set(data) and data[13003]==data[13008]==b"\0")):
                 raise ValueError("Unmapped nonzero visual auxiliary flags")
+            from .filmora_shadow import validate_selector
+            validate_selector(clip,data)
             if 30315 in data and data[30315] not in (b"0",b"2",b"3"):
                 raise ValueError("Unmapped visual selector flag")
             if (data[102] != b"\0"*4 or data[2] != b"\0"*4
@@ -355,7 +372,7 @@ def visual_metadata_candidate(clip, timeline_id,source_archive=None,cutout_profi
             _disabled_ai(data[74], ["video/effect/ai_image_video_stylizer", "video/effect/ai_template_generate"])
     cutout=disabled_cutout_candidate(clip,data,source_archive,cutout_profile)
     selected = {k: clip[k] for k in OBSERVED_VISUAL_METADATA_FIELDS if k in clip}
-    auxiliary={str(k):data[k].hex() for k in (13003,13008,30315) if k in data}
+    auxiliary={str(k):data[k].hex() for k in (13003,13008,30303,30315) if k in data}
     return {"profile": "observed-default-visual-metadata-candidate", "fields": sorted(selected),
             "payload_sha256": _digest(selected),**({"observed_auxiliary_flags":auxiliary} if auxiliary else {}),
             **({("active_cutout" if "native_matte" in cutout else "disabled_cutout"):cutout} if cutout else {})}
