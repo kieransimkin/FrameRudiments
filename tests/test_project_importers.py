@@ -4590,3 +4590,73 @@ def test_filmora_disabled_cutout_verified_archive_and_neutral_flags(tmp_path,var
     assert evidence["disabled_cutout"]["applied"] is False
     assert not plan.blockers,plan.blockers
     assert "source_mask" not in plan.project["layers"][0]
+
+
+
+def filmora_shadow_fixture():
+    from copy import deepcopy
+    from framerudiments.project_importers.filmora_shadow import EXPECTED,INNER_ID
+    clip=default_basic_clip_fields()
+    chain=clip["effectChainList"][0]["effectList"]
+    transform=chain[1]
+    transform["paramList"]=[p for p in transform["paramList"] if p["name"]!="dwValue"]
+    transform["paramList"].extend({"name":k,"fxParam":{"paramType":5,"unValue":v}} for k,v in EXPECTED.items())
+    transform["paramList"].append({"name":"Scale_x","fxParam":{"paramType":3,"unValue":58.33000183105469}})
+    inner=deepcopy(chain[0])
+    inner.update(display="InnerShadow",id=INNER_ID,enable=False)
+    chain.append(inner)
+    clip["userData"].append({"key":30303,"size":10,"data":"ZHJvcFNoYWRvdw=="})
+    return clip
+
+
+def test_filmora_basic_drop_shadow_native_graph():
+    from PIL import Image
+    from framerudiments.project_importers.filmora_basic import default_basic_candidate,visual_metadata_candidate
+    from framerudiments.project_importers.filmora_transform import PROFILE
+    from framerudiments.project_importers.filmora_reactive_effects import PROFILE as EFFECTS
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph,apply_clip_optics
+    clip=filmora_shadow_fixture()
+    basic=default_basic_candidate(clip,transform_profile=PROFILE,canvas=(64,64),effects_profile=EFFECTS)
+    assert basic["transform"]["geometry"]["scale"][0]==pytest.approx(.5833000183105469)
+    assert basic["clip_effects"][1]["native"] is None
+    assert visual_metadata_candidate(clip,1)["observed_auxiliary_flags"]["30303"]=="64726f70536861646f77"
+    stage=basic["clip_effects"][0]["native"]
+    stages=ClipOpticalStack([stage,{"optic":"hue","optic_amount":.5}],(64,64)).config
+    graph=clip_optical_graph(stages)
+    assert graph.nodes["effect-0"].kind=="layer_style"
+    assert graph.nodes["effect-1"].inputs==("effect-0",)
+    img=Image.new("RGBA",(8,8),(255,0,0,255))
+    rendered,origin=apply_clip_optics((img,(10,10)),(64,64),[stage])
+    assert origin==(0,0) and rendered.getpixel((10,10))==(255,0,0,255)
+    assert rendered.getpixel((19,19))==(0,0,0,255)
+    assert rendered.getpixel((9,9))==(0,0,0,0)
+
+
+@pytest.mark.parametrize("variant",["enabled-inner","wrong-distance","missing-flag","no-profile","wrong-selector","unbound-selector","animated-shadow","wrong-style-field"])
+def test_filmora_basic_shadow_rejects_unmapped(variant):
+    from framerudiments.project_importers.filmora_basic import default_basic_candidate,visual_metadata_candidate
+    from framerudiments.project_importers.filmora_transform import PROFILE
+    from framerudiments.project_importers.filmora_reactive_effects import PROFILE as EFFECTS
+    from framerudiments.clip_optics import ClipOpticalStack
+    clip=filmora_shadow_fixture()
+    chain=clip["effectChainList"][0]["effectList"]
+    params=chain[1]["paramList"]
+    if variant=="enabled-inner":
+        chain[2]["enable"]=True
+    elif variant=="wrong-distance":
+        next(p for p in params if p["name"]=="nDistance")["fxParam"]["unValue"]=3
+    elif variant=="missing-flag":
+        params[:]=[p for p in params if p["name"]!="nBlur"]
+    elif variant=="wrong-selector":
+        clip["userData"][-1]["data"]="QUJDREVGR0hJSg=="
+    elif variant=="unbound-selector":
+        chain.pop()
+    elif variant=="animated-shadow":
+        chain[1]["paramMapList"]=[{"name":"nAlpha"}]
+    with pytest.raises(ValueError):
+        if variant in ("wrong-selector","unbound-selector"):
+            visual_metadata_candidate(clip,1)
+        elif variant=="wrong-style-field":
+            ClipOpticalStack([{"optic":"layer_style","style":{"nonsense":1}}],(64,64))
+        else:
+            default_basic_candidate(clip,transform_profile=PROFILE,canvas=(64,64),effects_profile=None if variant=="no-profile" else EFFECTS)

@@ -26,6 +26,14 @@ class ClipOpticalStack:
         self.config=deepcopy(config)
         self.stages=[]
         for stage in self.config:
+            if isinstance(stage,dict) and stage.get("optic")=="layer_style":
+                from .effect_graph_layer_styles import STYLE_FIELDS, validate_style, validate_style_inputs
+                if set(stage)!={"optic","style"} or not isinstance(stage["style"],dict) or set(stage["style"])-STYLE_FIELDS:
+                    raise ValueError("Clip layer style requires explicit style controls")
+                validate_style(stage["style"])
+                validate_style_inputs(stage["style"],1)
+                self.stages.append((stage,None,{},None))
+                continue
             if isinstance(stage,dict) and stage.get("optic")=="pinned_lut":
                 if set(stage)!={"optic","asset","encoding","optic_mix"} or not isinstance(stage["encoding"],str) or type(stage["optic_mix"]) not in (int,float) or not 0<=stage["optic_mix"]<=1:
                     raise ValueError("Local LUT stage requires asset, explicit encoding and bounded mix")
@@ -106,7 +114,9 @@ def clip_optical_graph(stages):
     for i, stage in enumerate(stages):
         config = ({"type": "pinned_lut", "lut_asset": stage["asset"],
                    "lut_encoding": stage["encoding"], "mix": stage["optic_mix"]}
-                  if stage["optic"] == "pinned_lut" else {"type": "optical", **stage})
+                  if stage["optic"] == "pinned_lut" else
+                  {"type": "layer_style", **stage["style"]} if stage["optic"] == "layer_style" else
+                  {"type": "optical", **stage})
         nodes.append({"id": f"effect-{i}", "inputs": [nodes[-1]["id"]], **config})
     return EffectGraph({"nodes": nodes, "output": nodes[-1]["id"]})
 
