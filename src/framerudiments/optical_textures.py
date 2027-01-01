@@ -15,6 +15,7 @@ MODES = {
     "color_correction": " ".join(CONTROLS),
     "tone_curves": "",
     "hue_curves": "",
+    "sharpen": "sharpness",
     "cube_strip": "size",
     "auto_levels": "size",
     "equalize": "",
@@ -92,6 +93,9 @@ def render(im, c, t):
     if m == "tone_curves":
         from .tone_curves import ToneCurves
         return ToneCurves(c["optic_curves"]).apply(im,mix=a) if "optic_curves" in c else im.copy()
+    if m == "sharpen":
+        from .sharpen import sharpen
+        return sharpen(im, {"strength": v("sharpness") * a})
     if m == "hue_curves":
         from .hue_curves import HueCurves
         return HueCurves(c["optic_hue_curves"]).apply(im,mix=a) if "optic_hue_curves" in c else im.copy()

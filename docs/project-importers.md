@@ -624,3 +624,19 @@ The two private real-project inspections and reference metadata audits are
 separate local evidence, not exact render parity. Run the focused tests through the repository
 Invoke-Tests.ps1 wrapper and qualify against real fixtures before describing
 the importer as production-compatible.
+
+
+### Filmora signed sharpening candidate
+
+`--sharpen-profile signed-binomial-sharpen` maps the observed Sharpen
+amount -100..100 to native signed strength -1..1; absent amount and
+explicitly disabled Sharpen are neutral candidates. The fixed spatial kernel
+is a native hypothesis, not measured Filmora pixel parity. In the same
+explicit profile, version-only ColorWheel records and disabled nine-float
+matchcolorV2 records are retained as hashed neutral/inactive candidates.
+Active authored wheel or match settings, unknown metadata, and other
+unmapped effects remain blockers. Original AdjustColor, Sharpen, CurveColor,
+rgbcurve, ColorWheel, matchcolorV2 ordering is enforced; HDRColor remains
+unmapped. Actual anonymized project inventory: 11 Sharpen payloads (8
+explicitly disabled), 10 version-only ColorWheel payloads, 2 disabled
+matchcolorV2 payloads; 2 active authored ColorWheel records remain unmapped.

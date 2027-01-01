@@ -1972,3 +1972,90 @@ def test_filmora_hue_curve_metadata_rejects_wrong_order_or_payload():
     row[key]=row[key][:-1]
     with pytest.raises(ValueError,match="null-terminated"):
         hue_curve_candidate(effect)
+
+
+
+def sharpen_fields(amount=-100):
+    from copy import deepcopy
+    from framerudiments.project_importers.filmora_sharpen import SHARPEN_ID, WHEEL_ID, MATCH_ID
+    fields = default_basic_clip_fields()
+    effect = deepcopy(fields["effectChainList"][0]["effectList"][0])
+    effect.update(id=SHARPEN_ID, display="Sharpen",
+                  paramList=[{"name": "amount", "fxParam": {"paramType": 3, "unValue": amount}}])
+    wheel = deepcopy(effect)
+    wheel.update(id=WHEEL_ID, display="ColorWheel",
+                 paramList=[{"name": "version", "fxParam": {"paramType": 5, "unValue": 1}}])
+    match = deepcopy(effect)
+    match.update(id=MATCH_ID, display="matchcolorV2", enable=False,
+                 paramList=[{"name": f"f{i}", "fxParam": {"paramType": 3, "unValue": i/3}} for i in range(9)])
+    fields["effectChainList"].insert(1, {"name": "Color", "effectList": [effect, wheel, match]})
+    return fields
+
+
+@pytest.mark.parametrize("kind", ["image", "video"])
+def test_filmora_sharpen_through_native_clip(tmp_path, kind):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+
+    original, media = fixture(tmp_path)
+    with Image.new("RGB", (32, 32), (80, 80, 80)) as image:
+        image.putpixel((15, 15), (100, 100, 100))
+        if kind == "image":
+            image.save(media["image"])
+        else:
+            try:
+                ffmpeg, _ = binaries()
+            except ValueError:
+                pytest.skip("FFmpeg and FFprobe required")
+            media["image"] = tmp_path/"sharpen.mkv"
+            subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                            "-s", "32x32", "-r", "25", "-i", "pipe:0", "-c:v", "ffv1", "-threads", "1",
+                            str(media["image"])], input=image.tobytes()*3, check=True, timeout=30)
+    source = tmp_path/"sharpen.wfp"
+    with ZipFile(original) as src, ZipFile(source, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(sharpen_fields())
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    adapter = importer_for(source)
+    assert adapter.compile(source, media).blockers
+    plan = adapter.compile(source, media, sharpen_profile="signed-binomial-sharpen")
+    assert not plan.blockers
+    out = tmp_path/"native-sharpen"
+    publish(plan, out)
+    comp = Compositor(Project.load(out/"project.json"), layer_cache=False)
+    try:
+        for n in (0, 1, 0):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((15, 15))[:3] == (85, 85, 85)
+                assert comp.frame_reports()["filmora-clip-0"]["source_sharpen"] == {"strength": -1}
+    finally:
+        comp.close()
+
+
+def test_sharpen_candidate_rejects_unmapped_and_out_of_order():
+    from framerudiments.project_importers.filmora_sharpen import sharpen_candidate
+    from framerudiments.project_importers.filmora_basic import default_basic_candidate
+    fields = sharpen_fields(1)
+    effects = fields["effectChainList"][1]["effectList"]
+    candidate = default_basic_candidate(fields, sharpen_profile="signed-binomial-sharpen")
+    assert candidate["sharpen"]["native"] == {"strength": .01}
+    assert len(candidate["inactive_color"]) == 2
+    effects[0]["enable"] = False
+    assert sharpen_candidate(effects[0])["native"] == {"strength": 0}
+    effects[2]["enable"] = True
+    with pytest.raises(ValueError, match="match parameters"):
+        sharpen_candidate(effects[2])
+    effects[2]["enable"] = False
+    effects[1]["paramList"].append({"name": "gain_red", "fxParam": {"paramType": 3, "unValue": 1}})
+    with pytest.raises(ValueError, match="wheel parameters"):
+        sharpen_candidate(effects[1])
+    effects[1]["paramList"].pop()
+    effects[:] = [effects[1], effects[0], effects[2]]
+    with pytest.raises(ValueError, match="order"):
+        default_basic_candidate(fields, sharpen_profile="signed-binomial-sharpen")
