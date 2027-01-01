@@ -1328,3 +1328,20 @@ unblurred center controlled by BlurRadius and authored intensity curves. The
 Hue adjustment validates its auxiliary Allpurpose_Adjust resource and retains
 the exact original source-time hue keys. The observed HumanClone5 zero-alpha
 variant is an explicit no-op only, not segmentation or clone synthesis.
+
+
+### Energy VFX multilayer video asset comparison
+
+The observed Energy VFX Overlay 12 16-9 resource declares separate colour
+video and alpha-layer video in its installed multilayer metadata. Bind the
+actual local files explicitly with media map keys
+`effect-overlay:d3d7a0b1-b8ed-ee11-9d96-d8bbc1e12cbf:color` and
+`effect-overlay:d3d7a0b1-b8ed-ee11-9d96-d8bbc1e12cbf:alpha`. Both are
+hash pinned, decoded by exact presentation ordinal, and must have matching
+bounded constant-rate geometry and timestamps. A reusable `pinned_overlay`
+graph node composites the RGB video through the alpha video while preserving
+the input clip's alpha channel. The clip stage samples the complete overlay
+through its exact normalized clip clock, a documented native comparison timing
+rather than a claim of proprietary playback parity. Missing, changed or
+misaligned assets fail instead of substituting procedural visuals. No audio
+is decoded or included by this visual operator.

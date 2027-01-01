@@ -56,6 +56,7 @@ from .effect_graph_filter import (
 )
 from . import optics
 from .cube_lut import LUT_NODE_FIELDS, validate_lut_node, render_lut
+from .pinned_overlay import OVERLAY_NODE_FIELDS, validate_overlay_node, render_overlay
 from . import ai_redetail, ai_seeds, sam_matte
 from .effect_graph_transitions import render_transition
 from .layer_transitions import (
@@ -93,7 +94,7 @@ from .effect_graph_spectral import (
 MAX_NODES = 256
 MAX_INPUTS = 32
 TRANSITION_KINDS = {'transition', 'gl_transition', 'layer_transition'}
-KINDS = {'ai_redetail', 'sam_matte', 'pinned_lut', 'optical', 'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
+KINDS = {'ai_redetail', 'sam_matte', 'pinned_lut', 'pinned_overlay', 'optical', 'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
          'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter', 'viewport_camera', 'bitmap_camera', 'space_flight'}
 TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', *GEOMETRIC_STYLES, *optics.JOINS}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
@@ -104,6 +105,7 @@ CONTROL_TARGETS = {
     'layer_transition': {'progress', *SHARD_CONTROL_RANGES, *TEAR_CONTROL_RANGES},
     'filter': set(FILTER_CONTROLS),
     'pinned_lut': {'mix'},
+    'pinned_overlay': {'mix'},
     'procedural_field': set(FIELD_CONTROLS),
     'bitmap_camera': set(CAMERA_RANGES),
     'space_flight': set(SPACE_DEFAULTS),
@@ -194,7 +196,7 @@ class EffectGraph:
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source', 'matte_pedestal',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
                                *ai_redetail.FIELDS, *sam_matte.FIELDS, 'progress_ramp',
-                               'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *optics.FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS, *LUT_NODE_FIELDS}:
+                               'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *optics.FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS, *LUT_NODE_FIELDS, *OVERLAY_NODE_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
             if kind != 'sam_matte' and sam_matte.FIELDS.intersection(entry):
@@ -235,6 +237,8 @@ class EffectGraph:
                 raise ValueError('raster properties require a raster_effect node')
             if kind != 'optical' and optics.FIELDS.intersection(entry):
                 raise ValueError('optic properties require optical node')
+            if kind != 'pinned_overlay' and OVERLAY_NODE_FIELDS & entry.keys():
+                raise ValueError('Overlay properties require a pinned_overlay node')
             if kind != 'pinned_lut' and LUT_NODE_FIELDS & entry.keys():
                 raise ValueError('LUT properties require a pinned_lut node')
             if kind != 'filter' and FILTER_FIELDS & entry.keys():
@@ -252,7 +256,7 @@ class EffectGraph:
             inputs = entry.get('inputs', [])
             if not isinstance(inputs, list) or len(inputs) > MAX_INPUTS or not all(isinstance(i, str) for i in inputs):
                 raise ValueError('invalid inputs')
-            if (kind == 'source' and inputs) or (kind in {'copy', 'opacity', 'chroma_key', 'chromatic_displacement', 'spectral_displacement', 'filter', 'pinned_lut', 'layer_transition'} and len(inputs) != 1) or (kind == 'matte' and not 2 <= len(inputs) <= 9) or (kind == 'composite' and len(inputs) < 2) or (kind == 'transition' and len(inputs) != (3 if entry.get('transition_style') == 'matte' else 2)):
+            if (kind == 'source' and inputs) or (kind in {'copy', 'opacity', 'chroma_key', 'chromatic_displacement', 'spectral_displacement', 'filter', 'pinned_lut', 'pinned_overlay', 'layer_transition'} and len(inputs) != 1) or (kind == 'matte' and not 2 <= len(inputs) <= 9) or (kind == 'composite' and len(inputs) < 2) or (kind == 'transition' and len(inputs) != (3 if entry.get('transition_style') == 'matte' else 2)):
                 raise ValueError(f'wrong input count for {kind}')
             if kind == 'optical':
                 entry = {'optic': 'transform', **entry}
@@ -265,6 +269,8 @@ class EffectGraph:
                 validate_filter(entry, len(inputs))
             if kind == 'pinned_lut':
                 entry = validate_lut_node(entry, asset_base=self.asset_base)
+            if kind == 'pinned_overlay':
+                entry=validate_overlay_node(entry,asset_base=self.asset_base)
             if kind == 'procedural_field':
                 validate_field(entry, len(inputs))
             if kind == 'viewport_camera':
@@ -1245,6 +1251,13 @@ class EffectGraph:
                         else:
                             config = {**config, '_depth': inputs[1].convert('L')}
                     result = optics.render(inputs[0], config, context.output_seconds if context else 0)
+                elif kind == 'pinned_overlay':
+                    if gpu_strict:
+                        from .effect_graph_gpu import GPUUnsupported
+                        raise GPUUnsupported('pinned overlay uses CPU reference')
+                    if gpu_backend is not None:
+                        gpu_backend.last_dispatch['cpu_fallbacks'] += 1
+                    result=render_overlay(inputs[0],config)
                 elif kind == 'pinned_lut':
                     if gpu_strict:
                         from .effect_graph_gpu import GPUUnsupported

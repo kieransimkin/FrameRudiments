@@ -29,6 +29,7 @@ MINI_ZOOM_ID="62E232DB-69FE-4132-85BF-98641F844BC9"
 PARALLAX_OUT_ID="26A8B776-861B-4783-9F30-CE2B388A5CB7"
 HIGHLIGHT_GLOW_ID="57AA3F05-D0BF-4664-8EA8-DC50AF202C36"
 PSYCHEDELIC_WAVES_ID="0F96F961-28F2-4433-A429-7B4621E3B77A"
+ENERGY_OVERLAY_ID="d3d7a0b1-b8ed-ee11-9d96-d8bbc1e12cbf"
 EXTREME_ID="B8345B57-861A-4931-815D-4B52E1C5CA23"
 FAST_ZOOM_ID="A414A437-227A-462F-9C22-6389016B192B"
 ROTATE_BLUR_ID="B493FF22-5211-4BEA-80E6-FC359AACE06F"
@@ -143,7 +144,8 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
     radial=effect["id"]==RADIAL_ID and profile in ANIMATED_PROFILES and set(data)=={12}
     parallax=effect["id"] in COMPACT_PARALLAX and profile in ANIMATED_PROFILES and set(data)=={12}
     compact=effect["id"] in (EXTREME_ID,FAST_ZOOM_ID) and profile in ANIMATED_PROFILES and set(data)=={12}
-    if not (radial or parallax or compact) and (not {3,7,12,50}<=set(data)<={3,7,12,50,130,2002} or not _guid(data[3],True)
+    overlay=effect["id"]==ENERGY_OVERLAY_ID and profile in ASSET_PROFILES and set(data)=={12}
+    if not (radial or parallax or compact or overlay) and (not {3,7,12,50}<=set(data)<={3,7,12,50,130,2002} or not _guid(data[3],True)
             or data[7]!=b"\x00" or data.get(130,b"{}")!=b"{}"):
         raise ValueError("Unknown visual effect userdata")
     info=parse_json(data[12].decode("utf-8").rstrip("\0"))
@@ -157,6 +159,11 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                   "res_type":3,"resourceRate":-1,"sale_mode":1}
         if _digest(info)!=_digest(expected) or effect["display"]!=display:
             raise ValueError("Parallax compact resource identity mismatch")
+    elif overlay:
+        expected={"id":9715818,"infoType":7,"is_custom":0,"name":"Energy_VFX_Overlay_12_16-9","related_slug":"",
+                  "res_sub_type":0,"res_type":4,"resourceRate":-1,"sale_mode":1}
+        if _digest(info)!=_digest(expected) or effect["display"]!="Energy VFX Overlay 12 16-9":
+            raise ValueError("Unknown Energy VFX overlay resource")
     elif compact:
         extreme=effect["id"]==EXTREME_ID
         expected={"id":111560 if extreme else 1856918,"infoType":7,"is_custom":0,"name":"Extreme" if extreme else "Fast_zoom",
@@ -176,7 +183,7 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
             or info["res_type"] not in ((3,) if effect.get("enable",True) else (3,4,14,34,164))
             or not isinstance(info["name"],str) or info["user_string"]!={}):
         raise ValueError("Unknown visual effect resource metadata")
-    if not (radial or parallax or compact) and not 0<len(data[50].decode("utf-8"))<=256:
+    if not (radial or parallax or compact or overlay) and not 0<len(data[50].decode("utf-8"))<=256:
         raise ValueError("Unknown visual effect display label")
     if 2002 in data and not isinstance(parse_json(data[2002].decode("utf-8").rstrip("\0")),list):
         raise ValueError("Unknown effect resource auxiliary payload")
@@ -201,6 +208,17 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                "effect_id":effect["id"],"status":"explicit-candidate-editor-parity-unverified"}
     if not candidate["enabled"]:
         return {**candidate,"native":None,"status":"explicit-disabled-effect-candidate"}
+    if overlay:
+        from . import pin
+        bindings=[f"effect-overlay:{ENERGY_OVERLAY_ID}:{kind}" for kind in ("color","alpha")]
+        if values or maps or not isinstance(assets,dict) or not set(bindings)<=set(assets):
+            raise ValueError("Energy VFX requires explicit local paired color/alpha video bindings")
+        refs=[pin(assets[k]) for k in bindings]
+        native={"optic":"pinned_video_overlay","asset":refs[0],"alpha_asset":refs[1],
+                "optic_mix":1,"clock":"clip_fraction"}
+        validate_clip_optics([native],canvas)
+        return {**candidate,"native":native,"comparison":"pinned-multilayer-overlay-native-alpha-blend-unverified-timing",
+                "asset_sha256":{key:ref["sha256"] for key,ref in zip(bindings,refs)}}
     if compact:
         def compact_value(name,lo,hi):
             v=values[name]
