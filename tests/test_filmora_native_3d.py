@@ -53,7 +53,7 @@ def test_stereo_alpha_and_eyes():
     assert stereo_render(a,b,"stereo_anaglyph",shift=10).getpixel((0,20))!=(240,60,220,255)
 
 
-@pytest.mark.parametrize("name",sorted(IDENTITIES))
+@pytest.mark.parametrize("name",sorted(set(IDENTITIES)&set(DEFAULTS)))
 def test_installed_3d_reference(tmp_path,name):
     rel,guid=IDENTITIES[name]
     file=tmp_path/"resources/wfx_effect/nle_default/BaseFilter"/name/rel

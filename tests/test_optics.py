@@ -16,13 +16,15 @@ def spec(mode, **kwargs):
         kwargs.setdefault("optic_size", 0)
     if mode in ("path_trim_stroke", "path_texture_stamps"):
         kwargs.setdefault("optic_path_spec",{"points":[[.1,.5],[.9,.5]],"closed":False})
+    if mode=="depth_path_stroke":
+        kwargs.setdefault("optic_world_path_spec",{"points":[[-2,0,0],[2,0,0]],"camera":{},"near":1,"far":40})
     return dict(
         nodes=[
             dict(id="background", type="source"),
             dict(
                 id="lens",
                 type="optical",
-                inputs=["background"] * (2 if mode in ("cube_strip","history_shutter","stereo_anaglyph","stereo_side_by_side") else 1),
+                inputs=["background"] * (2 if mode in ("cube_strip","history_shutter","stereo_anaglyph","stereo_side_by_side","depth_path_stroke") else 1),
                 optic=mode,
                 **kwargs,
             ),

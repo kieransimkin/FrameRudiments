@@ -55,7 +55,7 @@ DEFAULTS = dict(
     path_wave_amplitude=0, path_wave_cycles=3, path_wave_phase=0,
     stereo_shift_px=0, stereo_swap=0, stereo_fit=0, history_falloff=1,
     stamp_size_px=20, stamp_spacing_px=20, stamp_size_jitter=0, stamp_opacity_jitter=0,
-    stamp_angle_jitter=0, stamp_diffusion_px=0,
+    stamp_angle_jitter=0, stamp_diffusion_px=0, path_depth_bias=0,
 )
 DEFAULTS.update(dict.fromkeys(BAND_CONTROLS, 0))
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))
@@ -96,13 +96,14 @@ BOUNDS.update(
     path_trim_offset=(-1,1), path_stroke_width=(0,128),
     path_wave_amplitude=(0,128), path_wave_cycles=(0,16), path_wave_phase=(-10000,10000),
     stereo_shift_px=(-128,128), history_falloff=(0,8),
-    stamp_size_px=(1,256), stamp_spacing_px=(1,2048), stamp_angle_jitter=(0,360), stamp_diffusion_px=(0,256),
+    path_depth_bias=(0,10), stamp_size_px=(1,256), stamp_spacing_px=(1,2048), stamp_angle_jitter=(0,360), stamp_diffusion_px=(0,256),
 )
 BOUNDS.update(BAND_CONTROLS)
-FIELDS = {"optic", "optic_path_spec", "optic_stamp_seed", "optic_keys", "optic_easing", "optic_curves", "optic_hue_curves", "optic_color_wheels", "optic_zone_grade", *("optic_" + k for k in DEFAULTS)}
+FIELDS = {"optic", "optic_path_spec", "optic_stamp_seed", "optic_world_path_spec", "optic_keys", "optic_easing", "optic_curves", "optic_hue_curves", "optic_color_wheels", "optic_zone_grade", *("optic_" + k for k in DEFAULTS)}
 MODES = {
     **optical_studio.MODES,
     "transform": "scale_x scale_y angle x y",
+    "depth_path_stroke": "amount path_trim_start path_trim_end path_stroke_width path_taper_start path_taper_end path_alpha_start path_alpha_end path_depth_bias",
     "path_texture_stamps": "amount angle path_progress path_reverse path_taper_start path_taper_end path_alpha_start path_alpha_end stamp_size_px stamp_spacing_px stamp_size_jitter stamp_opacity_jitter stamp_angle_jitter stamp_diffusion_px",
     "edge_antialias": "amount size softness",
     "prism": "amount spread softness size",
@@ -195,7 +196,7 @@ def validate(c, n):
         or mode not in MODES
         or (
             not 2<=n<=9 if mode=="history_shutter" else n != 2
-            if mode in ("cube_strip","stereo_anaglyph","stereo_side_by_side")
+            if mode in ("cube_strip","stereo_anaglyph","stereo_side_by_side","depth_path_stroke")
             else n != 1 and not (n == 2 and mode in ("depth_focus", "depth_haze"))
         )
     ):
@@ -210,6 +211,10 @@ def validate(c, n):
             extra.add("optic_stamp_seed")
             from .io import integer
             integer(c.get("optic_stamp_seed",0),"stamp seed",minimum=0,maximum=2**32-1)
+    if mode=="depth_path_stroke":
+        from .depth_path import validate_world_path
+        extra={"optic_world_path_spec"}
+        validate_world_path(c.get("optic_world_path_spec"))
     if mode == "zone_grade":
         from .zone_grade import validate_zone_grade
         extra = {"optic_zone_grade"}
@@ -288,6 +293,9 @@ def render(im, c, seconds=0):
     m = c["optic"]
     if m in optical_studio.MODES:
         return optical_studio.render(im, c, float(seconds))
+    if m=="depth_path_stroke":
+        from .depth_path import render_depth_path
+        return render_depth_path(im,c["_reference"],c,lambda key:base(c,"optic_"+key))
     if m=="path_texture_stamps":
         from .path_stamps import render_path_stamps
         return render_path_stamps(im,c,lambda key:base(c,"optic_"+key))

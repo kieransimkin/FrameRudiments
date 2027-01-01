@@ -55,7 +55,7 @@ def project_plane(size,config):
     return corners.tolist()
 
 
-def project_world_points(size,points,config):
+def project_world_points(size,points,config,*,return_depth=False):
     """Project world-coordinate vertices using the native camera matrices."""
     import numpy as np
     from .gpu_spatial_backend import _look_at,_perspective
@@ -71,4 +71,5 @@ def project_world_points(size,points,config):
     if not np.isfinite(clip).all() or np.any(clip[:,3]<=.1):
         raise ValueError("Perspective geometry crosses or lies behind the near plane")
     xy=clip[:,:2]/clip[:,3,None]
-    return np.column_stack(((xy[:,0]+1)/2,(1-xy[:,1])/2))
+    projected=np.column_stack(((xy[:,0]+1)/2,(1-xy[:,1])/2))
+    return (projected,clip[:,3]) if return_depth else projected

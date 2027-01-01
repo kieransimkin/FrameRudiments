@@ -35,3 +35,21 @@ three optical recipes expose camera plane and both stereo modes for future
 gallery and project work. Actual vendor AR tracking, volume/depth occlusion,
 shader effects, camera coordinate convention and playback parity are not
 claimed.
+
+## Depth-aware 3D beam
+
+The installed Beam 3D descriptor is distinct from Beam 3D Logo and
+explicitly enables its depth texture. The generic depth_path_stroke optic
+uses a supplied world-space polyline, the existing camera projection,
+and an independent opaque grayscale depth source. Near and far are
+required camera-distance references; byte 0 means near and 255 means far,
+linear in camera Z. The projected centerline's reciprocal camera distance
+is interpolated across the screen segment before comparison, including
+after trimming. Nearer scene surfaces occlude the beam; the existing
+antialiased path coverage, width taper and alpha ramps remain in use.
+Depth bias is explicitly in camera units. Rendering is striped and
+does not infer scene depth, silently accept RGB/transparent depth, or
+pretend that screen-space width performs true volumetric rasterization.
+A separate composite node can overlay the transparent beam on video.
+Vendor depth encoding, camera convention and shader parity remain
+unverified; the reference requires calibrated native inputs.
