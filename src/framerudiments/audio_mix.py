@@ -24,6 +24,7 @@ from .wav_float_audit import FloatWav
 from .video_clip import media_offset_rational
 from .audio_effect_graph import AudioEffectGraph
 from .audio_dsp import MAX_STATE_BYTES
+from .audio_graph_visual import VisualCapture, declarations, validate_ports
 from .audio_decode import verify_decoded_audio
 
 SCHEMA = "framerudiments.audio-mix.v1"
@@ -230,8 +231,10 @@ def validate_mix(document, base):
         master = compiled.config
         if state_bytes + compiled.state_bytes > MAX_STATE_BYTES:
             raise ValueError("Audio DSP state exceeds mix memory budget")
-    return {"schema": SCHEMA, "sample_rate": rate, "channels": channels, "sample_count": count,
-            "clips": result, **({"effect_graph":master} if master is not None else {})}, sources
+    plan={"schema": SCHEMA, "sample_rate": rate, "channels": channels, "sample_count": count,
+          "clips": result, **({"effect_graph":master} if master is not None else {})}
+    declarations(plan)
+    return plan,sources
 
 
 def _pcm32(raw, width, count, channels):
@@ -347,7 +350,7 @@ def _retimed_samples_numpy(wav,clip,offset,count,output_rate):
     return out
 
 
-def _mix_block_python(plan, opened, first, stop, graphs=None, master=None):
+def _mix_block_python(plan, opened, first, stop, graphs=None, master=None, visual=None):
     channels = plan["channels"]
     result = [0] * ((stop - first) * channels)
     for clip in plan["clips"]:
@@ -388,18 +391,18 @@ def _mix_block_python(plan, opened, first, stop, graphs=None, master=None):
             scaled.append(v)
         if fx is not None:
             scaled.extend([0]*((declared_stop-b)*channels))
-            scaled = fx.process(scaled, first=a, offset=offset, rate=plan["sample_rate"])
+            scaled = fx.process(scaled, first=a, offset=offset, rate=plan["sample_rate"],visual_sink=visual.sink("clip",clip["id"]) if visual else None)
         for i, v in enumerate(scaled):
             result[dest + i] += v
     if master is not None:
-        result = master.process(result, first=first, offset=first, rate=plan["sample_rate"])
+        result = master.process(result, first=first, offset=first, rate=plan["sample_rate"],visual_sink=visual.sink("master") if visual else None)
     if min(result) < -(2**31) or max(result) > 2**31 - 1:
         raise ValueError("Audio mix would clip; explicit gain required, no normalization applied")
     return struct.pack(f"<{len(result)}i", *result)
 
-def _mix_block(plan, opened, first, stop, graphs=None, master=None):
+def _mix_block(plan, opened, first, stop, graphs=None, master=None, visual=None):
     if np is None:
-        return _mix_block_python(plan, opened, first, stop, graphs, master)
+        return _mix_block_python(plan, opened, first, stop, graphs, master, visual)
     result = np.zeros((stop - first, plan["channels"]), dtype=np.int64)
     for clip in plan["clips"]:
         begin = clip["timeline_start_sample"]
@@ -439,10 +442,10 @@ def _mix_block(plan, opened, first, stop, graphs=None, master=None):
             if declared_stop > b:
                 values = np.concatenate((values,np.zeros((declared_stop-b,plan["channels"]),dtype=np.int64)))
                 b = declared_stop
-            values = fx.process(values, first=a, offset=offset, rate=plan["sample_rate"], numpy=np)
+            values = fx.process(values, first=a, offset=offset, rate=plan["sample_rate"], numpy=np,visual_sink=visual.sink("clip",clip["id"]) if visual else None)
         result[a - first:b - first] += values
     if master is not None:
-        result = master.process(result, first=first, offset=first, rate=plan["sample_rate"], numpy=np)
+        result = master.process(result, first=first, offset=first, rate=plan["sample_rate"], numpy=np,visual_sink=visual.sink("master") if visual else None)
     if np.any(result > (2**31 - 1)) or np.any(result < -(2**31)):
         raise ValueError("Audio mix would clip; explicit gain required, no normalization applied")
     return result.astype("<i4", copy=False).tobytes()
@@ -453,6 +456,7 @@ def render_mix(document, output, *, base):
     graphs = {clip["id"]: AudioEffectGraph(clip["effect_graph"], plan["channels"], rate=plan["sample_rate"])
               for clip in plan["clips"] if "effect_graph" in clip}
     master = AudioEffectGraph(plan["effect_graph"], plan["channels"], master=True, rate=plan["sample_rate"]) if "effect_graph" in plan else None
+    visual=VisualCapture(plan) if declarations(plan) else None
     requested = Path(output).absolute()
     if requested.is_symlink():
         raise ValueError("Audio output must not be a symlink")
@@ -475,7 +479,7 @@ def render_mix(document, output, *, base):
             wav = stack.enter_context(wave.open(stream, "wb"))
             wav.setparams((plan["channels"], 4, plan["sample_rate"], plan["sample_count"], "NONE", "not compressed"))
             for first in range(0, plan["sample_count"], CHUNK):
-                wav.writeframesraw(_mix_block(plan, opened, first, min(first + CHUNK, plan["sample_count"]), graphs, master))
+                wav.writeframesraw(_mix_block(plan, opened, first, min(first + CHUNK, plan["sample_count"]), graphs, master, visual))
         for pinned, _, _, _, _ in sources.values():
             if sha256(pinned["path"]) != pinned["sha256"]:
                 raise ValueError("Audio source changed while materializing the mix")
@@ -494,6 +498,9 @@ def render_mix(document, output, *, base):
                        if any(c.get("retime",{}).get("mode")=="varispeed" for c in plan["clips"]) else {}),
                    **({"sample_rate_conversion_policy":"native-source-rate-windowed-sinc-edge-extension-v1"}
                        if any(c.get("retime",{}).get("source_rate") for c in plan["clips"]) else {})}
+        if visual is not None:
+            receipt["visual_outputs"]=visual.document()
+            validate_ports(receipt,plan)
         with receipt_path.open("x", encoding="utf-8") as handle:
             created.append(receipt_path)
             json.dump(receipt, handle, indent=2, allow_nan=False)
@@ -517,6 +524,7 @@ def verify_mix_reference(project, reference, audio_ref):
     if plan.get("sample_count") != project.audio.get("end_sample") or project.audio.get("start_sample", 0) != 0:
         raise ValueError("Audio mix receipt differs from the native programme sample extent")
     plan, sources = validate_mix(plan, Path(manifest["path"]).parent)
+    project.audio_graph_visual_outputs=validate_ports(receipt,plan)
     expected = (plan["sample_rate"], plan["channels"], 4, plan["sample_count"])
     if _header(audio_ref["path"]) != expected:
         raise ValueError("Prepared mix PCM header differs from receipt")

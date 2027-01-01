@@ -82,3 +82,61 @@ def test_master_reduces_mix_before_final_clipping(tmp_path):
 def test_invalid_graphs_fail_before_render(spec, match):
     with pytest.raises(ValueError, match=match):
         AudioEffectGraph(spec, 1)
+
+
+
+def test_visual_only_graph_branch_exact_pcm_and_bounded_causal_ports(tmp_path,monkeypatch):
+    from framerudiments.audio_graph_visual import validate_ports
+    source=pcm16(tmp_path/"source.wav",[16384]*5,rate=480)
+    fx=graph([node("sound","copy",["input"]),node("tap","gain",["input"],gain="1/2")],
+             output="sound",visual_outputs=["tap"])
+    plan=mix_plan(9,[clip("source",source,2,0,5,effect_graph=fx)],rate=480)
+    plan["effect_graph"]=graph([node("out","copy",["input"])],visual_outputs=["out"])
+    monkeypatch.setattr(audio_mix,"CHUNK",3)
+    receipt,_=audio_mix.render_mix(plan,tmp_path/"out.wav",base=tmp_path)
+    assert read32(tmp_path/"out.wav")==tuple(v<<16 for v in [0,0,16384,16384,16384,16384,16384,0,0])
+    ports=validate_ports(receipt,receipt["plan"])
+    clip_tap=ports[("clip","source","tap")]
+    assert clip_tap["peak"]==[2**29,2**29,0]
+    assert clip_tap["rms"]==[379625062,464943848,0]
+    assert ports[("master",None,"out")]["peak"]==[2**30,2**30,0]
+    monkeypatch.setattr(audio_mix,"np",None)
+    portable,_=audio_mix.render_mix(plan,tmp_path/"portable.wav",base=tmp_path)
+    assert receipt["visual_outputs"]==portable["visual_outputs"]
+    assert (tmp_path/"out.wav").read_bytes()==(tmp_path/"portable.wav").read_bytes()
+
+
+def test_visual_output_fractional_bins_and_unexposed_branch(tmp_path):
+    source=pcm16(tmp_path/"source.wav",[16384]*368,rate=44100)
+    plan=mix_plan(368,[clip("source",source,0,0,368)],rate=44100)
+    plan["effect_graph"]=graph([node("out","copy",["input"]),node("tap","copy",["input"])],output="out")
+    with pytest.raises(ValueError,match="unreachable"):
+        audio_mix.render_mix(plan,tmp_path/"bad.wav",base=tmp_path)
+    plan["effect_graph"]["visual_outputs"]=["tap"]
+    receipt,_=audio_mix.render_mix(plan,tmp_path/"valid.wav",base=tmp_path)
+    assert receipt["visual_outputs"]["ports"][0]["rms"]==[2**30]
+
+
+
+def test_visual_only_stateful_branch_continuous_and_receipt_validation(tmp_path,monkeypatch):
+    from copy import deepcopy
+    from framerudiments.audio_graph_visual import validate_ports
+    source=pcm16(tmp_path/"impulse.wav",[16384]+[0]*11,rate=480)
+    plan=mix_plan(12,[clip("source",source,0,0,12)],rate=480)
+    plan["effect_graph"]=graph([node("out","copy",["input"]),node("delay","delay",["input"],
+        duration={"samples":5},feedback="0")],output="out",visual_outputs=["delay"])
+    monkeypatch.setattr(audio_mix,"CHUNK",3)
+    a,_=audio_mix.render_mix(plan,tmp_path/"a.wav",base=tmp_path)
+    monkeypatch.setattr(audio_mix,"CHUNK",12)
+    b,_=audio_mix.render_mix(plan,tmp_path/"b.wav",base=tmp_path)
+    assert a["visual_outputs"]==b["visual_outputs"]
+    assert a["visual_outputs"]["ports"][0]["peak"]==[0,2**30,0]
+    assert read32(tmp_path/"a.wav")==read32(tmp_path/"b.wav")
+    bad=deepcopy(a)
+    bad["visual_outputs"]["ports"][0]["node"]="out"
+    with pytest.raises(ValueError,match="identity mismatch"):
+        validate_ports(bad,a["plan"])
+    bad=deepcopy(a)
+    bad["visual_outputs"]["ports"][0]["peak"].pop()
+    with pytest.raises(ValueError,match="extent mismatch"):
+        validate_ports(bad,a["plan"])

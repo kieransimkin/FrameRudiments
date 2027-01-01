@@ -35,7 +35,7 @@ class AudioEffectGraph:
     """One input, arbitrary acyclic branching, one output. No external plugins."""
 
     def __init__(self, spec, channels, *, master=False, rate=None):
-        if (not isinstance(spec, dict) or set(spec) - {"schema", "nodes", "output", "beat_clock"}
+        if (not isinstance(spec, dict) or set(spec) - {"schema", "nodes", "output", "beat_clock", "visual_outputs"}
                 or spec.get("schema") != SCHEMA or not isinstance(spec.get("nodes"), list)
                 or not 1 <= len(spec["nodes"]) <= MAX_NODES):
             raise ValueError("Invalid native audio effect graph")
@@ -111,7 +111,15 @@ class AudioEffectGraph:
             done.add(uid)
             self.order.append(uid)
 
+        visual_outputs=spec.get("visual_outputs",[])
+        if (not isinstance(visual_outputs,list) or len(visual_outputs)>16
+                or any(not isinstance(uid,str) or uid not in self.nodes for uid in visual_outputs)
+                or len(set(visual_outputs))!=len(visual_outputs)):
+            raise ValueError("Audio graph visual_outputs must name distinct existing nodes")
+        self.visual_outputs=tuple(visual_outputs)
         visit(self.output)
+        for uid in self.visual_outputs:
+            visit(uid)
         if len(self.order) != len(self.nodes):
             raise ValueError("Audio graph has unreachable nodes")
 
@@ -131,7 +139,7 @@ class AudioEffectGraph:
                 time *= PIPS_PER_BEAT
         return curve.sample(time)
 
-    def process(self, values, *, first, offset, rate, numpy=None):
+    def process(self, values, *, first, offset, rate, numpy=None, visual_sink=None):
         """Process interleaved Python PCM or a (samples, channels) NumPy block."""
         signals = {"input": values}
         channels = self.channels
@@ -203,4 +211,6 @@ class AudioEffectGraph:
                 if numpy is not None:
                     out = numpy.asarray(out, dtype=numpy.int64).reshape(-1, channels)
             signals[uid] = out
+            if visual_sink is not None and uid in self.visual_outputs:
+                visual_sink(uid,first,out,numpy)
         return signals[self.output]
