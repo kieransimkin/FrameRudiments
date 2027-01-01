@@ -88,3 +88,14 @@ def test_named_native_comparisons_use_native_geometry(tmp_path,name):
     else:
         for t in (16,18,20):
             assert samples(result,t).opacity>=0
+
+
+def test_zero_reverse_offset_is_supported_without_guessing(tmp_path):
+    path=tmp_path/"Pause.conf"
+    cv=curve("Position_x",legacy(key(0,0),key(1,.5)))
+    cv["keyFrame"]["reverseOffset"]=0.
+    path.write_text(json.dumps({"Transform":json.dumps({"paramList":[],"paramMapList":[cv]})}))
+    assert samples(plan(path,tmp_path),1).offset==(0.,0.)
+    cv["keyFrame"]["reverseOffset"]=.5
+    path.write_text(json.dumps({"Transform":json.dumps({"paramList":[],"paramMapList":[cv]})}))
+    assert inspect_motion_recipe(path) is None

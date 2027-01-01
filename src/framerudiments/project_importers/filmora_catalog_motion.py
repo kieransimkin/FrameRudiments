@@ -82,8 +82,8 @@ NAMED_RECIPES = {
     "To the Right 2": "move-right-long",
     "Up Down 1": "up-down",
     "Up Down 2": "down-up",
-    "Zoom In(motion)": "zoom-in",
-    "Zoom Out(motion)": "zoom-out",
+    "Zoom in": "zoom-in",
+    "Zoom out": "zoom-out",
     "Zoom in 1": "zoom-in",
     "Zoom in 2": "zoom-in-long",
     "Zoom in 3": "zoom-in-deep",
@@ -185,10 +185,10 @@ def _rows(rows):
             name not in CHANNELS
             or name in result
             or not isinstance(frame, dict)
-            or set(frame) - {"parameter", "offset"}
+            or set(frame) - {"parameter", "offset", "reverseOffset"}
         ):
             raise ValueError("Unmapped motion curve name")
-        if frame.get("offset", 0) != 0:
+        if frame.get("offset", 0) != 0 or frame.get("reverseOffset", 0) != 0:
             raise ValueError("Motion curve offset requires a new comparison")
         result[name] = (_parse(frame["parameter"]), Fraction(1))
     return result
