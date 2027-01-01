@@ -468,3 +468,15 @@ pinned overlay now supports the full existing native SDR colour-blend
 family while preserving its independent grayscale video matte and source
 alpha; normal/screen/multiply retain the previous exact paths. The asset
 decoder selects only visual frames and does not use audio streams.
+
+### Downloaded multi-aspect video overlays
+
+Eternal Hearts Overlay 11 and Music Visualizer Overlay 01 declare local
+16:9/9:16 and five standard aspect variants, respectively. The selected
+visual file is resolved from the exact manifest and target canvas aspect,
+never from an arbitrary filename or nearest aspect. Actual local
+video dimensions contain equal-height colour and lower luminance-matte
+planes; the existing native stacked overlay decoder checks that the
+colour half matches the declared canvas aspect. Select an explicit named
+native blend; numeric vendor selectors 100 and 101 have not been
+reconstructed. The preview uses visual frames only, with no audio access.

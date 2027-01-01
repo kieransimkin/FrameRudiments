@@ -75,6 +75,17 @@ def select_overlay_frame(color,alpha,fraction):
     return source.frame_at(fraction*extent)
 
 
+def select_single_frame(asset,layout,fraction,*,aspect=None):
+    _,source=validated_single(asset,layout)
+    if not isinstance(fraction,Fraction):
+        raise ValueError("Overlay sampling requires an exact clip fraction")
+    height=source.height//2 if layout=="stacked_vertical_color_alpha" else source.height
+    if aspect is not None and source.width*aspect[1]!=height*aspect[0]:
+        raise ValueError("Overlay colour plane does not match declared aspect")
+    extent=source.timestamps[-1]+1/source.nominal_rate
+    return source.frame_at(min(Fraction(1),max(Fraction(0),fraction))*extent)
+
+
 def select_loop_frame(asset,layout,seconds):
     _,source=validated_single(asset,layout)
     if not isinstance(seconds,Fraction):

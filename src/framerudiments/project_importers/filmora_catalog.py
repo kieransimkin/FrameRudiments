@@ -380,6 +380,13 @@ def _resource_rows(profile_root):
                 row.update(availability="downloaded-payload" if data else "downloaded-metadata",
                            local_package=str(pkg.relative_to(profile_root)).replace("\\","/"),
                            resource_version=str(obj.get("version") or "")[:64])
+                if typ==3 and data:
+                    from .filmora_catalog_assets import inspect_aspect_overlay_recipe
+                    for relative in ("Data","All/Data"):
+                        recipe=inspect_aspect_overlay_recipe(pkg/relative)
+                        if recipe is not None:
+                            row["asset_recipe"]={**recipe,"data_directory":relative}
+                            break
                 if typ in (4,83) and data:
                     from .filmora_catalog_assets import inspect_asset_recipe
                     for relative in ("Data","All/Data"):
@@ -477,7 +484,7 @@ def annotate_native_comparisons(report):
         elif row.get("asset_recipe"):
             kind=row["asset_recipe"]["kind"]
             row.update(native_status="requires-local-asset-validation",
-                       native_kind="pinned_overlay" if kind=="paired-overlay" else "pinned_lut",
+                       native_kind="pinned_overlay" if kind in ("paired-overlay","aspect-stacked-overlay") else "pinned_lut",
                        wfp_binding="registered-comparison" if identity in registered_effects else "not-observed",
                        output_parity="unverified")
         elif (row.get("resource_type")==28 and row.get("availability")=="downloaded-payload"
@@ -645,7 +652,7 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
             from .filmora_catalog_lut import builtin_lut_graph
             return builtin_lut_graph(row,install_root,profile_root)
         from .filmora_catalog_assets import native_asset_node
-        node=native_asset_node(row,progress,profile_root=profile_root,install_root=install_root,visual_controls=visual_controls)
+        node=native_asset_node(row,progress,profile_root=profile_root,install_root=install_root,visual_controls=visual_controls,canvas=canvas)
         return {"nodes":[{"id":"a","type":"source"},node],"output":"result"}
     if row["native_kind"]=="shader-motion-optical":
         style=SHADER_MOTION_COMPARISONS.get((row.get("resource_id"),row.get("slug")))
