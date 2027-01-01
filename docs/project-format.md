@@ -955,7 +955,12 @@ and `optic_zone_grade` plus amount/mix.
 ### Ordered static clip optical effects
 
 Native image/video clips accept `clip_optics`, a bounded list of up to
-16 static optical node configurations. The source colour chain and
+16 static optical node configurations. The native DAG executes them in the
+listed order for image, video, compound and adjustment clips, retaining
+the established source/canvas boundary and exact sampled animation clocks.
+Linear CPU clip graphs release consumed intermediate images after their last
+use. General forked graph execution and backend planning remain unchanged.
+The source colour chain and
 placement run first; the placed tile is expanded to an isolated transparent
 programme canvas, then the ordered optical effects run before compositing
 against lower tracks. No neighbouring track pixels are sampled by the clip.
@@ -1088,3 +1093,10 @@ PCM32 quantization. This changes pitch with speed; no pitch-preserving
 stretch or implicit source-tail padding is inferred. Source pins,
 channel layout, fades, clipping rejection and prepared output sample
 count remain part of the original mix contract.
+
+A standalone effect graph supports `type: "pinned_lut"`, exactly one RGBA
+input, `lut_asset` (path + SHA-256), `lut_encoding` (either
+`cube-3d-red-fastest` or `tiled-64-row-major-rgb`), `mix` (0–1) and normal
+output opacity. Local pins are resolved from the project and registered in the
+input ledger. This uses the existing alpha-preserving CPU LUT implementation;
+strict GPU execution refuses this node rather than claiming GPU parity.
