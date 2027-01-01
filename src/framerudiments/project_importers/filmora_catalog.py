@@ -332,7 +332,8 @@ def _builtin_groups(app_root):
                 from .filmora_utility_plugins import component_rows as utility_rows
                 from .filmora_timeline_plugins import component_rows as timeline_rows
                 from .filmora_common_plugins import component_rows as common_rows
-                components=[*component_rows(item,app_root),*background_rows(item,app_root),*utility_rows(item,app_root),*timeline_rows(item,app_root),*common_rows(item,app_root)]
+                from .filmora_ai_plugins import component_rows as ai_rows
+                components=[*component_rows(item,app_root),*background_rows(item,app_root),*utility_rows(item,app_root),*timeline_rows(item,app_root),*common_rows(item,app_root),*ai_rows(item,app_root)]
                 if components:
                     record["plugin_components"]=[c["key"] for c in components]
                     rows.extend(components)
@@ -514,6 +515,10 @@ def annotate_native_comparisons(report):
               and identity in SHADER_MOTION_COMPARISONS):
             row.update(native_status="native-comparison",native_kind="shader-motion-optical",
                        native_style=SHADER_MOTION_COMPARISONS[identity],wfp_binding="not-observed",output_parity="unverified")
+        elif row.get("ai_component_recipe"):
+            rec=row["ai_component_recipe"]
+            row.update(native_status="reference-required" if rec["reference_required"] else "requires-local-ai-component-descriptor",
+                       native_kind="native-ai-matte-component",wfp_binding="not-observed",output_parity="unverified")
         elif row.get("common_component_recipe"):
             rec=row["common_component_recipe"]
             row.update(native_status="reference-required" if rec["reference_required"] else "requires-local-common-component-descriptor",
@@ -642,11 +647,14 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
                           duration_seconds=None,start_beat=0,canvas=(1920,1080),audio_channels=2,bpm=None,visual_controls=None):
     """Generate a native EffectGraph, not a separate execution system."""
     candidates=[row for row in report.get("entries",[]) if row.get("key")==key]
-    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference","requires-local-visual-descriptor","requires-local-control-descriptor","requires-local-preset-descriptor","requires-mask-input","requires-local-nested-descriptor","requires-local-audio-transition-descriptor","requires-local-colour-preset-descriptor","requires-local-service-descriptor","requires-local-audio-visual-descriptor","requires-local-curve-descriptor","requires-local-download-control-descriptor","requires-local-download-sequence-descriptor","requires-local-plugin-descriptor","requires-local-colour-component-descriptor","requires-local-background-component-descriptor","requires-local-utility-component-descriptor","requires-local-timeline-component-descriptor","requires-local-common-component-descriptor"):
+    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference","requires-local-visual-descriptor","requires-local-control-descriptor","requires-local-preset-descriptor","requires-mask-input","requires-local-nested-descriptor","requires-local-audio-transition-descriptor","requires-local-colour-preset-descriptor","requires-local-service-descriptor","requires-local-audio-visual-descriptor","requires-local-curve-descriptor","requires-local-download-control-descriptor","requires-local-download-sequence-descriptor","requires-local-plugin-descriptor","requires-local-colour-component-descriptor","requires-local-background-component-descriptor","requires-local-utility-component-descriptor","requires-local-timeline-component-descriptor","requires-local-common-component-descriptor","requires-local-ai-component-descriptor"):
         raise ValueError("No asset-independent native catalogue comparison is registered")
     row=candidates[0]
     if type(progress) not in (int,float) or not 0<=progress<=1:
         raise ValueError("Native catalogue preview progress must be in [0,1]")
+    if row.get("native_status")=="requires-local-ai-component-descriptor":
+        from .filmora_ai_plugins import ai_graph
+        return ai_graph(row,install_root,visual_controls,source_matte)
     if row.get("native_status")=="requires-local-common-component-descriptor":
         from .filmora_common_plugins import common_graph
         return common_graph(row,install_root,visual_controls,source_matte)

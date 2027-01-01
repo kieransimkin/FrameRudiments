@@ -593,3 +593,16 @@ The graph accepts native coordinates and controls only; the proprietary encoded
 curve strings, calibration, AR/face tracking and opaque component passes are not
 interpreted. Other components remain reference-required rather than being falsely
 reported as supported. The same existing effect graph renders every comparison.
+
+### AiEffect plugin components
+
+All 27 exact installed AiEffect descriptors are independently recognized.
+Fourteen comparisons use an explicitly supplied subject, animal, skin or
+semantic-region matte (including RasterMoves segmentation output); no model
+or vendor mask is implicitly inferred. Existing matte, alpha-derived outline,
+grain, background blur and composite nodes implement the native comparisons.
+The sequence-frame comparison uses pre-positioned, same-canvas supplied
+background, behind-subject and foreground plates. Edge expansion, feather,
+colour, strength and opacity use explicit native units. Remaining proprietary
+model outputs, landmark/pose tracking and unknown passes need references.
+This is graph-level compositing support, not model-output or pixel parity.
