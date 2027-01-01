@@ -13,6 +13,7 @@ DEFAULTS = dict(
     spread=0.3,
     softness=0.2,
     size=0.5,
+    clone_count=4, clone_distance=.25, clone_scale=0,
     x=0.03,
     y=0.03,
     frequency=8,
@@ -60,6 +61,7 @@ DEFAULTS = dict(
 DEFAULTS.update(dict.fromkeys(BAND_CONTROLS, 0))
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))
 BOUNDS.update(
+    clone_count=(0,10), clone_scale=(-1,1),
     angle=(-3600, 3600),
     x=(-1, 1),
     y=(-1, 1),
@@ -122,7 +124,7 @@ MODES = {
     "channel_offset": "red_offset green_offset blue_offset",
     "mini_zoom": "amount",
     "pulse_zoom": "amount frequency phase",
-    "perspective_clone": "size",
+    "perspective_clone": "size clone_count clone_distance clone_scale",
     "retro": "x y",
     "shake": "x y frequency phase",
     "phase_shake": "x y angle frequency phase",
@@ -459,11 +461,18 @@ def render(im, c, seconds=0):
     elif m == "sway":
         out = affine(1 + 0.25 * a, 0, a * 0.09 * math.sin(t * 3), a * 0.09 * math.sin(t * 6))
     elif m == "perspective_clone":
-        out = im.convert("RGBA")
-        for i in range(1, 5):
-            z = (0.35 + 0.6 * v("size")) ** i
-            out = Image.alpha_composite(out, affine(z, 0, 0.25 * (1 - z)).convert("RGBA"))
-        out = out.convert("RGBa")
+        count=round(v("clone_count"))
+        scale=(.65+.3*v("clone_scale")) if "optic_clone_scale" in c else (.35+.6*v("size"))
+        distance=v("clone_distance")
+        out=im.convert("RGBA")
+        for i in range(1,count+1):
+            z=scale**i
+            with affine(z,0,distance*(1-z)) as warped, warped.convert("RGBA") as plate:
+                combined=Image.alpha_composite(out,plate)
+            out.close()
+            out=combined
+        with out:
+            out=out.convert("RGBa")
     elif m == "ghost":
         out = Image.blend(src, affine(1, 0, x, y), a)
     elif m == "channel_offset":

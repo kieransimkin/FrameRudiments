@@ -24,6 +24,10 @@ GLOW_ID="25E4478A-C617-4c60-B95A-F378D2923E17"
 HALATION_ID="7F4D5B7E-E11E-428E-BF51-2945B49C695E"
 SHINE_ID="18627CF6-C351-428C-9086-AED900E8B8AC"
 MOTION_BLUR_ID="6B22A29D-97F8-45FB-8CF2-BD15F4BB4582"
+PERSPECTIVE_CLONE_ID="92DAB1C3-67B7-4676-9F17-DF545E4D629A"
+RGB_EDGE_SHAKE_ID="21DA7D1F-0E01-4DC4-B35A-E817D8AEB1E3"
+GLITCH16_ID="A4635720-9564-47AC-84D4-AC418664AA4D"
+S_SHAPE_ID="47B27EBF-E500-46C3-9ABD-5C1D25482989"
 PSYCHEDELIC_GLITCH_ID="429EF8B5-CFBB-486D-8130-1CEAE70ACFFC"
 UNDERGROUND_PRISM_ID="BEDB35AF-E8AE-4741-89C5-7C1D845C19C1"
 CHROMATIC_ZOOM_ID="3A78057A-3398-474F-A29D-827428A37C06"
@@ -146,6 +150,10 @@ IDENTITIES={HUE_ID:("HueShift",38919,"Hue_Shift"),RGB_ID:("RGB Split",1872806,"R
             HALATION_ID:("Halation",34845674,"Halation"),
             SHINE_ID:("Shine Flare 01",59302070,"Shine_Flare_1"),
             MOTION_BLUR_ID:("Motion Blur",1849514,"Motion_Blur"),
+            PERSPECTIVE_CLONE_ID:("Perspective Clone",59927590,"Perspective_Clone"),
+            RGB_EDGE_SHAKE_ID:("RGB Edge Shake",14871154,"RGB_Edge_Shake"),
+            GLITCH16_ID:("Glitch Effect 16",1459046,"Glitch_Effect_16"),
+            S_SHAPE_ID:("S-shape Camera Motion",15570194,"S_shape_Camera_Motion_131932"),
             UNDERGROUND_PRISM_ID:("Underground Prism",1873338,"Underground_Prism_870106"),
             CHROMATIC_ZOOM_ID:("Chromatic_Zoom",1300092,"4_Chromatic_Zoom"),
             TV_WALL_ID:("TVWall",111665,"TVwall"),
@@ -595,6 +603,49 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         value("zoom",3,0,10)
         value("downsampleRatio",5,1,16)
         return {**candidate,"native":None,"comparison":"explicit-zero-alpha-clone-comparison"}
+    elif eid in (PERSPECTIVE_CLONE_ID,RGB_EDGE_SHAKE_ID,GLITCH16_ID,S_SHAPE_ID) and profile in ANIMATED_PROFILES:
+        clone=eid==PERSPECTIVE_CLONE_ID
+        rgb=eid==RGB_EDGE_SHAKE_ID
+        glitch=eid==GLITCH16_ID
+        marker={PERSPECTIVE_CLONE_ID:b"{12A57E25-C6A5-4513-9451-DA3578EBC5F5}",
+                RGB_EDGE_SHAKE_ID:b"{A385B598-259C-44dc-97D5-D31F96E01E61}",
+                GLITCH16_ID:b"{379B986C-E455-4034-A92A-D96ABC425EDA}",
+                S_SHAPE_ID:b"{EEC2DE28-2C0A-422d-A55D-492F04BA3E26}"}[eid]
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":0 if glitch else 1,
+                  "source":0 if clone or rgb else 5,"res_sub_type":0,"res_type":3,"related_slug":"",
+                  "name":name,"resourceRate":-1 if clone else 6,"user_string":{}}
+        if not rgb:
+            expected["smart_res_relative_path"]=""
+        if set(data)!={3,7,12,50} or _digest(info)!=_digest(expected) or data[3]!=marker.ljust(64,b"\0") or data[50]!=display.encode():
+            raise ValueError("Unknown matched camera motion/glitch resource")
+        if clone:
+            if set(values)!={"Opacity","Distance","Amount","PerspectiveScale"}:
+                raise ValueError("Unknown Perspective Clone controls")
+            native={"optic":"perspective_clone","optic_mix":value("Opacity",5,0,100)/100,
+                    "optic_clone_distance":value("Distance",3,0,1),"optic_clone_count":value("Amount",5,0,10),
+                    "optic_clone_scale":value("PerspectiveScale",3,-100,100)/100}
+            bindings={"PerspectiveScale":("optic_clone_scale",3,Fraction(1,100)),"Distance":("optic_clone_distance",3,Fraction(1)),
+                      "Opacity":("optic_mix",5,Fraction(1,100))}
+            candidate["comparison"]="native-bounded-perspective-clone-with-authored-scale-distance-and-count-not-vendor-shader"
+        elif glitch:
+            if set(values)!={"speed","strength"} or maps:
+                raise ValueError("Unknown Glitch Effect 16 controls")
+            native={"optic":"signal","phase_clock":"source","phase_rate":value("speed",3,.001,10),
+                    "optic_amount":value("strength",3,.001,10)/10}
+            candidate["comparison"]="native-signal-displacement-speed-and-normalized-strength-not-vendor-shader"
+        else:
+            if values or maps:
+                raise ValueError("Unknown authored default camera-motion controls")
+            if rgb:
+                defaults={"Speed":50,"RGB":50,"Edge":50,"Opacity":100}
+                stages=[{"optic":"phase_shake","phase_clock":"source","optic_frequency":.5,"optic_x":.025,"optic_y":.025,"optic_angle":0},
+                        {"optic":"rgb_split","optic_spread":.5},{"optic":"outline","optic_amount":.5}]
+            else:
+                defaults={"Blur":100,"Speed":50}
+                stages=[{"optic":"sway","phase_clock":"source","phase_rate":.5,"optic_amount":.75},
+                        {"optic":"directional","optic_amount":1,"optic_angle":0}]
+            native={"optic":"sequence","stages":stages}
+            candidate.update(comparison_defaults=defaults,comparison="native-source-clock-camera-and-post-effects-not-vendor-shader")
     elif eid in (UNDERGROUND_PRISM_ID,CHROMATIC_ZOOM_ID) and profile in ANIMATED_PROFILES:
         prism=eid==UNDERGROUND_PRISM_ID
         expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":1 if prism else 0,

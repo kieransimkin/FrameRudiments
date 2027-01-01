@@ -14,11 +14,12 @@ from .transforms import MAX_TRANSFORM_PIXELS
 STATIC_MODES = {"hue","hue_shift","rgb_split","channel_offset","highlight","halation","tinted_halation","zoom_blur",
                 "spin_blur","radial_spin_blur","directional","drawing_blur","mini_zoom","color_correction",
                 "tone_curves","hue_curves","color_wheels","zone_grade","sharpen","transform","channel_blur","pulse_blur","shine_flare","mirror_repeat_2x2",
-                "expose","blue_tint","chromatic_zoom","gradient","tile","auto_levels","rainbow","prism"}
+                "expose","blue_tint","chromatic_zoom","gradient","tile","auto_levels","rainbow","prism","perspective_clone","outline"}
 # These existing native optics interpret optic_phase as elapsed time. Preserve
 # the declared clip/timeline clock exactly rather than invent a periodic wrap.
 ELAPSED_PHASE_MODES={"sound_wave","afterglow","colour_bands","audio_bars","plexus"}
-TEMPORAL_MODES={"light_beam","pulse_zoom","phase_shake","waves"}|ELAPSED_PHASE_MODES
+PHASE_RATE_MODES={"signal":tau/8,"sway":tau/3}
+TEMPORAL_MODES={"light_beam","pulse_zoom","phase_shake","waves"}|ELAPSED_PHASE_MODES|PHASE_RATE_MODES.keys()
 
 
 class ClipOpticalStack:
@@ -98,7 +99,7 @@ class ClipOpticalStack:
                 self.stages.append((stage,None,{},None,None))
                 continue
             if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES|TEMPORAL_MODES
-                    or set(stage)-optics.FIELDS-{"animation","audio_drive","phase_clock"} or stage.get("optic_keys") or stage.get("optic_easing")):
+                    or set(stage)-optics.FIELDS-{"animation","audio_drive","phase_clock","phase_rate"} or stage.get("optic_keys") or stage.get("optic_easing")):
                 raise ValueError("Clip optics require a static supported optical mode and explicit animation clock")
             phase_clock=stage.get("phase_clock")
             if stage["optic"] in TEMPORAL_MODES:
@@ -106,8 +107,14 @@ class ClipOpticalStack:
                     raise ValueError("Clip temporal optic requires an explicit phase clock")
             elif "phase_clock" in stage:
                 raise ValueError("Phase clock is unsupported for this optical mode")
-            base={k:v for k,v in stage.items() if k not in ("animation","audio_drive","phase_clock")}
+            if "phase_rate" in stage:
+                if (stage["optic"] not in PHASE_RATE_MODES or type(stage["phase_rate"]) not in (int,float)
+                        or not isfinite(stage["phase_rate"]) or not 0<=stage["phase_rate"]<=100):
+                    raise ValueError("Invalid explicit phase rate for optical mode")
+            base={k:v for k,v in stage.items() if k not in ("animation","audio_drive","phase_clock","phase_rate")}
             optics.validate(base,1)
+            if stage["optic"] in PHASE_RATE_MODES:
+                base["phase_rate"]=stage.get("phase_rate",1)
             animation=stage.get("animation")
             clock=None
             curves={}
@@ -227,7 +234,7 @@ class ClipOpticalStack:
             else:
                 time=clip_animation_time(clock,clip_clock,source_time,ctx) if clock else None
                 side=clip_animation_side(clock,clip_clock,ctx) if clock else "right"
-            sampled={**base,**{k:float(curve.sample(time,side=side)) for k,curve in curves.items()}}
+            sampled={**{k:v for k,v in base.items() if k!="phase_rate"},**{k:float(curve.sample(time,side=side)) for k,curve in curves.items()}}
             if driver is not None:
                 motion,channels,axis,interval,power,driver_clock=driver
                 if motion is None:
@@ -254,6 +261,8 @@ class ClipOpticalStack:
                     sampled["optic_phase"]=float(cycles%1)
                 elif base["optic"]=="pulse_zoom":
                     sampled["optic_phase"]=(float(phase_time)*optics.base(sampled,"optic_frequency"))%1
+                elif base["optic"] in PHASE_RATE_MODES:
+                    sampled["optic_phase"]=float(phase_time*Fraction(str(base["phase_rate"])))%PHASE_RATE_MODES[base["optic"]]
                 elif base["optic"] in ELAPSED_PHASE_MODES:
                     phase=float(phase_time)
                     optics.checked("optic_phase",phase)
