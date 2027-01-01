@@ -6059,3 +6059,66 @@ def test_dmitri_subject_outline_keyed_native_clip(tmp_path,family):
                 assert image.getpixel((11,16))!=(0,0,0)
     finally:
         comp.close()
+
+
+def test_filmora_morph_coverage_graph_and_native_clip(tmp_path):
+    from fractions import Fraction
+    from framerudiments.effect_graph import EffectGraph
+    from framerudiments.source_dissolves import SourceDissolves
+    from framerudiments.project_importers import filmora_transitions as tr
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    eid="332477CB-A441-4b5d-A2D4-BF842B7298B2"
+    display,style,variants=tr.DMITRI_OPTICAL_RESOURCES[eid]
+    direction,marker,resource=variants[0]
+    q=transition_payload(eid,display,direction,marker,resource,0,800000)
+    clip={"tlBegin":0,"tlEnd":800000,"postTransition":q}
+    candidate=tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000)
+    assert candidate["optical_edges"][0]["style"]=="coverage_morph"
+    with Image.new("RGBA",(32,32)) as a,Image.new("RGBA",(32,32)) as b:
+        a.paste("red",(2,8,10,24))
+        b.paste("blue",(22,8,30,24))
+        spec={"nodes":[{"id":"a","type":"source"},{"id":"b","type":"source"},
+                       {"id":"m","type":"transition","inputs":["a","b"],"transition_style":style,"progress":.5}],"output":"m"}
+        graph=EffectGraph(spec)
+        with graph.render({"a":a,"b":b}) as mid:
+            assert mid.getpixel((5,16))[3]==mid.getpixel((26,16))[3]==0
+            assert mid.getpixel((16,16))[3]==255
+        with SourceDissolves.blend(a,b,Fraction(0),style) as first,SourceDissolves.blend(a,b,Fraction(1),style) as last:
+            assert first.tobytes()==a.tobytes() and last.tobytes()==b.tobytes()
+    original,media=fixture(tmp_path)
+    with Image.new("RGBA",(32,32)) as still:
+        still.paste((255,0,0,255),(4,4,28,28))
+        still.save(media["image"])
+    source=tmp_path/"morph.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0]["postTransition"]=q
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    plan=importer_for(source).compile(source,media,transition_profile=tr.OPTICAL_PROFILE)
+    assert not plan.blockers,plan.blockers
+    out=tmp_path/"morph-native"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((5,16))==((0,0,0) if n else (255,0,0))
+                assert image.getpixel((16,16))[0]>100
+            assert comp.frame_reports()["filmora-clip-0"]["source_dissolve"]["style"]==style
+    finally:
+        comp.close()
+
+
+def test_native_opaque_morph_aligns_reliably_identifiable_subjects():
+    from framerudiments.effect_graph_morph import coverage_morph
+    with Image.new("RGBA",(32,32),"black") as a,Image.new("RGBA",(32,32),"black") as b:
+        a.paste("red",(2,8,10,24))
+        b.paste("blue",(22,8,30,24))
+        with coverage_morph(a,b,.5) as mid:
+            assert mid.getpixel((5,16))[:3]==mid.getpixel((26,16))[:3]==(0,0,0)
+            assert mid.getpixel((16,16))[0]>100 and mid.getpixel((16,16))[2]>100

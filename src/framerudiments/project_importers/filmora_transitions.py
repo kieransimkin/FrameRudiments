@@ -121,6 +121,8 @@ OPTICAL_RESOURCES={
 # Explicit observed Dmitri resource versions, exact paired marker and direction.
 # Native named optical comparisons only; no vendor shader is reproduced.
 DMITRI_OPTICAL_RESOURCES={
+    "332477CB-A441-4b5d-A2D4-BF842B7298B2":("morph","coverage_morph",[
+        (2,b"{4306EC88-758D-459f-8CCC-F628E58A0A53}",_resource(39181,"Morph",sale=0,source=0,rate=-1))]),
     "C7C1627B-49C1-4863-B17F-A5D3DBD1FCDB":("Dissolve 02","soft_dissolve",[(2,b"{5AAFD23F-3C4D-4663-8E3C-5521247DEC1E}",_resource(1479502,"Dissolve_02",sale=1,source=5,rate=6))]),
     "8E84F124-DC5B-475B-A8B8-518393DB1AE4":("Fade Dissolve Up","rise_dissolve",[
         (1,b"{128B5D6F-4308-49e7-BEDA-8CBD60D6405C}",_resource(15734546,"Fade_Dissolve_Up",sale=1,source=0,rate=-1,sub=201)),
