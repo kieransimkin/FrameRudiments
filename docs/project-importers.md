@@ -563,6 +563,27 @@ observed constants. All 86 actual AdjustColor payloads now pass an
 explicit candidate, but other Color effects and full editor parity
 remain unresolved.
 
+### RGBY tonal Bezier curves
+
+`--tone-curve-profile rgby-bezier-luma` maps the separate observed
+rgbcurve effect's twelve named string arrays (four knot lists and
+paired cubic controls) to reusable native SDR tone curves.
+Rational tokens preserve the original decimal precision, including
+19-place controls, and the original effect payload SHA-256 is recorded.
+Wondershare [identifies Y as luminance](https://filmora.wondershare.com/video-editing-tips/color-grading-and-correction-in-video.html);
+the native candidate uses encoded Rec.709 luma delta followed by
+individual RGB curves. The exact editor spline/colour-space/order still
+requires output comparison. Native point counts, bounds and monotone
+input coordinates are verified, endpoint values are clamped, and
+unrecognized effects remain blocked. A Color chain containing only
+AdjustColor then rgbcurve (or either alone) can map to the native
+pipeline; reverse or extra active effects are not silently reordered.
+The separate CurveColor effect is not this schema and remains unmapped.
+
+All 39 actual rgbcurve payloads in the two test projects have candidate
+mappings: 201 segments and 357 independently checked exact knot values.
+Other active effects in their chains still prevent full clip conversion.
+
 ## Sources and limits
 
 - Wondershare, [Create New Filmora Project](https://filmora.wondershare.com/guide/create-a-project.html):

@@ -62,7 +62,7 @@ BOUNDS.update(
     black_level=(-1, 1),
 )
 BOUNDS.update(BAND_CONTROLS)
-FIELDS = {"optic", "optic_keys", "optic_easing", *("optic_" + k for k in DEFAULTS)}
+FIELDS = {"optic", "optic_keys", "optic_easing", "optic_curves", *("optic_" + k for k in DEFAULTS)}
 MODES = {
     **optical_studio.MODES,
     "transform": "scale_x scale_y angle x y",
@@ -151,7 +151,11 @@ def validate(c, n):
     ):
         raise ValueError("invalid optical node")
     active = targets(mode)
-    if set(c) - active - {"id", "type", "inputs", "optic", "optic_keys", "optic_easing"}:
+    extra = {"optic_curves"} if mode == "tone_curves" else set()
+    if mode == "tone_curves" and "optic_curves" in c:
+        from .tone_curves import validate_tone_curves
+        validate_tone_curves(c["optic_curves"])
+    if set(c) - active - {"id", "type", "inputs", "optic", "optic_keys", "optic_easing"} - extra:
         raise ValueError("invalid optical parameter")
     for k in active:
         checked(k, base(c, k))

@@ -1807,3 +1807,80 @@ def test_filmora_color_curve_rejects_unmapped_values(variant):
     effect["paramMapList"]=[row]
     with pytest.raises(ValueError):
         color_candidate(effect,profile=ANIMATED_PROFILE)
+
+
+def rgb_curve_fields():
+    from copy import deepcopy
+    fields = global_color_fields()
+    effect=deepcopy(fields["effectChainList"][0]["effectList"][0])
+    effect.update(id="0FDB786D-A9A9-4ED7-9964-AC6954FB441A",display="rgbcurve")
+    params=[]
+    for prefix in "rgby":
+        end=.5 if prefix=="r" else 1
+        for suffix,points in (("Knots",[(0,0),(1,end)]),
+                              ("Knot_First_Controls",[(1/3,end/3)]),
+                              ("Knot_Second_Controls",[(2/3,end*2/3)])):
+            params.append({"name":prefix+suffix,"fxParam":{"paramType":6,"unValue":json.dumps(
+                [{"_time":x,"_value":y} for x,y in points])}})
+    effect["paramList"]=params
+    fields["effectChainList"][1]["effectList"].append(effect)
+    return fields
+
+
+@pytest.mark.parametrize("kind",["image","video"])
+def test_filmora_rgb_curve_order_through_native_clip(tmp_path,kind):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+
+    original,media=fixture(tmp_path)
+    with Image.new("RGB",(32,32),(100,100,100)) as image:
+        if kind=="image":
+            image.save(media["image"])
+        else:
+            try:
+                ffmpeg,_=binaries()
+            except ValueError:
+                pytest.skip("FFmpeg and FFprobe required")
+            media["image"]=tmp_path/"rgbcurve.mkv"
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32",
+                            "-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",str(media["image"])],
+                           input=image.tobytes()*3,check=True,timeout=30)
+    source=tmp_path/"curve.wfp"
+    with ZipFile(original) as src, ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(rgb_curve_fields())
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,color_profile="global-sdr-controls").blockers
+    plan=adapter.compile(source,media,color_profile="global-sdr-controls",tone_curve_profile="rgby-bezier-luma")
+    assert not plan.blockers
+    out=tmp_path/"curve-native"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((5,5))[:3]==(89,178,178)
+                assert "red" in comp.frame_reports()["filmora-clip-0"]["source_tone_curves"]["channels"]
+    finally:
+        comp.close()
+
+
+def test_filmora_bezier_curve_rejects_unknown_order_or_parameters():
+    from framerudiments.project_importers.filmora_basic import default_basic_candidate
+    from framerudiments.project_importers.filmora_rgbcurve import rgb_curve_candidate
+    fields=rgb_curve_fields()
+    effects=fields["effectChainList"][1]["effectList"]
+    effects.reverse()
+    with pytest.raises(ValueError,match="order"):
+        default_basic_candidate(fields,color_profile="global-sdr-controls",tone_curve_profile="rgby-bezier-luma")
+    curve=effects[0]
+    curve["paramList"][0]["fxParam"]["unValue"]='[{"_time":0,"_value":0},{"_time":0,"_value":1}]'
+    with pytest.raises(ValueError,match="monotone"):
+        rgb_curve_candidate(curve)
