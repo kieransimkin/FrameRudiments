@@ -395,6 +395,27 @@ not exact decoded parity.
 5. Add real editor-generated fixture qualification to Windows CI or an
    authorized Filmora host, and extend the registry to additional editors.
 
+### Explicit short audio-tail and muted-track candidates
+
+`convert --audio-tail-silence` permits a verified uncompressed PCM16/24/32
+source to end at most 100 ms before its authored, sample-exact 1x trim.
+The original timeline boundary is retained, and just the missing tail is
+filled with silence. A conflicting floating-point speed end is accepted
+only when it agrees with the verified source extent within 1 ms;
+the start offset and unit-speed curve must still agree exactly under the
+existing clock rules. Actual source extent, checksum, and appended
+sample count are recorded; padding is never implicit. Real-project
+inspection found one mastered source ending 566 samples (about 12.8 ms)
+before its authored trim. This is a candidate mapping, not proof of
+the editor's export semantics.
+
+`convert --omit-muted-audio` avoids opening or pinning explicitly muted
+audio tracks' clips when their track, route, clocks and effect defaults
+are established neutral candidates. The original source inventory is
+retained and excluded clip coordinates and UUIDs are recorded. Active or
+unknown settings still block conversion. Neither option certifies full
+editor parity, enables sample rounding, or changes the strict default.
+
 ## Sources and limits
 
 - Wondershare, [Create New Filmora Project](https://filmora.wondershare.com/guide/create-a-project.html):

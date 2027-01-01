@@ -370,7 +370,8 @@ class FilmoraImporter:
         result = stack_evidence(matches[0], Fraction(*rows[0]["fps"]), frame, TICKS)
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
-    def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False):
+    def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
+                audio_tail_silence=False, omit_muted_audio=False):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -383,6 +384,10 @@ class FilmoraImporter:
             return blocked("Unknown explicit still fit profile")
         if type(numeric_zero_normal) is not bool:
             return blocked("Numeric zero blend candidate must be explicitly boolean")
+        if type(audio_tail_silence) is not bool or type(omit_muted_audio) is not bool:
+            return blocked("Audio candidate policies must be explicitly boolean")
+        inv["audio_tail_silence_candidate"] = audio_tail_silence
+        inv["omit_muted_audio_candidate"] = omit_muted_audio
         inv["numeric_zero_normal_candidate"] = numeric_zero_normal
         inv["still_fit_candidate"] = still_fit
         if len(timelines) != 1:
@@ -410,6 +415,8 @@ class FilmoraImporter:
         audio_profiles = []
         track_profiles = []
         excluded_tracks = []
+        excluded_audio = []
+        audio_tails = []
         tracks = timelines[0]["trackInfos"]
         for track_index, track in enumerate(tracks):
             kind = track.get("trackType")
@@ -447,13 +454,22 @@ class FilmoraImporter:
                         return blocked(f"Visual clip profile blocked: {exc}")
                 else:
                     try:
-                        unit_clip_clock(clip, TICKS)
                         audio_profile = audio_defaults_candidate(clip, timelines[0]["timelineId"])
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         return blocked(f"Audio clip profile blocked: {exc}")
                     audio_profiles.append({"track_index": track_index, "clip_index": clip_index, **audio_profile})
                 source_id = clip.get("sourceUuid")
-                if not isinstance(source_id, str) or source_id not in media:
+                if not isinstance(source_id, str) or not source_id:
+                    return blocked("Invalid source UUID")
+                if kind == 2 and muted and omit_muted_audio:
+                    try:
+                        unit_clip_clock(clip, TICKS)
+                    except (ValueError, TypeError, KeyError, OverflowError) as exc:
+                        return blocked(f"Muted audio clock blocked: {exc}")
+                    excluded_audio.append({"track_index": track_index, "clip_index": clip_index,
+                                           "source_uuid": source_id, "reason": "explicit-muted-neutral-audio-track"})
+                    continue
+                if source_id not in media:
                     return blocked("Explicit local media mapping required for every used source UUID")
                 if source_id not in pinned_media:
                     pinned_media[source_id] = pin(media[source_id])
@@ -511,10 +527,34 @@ class FilmoraImporter:
                 else:
                     if Path(ref["path"]).suffix.lower() != ".wav":
                         return blocked("Neutral audio mix requires checksum-pinned PCM WAV sources")
-                    audio.append((begin, end, trim, out, ref, muted))
+                    try:
+                        tail = None
+                        if audio_tail_silence:
+                            with wave.open(ref["path"], "rb") as stream:
+                                rate = stream.getframerate()
+                                start_sample = sample_position(trim, TICKS, rate)
+                                end_sample = sample_position(out, TICKS, rate)
+                                available = stream.getnframes()
+                                if end_sample > available:
+                                    if (stream.getcomptype() != "NONE" or stream.getsampwidth() not in (2, 3, 4)
+                                            or start_sample >= available or end_sample - available > rate // 10):
+                                        return blocked("PCM source tail exceeds bounded verified silence policy")
+                                    tail = Fraction(available, rate)
+                                    audio_tails.append({"track_index": track_index, "clip_index": clip_index,
+                                                        "source_uuid": source_id, "source_sha256": ref["sha256"],
+                                                        "actual_source_samples": available, "sample_rate": rate,
+                                                        "requested_end_sample": end_sample,
+                                                        "silence_samples": end_sample - available,
+                                                        "policy": "explicit-short-source-tail-silence-candidate"})
+                        unit_clip_clock(clip, TICKS, pcm_tail_end=tail)
+                    except (ValueError, KeyError, TypeError, OverflowError, wave.Error, OSError, EOFError) as exc:
+                        return blocked(f"Audio clip clock blocked: {exc}")
+                    audio.append((begin, end, trim, out, ref, muted, tail is not None))
         inv["project_profile_candidate"]["tracks"] = track_profiles
         inv["project_profile_candidate"]["excluded_tracks"] = excluded_tracks
         inv["project_profile_candidate"]["audio_clips"] = audio_profiles
+        inv["project_profile_candidate"]["excluded_audio_clips"] = excluded_audio
+        inv["project_profile_candidate"]["audio_tail_silence"] = audio_tails
         if not video:
             return blocked("Native programme needs visual clips")
         overlaps = visual_overlap_counts([(begin, track, end) for begin, end, track, _, _ in video])
@@ -559,7 +599,7 @@ class FilmoraImporter:
                 audio_doc["source"] = audio[0][4]
             else:
                 clips = []
-                for i, (begin, end, trim, out, ref, muted) in enumerate(audio):
+                for i, (begin, end, trim, out, ref, muted, tail_silence) in enumerate(audio):
                     start = sample_position(begin, TICKS, sample_rate)
                     stop = sample_position(end, TICKS, sample_rate)
                     source_start = sample_position(trim, TICKS, sample_rate)
@@ -568,7 +608,8 @@ class FilmoraImporter:
                         return blocked("Audio trim does not preserve exact 1x sample duration")
                     clips.append({"id": f"filmora-audio-{i}", "source": ref,
                                   "timeline_start_sample": start, "source_start_sample": source_start,
-                                  "sample_count": stop - start, "mute": muted})
+                                  "sample_count": stop - start, "mute": muted,
+                                  "source_tail_silence": tail_silence})
                 audio_mix, _ = validate_mix({"schema": AUDIO_MIX_SCHEMA, "sample_rate": sample_rate,
                                              "sample_count": sample_count, "channels": channels,
                                              "clips": clips}, Path(source).resolve().parent)
