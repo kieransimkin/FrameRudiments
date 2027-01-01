@@ -113,19 +113,21 @@ class ClipOpticalStack:
             audio=stage.get("audio_drive")
             driver=None
             if audio is not None:
-                if (not isinstance(audio,dict) or audio.get("clock")!="programme" or not isinstance(audio.get("motion"),dict)
+                if (not isinstance(audio,dict) or audio.get("clock") not in ("programme","motion") or not isinstance(audio.get("motion"),dict)
                         or not isinstance(audio.get("channels"),dict) or not audio["channels"]
                         or set(audio["channels"])-(optics.targets(base["optic"])-{"opacity"})
                         or set(audio["channels"]) & set(curves)):
                     raise ValueError("Invalid clip optical audio binding or conflicting animation")
                 kind=audio["motion"].get("kind")
                 if kind=="audio-graph":
+                    if audio["clock"]!="programme":
+                        raise ValueError("Audio graph input requires programme clock")
                     from .audio_graph_visual import AudioGraphMotion,motion_key
                     if set(audio)-{"input_range","input_power"}!={"clock","motion","axis","channels"} or audio["axis"] not in AudioGraphMotion.value_dimensions:
                         raise ValueError("Invalid clip optical audio-graph axis or fields")
                     motion_key(audio["motion"])
                     motion=AudioGraphMotion(audio["motion"],project) if project is not None else None
-                elif kind=="analysis":
+                elif kind=="analysis" and audio["clock"]=="programme":
                     from .music_motion import AnalysisMotion
                     from .io import file_ref
                     if set(audio)-{"input_range","input_power"}!={"clock","source","motion","channels"}:
@@ -136,6 +138,20 @@ class ClipOpticalStack:
                     motion=AnalysisMotion(audio["motion"], project.base if project is not None else Path.cwd())
                     if project is not None:
                         project.ref(audio["motion"]["file"])
+                elif audio["clock"]=="motion" and kind in ("named","table","recording","match","composite","beat-envelope",
+                                                           "analysis","peak-envelope","motion-peaks"):
+                    from .motion import Motion
+                    axis=audio.get("axis",0)
+                    if (set(audio)-{"input_range","input_power","axis"}!={"clock","motion","channels"}
+                            or not isinstance(axis,(str,int)) or isinstance(axis,bool) or isinstance(axis,int) and axis<0):
+                        raise ValueError("Invalid clip optical native motion axis or fields")
+                    motion=Motion(audio["motion"],project.base,project.clock) if project is not None else None
+                    if motion is not None:
+                        dims=motion.value_dimensions
+                        if not (axis in dims if isinstance(axis,str) else axis<len(dims)):
+                            raise ValueError("Unknown clip optical motion axis")
+                        for ref in motion.files:
+                            project.ref(ref)
                 else:
                     raise ValueError("Unknown clip optical audio binding motion")
                 for name,endpoints in audio["channels"].items():
@@ -152,7 +168,7 @@ class ClipOpticalStack:
                 power=audio.get("input_power",1)
                 if type(power) not in (int,float) or not isfinite(power) or not .1<=power<=4:
                     raise ValueError("Invalid audio response power")
-                driver=(motion,audio["channels"],audio.get("axis"),interval,power)
+                driver=(motion,audio["channels"],audio.get("axis",0) if audio["clock"]=="motion" else audio.get("axis"),interval,power,audio["clock"])
             if phase_clock and ("optic_phase" in curves or driver and "optic_phase" in driver[1]):
                 raise ValueError("Phase clock conflicts with an explicit phase driver")
             if base["optic"]=="pulse_zoom" and ("optic_frequency" in curves or driver and "optic_frequency" in driver[1]):
@@ -194,10 +210,13 @@ class ClipOpticalStack:
                 side=clip_animation_side(clock,clip_clock,ctx) if clock else "right"
             sampled={**base,**{k:float(curve.sample(time,side=side)) for k,curve in curves.items()}}
             if driver is not None:
-                motion,channels,axis,interval,power=driver
+                motion,channels,axis,interval,power,driver_clock=driver
                 if motion is None:
-                    raise ValueError("Clip optical audio graph must bind to the prepared project mix")
-                if axis is not None:
+                    raise ValueError("Clip optical motion/audio driver must bind to the prepared project")
+                if driver_clock=="motion":
+                    index=motion.value_dimensions.index(axis) if isinstance(axis,str) else axis
+                    value=(motion.values(ctx.source_seconds,continuous_beat=ctx.beat)[index]+1)/2
+                elif axis is not None:
                     value=(motion.values_at_context(ctx)[motion.value_dimensions.index(axis)]+1)/2
                 else:
                     value=0 if all(motion.silent) else (motion.values(ctx.output_seconds)[0]+1)/2
