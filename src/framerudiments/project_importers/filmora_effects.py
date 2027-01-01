@@ -29,6 +29,11 @@ MINI_ZOOM_ID="62E232DB-69FE-4132-85BF-98641F844BC9"
 PARALLAX_OUT_ID="26A8B776-861B-4783-9F30-CE2B388A5CB7"
 HIGHLIGHT_GLOW_ID="57AA3F05-D0BF-4664-8EA8-DC50AF202C36"
 PSYCHEDELIC_WAVES_ID="0F96F961-28F2-4433-A429-7B4621E3B77A"
+EXTREME_ID="B8345B57-861A-4931-815D-4B52E1C5CA23"
+FAST_ZOOM_ID="A414A437-227A-462F-9C22-6389016B192B"
+ROTATE_BLUR_ID="B493FF22-5211-4BEA-80E6-FC359AACE06F"
+CLONE_ID="674A02AB-6103-4848-9857-E8FAC858B1F0"
+ADJUST_HUE_ID="9ECA7347-DDD8-4591-A318-BD1DC7A65FC4"
 PARALLAX_LEFT_ID="05395B0B-A566-4017-AE2B-CEEAE846E5F2"
 PARALLAX_IN_ID="A225427F-4665-474A-91C3-8F121CA73962"
 COMPACT_PARALLAX={
@@ -48,7 +53,9 @@ IDENTITIES={HUE_ID:("HueShift",38919,"Hue_Shift"),RGB_ID:("RGB Split",1872806,"R
             MINI_ZOOM_ID:("Mini zoom",1861898,"Mini_zoom"),
             PARALLAX_OUT_ID:("Parallax Smooth Zoom Out",1938562,"Parallax_Smooth_Zoom_Out_223386"),
             HIGHLIGHT_GLOW_ID:("Highlight Glow",59261666,"Highlight_Glow"),
-            PSYCHEDELIC_WAVES_ID:("Psychedelic Waves",15795370,"Psychedelic_Waves")}
+            PSYCHEDELIC_WAVES_ID:("Psychedelic Waves",15795370,"Psychedelic_Waves"),
+            ROTATE_BLUR_ID:("RotateBlur",1300168,"4_RotateBlur"),
+            CLONE_ID:("HumanClone5",1457916,"14_Clone_Dispertion")}
 RESOURCE_FIELDS={"id","infoType","is_custom","smart_resource","resourceRate","sale_mode","source",
                  "res_sub_type","res_type","smart_res_relative_path","related_slug","name","user_string"}
 
@@ -57,6 +64,7 @@ MEMORIES_ID="9D8B19BE-FF56-49F5-B1B5-E50C2A47731B"
 WHITE_BALANCE_ID="40ECE9C3-889F-41D3-9CF4-498270115708"
 CONTRAST_ID="D8564A42-161A-454B-8BF2-746A4C0AFE5F"
 ASSET_EFFECTS={
+    ADJUST_HUE_ID:("Hue",34807622,"Hue",1,1,8301,4,b"{03CB6AC9-776C-4244-933F-0721523FC7A1}",b"Hue"),
     MEMORIES_ID:("Beautiful Memories",11697276,"Filter_Beautifu_Memories",0,1,0,-1,b"{C309FBB6-B235-4317-9381-17838B1F0B31}",b"Beautiful Memories"),
     WHITE_BALANCE_ID:("AI White Balance 02",34527786,"AI_Color_Enhance",1,5,0,-1,b"{EF9E1449-9514-478b-9241-1E27F9793FE7}",b"AI Color Enhance"),
     CONTRAST_ID:("Contrast",34828126,"Contrast",1,1,8301,4,b"{8F458893-FAB5-491a-8946-0733309EE387}",b"Contrast"),
@@ -69,9 +77,20 @@ def pinned_asset_effect(effect,info,data,values,maps,canvas,assets):
     display,rid,name,sale,source,sub,rate,marker,label=ASSET_EFFECTS[eid]
     expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":sale,"source":source,
               "res_sub_type":sub,"res_type":83,"smart_res_relative_path":"","related_slug":"","name":name,"resourceRate":rate,"user_string":{}}
-    if (effect["display"]!=display or _digest(info)!=_digest(expected) or data[3]!=marker.ljust(64,b"\0") or data[50]!=label or maps):
+    if (effect["display"]!=display or _digest(info)!=_digest(expected) or data[3]!=marker.ljust(64,b"\0") or data[50]!=label or (maps and eid!=ADJUST_HUE_ID)):
         raise ValueError("Unmapped pinned-asset effect metadata or animation")
-    if eid==CONTRAST_ID:
+    if eid==ADJUST_HUE_ID:
+        auxiliary=[{"name":"Allpurpose_Adjust","id":1858902,"res_type":3,"res_sub_type":0,"is_custom":0,"infoType":7,"sale_mode":0,"resourceRate":-1}]
+        if (set(data)!={3,7,12,50,130,2002} or parse_json(data[2002].decode("utf-8").rstrip("\0"))!=auxiliary
+                or set(values)!={"Hue"} or values["Hue"]["paramType"]!=3 or len(maps)>1):
+            raise ValueError("Unknown Hue adjustment resource chain or parameter")
+        native={"optic":"hue_shift","optic_hue_turns":number(values["Hue"]["unValue"],"Hue",minimum=-100,maximum=100)/100}
+        evidence={"comparison":"native-hue-turns-not-vendor-adjustment-kernel"}
+        if maps:
+            curve,h=optical_parameter_curve(maps[0],"Hue",factor=Fraction(1,100),kind=3)
+            native["animation"]={"clock":"source","channels":{"optic_hue_turns":curve}}
+            evidence["curve_sha256"]={"Hue":h}
+    elif eid==CONTRAST_ID:
         auxiliary=[{"name":"Allpurpose_Adjust","id":1858902,"res_type":3,"res_sub_type":0,"is_custom":0,"infoType":7,"sale_mode":0,"resourceRate":-1}]
         if set(data)!={3,7,12,50,2002} or parse_json(data[2002].decode("utf-8").rstrip("\0"))!=auxiliary or set(values)!={"Contrast"} or values["Contrast"]["paramType"]!=3:
             raise ValueError("Unmapped contrast resource chain or parameter")
@@ -123,7 +142,8 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
     data=_userdata(effect["userData"])
     radial=effect["id"]==RADIAL_ID and profile in ANIMATED_PROFILES and set(data)=={12}
     parallax=effect["id"] in COMPACT_PARALLAX and profile in ANIMATED_PROFILES and set(data)=={12}
-    if not (radial or parallax) and (not {3,7,12,50}<=set(data)<={3,7,12,50,130,2002} or not _guid(data[3],True)
+    compact=effect["id"] in (EXTREME_ID,FAST_ZOOM_ID) and profile in ANIMATED_PROFILES and set(data)=={12}
+    if not (radial or parallax or compact) and (not {3,7,12,50}<=set(data)<={3,7,12,50,130,2002} or not _guid(data[3],True)
             or data[7]!=b"\x00" or data.get(130,b"{}")!=b"{}"):
         raise ValueError("Unknown visual effect userdata")
     info=parse_json(data[12].decode("utf-8").rstrip("\0"))
@@ -137,9 +157,18 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                   "res_type":3,"resourceRate":-1,"sale_mode":1}
         if _digest(info)!=_digest(expected) or effect["display"]!=display:
             raise ValueError("Parallax compact resource identity mismatch")
+    elif compact:
+        extreme=effect["id"]==EXTREME_ID
+        expected={"id":111560 if extreme else 1856918,"infoType":7,"is_custom":0,"name":"Extreme" if extreme else "Fast_zoom",
+                  "res_sub_type":0,"res_type":3,"resourceRate":-1,"sale_mode":0 if extreme else 1}
+        if _digest(info)!=_digest(expected) or effect["display"]!=("Extreme" if extreme else "Fast zoom"):
+            raise ValueError("Unknown compact shake/zoom resource")
     elif (profile in ASSET_PROFILES and effect["id"] in ASSET_EFFECTS) or (profile==REACTIVE_PROFILE and effect["id"] in REACTIVE_EFFECTS):
         if not isinstance(info,dict):
             raise ValueError("Unknown pinned asset resource metadata")
+    elif effect["id"] in (ROTATE_BLUR_ID,CLONE_ID) and profile in ANIMATED_PROFILES:
+        if not isinstance(info,dict):
+            raise ValueError("Unknown rotate blur or clone resource")
     elif (not isinstance(info,dict) or set(info)-RESOURCE_FIELDS-({"resourceState"} if effect["id"]==PHASE_BLUR_ID and profile in ANIMATED_PROFILES else set())
             or not {"id","infoType","is_custom","smart_resource","res_type","name","user_string"}<=set(info)
             or type(info["id"]) is not int or info["infoType"]!=7 or info["is_custom"]!=0
@@ -147,7 +176,7 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
             or info["res_type"] not in ((3,) if effect.get("enable",True) else (3,4,14,34,164))
             or not isinstance(info["name"],str) or info["user_string"]!={}):
         raise ValueError("Unknown visual effect resource metadata")
-    if not (radial or parallax) and not 0<len(data[50].decode("utf-8"))<=256:
+    if not (radial or parallax or compact) and not 0<len(data[50].decode("utf-8"))<=256:
         raise ValueError("Unknown visual effect display label")
     if 2002 in data and not isinstance(parse_json(data[2002].decode("utf-8").rstrip("\0")),list):
         raise ValueError("Unknown effect resource auxiliary payload")
@@ -172,6 +201,42 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                "effect_id":effect["id"],"status":"explicit-candidate-editor-parity-unverified"}
     if not candidate["enabled"]:
         return {**candidate,"native":None,"status":"explicit-disabled-effect-candidate"}
+    if compact:
+        def compact_value(name,lo,hi):
+            v=values[name]
+            if v["paramType"]!=3:
+                raise ValueError("Unknown compact effect parameter type")
+            return number(v["unValue"],name,minimum=lo,maximum=hi)
+        if effect["id"]==EXTREME_ID:
+            if set(values) not in ({"Frequency","Pos_X","Pos_Y"},{"Frequency","Pos_X","Pos_Y","Rot_Z"}):
+                raise ValueError("Unknown Extreme shake controls")
+            native={"optic":"phase_shake","phase_clock":"source","optic_frequency":compact_value("Frequency",0,250)/100,
+                    "optic_x":compact_value("Pos_X",0,1),"optic_y":compact_value("Pos_Y",0,1),
+                    "optic_angle":compact_value("Rot_Z",0,1)*360 if "Rot_Z" in values else 0}
+            bindings={"Frequency":("optic_frequency",Fraction(1,100)),"Pos_X":("optic_x",Fraction(1)),
+                      "Pos_Y":("optic_y",Fraction(1)),"Rot_Z":("optic_angle",Fraction(360))}
+            hashes,channels={},{}
+            for row in maps:
+                name=row["name"]
+                if name not in values or name not in bindings or name in hashes:
+                    raise ValueError("Unknown Extreme shake curve")
+                channel,factor=bindings[name]
+                channels[channel],hashes[name]=optical_parameter_curve(row,name,factor=factor,kind=3)
+            if channels:
+                native["animation"]={"clock":"source","channels":channels}
+            candidate.update(comparison="native-integrated-frequency-shake-not-vendor-frequency-units",curve_sha256=hashes)
+        else:
+            if maps or set(values) not in (set(),{"Speed"}):
+                raise ValueError("Unknown Fast Zoom controls")
+            speed=compact_value("Speed",1,100) if values else 100
+            if speed not in (75,100):
+                raise ValueError("Unmapped Fast Zoom speed")
+            native={"optic":"pulse_zoom","optic_amount":1,"optic_frequency":speed/100,"phase_clock":"clip"}
+            candidate.update(comparison="native-fast-cosine-zoom-not-vendor-speed-units")
+            if not values:
+                candidate["comparison_defaults"]={"Speed":100}
+        validate_clip_optics([native],canvas)
+        return {**candidate,"native":native}
     if parallax:
         if maps or set(values)!={"Speed"} or values["Speed"]["paramType"]!=3 or number(values["Speed"]["unValue"],"Speed",minimum=0,maximum=100)!=100:
             raise ValueError("Unknown compact parallax speed or authored animation")
@@ -235,6 +300,26 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                                            for color in ("red","green","blue")}}
         bindings={color.capitalize()+"_Offset":(f"optic_{color}_offset",3,Fraction(1,100))
                   for color in ("red","green","blue")}
+    elif eid==ROTATE_BLUR_ID and profile in ANIMATED_PROFILES and set(values)=={"BlurRadius","BlurIntension"}:
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":0,"source":0,"res_sub_type":0,
+                  "res_type":4,"related_slug":"","name":name,"resourceRate":-1,"user_string":{}}
+        if (set(data)!={3,7,12,50,130} or _digest(info)!=_digest(expected)
+                or data[3]!=b"{5FF9D7B8-565C-4a84-8EF4-3F15B6051AB9}".ljust(64,b"\0") or data[50]!=b"Rotate Blur"):
+            raise ValueError("Unknown RotateBlur resource")
+        native={"optic":"radial_spin_blur","optic_amount":value("BlurIntension",3,0,100)/100,
+                "optic_size":value("BlurRadius",3,0,1)}
+        bindings={"BlurIntension":("optic_amount",3,Fraction(1,100)),"BlurRadius":("optic_size",3,Fraction(1))}
+        candidate["comparison"]="native-centre-protected-spin-smear-not-vendor-radius-kernel"
+    elif eid==CLONE_ID and profile in ANIMATED_PROFILES and set(values)=={"zoom","downsampleRatio","alpha"}:
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":4,"source":0,"res_sub_type":0,
+                  "res_type":14,"smart_res_relative_path":"","related_slug":"","name":name,"resourceRate":-1,"user_string":{}}
+        if (set(data)!={3,7,12,50} or _digest(info)!=_digest(expected) or maps
+                or data[3]!=b"{A1510B7D-1BAC-4da0-AE1C-AAAF49B9AA61}".ljust(64,b"\0") or data[50]!=b"Clone Dispersion"
+                or value("alpha",5,0,100)!=0):
+            raise ValueError("Unknown clone resource or nonzero alpha")
+        value("zoom",3,0,10)
+        value("downsampleRatio",5,1,16)
+        return {**candidate,"native":None,"comparison":"explicit-zero-alpha-clone-comparison"}
     elif eid==MINI_ZOOM_ID and profile in ANIMATED_PROFILES and set(values)=={"Range","Speed"}:
         expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":6,"sale_mode":1,
                   "source":0,"res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":name,"user_string":{}}

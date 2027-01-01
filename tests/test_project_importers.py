@@ -5475,3 +5475,104 @@ def test_dmitri_highlight_glow_and_psychedelic_rgb_only():
     e["paramList"][-1]["fxParam"]["unValue"]=1
     with pytest.raises(ValueError,match="active controls"):
         effect_candidate(e,(64,64),profile=ANIMATED_PROFILE)
+
+
+@pytest.mark.parametrize("ease",["linear","hold","smoothstep","hermite"])
+def test_exact_frequency_integral_seek(ease):
+    from framerudiments.keyframes import ExactEnvelope
+    from fractions import Fraction
+    keys=[{"time":"0","value":"0","ease":ease},{"time":"2","value":"2"}]
+    if ease=="hermite":
+        keys[0]["out_tangent"]="1"
+        keys[1]["in_tangent"]="1"
+    curve=ExactEnvelope.from_spec({"keys":keys},minimum=0,maximum=2)
+    # At t=1/2: linear area=.125, smoothstep area=.0546875.
+    expected={"linear":Fraction(1,8),"hold":Fraction(0),"smoothstep":Fraction(7,128),"hermite":Fraction(1,8)}[ease]
+    assert curve.integral_from_zero(Fraction(1,2))==expected
+    assert curve.integral_from_zero(Fraction(3))==(2 if ease=="hold" else 4)
+    assert curve.integral_from_zero(Fraction(1,2))==expected
+
+
+def test_dmitri_compact_extreme_integrated_frequency():
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE,EXTREME_ID
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    info={"id":111560,"infoType":7,"is_custom":0,"name":"Extreme","res_sub_type":0,"res_type":3,"resourceRate":-1,"sale_mode":0}
+    payload={"Version":3,"ParameterType":0,"MD5":"a"*32,"keyframeSets":[
+        {"_time":0,"Interpolation":1,"_value":0,"_rightDerivative":200},
+        {"_time":1,"Interpolation":1,"_value":200,"_leftDerivative":200}]}
+    e=zoom_family_effect(EXTREME_ID,"Extreme",[("Frequency",3,200),("Pos_X",3,.04),("Pos_Y",3,.04),("Rot_Z",3,.04)],
+                         info,maps=[{"name":"Frequency","key":3,"keyFrame":{"parameter":json.dumps(payload)}}])
+    stage=effect_candidate(e,(64,64),profile=ANIMATED_PROFILE)["native"]
+    stack=ClipOpticalStack([stage],(64,64))
+    clock=ClipClock(1000,0,1000,0,1000)
+    with Image.new("RGBA",(64,64),"black") as img:
+        img.paste("white",(8,8,15,15))
+        outputs=[]
+        for t,phase in [(Fraction(1,2),.25),(Fraction(3,4),.5625),(Fraction(1,2),.25)]:
+            sampled,_=stack.sample(clock,t,SimpleNamespace())
+            assert sampled[0]["optic_phase"]==phase
+            assert sampled[0]["optic_frequency"]==float(2*t)
+            with clip_optical_graph(sampled).render({"source":img}) as out:
+                outputs.append(out.tobytes())
+        assert outputs[0]!=outputs[1] and outputs[0]==outputs[2]
+
+
+@pytest.mark.parametrize("authored",[False,True])
+def test_dmitri_fast_zoom_compact_defaults(authored):
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE,FAST_ZOOM_ID
+    info={"id":1856918,"infoType":7,"is_custom":0,"name":"Fast_zoom","res_sub_type":0,"res_type":3,"resourceRate":-1,"sale_mode":1}
+    e=zoom_family_effect(FAST_ZOOM_ID,"Fast zoom",[("Speed",3,75)] if authored else [],info)
+    result=effect_candidate(e,(64,64),profile=ANIMATED_PROFILE)
+    assert result["native"]["optic_frequency"]==(.75 if authored else 1)
+    assert result["native"]["phase_clock"]=="clip"
+    assert ("comparison_defaults" in result)==(not authored)
+
+
+def test_dmitri_rotate_blur_and_clone_noop():
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE,ROTATE_BLUR_ID,CLONE_ID
+    from framerudiments.clip_optics import clip_optical_graph
+    info={"id":1300168,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":0,"source":0,"res_sub_type":0,
+          "res_type":4,"related_slug":"","name":"4_RotateBlur","resourceRate":-1,"user_string":{}}
+    e=zoom_family_effect(ROTATE_BLUR_ID,"RotateBlur",[("BlurRadius",3,.16),("BlurIntension",3,20)],info,
+                         b"{5FF9D7B8-565C-4a84-8EF4-3F15B6051AB9}",b"Rotate Blur",True)
+    stage=effect_candidate(e,(96,96),profile=ANIMATED_PROFILE)["native"]
+    assert stage["optic"]=="radial_spin_blur" and stage["optic_size"]==.16
+    with Image.new("RGBA",(96,96),"black") as img:
+        img.paste("white",(10,10,20,20))
+        with clip_optical_graph([stage]).render({"source":img}) as out:
+            assert out.tobytes()!=img.tobytes()
+    info={"id":1457916,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":4,"source":0,"res_sub_type":0,
+          "res_type":14,"smart_res_relative_path":"","related_slug":"","name":"14_Clone_Dispertion","resourceRate":-1,"user_string":{}}
+    e=zoom_family_effect(CLONE_ID,"HumanClone5",[("zoom",3,1.2),("downsampleRatio",5,2),("alpha",5,0)],info,
+                         b"{A1510B7D-1BAC-4da0-AE1C-AAAF49B9AA61}",b"Clone Dispersion")
+    result=effect_candidate(e,(96,96),profile=ANIMATED_PROFILE)
+    assert result["native"] is None and result["enabled"]
+    e["paramList"][-1]["fxParam"]["unValue"]=1
+    with pytest.raises(ValueError,match="nonzero alpha"):
+        effect_candidate(e,(96,96),profile=ANIMATED_PROFILE)
+
+
+def test_dmitri_adjust_hue_chain_exact_curve():
+    import base64
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ASSET_PROFILE,ADJUST_HUE_ID
+    from framerudiments.clip_optics import ClipOpticalStack
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    info={"id":34807622,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":4,"sale_mode":1,"source":1,
+          "res_sub_type":8301,"res_type":83,"smart_res_relative_path":"","related_slug":"","name":"Hue","user_string":{}}
+    payload={"Version":3,"ParameterType":0,"MD5":"a"*32,"keyframeSets":[
+        {"_time":0,"Interpolation":1,"_value":0,"_rightDerivative":100},
+        {"_time":1,"Interpolation":1,"_value":100,"_leftDerivative":100}]}
+    e=zoom_family_effect(ADJUST_HUE_ID,"Hue",[("Hue",3,0)],info,b"{03CB6AC9-776C-4244-933F-0721523FC7A1}",
+                         settings=True,maps=[{"name":"Hue","key":3,"keyFrame":{"parameter":json.dumps(payload)}}])
+    data=json.dumps([{"name":"Allpurpose_Adjust","id":1858902,"res_type":3,"res_sub_type":0,
+                     "is_custom":0,"infoType":7,"sale_mode":0,"resourceRate":-1}]).encode()
+    e["userData"].append({"key":2002,"size":len(data),"data":base64.b64encode(data).decode()})
+    result=effect_candidate(e,(32,32),profile=ASSET_PROFILE)
+    stack=ClipOpticalStack([result["native"]],(32,32))
+    sampled,_=stack.sample(ClipClock(1000,0,1000,0,1000),Fraction(1,2),SimpleNamespace())
+    assert sampled[0]["optic_hue_turns"]==.5 and "Hue" in result["curve_sha256"]

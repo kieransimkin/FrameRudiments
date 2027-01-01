@@ -93,6 +93,7 @@ MODES = {
     "prism": "amount spread softness size",
     "zoom_blur": "amount",
     "spin_blur": "amount",
+    "radial_spin_blur": "amount size",
     "directional": "amount angle",
     "drawing_blur": "amount angle",
     "hue": "amount",
@@ -105,6 +106,7 @@ MODES = {
     "perspective_clone": "size",
     "retro": "x y",
     "shake": "x y frequency phase",
+    "phase_shake": "x y angle frequency phase",
     "dust": "amount phase",
     "hearts": "amount phase",
     "fire": "amount phase",
@@ -336,12 +338,24 @@ def render(im, c, seconds=0):
         out = smear(zoom=0.6 * a)
     elif m == "spin_blur":
         out = smear(spin=a)
+    elif m == "radial_spin_blur":
+        with smear(spin=a) as blurred:
+            ys=np.linspace(-1,1,h,dtype=np.float32)[:,None]
+            xs=np.linspace(-1,1,w,dtype=np.float32)[None,:]
+            radius=np.sqrt(xs*xs+ys*ys)/math.sqrt(2)
+            focus=v("size")
+            u=np.clip((radius-focus)/max(1e-6,1-focus),0,1)
+            with Image.fromarray(np.round(255*u*u*(3-2*u)).astype("uint8")) as mask:
+                out=Image.composite(blurred,src,mask)
     elif m in ("directional", "streak"):
         out = smear(length=a * (0.15 if m == "streak" else 0.04))
     elif m == "drawing_blur":
         out = smear(0.35 * a, angle * a * 0.25)
     elif m == "pulse_blur":
         out = blur(src, a * v("sensitivity") * w * 0.012)
+    elif m == "phase_shake":
+        phase=math.tau*(float(seconds)*v("frequency")+v("phase"))
+        out=affine(1,angle*math.sin(phase),x*math.sin(phase),y*math.cos(phase)) if v("frequency") else src.copy()
     elif m == "shake":
         out = affine(
             1, 0, x * math.sin(t * v("frequency") * math.tau), y * math.cos(t * v("frequency") * math.tau)
