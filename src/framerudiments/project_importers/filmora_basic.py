@@ -1,0 +1,199 @@
+"""Observed Filmora Basic defaults and non-rendering candidate metadata.
+
+Exact payload shapes only: identifiers alone, unknown bytes and enabled AI
+features do not make a native no-op. Source path strings are never followed.
+The result is a candidate profile, not a Filmora pixel-parity qualification.
+"""
+import base64
+from hashlib import sha256
+import json
+import re
+
+from ..io import parse_json
+
+GUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+CROP_ID = "video/effect/crop-pan-zoom"
+TRANSFORM_ID = "video/effect/transform"
+OBSERVED_VISUAL_METADATA_FIELDS = {
+    "backgroundFillBluredness", "placeholder", "placeholderStatus", "image_denoise",
+    "stabilization", "stabilizeAnalysisData", "face_cluster", "video_cloud_algorithm", "userData",
+}
+
+
+def _digest(value):
+    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def _userdata(raw):
+    if not isinstance(raw, list) or len(raw) > 64:
+        raise ValueError("Invalid Basic/clip userdata list")
+    out = {}
+    for item in raw:
+        if (not isinstance(item, dict) or set(item) != {"key", "size", "data"}
+                or type(item["key"]) is not int or item["key"] in out
+                or type(item["size"]) is not int or not 0 <= item["size"] <= 65536
+                or not isinstance(item["data"], str) or len(item["data"]) > 90000):
+            raise ValueError("Unknown or duplicate userdata entry")
+        try:
+            value = base64.b64decode(item["data"], validate=True)
+        except ValueError as exc:
+            raise ValueError("Invalid userdata base64") from exc
+        if len(value) != item["size"]:
+            raise ValueError("Userdata declared size differs from bytes")
+        out[item["key"]] = value
+    return out
+
+
+def _guid(value, padded):
+    if padded:
+        if len(value) != 64 or value[38:] != b"\0" * 26:
+            return False
+        value = value[:38]
+    try:
+        return bool(re.fullmatch(r"\{" + GUID + r"\}", value.decode("ascii")))
+    except UnicodeDecodeError:
+        return False
+
+
+def _default_effect(effect, eid):
+    allowed = {"display", "id", "type", "placeholder", "placeholderStatus", "thisUId", "userData",
+               "paramList", "paramMapList"}
+    if (not isinstance(effect, dict) or set(effect) - allowed or effect.get("id") != eid
+            or effect.get("display") != eid.rsplit("/", 1)[-1]
+            or type(effect.get("type")) is not int or effect["type"] != 3
+            or effect.get("placeholder") is not False or type(effect.get("placeholderStatus")) is not int
+            or effect["placeholderStatus"] != 0 or not isinstance(effect.get("thisUId"), str)
+            or not re.fullmatch(GUID, effect["thisUId"]) or effect.get("paramMapList", []) != []):
+        raise ValueError("Basic effect has unsupported/animated metadata")
+    params = effect.get("paramList", [])
+    if eid == CROP_ID:
+        if params != []:
+            raise ValueError("Crop/pan/zoom has authored parameters")
+        permitted = {3, 7, 130}
+    else:
+        if not isinstance(params, list) or len(params) != 2:
+            raise ValueError("Transform is not the observed explicit default")
+        expected = {"dwValue": 1186339, "EnableTransform": 1}
+        for param in params:
+            if not isinstance(param, dict) or set(param) != {"name", "fxParam"}:
+                raise ValueError("Unexpected transform parameter")
+            name, data = param["name"], param["fxParam"]
+            if (not isinstance(name, str) or name not in expected or not isinstance(data, dict)
+                    or set(data) != {"paramType", "unValue"} or type(data["paramType"]) is not int
+                    or data["paramType"] != 5 or type(data["unValue"]) is not int
+                    or data["unValue"] != expected.pop(name)):
+                raise ValueError("Transform is not the observed explicit default")
+        permitted = {3, 7, 130, 15005, 36878}
+    userdata = _userdata(effect.get("userData"))
+    required = permitted - {130}
+    if not required <= set(userdata) <= permitted or not _guid(userdata[3], True) or userdata[7] != b"\x01":
+        raise ValueError("Basic effect has unrecognized userdata")
+    if 130 in userdata and userdata[130] != b"{}":
+        raise ValueError("Basic effect has nonempty userdata settings")
+    if eid == TRANSFORM_ID and (userdata[15005] != b"1.0" or userdata[36878] != b"1\0"):
+        raise ValueError("Transform has unknown userdata settings")
+
+
+def default_basic_candidate(clip):
+    chains = clip.get("effectChainList", [])
+    if chains == []:
+        return {"profile": "no-effect-chain", "payload_sha256": _digest(chains)}
+    if not isinstance(chains, list) or len(chains) > 8:
+        raise ValueError("Unexpected visual effect chain count")
+    seen = set()
+    for index, chain in enumerate(chains):
+        if not isinstance(chain, dict) or set(chain) != {"name", "effectList"}:
+            raise ValueError("Unknown effect-chain metadata")
+        name = chain["name"]
+        if not isinstance(name, str) or name in seen:
+            raise ValueError("Duplicate or invalid effect chain")
+        seen.add(name)
+        if index == 0 and name == "Basic":
+            effects = chain["effectList"]
+            if not isinstance(effects, list) or len(effects) != 2:
+                raise ValueError("Unknown Basic effect ordering")
+            _default_effect(effects[0], CROP_ID)
+            _default_effect(effects[1], TRANSFORM_ID)
+        elif index > 0 and name in {"Effect", "Color", "BasicFollow", "Mask", "_wes_hold_effectchain_"}:
+            if chain["effectList"] != []:
+                raise ValueError("Nonempty other effect chain requires mapping")
+        else:
+            raise ValueError("Unknown effect chain or paint order")
+    if "Basic" not in seen:
+        raise ValueError("Missing Basic effect chain")
+    return {"profile": "observed-explicit-basic-default-candidate", "payload_sha256": _digest(chains),
+            "effect_ids": [CROP_ID, TRANSFORM_ID]}
+
+
+def _disabled_ai(value, expected):
+    try:
+        raw = parse_json(value.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValueError("Invalid disabled AI userdata") from exc
+    if not isinstance(raw, dict) or set(raw) != {"effectList"} or not isinstance(raw["effectList"], list):
+        raise ValueError("Unknown AI userdata root")
+    ids = []
+    for effect in raw["effectList"]:
+        if (not isinstance(effect, dict) or set(effect) != {"id", "enable", "paramList", "userData"}
+                or effect["enable"] is not False or effect["userData"] != []
+                or not isinstance(effect["paramList"], list) or len(effect["paramList"]) != 1):
+            raise ValueError("AI effect is enabled or uses unknown options")
+        item = effect["paramList"][0]
+        if not isinstance(item, dict) or set(item) != {"name", "fxParam"} or item["name"] != "OriginPath":
+            raise ValueError("Unknown disabled AI parameter")
+        param = item["fxParam"]
+        if (not isinstance(param, dict) or set(param) != {"paramType", "unValue", "valid"}
+                or param["paramType"] != 6 or param["valid"] is not True
+                or not isinstance(param["unValue"], str) or len(param["unValue"]) > 4096):
+            raise ValueError("Unknown disabled AI path metadata")
+        ids.append(effect["id"])
+    if ids != expected:
+        raise ValueError("Unknown disabled AI effect identities")
+
+
+def visual_metadata_candidate(clip, timeline_id):
+    # Values observed in the default-only real clips. Unknown keys or
+    # non-default status remain explicit blockers even when names resemble metadata.
+    expected = {"backgroundFillBluredness": 20, "placeholder": False, "placeholderStatus": 0,
+                "stabilizeAnalysisData": None,
+                "image_denoise": {"cache_mode": 0, "sigma": 20.0, "status": 0, "version": 1.0},
+                "stabilization": {"cache_mode": 0, "smooth": 5.0, "status": 0, "version": 1.0},
+                "face_cluster": {"cache_mode": 0, "status": 0, "version": 1.0},
+                "video_cloud_algorithm": {"info": [{"type": "video"}], "version": 1}}
+    for key, value in expected.items():
+        if key in clip and _digest(clip[key]) != _digest(value):
+            raise ValueError(f"Non-default visual metadata: {key}")
+    if "userData" in clip:
+        data = _userdata(clip["userData"])
+        if data:
+            if set(data) != {1, 2, 3, 6, 10, 50, 73, 74, 102, 103}:
+                raise ValueError("Clip userdata has unmapped keys")
+            if (data[102] != b"\0"*4 or data[2] != b"\0"*4
+                    or data[1] not in tuple(i.to_bytes(4, "little") for i in (1, 3, 4))
+                    or data[103] not in tuple(i.to_bytes(4, "little") for i in (2, 3))
+                    or not _guid(data[3], True) or not _guid(data[10], False)
+                    or type(timeline_id) is not int or not 0 <= timeline_id < 2**32
+                    or data[6] != timeline_id.to_bytes(4, "little")):
+                raise ValueError("Clip userdata flags or timeline identity differ from observed profile")
+            if len(data[50]) > 1024 or b"\0" in data[50]:
+                raise ValueError("Invalid clip display label")
+            try:
+                data[50].decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ValueError("Invalid clip display label") from exc
+            _disabled_ai(data[73], ["video/effect/ai_image_stylizer"])
+            _disabled_ai(data[74], ["video/effect/ai_image_video_stylizer", "video/effect/ai_template_generate"])
+    selected = {k: clip[k] for k in OBSERVED_VISUAL_METADATA_FIELDS if k in clip}
+    return {"profile": "observed-default-visual-metadata-candidate", "fields": sorted(selected),
+            "payload_sha256": _digest(selected)}
+
+
+def observed_visual_profile(clip, timeline_id):
+    result = {}
+    for label, func in (("basic_effects", lambda: default_basic_candidate(clip)),
+                        ("metadata", lambda: visual_metadata_candidate(clip, timeline_id))):
+        try:
+            result[label] = {"candidate": func(), "status": "candidate"}
+        except ValueError as exc:
+            result[label] = {"candidate": None, "status": str(exc)}
+    return result

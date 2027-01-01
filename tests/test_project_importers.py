@@ -938,3 +938,128 @@ def test_explicit_still_source_alpha_interpretation(tmp_path):
         assert comp.frame_reports()["filmora-clip-0"]["source_alpha"] == "opaque_rgb"
     finally:
         comp.close()
+
+
+def default_basic_clip_fields(timeline_id=1):
+    import base64
+
+    guid = "12345678-1234-1234-1234-123456789abc"
+    brace = ("{" + guid + "}").encode()
+    padded = brace + b"\0" * 26
+    def entry(key, data):
+        return {"key": key, "size": len(data), "data": base64.b64encode(data).decode()}
+    def effect(name, data, **params):
+        return {"display": name, "id": "video/effect/" + name, "type": 3,
+                "placeholder": False, "placeholderStatus": 0, "thisUId": guid, "userData": data, **params}
+    crop = effect("crop-pan-zoom", [entry(3, padded), entry(7, b"\x01"), entry(130, b"{}")])
+    transform = effect("transform", [entry(3, padded), entry(7, b"\x01"), entry(15005, b"1.0"),
+                                     entry(36878, b"1\0")], paramList=[
+        {"name": "dwValue", "fxParam": {"paramType": 5, "unValue": 1186339}},
+        {"name": "EnableTransform", "fxParam": {"paramType": 5, "unValue": 1}}])
+    def ai(names, enabled=False):
+        return json.dumps({"effectList": [{"id": "video/effect/"+name, "enable": enabled,
+                            "paramList": [{"name": "OriginPath", "fxParam": {
+                                "paramType": 6, "unValue": "/not-accessed", "valid": True}}],
+                            "userData": []} for name in names]}).encode()
+    return {
+        "effectChainList": [{"name": "Basic", "effectList": [crop, transform]},
+                            {"name": "Effect", "effectList": []}, {"name": "_wes_hold_effectchain_", "effectList": []}],
+        "placeholder": False, "placeholderStatus": 0, "backgroundFillBluredness": 20,
+        "image_denoise": {"cache_mode": 0, "sigma": 20.0, "status": 0, "version": 1.0},
+        "stabilization": {"cache_mode": 0, "smooth": 5.0, "status": 0, "version": 1.0},
+        "stabilizeAnalysisData": None, "video_cloud_algorithm": {"info": [{"type": "video"}], "version": 1},
+        "userData": [entry(1, (4).to_bytes(4, "little")), entry(2, b"\0"*4), entry(3, padded),
+                     entry(6, timeline_id.to_bytes(4, "little")), entry(10, brace), entry(50, b"Example"),
+                     entry(73, ai(["ai_image_stylizer"])),
+                     entry(74, ai(["ai_image_video_stylizer", "ai_template_generate"])),
+                     entry(102, b"\0"*4), entry(103, (3).to_bytes(4, "little"))],
+    }
+
+
+def test_observed_exact_basic_defaults_and_guarded_numeric_zero(tmp_path):
+    original, media = fixture(tmp_path)
+    source = tmp_path / "basic.wfp"
+    pip = json.dumps({"Algorithm": "Bilinear", "BlendMode": 0, "BlenderName": "video/blender/simple-pip",
+                      "Enable": True, "Opacity": 100})
+    with ZipFile(original) as src, ZipFile(source, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                clip = doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0]
+                clip.update(default_basic_clip_fields(), pipBuf=pip, pipBufSize=len(pip)+1)
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    adapter = importer_for(source)
+    plan = adapter.compile(source, media)
+    assert plan.project is None and "Unqualified numeric" in plan.blockers[0]
+    plan = adapter.compile(source, media, numeric_zero_normal=True)
+    assert not plan.blockers
+    detail = plan.inventory["composition_candidate"]["layer_sources"][0]["visual_profile"]
+    assert detail["basic_effects"]["profile"] == "observed-explicit-basic-default-candidate"
+    assert detail["metadata"]["profile"] == "observed-default-visual-metadata-candidate"
+    assert plan.inventory["observed_visual_profile_counts"]["both:candidate"] == 1
+    assert plan.inventory["pip_candidate_counts"]["explicit_zero_normal_candidate"] == 1
+    assert plan.inventory["numeric_zero_normal_candidate"] is True
+    output = tmp_path / "basic-native"
+    receipt = publish(plan, output)
+    assert receipt["output_parity"] == "unverified"
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    comp = Compositor(Project.load(output / "project.json"))
+    try:
+        with comp.frame(0)[0] as image:
+            assert image.getpixel((16, 16))[:3] == (255, 0, 0)
+    finally:
+        comp.close()
+
+
+def test_basic_effect_active_parameters_and_unknown_userdata_rejected():
+    from copy import deepcopy
+    from framerudiments.project_importers.filmora_basic import default_basic_candidate
+
+    clean = default_basic_clip_fields()
+    assert default_basic_candidate(clean)["effect_ids"] == ["video/effect/crop-pan-zoom", "video/effect/transform"]
+    for variant in ("transform_value", "crop_param", "other_effect", "opaque_bytes", "unknown_effect_field"):
+        clip = deepcopy(clean)
+        crop, transform = clip["effectChainList"][0]["effectList"]
+        if variant == "transform_value":
+            transform["paramList"][0]["fxParam"]["unValue"] = 1186340
+        elif variant == "crop_param":
+            crop["paramList"] = [{"name": "Crop", "fxParam": {"paramType": 3, "unValue": .5}}]
+        elif variant == "other_effect":
+            clip["effectChainList"][1]["effectList"] = [{"id": "Unknown"}]
+        elif variant == "opaque_bytes":
+            crop["userData"][2]["data"] = "W10="  # [] rather than the observed empty object
+        else:
+            crop["unknown"] = True
+        with pytest.raises(ValueError):
+            default_basic_candidate(clip)
+
+
+def test_visual_metadata_does_not_ignore_active_or_unknown_payloads():
+    from copy import deepcopy
+    import base64
+    from framerudiments.project_importers.filmora_basic import visual_metadata_candidate
+
+    clean = default_basic_clip_fields()
+    assert visual_metadata_candidate(clean, 1)["profile"] == "observed-default-visual-metadata-candidate"
+    for variant in ("denoise_enabled", "timeline_mismatch", "ai_enabled", "unknown_userdata", "wrong_size"):
+        clip = deepcopy(clean)
+        timeline_id = 1
+        if variant == "denoise_enabled":
+            clip["image_denoise"]["status"] = 1
+        elif variant == "timeline_mismatch":
+            timeline_id = 2
+        elif variant == "ai_enabled":
+            item = next(x for x in clip["userData"] if x["key"] == 73)
+            payload = json.loads(base64.b64decode(item["data"]))
+            payload["effectList"][0]["enable"] = True
+            raw = json.dumps(payload).encode()
+            item.update(data=base64.b64encode(raw).decode(), size=len(raw))
+        elif variant == "unknown_userdata":
+            clip["userData"].append({"key": 9999, "size": 0, "data": ""})
+        else:
+            clip["userData"][0]["size"] = 7
+        with pytest.raises(ValueError):
+            visual_metadata_candidate(clip, timeline_id)

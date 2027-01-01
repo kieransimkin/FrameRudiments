@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 from ..io import parse_json
 from ..video_clip import ClipClock, fit_scales
+from .filmora_basic import observed_visual_profile
 
 
 _GUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
@@ -252,6 +253,7 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
     speed_counts = Counter()
     audio_mute_counts = Counter()
     pip_counts, blend_tokens, visual_overlaps = Counter(), Counter(), Counter()
+    visual_profile_counts = Counter()
     nested, timeline_rows, track_index = [], [], 0
     for t in timelines:
         tid = t.get("timelineId")
@@ -271,6 +273,11 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
             for c, row in zip(tr["clipList"], summary["clips"], strict=True):
                 types[str(c.get("type"))] += 1
                 if tr.get("trackType") == 1 and c.get("type") == 1:
+                    row["observed_visual_profile"] = observed_visual_profile(c, tid)
+                    for label, evidence in row["observed_visual_profile"].items():
+                        visual_profile_counts[f"{label}:{'candidate' if evidence['candidate'] else 'unmapped'}"] += 1
+                    if all(e["candidate"] for e in row["observed_visual_profile"].values()):
+                        visual_profile_counts["both:candidate"] += 1
                     if type(c.get("tlBegin")) is int and type(c.get("tlEnd")) is int:
                         visual_intervals.append((c["tlBegin"], idx, c["tlEnd"]))
                     if "pipBuf" in c:
@@ -292,6 +299,13 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
                         except ValueError:
                             pip_counts["unmapped"] += 1
                             row["static_pip_candidate"] = None
+                            try:
+                                zero = native_pip_candidate(c, numeric_zero_normal=True)
+                            except ValueError:
+                                pass
+                            else:
+                                if zero["blend_mode"] == "normal":
+                                    pip_counts["explicit_zero_normal_candidate"] += 1
                         else:
                             pip_counts["named_static_candidate"] += 1
                             row["static_pip_candidate"] = pip
@@ -368,6 +382,7 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
             "audio_clip_mute_counts": dict(audio_mute_counts),
             "visual_overlap_counts": dict(visual_overlaps), "pip_candidate_counts": dict(pip_counts),
             "pip_blend_token_counts": dict(blend_tokens),
+            "observed_visual_profile_counts": dict(visual_profile_counts),
             "effect_id_counts": dict(effects), "transition_id_counts": dict(transitions),
             "nested_references": nested, "unresolved_nested_references": [r for r in nested if r["child"] not in timeline_ids],
             "resources": resources, "referenced_source_ids": sorted(references),
@@ -449,7 +464,7 @@ NAMED_PIP_BLEND_CANDIDATES = {
 }
 
 
-def native_pip_candidate(clip):
+def native_pip_candidate(clip, *, numeric_zero_normal=False):
     """Narrow, named static PIP payload; candidate, not editor pixel parity."""
     from math import isfinite
 
@@ -470,12 +485,16 @@ def native_pip_candidate(clip):
             or data.get("Enable") is not True or data.get("OpacityKeyFrame", "") != ""):
         raise ValueError("Unmapped PIP settings, algorithm or opacity animation")
     blend = data.get("BlendMode")
-    if not isinstance(blend, str) or blend not in NAMED_PIP_BLEND_CANDIDATES:
+    if type(blend) is int and blend == 0 and numeric_zero_normal is True:
+        mode = "normal"
+    elif isinstance(blend, str) and blend in NAMED_PIP_BLEND_CANDIDATES:
+        mode = NAMED_PIP_BLEND_CANDIDATES[blend]
+    else:
         raise ValueError("Unqualified numeric or unknown PIP blend token")
     opacity = data.get("Opacity")
     if type(opacity) not in (int, float) or not isfinite(opacity) or not 0 <= opacity <= 100:
         raise ValueError("Invalid static PIP opacity")
-    return {"blend_mode": NAMED_PIP_BLEND_CANDIDATES[blend], "opacity": opacity / 100}
+    return {"blend_mode": mode, "opacity": opacity / 100}
 
 
 def geometry_evidence(clip, source_size, project_canvas, stream):

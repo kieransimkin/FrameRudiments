@@ -10,6 +10,8 @@ from zipfile import ZipFile
 
 from ..io import parse_json
 from ..image_clip import still_header
+from .filmora_basic import (OBSERVED_VISUAL_METADATA_FIELDS, default_basic_candidate,
+                            observed_visual_profile, visual_metadata_candidate)
 from ..video_clip import fit_scales
 from ..audio_mix import SCHEMA as AUDIO_MIX_SCHEMA, sample_grid_candidate, sample_position, validate_mix
 from . import ImportPlan, digest, pin
@@ -217,6 +219,7 @@ class FilmoraImporter:
                 "clip_index": clip_index, "video": video.document(), "fps": str(fps),
                 "clock_ticks": [clock.timeline_start, clock.timeline_end, clock.source_in, clock.source_out],
                 "output_frame_interval": [first, stop], "samples": samples, "geometry": geometry,
+                "observed_visual_profile": observed_visual_profile(clip, timeline_id),
                 "effects_unmapped": bool(clip.get("effectChainList")),
                 "transition_unmapped": bool(clip.get("preTransition") or clip.get("postTransition"))}
 
@@ -349,6 +352,7 @@ class FilmoraImporter:
                 "clock_ticks": [clock.timeline_start, clock.timeline_end, clock.source_in, clock.source_out],
                 "output_frame_interval": list(clock.frame_interval(fps)), "fps": str(fps),
                 "geometry": geometry_evidence(clip, size, inv["resolution"], {}),
+                "observed_visual_profile": observed_visual_profile(clip, timeline_id),
                 "effects_unmapped": bool(clip.get("effectChainList")),
                 "transition_unmapped": bool(clip.get("preTransition") or clip.get("postTransition"))}
 
@@ -361,7 +365,7 @@ class FilmoraImporter:
         result = stack_evidence(matches[0], Fraction(*rows[0]["fps"]), frame, TICKS)
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
-    def compile(self, source, media, *, visual_track_order=None, still_fit=None):
+    def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -372,6 +376,9 @@ class FilmoraImporter:
 
         if still_fit is not None and still_fit not in STILL_FITS:
             return blocked("Unknown explicit still fit profile")
+        if type(numeric_zero_normal) is not bool:
+            return blocked("Numeric zero blend candidate must be explicitly boolean")
+        inv["numeric_zero_normal_candidate"] = numeric_zero_normal
         inv["still_fit_candidate"] = still_fit
         if len(timelines) != 1:
             return blocked("Nested or multiple timelines need a qualified mapping")
@@ -388,6 +395,7 @@ class FilmoraImporter:
             return blocked("Duration is not an exact native frame count")
         video, audio = [], []
         pinned_media = {}
+        visual_profiles = {}
         for track_index, track in enumerate(timelines[0]["trackInfos"]):
             kind = track.get("trackType")
             allowed_track = TRACK_FIELDS | ({"mute"} if kind == 2 else set())
@@ -398,9 +406,11 @@ class FilmoraImporter:
                 return blocked("Unknown audio track mute state")
             for clip_index, clip in enumerate(track["clipList"]):
                 kind = track["trackType"]
-                allowed_clip = CLIP_FIELDS | ({"pipBuf", "pipBufSize", "speed", "picSequence"} if kind == 1 else set())
+                allowed_clip = CLIP_FIELDS | (({"pipBuf", "pipBufSize", "speed", "picSequence"} | OBSERVED_VISUAL_METADATA_FIELDS)
+                                              if kind == 1 else set())
                 if (set(clip) - allowed_clip or clip.get("type") != kind
-                        or clip.get("effectChainList") or clip.get("streamId") not in ((0,) if kind == 1 else (0, 1))):
+                        or (kind == 2 and clip.get("effectChainList"))
+                        or clip.get("streamId") not in ((0,) if kind == 1 else (0, 1))):
                     return blocked("Unknown clip settings, effect chain, type or stream selection")
                 begin, end, trim, out = (_int(clip.get(k), k) for k in
                                          ("tlBegin", "tlEnd", "inPoint", "outPoint"))
@@ -411,8 +421,11 @@ class FilmoraImporter:
                         return blocked("Image sequence needs a qualified native mapping")
                     try:
                         unit_clip_clock(clip, TICKS)
+                        visual_profiles[(track_index, clip_index)] = {
+                            "basic_effects": default_basic_candidate(clip),
+                            "metadata": visual_metadata_candidate(clip, timelines[0]["timelineId"])}
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
-                        return blocked(f"Visual clip clock blocked: {exc}")
+                        return blocked(f"Visual clip profile blocked: {exc}")
                 source_id = clip.get("sourceUuid")
                 if not isinstance(source_id, str) or source_id not in media:
                     return blocked("Explicit local media mapping required for every used source UUID")
@@ -441,7 +454,7 @@ class FilmoraImporter:
                                 layer["geometry"] = {"fit": "contain", "expected_source_size": [sw, sh]}
                         if "pipBuf" in clip or "pipBufSize" in clip:
                             try:
-                                pip = native_pip_candidate(clip)
+                                pip = native_pip_candidate(clip, numeric_zero_normal=numeric_zero_normal)
                             except ValueError as exc:
                                 return blocked(f"Static PIP candidate blocked: {exc}")
                             layer["blend_mode"] = pip["blend_mode"]
@@ -463,7 +476,7 @@ class FilmoraImporter:
                                  "timeline_start": begin, "timeline_end": end,
                                  "source_in": trim, "source_out": out, **fit}
                         if "pipBuf" in clip or "pipBufSize" in clip:
-                            pip = native_pip_candidate(clip)
+                            pip = native_pip_candidate(clip, numeric_zero_normal=numeric_zero_normal)
                             layer["blend_mode"] = pip["blend_mode"]
                             layer["geometry"]["opacity"] = pip["opacity"]
                     except (ValueError, OSError) as exc:
@@ -495,7 +508,7 @@ class FilmoraImporter:
                                             "track_order_bottom_to_top": paint_order}
         inv["composition_candidate"]["layer_sources"] = [
             {"layer_id": f"filmora-clip-{i}", "track_index": track, "clip_index": clip,
-             "timeline_ticks": [begin, end]}
+             "timeline_ticks": [begin, end], "visual_profile": visual_profiles[(track, clip)]}
             for i, (begin, end, track, clip, _) in enumerate(video)]
         if not audio:
             return blocked("Native programme needs at least one pinned PCM audio clip")

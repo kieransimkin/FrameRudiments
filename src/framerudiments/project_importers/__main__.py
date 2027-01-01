@@ -41,6 +41,8 @@ def main(argv=None):
             cmd.add_argument("--timeline-id", type=int, required=True)
             cmd.add_argument("--frame", type=int, required=True)
         if name == "convert":
+            cmd.add_argument("--numeric-zero-normal", action="store_true",
+                             help="Explicit Filmora PIP numeric zero to native normal candidate")
             cmd.add_argument("--still-fit", choices=("exact", "contain-transparent", "contain-black", "cover", "stretch"),
                              help="Explicit Filmora still fit candidate")
             cmd.add_argument("--visual-track-order", nargs="+",
@@ -102,7 +104,7 @@ def main(argv=None):
                     raise ValueError("Media map must map source UUID strings to local paths")
                 media = {k: args.media_map.resolve().parent / v for k, v in mapping.items()}
                 options = {}
-                if args.visual_track_order is not None or args.still_fit is not None:
+                if args.visual_track_order is not None or args.still_fit is not None or args.numeric_zero_normal:
                     if adapter.name != "filmora":
                         raise ValueError("This adapter does not support explicit Filmora fit or track order")
                     if args.visual_track_order is not None:
@@ -112,6 +114,8 @@ def main(argv=None):
                                                          else [int(i) for i in order])
                     if args.still_fit is not None:
                         options["still_fit"] = args.still_fit
+                    if args.numeric_zero_normal:
+                        options["numeric_zero_normal"] = True
                 plan = adapter.compile(args.source, media, **options)
                 result = report(plan) if plan.blockers else publish(plan, args.output)
         print(json.dumps(result, indent=2, allow_nan=False))
