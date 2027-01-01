@@ -593,7 +593,7 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
                                 start_beat=start_beat,duration_beats=duration_beats,duration_seconds=duration_seconds)
     if row.get("native_status")=="requires-local-nested-descriptor":
         from .filmora_catalog_nested import nested_graph
-        return nested_graph(row,progress,install_root=install_root,canvas=canvas)
+        return nested_graph(row,progress,install_root=install_root,canvas=canvas,source_matte=source_matte,visual_controls=visual_controls)
     if row.get("native_status")=="requires-local-preset-descriptor":
         if visual_controls is not None:
             raise ValueError("Selected preset uses its observed native defaults")

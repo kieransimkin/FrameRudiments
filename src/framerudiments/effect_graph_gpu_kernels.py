@@ -209,6 +209,9 @@ def render_filter(backend,image: Image.Image,config):
     if image.mode != 'RGBA' or image.width*image.height > MAX_FILTER_PIXELS or max(image.size) > MAX_FILTER_DIMENSION:
         raise ValueError('GPU filter requires RGBA canvas within pixel limits')
     kind = config.get('filter_type','blur')
+    if kind not in ('blur','bloom'):
+        from .effect_graph_gpu import GPUUnsupported
+        raise GPUUnsupported(f'filter {kind} uses CPU reference')
     radius = config.get('filter_radius',1.5)
     mix = config.get('filter_mix',1)
     strength = config.get('filter_strength',1)

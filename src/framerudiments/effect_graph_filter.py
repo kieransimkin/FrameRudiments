@@ -11,7 +11,8 @@ import math
 
 from PIL import Image
 
-FILTER_TYPES = frozenset({'blur', 'bloom'})
+BILATERAL_TYPES = frozenset({'bilateral', 'oriented_bilateral'})
+FILTER_TYPES = frozenset({'blur', 'bloom'}) | BILATERAL_TYPES
 FILTER_ENUMS = {
     'filter_type': FILTER_TYPES,
     'filter_border': frozenset({'clamp', 'transparent'}),
@@ -19,10 +20,12 @@ FILTER_ENUMS = {
 FILTER_DEFAULTS = {
     'filter_type': 'blur', 'filter_radius': 1.5, 'filter_mix': 1.0,
     'filter_threshold': 0.7, 'filter_strength': 1.0, 'filter_border': 'clamp',
+    'filter_range_sigma': .12, 'filter_anisotropy': .35,
 }
 FILTER_RANGES = {
     'filter_radius': (0, 4), 'filter_mix': (0, 1),
     'filter_threshold': (0, .99), 'filter_strength': (0, 4),
+    'filter_range_sigma': (.005, 1), 'filter_anisotropy': (.1, 1),
 }
 FILTER_FIELDS = frozenset(FILTER_DEFAULTS)
 FILTER_CONTROLS = FILTER_FIELDS
@@ -70,6 +73,10 @@ def filter_parameter_descriptors(config=None):
     active = {'filter_type', 'filter_radius', 'filter_mix', 'filter_border'}
     if config.get('filter_type', 'blur') == 'bloom':
         active |= {'filter_threshold', 'filter_strength'}
+    if config.get('filter_type') in BILATERAL_TYPES:
+        active.add('filter_range_sigma')
+    if config.get('filter_type') == 'oriented_bilateral':
+        active.add('filter_anisotropy')
     result = {}
     for key in sorted(FILTER_CONTROLS | {'opacity'}):
         value = config.get(key, FILTER_DEFAULTS.get(key, 1))
@@ -87,11 +94,12 @@ def filter_parameter_descriptors(config=None):
 def filter_capabilities(config=None):
     config = {} if config is None else config
     validate_filter(config, 1)
+    bilateral = config.get('filter_type') in BILATERAL_TYPES
     return {
         'schema': 'framerudiments.effect-filter-capabilities.v1',
         'filter_type': config.get('filter_type', 'blur'),
-        'gpu_native': True, 'gpu_bridge': True, 'gpu_resident_graph': False,
-        'deterministic': True, 'alpha': 'premultiplied-separable-rgba8',
+        'gpu_native': not bilateral, 'gpu_bridge': not bilateral, 'gpu_resident_graph': False,
+        'deterministic': True, 'alpha': 'preserved-alpha-weighted-colour' if bilateral else 'premultiplied-separable-rgba8',
         'colour_space': 'display-referred', 'temporal_history': False,
         'max_pixels': MAX_FILTER_PIXELS, 'max_dimension': MAX_FILTER_DIMENSION,
         'controls': filter_parameter_descriptors(config),
@@ -148,6 +156,9 @@ def render_filter(image, config):
     radius = config.get('filter_radius', 1.5)
     if mix == 0 or kind == 'blur' and radius == 0 or (kind == 'bloom' and config.get('filter_strength', 1) == 0):
         return image.copy()
+    if kind in BILATERAL_TYPES:
+        from .bilateral_filter import render_bilateral
+        return render_bilateral(image, config)
     raw = np.asarray(image, dtype=np.float32) / 255
     premul = np.concatenate((raw[..., :3] * raw[..., 3:4], raw[..., 3:4]), axis=-1)
     if kind == 'bloom':

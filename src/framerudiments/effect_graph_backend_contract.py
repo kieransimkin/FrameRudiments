@@ -149,6 +149,8 @@ def gpu_requirements(kind, config, input_count, *, original_alpha=True, precise_
                 or style == 'blur' and config.get('filter_radius', 1.5) == 0
                 or style == 'bloom' and config.get('filter_strength', 1) == 0):
             return GPURequirements(True, 'exact_host_identity')
+        if style not in ('blur','bloom'):
+            return GPURequirements(False, 'filter_type_not_implemented')
         passes = 4 if style == 'bloom' else 3
         return GPURequirements(True, texture_count=passes + 1, upload_count=1,
                                readback_count=1, draw_passes=passes)
