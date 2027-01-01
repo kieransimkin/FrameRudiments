@@ -200,3 +200,83 @@ def test_invalid_native_canvas_fill(fill):
     from framerudiments.clip_canvas_fill import ClipCanvasFill
     with pytest.raises(ValueError):
         ClipCanvasFill(fill,(32,32),(32,32))
+
+def subtitle_font():
+    from pathlib import Path
+    import os
+    paths=[Path(os.environ["FRAMERUDIMENTS_TEST_FONT"])] if "FRAMERUDIMENTS_TEST_FONT" in os.environ else [
+        Path("C:/Windows/Fonts/arial.ttf"),Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")]
+    font=next((p for p in paths if p.is_file()),None)
+    if font is None:
+        pytest.skip("Installed TTF required")
+    return font
+
+
+def subtitle_style(font,colour):
+    return {"box":[0,0,32,32],"font_size":12,"stroke":0,"colour":colour,"font":asset(font)}
+
+
+@pytest.mark.parametrize("nested",[False,True])
+@pytest.mark.parametrize("cache",[False,None])
+def test_timed_subtitle_exact_source_clock_reuses_lyric_renderer(tmp_path,nested,cache):
+    font=subtitle_font()
+    doc=native_document(tmp_path)
+    layer={"id":"subtitles","type":"timed-subtitles","ticks_per_second":1000,
+           "timeline_start":0,"timeline_end":80,"source_in":0,"source_out":80,
+           "styles":{"white":subtitle_style(font,"#ffffff"),"yellow":subtitle_style(font,"#ffff00")},
+           "cues":[{"start":0,"end":40,"layer":0,"style":"white","text":"X"},
+                   {"start":40,"end":45,"layer":0,"style":"white","text":"Y"},
+                   {"start":45,"end":46,"layer":1,"style":"yellow","text":"X"}]}
+    doc["layers"]=[group([layer])] if nested else [layer]
+    comp=Compositor(Project(doc,tmp_path),layer_cache=cache)
+    try:
+        for n in (1,0,1):
+            with comp.frame(n)[0] as image:
+                if nested:
+                    if n==0:
+                        assert not image.convert("RGB").getbbox()
+                        assert "compound" not in comp.frame_reports()
+                        continue
+                    report=comp.frame_reports()["compound"]["children"]["subtitles"]
+                    assert report["source_time"]=="9/200"
+                    assert [c["index"] for c in report["active_cues"]]==[2]
+                    assert any(image.getpixel((x,y))[0]>0 and image.getpixel((x,y))[1]>0
+                               and image.getpixel((x,y))[2]==0 for x in range(32) for y in range(32))
+                else:
+                    report=comp.frame_reports()["subtitles"]
+                    assert report["source_time"]==("1/25" if n else "0")
+                    assert [c["index"] for c in report["active_cues"]]==([1] if n else [0])
+                    assert image.convert("RGB").getbbox()
+    finally:
+        comp.close()
+
+
+@pytest.mark.parametrize("cache_hit",[False,True])
+def test_subtitle_font_mutation_blocks_even_cached_draw(tmp_path,monkeypatch,cache_hit):
+    import shutil
+    font=tmp_path/"font.ttf"
+    shutil.copyfile(subtitle_font(),font)
+    doc=native_document(tmp_path)
+    doc["layers"]=[{"id":"subtitle","type":"timed-subtitles","ticks_per_second":1000,
+        "timeline_start":0,"timeline_end":80,"source_in":0,"source_out":80,
+        "styles":{"plain":subtitle_style(font,"white")},
+        "cues":[{"start":0,"end":80,"layer":0,"style":"plain","text":"X"}]}]
+    comp=Compositor(Project(doc,tmp_path))
+    try:
+        if cache_hit:
+            with comp.frame(0)[0]:
+                pass
+            # Windows FreeType holds the opened font file against writes.
+            # Simulate a changed stat identity to exercise cached-draw admission.
+            from framerudiments import timed_subtitles
+            original_identity=timed_subtitles._identity
+            monkeypatch.setattr(timed_subtitles,"_identity",lambda path:(*original_identity(path)[:-1],-1))
+        else:
+            # Before the first draw the font has not been opened by FreeType.
+            with font.open("ab") as f:
+                f.write(b"test")
+        with pytest.raises(ValueError,match="font changed"):
+            comp.frame(0)
+    finally:
+        with pytest.raises(ValueError,match="font changed"):
+            comp.close()

@@ -8,10 +8,12 @@ from collections import Counter
 from hashlib import sha256
 from heapq import heappop, heappush
 from math import isfinite
+from copy import deepcopy
+import re
 
-from ..io import parse_json
-from .filmora_basic import _digest
-from .filmora_metadata import unit_clip_clock
+from ..io import parse_json, file_ref
+from .filmora_basic import _digest, _userdata, _guid, default_basic_candidate
+from .filmora_metadata import unit_clip_clock, native_pip_candidate
 
 TICKS=10_000_000
 MAX_SOURCE_BYTES=2*1024*1024
@@ -130,3 +132,81 @@ def subtitle_inventory(timelines,*,include_content=False):
             "cue_count":sum(t.get("cue_count",0) for t in tracks),"tracks":tracks,
             "effect_only_clip_count":len(effect_clips),"effect_only_clips":effect_clips,
             "scope":"Exact subtitle cue extraction; styling, animation and effect-only compositing remain unverified"}
+
+def validate_subtitle_style_map(value,base):
+    """Explicit mappings pin full template/animation/layout identities and fonts."""
+    if not isinstance(value,list) or not 1<=len(value)<=128:
+        raise ValueError("Subtitle style map needs 1..128 bindings")
+    bindings={}
+    keys=("template_sha256","animation_sha256","layout_sha256")
+    for row in value:
+        if (not isinstance(row,dict) or set(row)!=set(keys)|{"style"}
+                or any(not isinstance(row[k],str) or not re.fullmatch(r"[a-f0-9]{64}",row[k]) for k in keys)
+                or not isinstance(row["style"],dict) or "font" not in row["style"]):
+            raise ValueError("Subtitle style binding requires three exact metadata hashes and pinned native font")
+        identity=tuple(row[k] for k in keys)
+        if identity in bindings:
+            raise ValueError("Duplicate subtitle style binding")
+        style=deepcopy(row["style"])
+        pinned=file_ref(style["font"],base)
+        style["font"]={k:pinned[k] for k in ("path","sha256")}
+        bindings[identity]=style
+    return bindings
+
+
+def subtitle_layer_candidate(clip,timeline_id,canvas,bindings,*,numeric_zero_normal,transform_profile):
+    """Candidate for a neutral parent and explicitly mapped native lyric styles."""
+    allowed={"type","thisUId","tlBegin","tlEnd","inPoint","outPoint","subtitleSource","effectChainList",
+             "pipBuf","pipBufSize","placeholder","placeholderStatus","userData","speed","allLocked"}
+    if (set(clip)-allowed or type(clip.get("allLocked",False)) is not bool or clip.get("placeholder",False) is not False
+            or type(clip.get("placeholderStatus",0)) is not int or clip.get("placeholderStatus",0)!=0):
+        raise ValueError("Unknown subtitle clip metadata")
+    if "userData" in clip:
+        data=_userdata(clip["userData"])
+        flags={1:29,2:0,6:timeline_id,102:4,103:0}
+        if (set(data)!=set(flags)|{3,50,120,13012} or not _guid(data[3],True) or not _guid(data[13012],False)
+                or any(len(data[k])!=4 or int.from_bytes(data[k],"little")!=v for k,v in flags.items())
+                or not 0<len(data[50])<=1024):
+            raise ValueError("Unknown subtitle clip userdata flags")
+        try:
+            data[50].decode("utf-8")
+            thumbs=parse_json(data[120].decode("utf-8").rstrip("\0"))
+        except (UnicodeError,ValueError) as exc:
+            raise ValueError("Unknown subtitle display metadata") from exc
+        if (not isinstance(thumbs,list) or len(thumbs)>128 or any(not isinstance(x,dict)
+                or set(x)!={"defaultName","imagePath","name"} or any(not isinstance(v,str) or len(v)>4096
+                for v in x.values()) for x in thumbs)):
+            raise ValueError("Unknown subtitle thumbnail metadata")
+    basic=default_basic_candidate(clip,canvas=canvas,transform_profile=transform_profile)
+    if set(basic)-{"profile","payload_sha256","effect_ids","transform"}:
+        raise ValueError("Subtitle clip has unsupported non-neutral parent effects")
+    geometry=basic.get("transform",{}).get("geometry",{})
+    if set(geometry)-{"scale","offset","rotation"} or geometry.get("scale",[1,1])!=[1,1] or geometry.get("offset",[0,0])!=[0,0] or geometry.get("rotation",0)!=0:
+        raise ValueError("Non-neutral subtitle parent geometry requires mapping")
+    if "pipBuf" in clip or "pipBufSize" in clip:
+        pip=native_pip_candidate(clip,numeric_zero_normal=numeric_zero_normal)
+        if pip!={"blend_mode":"normal","opacity":1}:
+            raise ValueError("Non-neutral subtitle parent blend requires mapping")
+    source=subtitle_source(clip,include_content=True)
+    if not source["cues"]:
+        raise ValueError("No subtitle cues to map")
+    styles,cues,style_ids={},[],{}
+    for cue in source["cues"]:
+        key=(source["templates"][cue["template"]],source["animation_templates"][cue["animation_template"]],
+             source["layout_sha256"])
+        if key not in bindings:
+            raise ValueError("Subtitle template/animation/layout needs explicit pinned native style mapping")
+        if key not in style_ids:
+            style_id=f"subtitle-style-{len(styles)}"
+            style_ids[key]=style_id
+            styles[style_id]=deepcopy(bindings[key])
+        cues.append({"start":cue["source_ticks"][0],"end":cue["source_ticks"][1],"layer":cue["layer"],
+                     "style":style_ids[key],"text":cue["text"]})
+    layer={"type":"timed-subtitles","ticks_per_second":TICKS,"timeline_start":clip["tlBegin"],
+           "timeline_end":clip["tlEnd"],"source_in":clip["inPoint"],"source_out":clip["outPoint"],
+           "cues":cues,"styles":styles}
+    return layer,{"profile":"explicit-native-lyric-style-binding","payload_sha256":_digest(clip),
+                   "source_sha256":source["source_sha256"],"cue_count":len(cues),"output_parity":"unverified",
+                   "edit_locked":clip.get("allLocked",False),
+                   "style_bindings":[{"template_sha256":k[0],"animation_sha256":k[1],"layout_sha256":k[2],
+                                      "native_style_sha256":_digest(styles[v])} for k,v in style_ids.items()]}

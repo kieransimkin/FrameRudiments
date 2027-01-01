@@ -842,3 +842,17 @@ Effect-chain IDs rather than subtitleSource; inspect inventories them
 separately as effect-only candidates, not as text titles or proven
 adjustment layer semantics. Their 3,600-second authored source offsets
 are retained rather than normalized speculatively.
+
+
+Import can now use `--subtitle-style-map STYLES.json` to render
+type-22 cue layers with existing native lyric/caption rendering.
+The map is a list of records containing `template_sha256`,
+`animation_sha256`, `layout_sha256` (from the subtitle inventory)
+and a native `style` with pinned font. The three exact source
+identities explicitly select a native appearance candidate: unknown
+identities remain blocked. Neutral parent clip geometry and blend,
+observed metadata flags and source clocks are validated. An authored
+boolean edit lock is retained in the receipt, not treated as a render
+mute. The style candidate is not an automatic Filmora font/scale
+conversion and does not imply decoded pixel parity; use reference
+comparisons to refine the explicit styles.

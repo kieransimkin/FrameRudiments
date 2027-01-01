@@ -20,6 +20,7 @@ from .sharpen import validate_sharpen
 from .color_wheels import validate_color_wheels
 from .zone_grade import validate_zone_grade
 from .image_clip import StillImageClipLayer
+from .timed_subtitles import TimedSubtitleLayer
 from .clip_optics import ClipOpticalStack, apply_clip_optics
 from .clip_canvas_fill import ClipCanvasFill
 from .effects import transformed_bounds
@@ -103,13 +104,16 @@ class TimelineGroupLayer:
                     raise ValueError("Timeline group has duplicate/invalid child layer identity")
                 seen.add(child["id"])
                 typ=child.get("type")
-                if typ not in ("image-clip","video-clip","timeline-group"):
+                if typ not in ("image-clip","video-clip","timeline-group","timed-subtitles"):
                     raise ValueError("Timeline group requires native timed child clips")
                 clock=ClipClock(*(child[k] for k in ("ticks_per_second","timeline_start","timeline_end","source_in","source_out")))
                 if clock.end>duration:
                     raise ValueError("Child clip exceeds declared sequence duration")
                 if typ=="timeline-group":
                     layer=TimelineGroupLayer(local,child,depth=depth+1,budget=budget)
+                elif typ=="timed-subtitles":
+                    from .compositor import TextBlock
+                    layer=TimedSubtitleLayer(local,child,TextBlock)
                 else:
                     layer=(VideoClipLayer if typ=="video-clip" else StillImageClipLayer)(local,child)
                 self.children.append(layer)

@@ -430,7 +430,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -532,6 +532,13 @@ class FilmoraImporter:
             return blocked("Unsupported native canvas dimensions")
         if duration<=0 or (grid is None and (duration*fps).denominator!=1):
             return blocked("Duration is not an exact native frame count; explicit reference frame grid required")
+        subtitle_bindings=None
+        if subtitle_style_map is not None:
+            from .filmora_subtitles import validate_subtitle_style_map
+            try:
+                subtitle_bindings=validate_subtitle_style_map(subtitle_style_map,Path(source).resolve().parent)
+            except (ValueError,TypeError,KeyError,OSError) as exc:
+                return blocked(f"Subtitle style mapping blocked: {exc}")
         output_limit=grid["reference_frame_count"] if grid else None
         video, audio = [], []
         pinned_media = {}
@@ -549,7 +556,7 @@ class FilmoraImporter:
                       "effects_profile":effects_profile}
             compound=CompoundCompiler(timelines,inv,media,pinned_media,profiles=profiles,still_fit=still_fit,
                 numeric_zero_normal=numeric_zero_normal,track_order=nested_track_order,omit_muted_audio=omit_muted_audio,
-                background_profile=compound_background_profile)
+                background_profile=compound_background_profile,subtitle_bindings=subtitle_bindings)
         tracks = root_timeline["trackInfos"]
         for track_index, track in enumerate(tracks):
             kind = track.get("trackType")
@@ -566,6 +573,21 @@ class FilmoraImporter:
                 continue
             for clip_index, clip in enumerate(track["clipList"]):
                 kind = track["trackType"]
+                if kind==1 and clip.get("type")==22 and subtitle_bindings is not None:
+                    from .filmora_subtitles import subtitle_layer_candidate
+                    try:
+                        layer,evidence=subtitle_layer_candidate(clip,root_timeline["timelineId"],(width,height),
+                            subtitle_bindings,numeric_zero_normal=numeric_zero_normal,transform_profile=transform_profile)
+                        begin,end=clip["tlBegin"],clip["tlEnd"]
+                        if end>inv["duration_ticks"]:
+                            raise ValueError("Subtitle clip exceeds root programme")
+                        if output_limit is not None and ClipClock(TICKS,begin,end,clip["inPoint"],clip["outPoint"]).frame_interval(fps,output_limit=output_limit)[0]>=output_limit:
+                            raise ValueError("Subtitle clip has no output samples on selected grid")
+                        visual_profiles[(track_index,clip_index)]={"subtitle":evidence}
+                        video.append((begin,end,track_index,clip_index,layer))
+                    except (ValueError,KeyError,TypeError,OverflowError,OSError) as exc:
+                        return blocked(f"Subtitle clip blocked: {exc}")
+                    continue
                 if compound is not None and clip.get("type") in (6,16):
                     try:
                         if clip["tlEnd"]>inv["duration_ticks"]:
