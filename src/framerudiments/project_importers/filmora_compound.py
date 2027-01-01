@@ -216,6 +216,8 @@ class CompoundCompiler:
                         self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"visual_metadata":metadata})
                     interpolation=interpolation_candidate(c,self.frame_interpolation_profile)
                     transition=transition_candidate(c,self.transition_profile,TICKS,assets=self.media)
+                    if transition and transition.get("transition_audio"):
+                        raise ValueError("Nested transition sound requires compound audio occurrence mapping")
                     transition_candidates[(i,j)]=transition
                     if transition is not None:
                         self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"transition":transition})

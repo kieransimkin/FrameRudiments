@@ -6122,3 +6122,79 @@ def test_native_opaque_morph_aligns_reliably_identifiable_subjects():
         with coverage_morph(a,b,.5) as mid:
             assert mid.getpixel((5,16))[:3]==mid.getpixel((26,16))[:3]==(0,0,0)
             assert mid.getpixel((16,16))[0]>100 and mid.getpixel((16,16))[2]>100
+
+
+def test_filmora_glitch_sfx_original_audio_native_mix(tmp_path,monkeypatch):
+    import subprocess
+    import hashlib
+    from framerudiments.encoding import binaries
+    from framerudiments.audio_decode import prepare_decoded_audio
+    from framerudiments.project_importers import filmora_transitions as tr
+    from framerudiments.project_importers.filmora_audio_layout import PROFILE as AUDIO_LAYOUT,RATE_PROFILE
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from fractions import Fraction
+    import numpy as np
+    original,media=fixture(tmp_path)
+    with wave.open(str(media["sound"]),"wb") as out:
+        out.setparams((2,2,48000,0,"NONE","not compressed"))
+        out.writeframes(bytes(3840*4))
+    ffmpeg,ffprobe=binaries()
+    asset=tmp_path/"synthetic-effect.mp3"
+    # A generated test signal, not the actual Filmora sound or any music.
+    subprocess.run([ffmpeg,"-nostdin","-v","error","-f","lavfi","-i","sine=frequency=440:sample_rate=44100:duration=0.2",
+                    "-ac","2","-c:a","libmp3lame",str(asset)],check=True,timeout=30)
+    digest=hashlib.sha256(asset.read_bytes()).hexdigest()
+    monkeypatch.setattr(tr,"SFX_GLITCH_SHA256",digest)
+    receipt,decode_path=prepare_decoded_audio(asset,tmp_path/"decoded",stream_index=0,ffmpeg=ffmpeg,ffprobe=ffprobe,max_bytes=2*1024**2)
+    q=transition_payload(tr.SFX_GLITCH_ID,tr.SFX_GLITCH_DISPLAY,2,tr.SFX_GLITCH_MARKER,tr.SFX_GLITCH_RESOURCE,400000,800000)
+    q["paramList"]=[{"name":"VolumeGain","fxParam":{"paramType":2,"unValue":-3.0}}]
+    key=f"transition-audio:{tr.SFX_GLITCH_ID}"
+    decode_key=f"transition-audio-decode:{tr.SFX_GLITCH_ID}"
+    clip={"tlBegin":0,"tlEnd":800000,"postTransition":q}
+    with pytest.raises(ValueError,match="explicit local original audio"):
+        tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000)
+    media.update({key:asset,decode_key:decode_path})
+    candidate=tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000,assets=media)
+    assert candidate["optical_edges"][0]["style"]=="sfx_rgb_glitch"
+    sound=candidate["transition_audio"][0]
+    assert sound["original"]["sha256"]==digest and sound["gain_stage"]["controls"]["VolumeGain"]=="-3"
+    source=tmp_path/"glitch.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0]["postTransition"]=q
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    plan=importer_for(source).compile(source,media,transition_profile=tr.OPTICAL_PROFILE,
+                                      audio_layout_profile=AUDIO_LAYOUT,audio_rate_profile=RATE_PROFILE)
+    assert not plan.blockers,plan.blockers
+    assert plan.audio_mix["sample_rate"]==48000 and plan.audio_mix["channels"]==2
+    assert len(plan.audio_mix["clips"])==2
+    sfx=plan.audio_mix["clips"][1]
+    assert sfx["timeline_start_sample"]==1920 and sfx["sample_count"]==1920
+    assert sfx["retime"]=={"mode":"varispeed","direction":"forward","source_start":"0",
+                           "source_end":str(receipt["decoded"]["sample_count"]),"source_rate":44100}
+    assert sfx["effect_graph"]["nodes"][0]["type"]=="gain_db"
+    out=tmp_path/"native-sfx"
+    publish(plan,out)
+    with wave.open(str(out/"audio-mix.wav"),"rb") as stream:
+        assert stream.getframerate()==48000 and stream.getnframes()==3840
+        pcm=np.frombuffer(stream.readframes(3840),dtype="<i4").reshape(-1,2)
+        assert not np.any(pcm[:1920]) and np.any(pcm[1920:])
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        with comp.frame(1)[0] as image:
+            assert image.getpixel((16,16))[0]>0
+        assert comp.frame_reports()["filmora-clip-0"]["source_dissolve"]["style"]=="sfx_rgb_glitch"
+    finally:
+        comp.close()
+    from framerudiments.source_dissolves import SourceDissolves
+    with Image.new("RGBA",(32,32),"red") as a,Image.new("RGBA",(32,32)) as b:
+        with SourceDissolves.blend(a,b,Fraction(1,2),"sfx_rgb_glitch") as mid:
+            assert mid.tobytes()!=Image.blend(a,b,.5).tobytes()
+    monkeypatch.setattr(tr,"SFX_GLITCH_SHA256","0"*64)
+    with pytest.raises(ValueError,match="fingerprint"):
+        tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000,assets=media)

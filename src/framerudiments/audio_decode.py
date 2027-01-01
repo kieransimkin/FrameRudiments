@@ -10,7 +10,7 @@ from .wav_float_audit import FloatWav
 SCHEMA="framerudiments.decoded-audio-source.v1"
 POLICY="selected-native-rate-layout-float32-first-decoded-sample-v1"
 MAX_BYTES=1024**3
-CONTAINERS={".mp4",".mkv",".mov",".webm"}
+CONTAINERS={".mp4",".mkv",".mov",".webm",".mp3"}
 
 
 def _pin(path):
@@ -62,7 +62,7 @@ def prepare_decoded_audio(source, output, *, stream_index, ffmpeg="ffmpeg", ffpr
         raise ValueError("Invalid decoded audio size bound")
     source=_pin(source)
     if Path(source["path"]).suffix.lower() not in CONTAINERS:
-        raise ValueError("Expected a nominated local video container")
+        raise ValueError("Expected a nominated local video container or MP3 audio")
     ffmpeg,encoder=_tool(ffmpeg)
     ffprobe,probe_tool=_tool(ffprobe)
     stream,rate,channels=_probe(source["path"],ffprobe,stream_index)

@@ -604,6 +604,7 @@ class FilmoraImporter:
                 return blocked(f"Subtitle style mapping blocked: {exc}")
         output_limit=grid["reference_frame_count"] if grid else None
         video, audio = [], []
+        transition_audio_entries=[]
         pinned_media = {}
         visual_profiles = {}
         audio_profiles = []
@@ -763,6 +764,14 @@ class FilmoraImporter:
                     except (ValueError,OSError) as exc:
                         return blocked(f"Visual media candidate blocked: {exc}")
                     video.append((begin,end,track_index,clip_index,layer))
+                    transition=visual_profiles[(track_index,clip_index)]["transition"] or {}
+                    for sound in transition.get("transition_audio",[]):
+                        if audio_layout_profile is None:
+                            return blocked("Transition audio requires explicit native PCM layout profile")
+                        span=Fraction(sound["source_samples"],sound["source_rate"])
+                        retime={"mode":"affine-forward","source_start":"0","source_end":str(span)}
+                        transition_audio_entries.append((sound["begin_ticks"],sound["end_ticks"],0,span*TICKS,sound["decoded"],
+                                      muted,False,retime,[sound["gain_stage"]],sound["decode_receipt"]))
                 else:
                     decode_receipt=None
                     if Path(ref["path"]).suffix.lower() != ".wav":
@@ -853,6 +862,7 @@ class FilmoraImporter:
             for i, (begin, end, track, clip, _) in enumerate(video)]
         if not audio:
             return blocked("Native programme needs at least one pinned PCM audio clip")
+        audio.extend(transition_audio_entries)
         from .filmora_reactive_effects import has_programme_port,programme_graph
         graph_driven=any(has_programme_port(layer) for _,_,_,_,layer in video)
         try:
