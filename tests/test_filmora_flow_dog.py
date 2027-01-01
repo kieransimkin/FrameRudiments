@@ -78,3 +78,18 @@ def test_installed_fdog_descriptor(tmp_path):
     path.write_bytes(path.read_bytes() + b" ")
     with pytest.raises(ValueError, match="changed"):
         catalog_preview_graph(report, row["key"], install_root=tmp_path)
+
+
+def test_graph_catalogue_discovers_without_asset_access():
+    from framerudiments.effect_controls_catalogue import _graph_catalogue
+    from framerudiments.effect_graph import KINDS
+
+    rows = _graph_catalogue()
+    assert {entry["kind"] for entry in rows.values()} == KINDS
+    assert rows["filter/flow_dog"]["parameters"]["filter_dog_phi"]["bindable"]
+    assert rows["optical/path_trim_stroke"]["configuration_required"]
+    assert rows["transition/edge_mesh_region_morph"]["kind"] == "transition"
+    for kind in ("pinned_lut", "pinned_overlay"):
+        assert set(rows[kind]["parameters"]) == {"mix", "opacity"}
+        assert rows[kind]["parameters"]["mix"]["range"] == [0, 1]
+        assert rows[kind]["configuration_required"] and rows[kind]["configuration"] == {}

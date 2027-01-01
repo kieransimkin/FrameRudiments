@@ -283,6 +283,21 @@ def graph_parameter_descriptors(graph, node_id, *, active_only=False):
         from .raster_detail_controls import detail_descriptors
 
         rows.update(detail_descriptors(node.config['rastermoves_zoom']))
+    return _finalize_descriptors(rows, graph=graph, node=node, active_only=active_only)
+
+
+def pinned_asset_parameter_descriptors(kind):
+    """Discover exact scalar controls without opening or inventing an asset."""
+    from .effect_graph import CONTROL_TARGETS
+    if kind not in {'pinned_lut', 'pinned_overlay'}:
+        raise ValueError('Not a pinned visual asset node')
+    rows = {name: _number(GENERIC_DEFAULTS[name], GENERIC_DEFAULTS[name],
+                          generic_control_bounds(kind, name))
+            for name in CONTROL_TARGETS[kind]}
+    return _finalize_descriptors(rows)
+
+
+def _finalize_descriptors(rows, *, graph=None, node=None, active_only=False):
     for name, row in rows.items():
         row.setdefault('group', '.'.join(name.split('.')[:2]) if name.startswith(
             ('bands.', 'gradient_stops.', 'field_palette.', 'key_colors.')) else name.split('.')[0])

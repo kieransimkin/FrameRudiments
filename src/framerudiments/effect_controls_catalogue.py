@@ -41,11 +41,25 @@ ASSET_REQUIREMENTS = {
 
 def _graph_entry(kind, config=None):
     config = {} if config is None else config
-    inputs = (['a', 'b', 'mask'] if config.get('transition_style') == 'matte' else
+    if kind in {'pinned_lut', 'pinned_overlay'}:
+        from .effect_graph_parameters import pinned_asset_parameter_descriptors
+        return {'kind': kind, 'configuration': config,
+                'binding': 'effect_graph_controls: node + property',
+                'parameters': pinned_asset_parameter_descriptors(kind),
+                'fixed': ['id', 'inputs', 'asset hashes', 'asset format'],
+                'validation': 'native_scalar_schema; full graph validates supplied assets',
+                'configuration_required': ('local digest-pinned LUT and encoding' if kind == 'pinned_lut'
+                                           else 'local digest-pinned visual video and frame ordinal')}
+    inputs = (['a', 'b', 'mask', 'mask2'] if config.get('transition_style') == 'edge_mesh_region_morph' else
+              ['a', 'b', 'mask'] if config.get('transition_style') == 'matte' else
               ['a', 'b'] if kind in {'transition', 'gl_transition', 'composite', 'matte'} or
               config.get('optic') == 'cube_strip' or config.get('warp_type') == 'displacement' else ['a'])
     node = {'id': 'effect', 'type': kind, 'inputs': inputs,
             **DISCOVERY_ASSETS.get(kind, {}), **config}
+    if config.get('optic') == 'path_trim_stroke':
+        # Validate discovery against an explicit representative polyline, not
+        # a fabricated project asset. The caller still supplies real geometry.
+        node['optic_path_spec'] = {'points': [[.1, .5], [.9, .5]], 'closed': False}
     if kind == 'source':
         node.pop('inputs')
     if kind in TRANSITION_KINDS:
@@ -53,13 +67,15 @@ def _graph_entry(kind, config=None):
     if kind == 'spectral_displacement' or config.get('transition_style') == 'spectral':
         node['bands'] = [{'id': 'band', 'source_color': '#ff0000'}]
     graph = EffectGraph({'nodes': [
-        {'id': key, 'type': 'source'} for key in ('a', 'b', 'mask')
+        {'id': key, 'type': 'source'} for key in ('a', 'b', 'mask', 'mask2')
     ] + [node], 'output': 'effect'})
     entry = {'kind': kind, 'configuration': config,
              'binding': 'effect_graph_controls: node + property',
              'parameters': graph.control_descriptors('effect'),
              'fixed': ['id', 'inputs', 'asset/shader references', 'band/stop array topology'],
              'validation': 'native_graph_with_frame_local_joint_constraints'}
+    if config.get('optic') == 'path_trim_stroke':
+        entry['configuration_required'] = 'explicit normalized points and closed flag'
     if kind in ASSET_REQUIREMENTS:
         entry['configuration_required'] = ASSET_REQUIREMENTS[kind]
     return entry
