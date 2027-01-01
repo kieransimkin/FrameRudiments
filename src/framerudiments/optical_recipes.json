@@ -1,4 +1,5 @@
 {
+  "alpha_erode": {"nodes":[{"id":"plate","type":"source"},{"id":"erode","type":"raster_effect","inputs":["plate"],"raster_type":"alpha_erode","erode_radius":2}],"output":"erode"},
   "path_beam": {"nodes":[{"id":"plate","type":"source"},{"id":"stroke","type":"optical","inputs":["plate"],"optic":"path_trim_stroke","optic_amount":1,"optic_path_spec":{"points":[[0.12,0.5],[0.88,0.5]],"closed":false},"optic_path_stroke_width":18,"optic_path_taper_start":0,"optic_path_taper_end":0,"optic_path_alpha_start":0.2,"optic_path_wave_amplitude":12,"optic_path_wave_cycles":3}],"output":"stroke"},
   "flow_dog": {"nodes":[{"id":"plate","type":"source"},{"id":"ink","type":"filter","inputs":["plate"],"filter_type":"flow_dog","filter_radius":1,"filter_dog_ratio":1.6,"filter_dog_tau":0.99,"filter_dog_tangent_sigma":3,"filter_dog_phi":2}],"output":"ink"},
   "channel_extract": {"nodes":[{"id":"plate","type":"source"},{"id":"channel","type":"raster_effect","inputs":["plate"],"raster_type":"channel_extract","channel_select":"alpha","channel_output":"grayscale"}],"output":"channel"},
