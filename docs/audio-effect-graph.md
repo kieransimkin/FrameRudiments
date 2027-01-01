@@ -54,7 +54,8 @@ path. Animated nodes use exact rational controls at each sample.
 
 ## Stateful signal processing
 
-Native lowpass, highpass, bandpass, notch, peaking EQ, low and high shelf
+A native static `gain_db` node applies a gain of −120 to +24 dB (linear
+amplitude from decibels, without an implicit mute sentinel). Native lowpass, highpass, bandpass, notch, peaking EQ, low and high shelf
 nodes take a static `frequency_hz` below Nyquist. Low/high/bandpass, notch
 and peaking EQ use `q` (0.1–20); shelves use `slope` (0.1–1).
 Peaking and shelving gains are specified with `gain_db` (−24 to +24 dB).
