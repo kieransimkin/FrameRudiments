@@ -1364,3 +1364,23 @@ intensity .5, compressor-ratio default .33 and audio type 0. A native periodic
 wave warp uses the programme audio graph RMS with an explicit power response
 of .33 and source-time phase; this is a native comparison, not reproduction
 of the vendor audio compressor or shader.
+
+
+### Installed Dark Spell and Film Glow Leak resource sequences
+
+Explicit local bindings for resource graph and actual media are required:
+`effect-graph:<effect-id>`, `effect-overlay:<effect-id>:color`, and
+`effect-overlay:<effect-id>:second` (Dark Spell 03) or
+`effect-lut:<effect-id>` (Film Glow Leak). Complete installed graph fingerprints
+and observed auxiliary resource chains are validated. Dark Spell 03 references
+two visual textures with loop set true; the native sequence uses screen then
+multiply, labelled a comparison of the vendor's numeric blend controls, with
+no audio decoding because its graph connects only texture outputs. Film Glow
+Leak references one vertically stacked colour/alpha video and a local tiled
+512×512 LUT; the native sequence uses the observed upper colour/lower black-
+white alpha, screen comparison, then the LUT at authored Filter strength.
+These normalized visual comparisons are not claimed to match proprietary blend
+or resolution-adaptation kernels. The new bounded `sequence` clip stage expands
+to ordered native graph nodes, preserving every pin and source alpha. The
+single-video graph supports RGB or stacked vertical colour/alpha layouts,
+normal/screen/multiply blend, and exact clip-time looping.

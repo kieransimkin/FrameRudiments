@@ -5751,3 +5751,101 @@ def test_dmitri_turbulence_actual_defaults_and_audio_phase():
         img.paste("white",(10,10,20,20))
         with clip_optical_graph(quiet).render({"source":img}) as a,clip_optical_graph(loud).render({"source":img}) as b:
             assert a.tobytes()==img.tobytes() and b.tobytes()!=img.tobytes()
+
+
+def stacked_overlay_video(tmp_path):
+    import subprocess
+    from framerudiments.encoding import binaries
+    ffmpeg,_=binaries()
+    raw=b""
+    for color,mask in (("red","black"),("red","white"),("green","gray"),("blue","white")):
+        with Image.new("RGB",(32,64),color) as img:
+            img.paste(mask,(0,32,32,64))
+            raw+=img.tobytes()
+    path=tmp_path/"stacked.mp4"
+    subprocess.run([ffmpeg,"-v","error","-nostdin","-f","rawvideo","-pix_fmt","rgb24","-s","32x64","-r","4",
+                    "-i","pipe:0","-an","-c:v","libx264","-crf","0","-pix_fmt","yuv444p",str(path)],
+                   input=raw,check=True,capture_output=True)
+    return path
+
+
+def test_native_stacked_overlay_plus_lut_sequence_loop(tmp_path):
+    from framerudiments.project_importers import pin
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    video=stacked_overlay_video(tmp_path)
+    cube=tmp_path/"invert.cube"
+    cube.write_text("LUT_3D_SIZE 2\n"+"".join(f"{1-r} {1-g} {1-b}\n" for b in range(2) for g in range(2) for r in range(2)),encoding="utf-8")
+    stages=[{"optic":"sequence","stages":[
+        {"optic":"pinned_video_overlay","asset":pin(video),"layout":"stacked_vertical_color_alpha","blend":"screen","optic_mix":1,"clock":"clip_loop"},
+        {"optic":"pinned_lut","asset":pin(cube),"encoding":"cube-3d-red-fastest","optic_mix":1}]}]
+    stack=ClipOpticalStack(stages,(32,32))
+    clock=ClipClock(1000,0,2000,0,2000)
+    with Image.new("RGBA",(32,32),(20,30,40,127)) as source:
+        outputs=[]
+        for time,index in [(Fraction(0),0),(Fraction(1,4),1),(Fraction(5,4),1),(Fraction(0),0)]:
+            sampled,times=stack.sample(clock,time,SimpleNamespace())
+            assert [s["optic"] for s in sampled]==["pinned_video_overlay","pinned_lut"]
+            assert times==[str(time),None] and sampled[0]["frame"]==index
+            with clip_optical_graph(sampled).render({"source":source}) as result:
+                assert result.getchannel("A").tobytes()==source.getchannel("A").tobytes()
+                outputs.append(result.getpixel((16,16)))
+        # LUT must run after red screen, producing a lower red output.
+        assert outputs[0][0]>outputs[1][0] and outputs[1][0]<5
+        assert outputs[0]==outputs[3] and outputs[1]==outputs[2]
+    stages[0]["stages"].append({"optic":"sequence","stages":[]})
+    with pytest.raises(ValueError,match="non-nested"):
+        ClipOpticalStack(stages,(32,32))
+
+
+def test_filmora_installed_dark_and_glow_resource_bindings(tmp_path,monkeypatch):
+    import base64
+    import numpy as np
+    from framerudiments.project_importers import filmora_effects as fx,pin
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    color,second=paired_overlay_videos(tmp_path)
+    stacked=stacked_overlay_video(tmp_path)
+    lut=tmp_path/"tiled.png"
+    values=np.zeros((512,512,3),dtype=np.uint8)
+    for b in range(64):
+        for g in range(64):
+            for r in range(64):
+                values[(b//8)*64+g,(b%8)*64+r]=[round(r*255/63),round(g*255/63),round(b*255/63)]
+    Image.fromarray(values).save(lut)
+    graph=tmp_path/"metadata.json"
+    graph.write_text('{"nodes":[],"connections":[]}',encoding="utf-8")
+    monkeypatch.setattr(fx,"DARK_GRAPH_SHA",pin(graph)["sha256"])
+    monkeypatch.setattr(fx,"GLOW_GRAPH_SHA",pin(graph)["sha256"])
+    blend={"id":34544702,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":0,
+           "res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":"Allpurpose_BlendMode","resourceRate":-1}
+    for dark in (True,False):
+        eid=fx.DARK_SPELL_ID if dark else fx.FILM_GLOW_ID
+        info={"id":61417990 if dark else 63533854,"infoType":7,"is_custom":0,"smart_resource":0,
+              "sale_mode":1,"source":1,"res_sub_type":302,"res_type":3,"related_slug":"",
+              "name":"Dark_Spell_03" if dark else "Film_Glow_Leak","resourceRate":-1,"user_string":{}}
+        if dark:
+            info["smart_res_relative_path"]=""
+        aux=[blend] if dark else [{**blend,"id":59474354,"sale_mode":1,"name":"AR_Lut_Color_Filter"},blend,
+            {**blend,"id":61420282,"sale_mode":1,"source":5,"resourceState":0,"name":"Resolution_Adaptation","user_string":{}}]
+        marker,label=(b"{586D5F9D-68B6-4e14-A643-0A7E5E092A6B}",b"Dark Spell 03") if dark else (
+            b"{07066FAC-BCBC-43b0-B1A8-3F4AB38D83E0}",b"Film Glow Leak")
+        e=zoom_family_effect(eid,info["name"],[] if dark else [("Filter",5,100)],info,marker,label)
+        raw=json.dumps(aux).encode()
+        e["userData"].append({"key":2002,"size":len(raw),"data":base64.b64encode(raw).decode()})
+        assets={f"effect-graph:{eid}":graph,f"effect-overlay:{eid}:color":color if dark else stacked,
+                (f"effect-overlay:{eid}:second" if dark else f"effect-lut:{eid}"):second if dark else lut}
+        with pytest.raises(ValueError,match="original local assets"):
+            fx.effect_candidate(e,(32,32),profile=fx.ASSET_PROFILE)
+        r=fx.effect_candidate(e,(32,32),profile=fx.ASSET_PROFILE,assets=assets)
+        assert r["native"]["optic"]=="sequence" and len(r["asset_sha256"])==3
+        stack=ClipOpticalStack([r["native"]],(32,32))
+        sampled,_=stack.sample(ClipClock(1000,0,1000,0,1000),Fraction(1,4),SimpleNamespace())
+        assert [s["optic"] for s in sampled]==["pinned_video_overlay","pinned_video_overlay" if dark else "pinned_lut"]
+        with Image.new("RGBA",(32,32),(80,90,100,127)) as image,clip_optical_graph(sampled).render({"source":image}) as out:
+            assert out.getchannel("A").tobytes()==image.getchannel("A").tobytes()
+            assert out.tobytes()!=image.tobytes()

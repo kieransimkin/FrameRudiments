@@ -31,6 +31,10 @@ HIGHLIGHT_GLOW_ID="57AA3F05-D0BF-4664-8EA8-DC50AF202C36"
 PSYCHEDELIC_WAVES_ID="0F96F961-28F2-4433-A429-7B4621E3B77A"
 ENERGY_OVERLAY_ID="d3d7a0b1-b8ed-ee11-9d96-d8bbc1e12cbf"
 KUAI_SUO_ID="463536D2-5215-41EE-9883-0C014C6FAEF0"
+DARK_SPELL_ID="26FD3F44-5DB0-42C1-BA84-5645CC8C6715"
+FILM_GLOW_ID="CF3EC7FF-10F3-4E85-A5FF-4814FEAFAB6C"
+DARK_GRAPH_SHA="2d5d21ac84496b1d7e36ece4882cbc2045872898e9bf4394294f9868d4f0ec73"
+GLOW_GRAPH_SHA="16a664c7b41e1bb4fd9c6ae75c86c70edbeaf971f7576c3acea21e83fd95b741"
 KUAI_GRAPH_SHA="82354931d5da35adf91c329a538629a71c95bf58ebe044c015f193c3136e9201"
 EXTREME_ID="B8345B57-861A-4931-815D-4B52E1C5CA23"
 FAST_ZOOM_ID="A414A437-227A-462F-9C22-6389016B192B"
@@ -210,6 +214,44 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                "effect_id":effect["id"],"status":"explicit-candidate-editor-parity-unverified"}
     if not candidate["enabled"]:
         return {**candidate,"native":None,"status":"explicit-disabled-effect-candidate"}
+    if effect["id"] in (DARK_SPELL_ID,FILM_GLOW_ID) and profile in ASSET_PROFILES:
+        from . import pin
+        eid=effect["id"]
+        dark=eid==DARK_SPELL_ID
+        expected={"id":61417990 if dark else 63533854,"infoType":7,"is_custom":0,"smart_resource":0,
+                  "sale_mode":1,"source":1,"res_sub_type":302,"res_type":3,"related_slug":"",
+                  "name":"Dark_Spell_03" if dark else "Film_Glow_Leak","resourceRate":-1,"user_string":{}}
+        if dark:
+            expected["smart_res_relative_path"]=""
+        blend={"id":34544702,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":0,
+               "res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":"Allpurpose_BlendMode","resourceRate":-1}
+        auxiliary=[blend] if dark else [
+            {**blend,"id":59474354,"sale_mode":1,"name":"AR_Lut_Color_Filter"},
+            blend,{**blend,"id":61420282,"sale_mode":1,"source":5,"resourceState":0,"name":"Resolution_Adaptation","user_string":{}}]
+        marker,label=(b"{586D5F9D-68B6-4e14-A643-0A7E5E092A6B}",b"Dark Spell 03") if dark else (
+            b"{07066FAC-BCBC-43b0-B1A8-3F4AB38D83E0}",b"Film Glow Leak")
+        if (effect["display"]!=expected["name"] or _digest(info)!=_digest(expected) or set(data)!={3,7,12,50,2002}
+                or data[3]!=marker.ljust(64,b"\0") or data[50]!=label or maps
+                or parse_json(data[2002].decode("utf-8").rstrip("\0"))!=auxiliary
+                or (bool(values) if dark else set(values)!={"Filter"} or values["Filter"]["paramType"]!=5 or type(values["Filter"]["unValue"]) is not int)):
+            raise ValueError("Unknown installed video/LUT composite resource")
+        keys=[f"effect-graph:{eid}",f"effect-overlay:{eid}:color",f"effect-overlay:{eid}:second" if dark else f"effect-lut:{eid}"]
+        if not isinstance(assets,dict) or not set(keys)<=set(assets):
+            raise ValueError("Installed effect requires pinned graph and its original local assets")
+        graph,color,second=[pin(assets[k]) for k in keys]
+        if graph["sha256"]!=(DARK_GRAPH_SHA if dark else GLOW_GRAPH_SHA):
+            raise ValueError("Unknown installed video/LUT resource graph version")
+        def overlay_stage(ref,layout,blend_mode):
+            return {"optic":"pinned_video_overlay","asset":ref,"optic_mix":1,"clock":"clip_loop","layout":layout,"blend":blend_mode}
+        stages=([overlay_stage(color,"rgb","screen"),overlay_stage(second,"rgb","multiply")] if dark else [
+            overlay_stage(color,"stacked_vertical_color_alpha","screen"),
+            {"optic":"pinned_lut","asset":second,"encoding":"tiled-64-row-major-rgb",
+             "optic_mix":number(values["Filter"]["unValue"],"Filter",minimum=0,maximum=100)/100}])
+        native={"optic":"sequence","stages":stages}
+        validate_clip_optics([native],canvas)
+        return {**candidate,"native":native,"source_graph_sha256":graph["sha256"],
+                "comparison":"original-asset-ordered-screen-multiply-comparison" if dark else "original-stacked-alpha-screen-then-local-lut-comparison",
+                "asset_sha256":{k:ref["sha256"] for k,ref in zip(keys,[graph,color,second])}}
     if effect["id"]==KUAI_SUO_ID and profile in ASSET_PROFILES:
         from . import pin
         from pathlib import Path
