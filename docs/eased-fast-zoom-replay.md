@@ -69,3 +69,5 @@ so these paths cannot be silently interchanged. Use the bounded provider's
 actual `render_output` with genuine 2x internal frame then one Lanczos
 downsample. Actual full-source registration, native/visual/temporal review
 and encoded output still need separate proof, never inferred from a cache.
+
+For native source field assembly, use `framerudiments.native_field_assembly.assemble_native_zoom_stage(plan, stage, workspace, progress, output_directory, guard=...)`. The actual compatible RasterMoves striped profile is required; the live physical guard is called for every completed spatial stripe admission, and the native candidate receipt is verified without promoting it to acceptance. The caller retains exclusive media ownership, actual geometry, visual/temporal review and per-stage resource checks. Do not use the legacy whole float32 accumulation path as an automatic fallback.

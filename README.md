@@ -601,3 +601,5 @@ prefer musical units when BPM is known or a pinned tempo map is available.
 supports beats, DanceMoves ticks (16/beat), DanceRudiments pips (64/beat),
 seconds and frames without changing existing numeric clock-timed projects.
 Use physical clock units for shutters and other non-musical operations.
+
+For actual native zoom fields, use [FrameRudiments bounded native stage assembly](docs/eased-fast-zoom-replay.md), which delegates default exact 512-row accumulation to RasterMoves with a live guard; no legacy fallback or automatic layer acceptance.
