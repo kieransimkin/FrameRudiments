@@ -35,6 +35,19 @@ class ClipOpticalStack:
                 validate_style_inputs(stage["style"],1)
                 self.stages.append((stage,None,{},None,None))
                 continue
+            if isinstance(stage,dict) and stage.get("optic")=="pinned_video_overlay":
+                from .pinned_overlay import validated_pair
+                if (set(stage)!={"optic","asset","alpha_asset","optic_mix","clock"} or stage["clock"]!="clip_fraction"
+                        or type(stage["optic_mix"]) not in (int,float) or not 0<=stage["optic_mix"]<=1):
+                    raise ValueError("Pinned video overlay requires two assets and clip fraction")
+                for k in ("asset","alpha_asset"):
+                    if project is not None:
+                        ref=project.ref(stage[k])
+                        stage[k]={name:ref[name] for name in ("path","sha256")}
+                refs,_=validated_pair(stage["asset"],stage["alpha_asset"])
+                stage["asset"],stage["alpha_asset"]=refs
+                self.stages.append((stage,None,{},None,None))
+                continue
             if isinstance(stage,dict) and stage.get("optic")=="pinned_lut":
                 if set(stage)!={"optic","asset","encoding","optic_mix"} or not isinstance(stage["encoding"],str) or type(stage["optic_mix"]) not in (int,float) or not 0<=stage["optic_mix"]<=1:
                     raise ValueError("Local LUT stage requires asset, explicit encoding and bounded mix")
@@ -121,6 +134,14 @@ class ClipOpticalStack:
     def sample(self,clip_clock,source_time,ctx):
         result,times=[],[]
         for base,clock,curves,driver,phase_clock in self.stages:
+            if base["optic"]=="pinned_video_overlay":
+                from .pinned_overlay import select_overlay_frame
+                phase=clip_clock.clip_time_at_source(source_time)/(clip_clock.end-clip_clock.begin)
+                sampled={k:v for k,v in base.items() if k!="clock"}
+                sampled["frame"]=select_overlay_frame(base["asset"],base["alpha_asset"],phase)
+                result.append(sampled)
+                times.append(str(phase))
+                continue
             if clock=="clip_fraction":
                 # The exact output duration, not source duration, also supports
                 # affine-retimed clips and seeks in either timeline direction.
@@ -171,7 +192,9 @@ def clip_optical_graph(stages):
     from .effect_graph import EffectGraph
     nodes = [{"id": "source", "type": "source"}]
     for i, stage in enumerate(stages):
-        config = ({"type": "pinned_lut", "lut_asset": stage["asset"],
+        config = ({"type":"pinned_overlay","overlay_asset":stage["asset"],"overlay_alpha_asset":stage["alpha_asset"],
+                   "overlay_frame":stage["frame"],"mix":stage["optic_mix"]} if stage["optic"]=="pinned_video_overlay" else
+                  {"type": "pinned_lut", "lut_asset": stage["asset"],
                    "lut_encoding": stage["encoding"], "mix": stage["optic_mix"]}
                   if stage["optic"] == "pinned_lut" else
                   {"type": "layer_style", **stage["style"]} if stage["optic"] == "layer_style" else

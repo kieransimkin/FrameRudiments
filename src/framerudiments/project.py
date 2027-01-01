@@ -107,8 +107,9 @@ class Project:
             from .gl_transitions import prepare_project_gl_transitions
             from .space_flight import register_space_assets
             from .cube_lut import prepare_project_lut_assets
+            from .pinned_overlay import prepare_project_overlay_assets
 
-            self.effect_graph_spec = prepare_project_lut_assets(self, prepare_project_gl_transitions(self))
+            self.effect_graph_spec = prepare_project_overlay_assets(self,prepare_project_lut_assets(self, prepare_project_gl_transitions(self)))
             register_space_assets(self, self.effect_graph_spec)
         # Set by the optional working-cache staging pass. Summaries retain the
         # canonical source identities while render consumers use cached paths.
@@ -249,7 +250,7 @@ class Project:
             self.data = data
             # Re-register the same pins, but resolve the actual authored timing.
             if "effect_graph" in data:
-                self.effect_graph_spec = prepare_project_lut_assets(self, prepare_project_gl_transitions(self))
+                self.effect_graph_spec = prepare_project_overlay_assets(self,prepare_project_lut_assets(self, prepare_project_gl_transitions(self)))
                 register_space_assets(self, self.effect_graph_spec)
             self.stem_sources = {name: dict(motion) for name, motion in data.get("stem_sources", {}).items()}
         if isinstance(authored_lod, dict):

@@ -5576,3 +5576,91 @@ def test_dmitri_adjust_hue_chain_exact_curve():
     stack=ClipOpticalStack([result["native"]],(32,32))
     sampled,_=stack.sample(ClipClock(1000,0,1000,0,1000),Fraction(1,2),SimpleNamespace())
     assert sampled[0]["optic_hue_turns"]==.5 and "Hue" in result["curve_sha256"]
+
+
+def paired_overlay_videos(tmp_path):
+    import subprocess
+    from framerudiments.encoding import binaries
+    ffmpeg,_=binaries()
+    paths=[]
+    for name,colours in (("overlay-colour",["red","blue","green","yellow"]),("overlay-alpha",["black","white","gray","white"])):
+        raw=b""
+        for colour in colours:
+            with Image.new("RGB",(32,32),colour) as img:
+                raw+=img.tobytes()
+        path=tmp_path/(name+".mp4")
+        subprocess.run([ffmpeg,"-v","error","-nostdin","-f","rawvideo","-pix_fmt","rgb24","-s","32x32","-r","4",
+                        "-i","pipe:0","-an","-c:v","libx264","-crf","0","-pix_fmt","yuv444p",str(path)],
+                       input=raw,check=True,capture_output=True)
+        paths.append(path)
+    return paths
+
+
+def test_filmora_pinned_multilayer_overlay_exact_index_and_alpha(tmp_path):
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ASSET_PROFILE,ENERGY_OVERLAY_ID
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    info={"id":9715818,"infoType":7,"is_custom":0,"name":"Energy_VFX_Overlay_12_16-9","related_slug":"",
+          "res_sub_type":0,"res_type":4,"resourceRate":-1,"sale_mode":1}
+    e=zoom_family_effect(ENERGY_OVERLAY_ID,"Energy VFX Overlay 12 16-9",[],info)
+    with pytest.raises(ValueError,match="paired color/alpha"):
+        effect_candidate(e,(32,32),profile=ASSET_PROFILE)
+    color,alpha=paired_overlay_videos(tmp_path)
+    assets={f"effect-overlay:{ENERGY_OVERLAY_ID}:color":color,f"effect-overlay:{ENERGY_OVERLAY_ID}:alpha":alpha}
+    candidate=effect_candidate(e,(32,32),profile=ASSET_PROFILE,assets=assets)
+    assert len(candidate["asset_sha256"])==2
+    stack=ClipOpticalStack([candidate["native"]],(32,32))
+    clock=ClipClock(1000,0,2000,1000,3000)
+    with Image.new("RGBA",(32,32),(20,30,40,127)) as source:
+        outputs=[]
+        for phase,index in [(Fraction(0),0),(Fraction(1,4),1),(Fraction(1,2),2),(Fraction(1,4),1)]:
+            sampled,times=stack.sample(clock,Fraction(1)+2*phase,SimpleNamespace())
+            assert times==[str(phase)] and sampled[0]["frame"]==index
+            graph=clip_optical_graph(sampled)
+            with graph.render({"source":source}) as out:
+                assert out.getchannel("A").tobytes()==source.getchannel("A").tobytes()
+                outputs.append(out.tobytes())
+        assert outputs[0]==source.tobytes() and outputs[1]!=outputs[0] and outputs[1]==outputs[3]
+        assert outputs[2]!=outputs[1]
+    alpha.write_bytes(alpha.read_bytes()+b"changed")
+    with pytest.raises(ValueError,match="hash mismatch"):
+        stack.sample(clock,Fraction(2),SimpleNamespace())
+
+
+def test_filmora_pinned_overlay_materialized_input_ledger(tmp_path):
+    from framerudiments.project_importers.filmora_effects import ASSET_PROFILE,ENERGY_OVERLAY_ID
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    original,media=fixture(tmp_path)
+    color,alpha=paired_overlay_videos(tmp_path)
+    media.update({f"effect-overlay:{ENERGY_OVERLAY_ID}:color":color,f"effect-overlay:{ENERGY_OVERLAY_ID}:alpha":alpha})
+    info={"id":9715818,"infoType":7,"is_custom":0,"name":"Energy_VFX_Overlay_12_16-9","related_slug":"",
+          "res_sub_type":0,"res_type":4,"resourceRate":-1,"sale_mode":1}
+    fields=clip_optics_fields()
+    fields["effectChainList"][-1]["effectList"]=[zoom_family_effect(ENERGY_OVERLAY_ID,"Energy VFX Overlay 12 16-9",[],info)]
+    source=tmp_path/"overlay-src.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc).encode()
+            dst.writestr(name,raw)
+    plan=importer_for(source).compile(source,media,effects_profile=ASSET_PROFILE)
+    assert not plan.blockers,plan.blockers
+    out=tmp_path/"native-overlay"
+    publish(plan,out)
+    project=Project.load(out/"project.json")
+    comp=Compositor(project,layer_cache=False)
+    try:
+        from pathlib import Path
+        refs={Path(r["path"]).name for r in project.inputs}
+        assert {"overlay-colour.mp4","overlay-alpha.mp4"}<=refs
+        with comp.frame(0)[0] as first,comp.frame(1)[0] as second:
+            assert first.size==second.size==(32,32)
+            assert comp.frame_reports()["filmora-clip-0"]["sampled_clip_optics"][0]["frame"]>=0
+    finally:
+        comp.close()
