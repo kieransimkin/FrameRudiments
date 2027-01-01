@@ -571,3 +571,14 @@ semantics, and Face Off requires both an explicit face matte and
 replacement plate (no automatic vendor face tracking claim). Mask
 channel selection is explicit. Rounded corners use the shared native
 polygon coverage renderer and independent physical corner radii.
+
+### Timeline plugin components
+
+Twelve exact installed descriptor identities are preserved. Six native
+comparisons use the existing graph: Auto Enhance / V2 (alpha-preserving auto
+levels with amount), explicit named Blend (two source plates), Drop Shadow
+and Inner Shadow (explicit native pixel offset, blur, strength and RGB colour),
+and exact red/blue channel exchange (alpha preserved). The four internal
+inner-shadow passes and two lens-correction variants are reference-required:
+their pass formats, lens calibration and vendor units cannot be inferred
+from control names. A comparison is not Filmora pixel-parity evidence.
