@@ -11,7 +11,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from ..io import parse_json
-from ..video_clip import ClipClock
+from ..video_clip import ClipClock, fit_scales
 
 
 _GUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
@@ -320,3 +320,64 @@ def media_candidates(inventory, roots, relocations=()):
                 pass
         result[uid] = row
     return result
+
+
+def geometry_evidence(clip, source_size, project_canvas, stream):
+    # Report observed geometry tokens and possible fit ratios, not a mapping.
+    import math
+
+    def scalar(value):
+        return type(value) in (bool, str, int, float) and (
+            not isinstance(value, str) or len(value) <= 128) and (
+            type(value) is not float or math.isfinite(value))
+
+    def object_string(value):
+        if not isinstance(value, str) or len(value) > 65536:
+            raise ValueError("Invalid Filmora geometry JSON")
+        result = parse_json(value)
+        if not isinstance(result, dict):
+            raise ValueError("Filmora geometry JSON needs an object")
+        return result
+
+    pip = {}
+    if "pipBuf" in clip:
+        source = object_string(clip["pipBuf"])
+        known = {"Algorithm", "BlendMode", "BlenderName", "Enable", "Opacity"}
+        pip = {k: v for k, v in source.items() if k in known and scalar(v)}
+        pip["other_fields"] = sorted(set(source) - known)
+        pip["opacity_keyframes_present"] = bool(source.get("OpacityKeyFrame"))
+    transforms = []
+    for chain in clip.get("effectChainList", []):
+        for effect in chain.get("effectList", []):
+            if effect.get("id") != "video/effect/transform":
+                continue
+            static = []
+            for row in effect.get("paramList", []):
+                name, value = row.get("name"), row.get("fxParam", {}).get("unValue")
+                if isinstance(name, str) and len(name) <= 128 and scalar(value):
+                    static.append({"name": name, "value": value})
+            curves = []
+            for row in effect.get("paramMapList", []):
+                if len(curves) >= 256:
+                    raise ValueError("Too many Filmora transform curves")
+                data = object_string(row.get("keyFrame", {}).get("parameter"))
+                keys = data.get("keyframeSets")
+                if not isinstance(keys, list) or len(keys) > 4096:
+                    raise ValueError("Invalid or oversized Filmora transform keyframes")
+                allowed = {"_time", "_value", "Interpolation", "_leftDerivative", "_rightDerivative"}
+                if any(not isinstance(k, dict) for k in keys):
+                    raise ValueError("Invalid Filmora transform keyframe")
+                curves.append({"name": row.get("name"), "version": data.get("Version"),
+                               "parameter_type": data.get("ParameterType"),
+                               "keys": [{k: v for k, v in key.items() if k in allowed and scalar(v)}
+                                        for key in keys],
+                               "other_key_fields": sorted({k for key in keys for k in key if k not in allowed})})
+            transforms.append({"static": static, "curves": curves})
+    return {"coded_source_size": list(source_size), "root_project_canvas": list(project_canvas),
+            "sample_aspect_ratio": stream.get("sample_aspect_ratio"),
+            "display_rotation": [side.get("rotation") for side in stream.get("side_data_list", [])
+                                 if "rotation" in side],
+            "native_fit_candidates": {mode: [str(v) for v in fit_scales(source_size, project_canvas, mode)]
+                                      for mode in ("contain", "cover", "stretch")},
+            "pip": pip, "transforms": transforms, "frame_interpolation_type": clip.get("frameInterpType"),
+            "status": "raw-observation-not-qualified-editor-render-mapping"}

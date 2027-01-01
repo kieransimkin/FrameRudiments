@@ -48,7 +48,7 @@ are supported. The prepared sequence limit is 12,000 frames and 2 GiB of PNGs.
 ## Exact-clock native video clips
 
 A `video-clip` layer uses the pinned local native `VideoInput` decoded PTS
-index directly, without preparing full-frame PNG sequences. The initial neutral
+index directly, without preparing full-frame PNG sequences. The default neutral
 layer accepts full-canvas coded video geometry, no display rotation, and a
 forward 1x trim. It selects the previous decoded presentation at each exact
 output sample instant. The clip interval is half-open and the original integer
@@ -70,9 +70,21 @@ exactly. A neutral clip on a 25 fps canvas in this example appears only on
 output frame 1, with source time 0.06 seconds; no timeline edge is rewritten.
 Audio remains the separately pinned project audio. The existing local FFmpeg
 and FFprobe installations are used, and input bytes are verified by the native
-video adapter. The layer is deliberately bounded to opaque RGB decode and
-full-canvas geometry; scaling, alpha, audio mixing, color transforms, speed
-ramps and reduced adaptive preview are not silently applied. The bounded sequential decoder uses one owned FFmpeg process and one cached
+video adapter. The layer supports opaque RGB decode, with optional explicit
+`geometry` fields:
+- `fit`: `exact` (default), `contain` (transparent letterbox), `cover`
+  (centered clipping), or `stretch` (independent X/Y ratios).
+- `scale`: positive [X,Y] multipliers applied after fitting.
+- `offset`: fractional output pixels [X,Y] from the canvas center.
+- `rotation`: authored degrees counterclockwise about the centered source.
+- `opacity`: 0–1 layer opacity, not an encoded source alpha channel.
+- `expected_source_size`: optional exact coded dimensions verified on load.
+
+The native associated-alpha affine renderer clips allocation to the visible
+canvas; only one transformed tile is cached per source ordinal. Non-square
+known pixel aspect ratios and nonzero container display rotations are not
+silently compensated. Color transforms, animated geometry, source audio,
+retiming and reduced adaptive preview require separate authored mappings. The bounded sequential decoder uses one owned FFmpeg process and one cached
 source frame per active clip; repeated samples reuse the frame, backward seeks
 restart by exact ordinal, and inactive clips release their decoders. It writes
 no prepared frame folders. Source bytes are pinned at admission and verified

@@ -391,3 +391,106 @@ def test_filmora_neutral_multiclip_audio_materializes_pinned_native_mix(tmp_path
     first.write_bytes(first.read_bytes() + b"changed")
     with pytest.raises(ValueError, match="changed"):
         project.verify_inputs()
+
+
+@pytest.mark.parametrize("fit,expected", [("contain", (0, 8, 32, 24)), ("cover", (0, 0, 32, 32)),
+                                         ("stretch", (0, 0, 32, 32))])
+def test_native_video_fit_uses_explicit_geometry_and_actual_bounds(tmp_path, fit, expected):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+
+    try:
+        ffmpeg, _ = binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe are required for native clip decoding")
+    video = tmp_path / "wide.mkv"
+    rgb = Image.new("RGB", (32, 16), "red").tobytes() * 3
+    subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "32x16", "-r", "25", "-i", "pipe:0", "-c:v", "ffv1",
+                    "-threads", "1", str(video)], input=rgb, check=True, timeout=30)
+    original, media = fixture(tmp_path)
+    media["image"] = video
+    plan = importer_for(original).compile(original, media)
+    assert not plan.blockers
+    plan.project["layers"][0]["geometry"] = {"fit": fit}
+    out = tmp_path / "fit"
+    publish(plan, out)
+    comp = Compositor(Project.load(out / "project.json"), layer_cache=False)
+    try:
+        image = comp.frame(0)[0]
+        report = comp.frame_reports()["filmora-clip-0"]
+        assert report["visible_bounds"] == expected
+        assert image.getpixel((16, 16))[:3] == (255, 0, 0)
+        assert image.getpixel((0, 0))[:3] == ((0, 0, 0) if fit == "contain" else (255, 0, 0))
+        image.close()
+        comp.frame(0)[0].close()
+        assert comp.layers[0].reader.stats["launches"] == 1
+    finally:
+        comp.close()
+
+
+def test_native_geometry_static_transform_and_safe_clipping():
+    from framerudiments.video_clip import VideoPlacement, fit_scales
+    from fractions import Fraction
+    from framerudiments.effects import transformed_bounds
+
+    with pytest.raises(ValueError, match="full-canvas"):
+        fit_scales((32, 16), (32, 32), "exact")
+    assert fit_scales((1280, 720), (3840, 2160), "contain") == (Fraction(3), Fraction(3))
+    with Image.new("RGBA", (8, 8), (255, 0, 0, 255)) as image:
+        placement = VideoPlacement.from_spec({"fit": "exact", "offset": [1, -1], "opacity": .5}, (8, 8), (8, 8))
+        tile, origin = placement.sample(image, (8, 8))
+        assert transformed_bounds(tile, *origin) == (1, 0, 8, 7)
+        assert tile.getpixel((2, 2)) == (255, 0, 0, 128)
+        tile.close()
+        placement = VideoPlacement.from_spec({"fit": "exact", "scale": [1024, 1024]}, (8, 8), (8, 8))
+        tile, origin = placement.sample(image, (8, 8))
+        assert tile.size == (8, 8) and origin == (0, 0)
+        tile.close()
+        placement = VideoPlacement.from_spec({"fit": "exact", "offset": [999, 999]}, (8, 8), (8, 8))
+        assert placement.sample(image, (8, 8)) is None
+    with pytest.raises(ValueError, match="Invalid bounded"):
+        VideoPlacement.from_spec({"fit": "exact", "scale": [0, 1]}, (8, 8), (8, 8))
+    with pytest.raises(ValueError, match="Unknown video geometry fields"):
+        VideoPlacement.from_spec({"fit": "exact", "mystery": 1}, (8, 8), (8, 8))
+
+
+def test_geometry_audit_preserves_observed_tokens_without_mapping():
+    from framerudiments.project_importers.filmora_metadata import geometry_evidence
+
+    key = {"_time": 0.0166667, "Interpolation": 1, "_value": 72.5, "_rightDerivative": 44.5}
+    clip = {"pipBuf": json.dumps({"Algorithm": "Bilinear", "BlendMode": "Darken",
+                                "Opacity": 100, "OpacityKeyFrame": ""}),
+            "effectChainList": [{"effectList": [{"id": "video/effect/transform",
+                "paramList": [{"name": "Scale_x", "fxParam": {"unValue": 72.5}}],
+                "paramMapList": [{"name": "Scale_x", "keyFrame": {"parameter": json.dumps({
+                    "Version": 3, "ParameterType": 0, "keyframeSets": [key]})}}]}]}]}
+    audit = geometry_evidence(clip, (1280, 720), (3840, 2160), {"sample_aspect_ratio": "1:1"})
+    assert audit["native_fit_candidates"]["contain"] == ["3", "3"]
+    assert audit["pip"]["BlendMode"] == "Darken"
+    assert audit["transforms"][0]["curves"][0]["keys"] == [key]
+    assert audit["status"] == "raw-observation-not-qualified-editor-render-mapping"
+
+
+def test_neutral_same_aspect_fit_candidate_is_bound_to_declared_source_size(tmp_path):
+    original, media = fixture(tmp_path)
+    media["image"] = tmp_path / "placeholder.mp4"
+    media["image"].write_bytes(b"placeholder; publish must check real decoded geometry")
+    new = tmp_path / "scaled.wfp"
+    with ZipFile(original) as src, ZipFile(new, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                doc["resources"] = [{"sourceUuid": "image", "vidStreamInfo": [
+                    {"vidStreamId": 0, "width": 16, "height": 16}]}]
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    plan = importer_for(new).compile(new, media)
+    assert not plan.blockers
+    assert plan.project["layers"][0]["geometry"] == {"fit": "contain", "expected_source_size": [16, 16]}
+    from framerudiments.video_clip import VideoPlacement
+    with pytest.raises(ValueError, match="declared import evidence"):
+        VideoPlacement.from_spec(plan.project["layers"][0]["geometry"], (32, 32), (32, 32))
