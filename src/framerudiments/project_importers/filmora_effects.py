@@ -9,7 +9,9 @@ from .filmora_basic import GUID, _digest, _guid, _userdata
 
 PROFILE="post-placement-static-optics"
 ANIMATED_PROFILE="post-placement-source-hermite-optics"
-PROFILES=(PROFILE,ANIMATED_PROFILE)
+ASSET_PROFILE="post-placement-source-hermite-and-pinned-lut-comparison"
+PROFILES=(PROFILE,ANIMATED_PROFILE,ASSET_PROFILE)
+ANIMATED_PROFILES=(ANIMATED_PROFILE,ASSET_PROFILE)
 RADIAL_ID="4CB3AE71-309C-4DED-A45B-45F754BD1BB3"
 DRAWING_ID="826F31AC-DA04-4931-AE2B-7CE75ACA8544"
 DIRECTION_ID="3EA656B6-26DD-458D-86FC-411A58336FD4"
@@ -29,7 +31,62 @@ RESOURCE_FIELDS={"id","infoType","is_custom","smart_resource","resourceRate","sa
                  "res_sub_type","res_type","smart_res_relative_path","related_slug","name","user_string"}
 
 
-def effect_candidate(effect, canvas, *, profile=PROFILE):
+MEMORIES_ID="9D8B19BE-FF56-49F5-B1B5-E50C2A47731B"
+WHITE_BALANCE_ID="40ECE9C3-889F-41D3-9CF4-498270115708"
+CONTRAST_ID="D8564A42-161A-454B-8BF2-746A4C0AFE5F"
+ASSET_EFFECTS={
+    MEMORIES_ID:("Beautiful Memories",11697276,"Filter_Beautifu_Memories",0,1,0,-1,b"{C309FBB6-B235-4317-9381-17838B1F0B31}",b"Beautiful Memories"),
+    WHITE_BALANCE_ID:("AI White Balance 02",34527786,"AI_Color_Enhance",1,5,0,-1,b"{EF9E1449-9514-478b-9241-1E27F9793FE7}",b"AI Color Enhance"),
+    CONTRAST_ID:("Contrast",34828126,"Contrast",1,1,8301,4,b"{8F458893-FAB5-491a-8946-0733309EE387}",b"Contrast"),
+}
+
+
+def pinned_asset_effect(effect,info,data,values,maps,canvas,assets):
+    from . import pin
+    eid=effect["id"]
+    display,rid,name,sale,source,sub,rate,marker,label=ASSET_EFFECTS[eid]
+    expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":sale,"source":source,
+              "res_sub_type":sub,"res_type":83,"smart_res_relative_path":"","related_slug":"","name":name,"resourceRate":rate,"user_string":{}}
+    if (effect["display"]!=display or _digest(info)!=_digest(expected) or data[3]!=marker.ljust(64,b"\0") or data[50]!=label or maps):
+        raise ValueError("Unmapped pinned-asset effect metadata or animation")
+    if eid==CONTRAST_ID:
+        auxiliary=[{"name":"Allpurpose_Adjust","id":1858902,"res_type":3,"res_sub_type":0,"is_custom":0,"infoType":7,"sale_mode":0,"resourceRate":-1}]
+        if set(data)!={3,7,12,50,2002} or parse_json(data[2002].decode("utf-8").rstrip("\0"))!=auxiliary or set(values)!={"Contrast"} or values["Contrast"]["paramType"]!=3:
+            raise ValueError("Unmapped contrast resource chain or parameter")
+        native={"optic":"color_correction","optic_amount":1,"optic_contrast":number(values["Contrast"]["unValue"],"Contrast",minimum=-100,maximum=100)/100}
+        evidence={"comparison":"native-sdr-contrast-not-vendor-kernel"}
+    else:
+        if set(data)!={3,7,12,50}:
+            raise ValueError("Unexpected LUT effect metadata")
+        binding=f"effect-lut:{eid}"
+        if not isinstance(assets,dict) or binding not in assets:
+            raise ValueError(f"Explicit local LUT asset binding required: {binding}")
+        try:
+            ref=pin(assets[binding])
+        except OSError as exc:
+            raise ValueError("Explicit local LUT asset is unavailable") from exc
+        if eid==MEMORIES_ID:
+            if values:
+                raise ValueError("Beautiful Memories comparison requires unmodified local LUT")
+            encoding="cube-3d-red-fastest"
+            mix=1
+            evidence={"comparison":"local-cube-trilinear-unverified-vendor-color-space"}
+        else:
+            if set(values) not in ({"Enhance"},{"Strength","Enhance"}) or values["Enhance"]!={"paramType":5,"unValue":0}:
+                raise ValueError("AI White Balance enhancement beyond zero remains unmapped")
+            strength=values.get("Strength",{"paramType":5,"unValue":100})
+            if strength["paramType"]!=5 or type(strength["unValue"]) is not int or not 0<=strength["unValue"]<=100:
+                raise ValueError("Unknown AI White Balance strength")
+            encoding="tiled-64-row-major-rgb"
+            mix=strength["unValue"]/100
+            evidence={"comparison":"local-tiled-lut-only-strength-comparison-not-ai-analysis","enhance":0,"strength":strength["unValue"]}
+        native={"optic":"pinned_lut","asset":ref,"encoding":encoding,"optic_mix":mix}
+        evidence["asset_sha256"]=ref["sha256"]
+    validate_clip_optics([native],canvas)
+    return {"native":native,**evidence}
+
+
+def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
     if profile not in PROFILES:
         raise ValueError("Unknown visual effect profile")
     required={"id","display","type","placeholder","placeholderStatus","thisUId","userData"}
@@ -42,7 +99,7 @@ def effect_candidate(effect, canvas, *, profile=PROFILE):
             or not re.fullmatch(GUID,effect["thisUId"]) or type(effect.get("enable",True)) is not bool):
         raise ValueError("Unknown visual effect metadata")
     data=_userdata(effect["userData"])
-    radial=effect["id"]==RADIAL_ID and profile==ANIMATED_PROFILE and set(data)=={12}
+    radial=effect["id"]==RADIAL_ID and profile in ANIMATED_PROFILES and set(data)=={12}
     if not radial and (not {3,7,12,50}<=set(data)<={3,7,12,50,130,2002} or not _guid(data[3],True)
             or data[7]!=b"\x00" or data.get(130,b"{}")!=b"{}"):
         raise ValueError("Unknown visual effect userdata")
@@ -51,6 +108,9 @@ def effect_candidate(effect, canvas, *, profile=PROFILE):
         if (not isinstance(info,dict) or set(info)!={"id","infoType","is_custom","name","res_sub_type","res_type","resourceRate","sale_mode"}
                 or info["infoType"]!=7 or info["is_custom"]!=0 or info["res_type"]!=4):
             raise ValueError("Unknown radial blur resource metadata")
+    elif profile==ASSET_PROFILE and effect["id"] in ASSET_EFFECTS:
+        if not isinstance(info,dict):
+            raise ValueError("Unknown pinned asset resource metadata")
     elif (not isinstance(info,dict) or set(info)-RESOURCE_FIELDS
             or not {"id","infoType","is_custom","smart_resource","res_type","name","user_string"}<=set(info)
             or type(info["id"]) is not int or info["infoType"]!=7 or info["is_custom"]!=0
@@ -83,7 +143,9 @@ def effect_candidate(effect, canvas, *, profile=PROFILE):
                "effect_id":effect["id"],"status":"explicit-candidate-editor-parity-unverified"}
     if not candidate["enabled"]:
         return {**candidate,"native":None,"status":"explicit-disabled-effect-candidate"}
-    if (maps and profile!=ANIMATED_PROFILE) or 2002 in data or effect["id"] not in IDENTITIES:
+    if profile==ASSET_PROFILE and effect["id"] in ASSET_EFFECTS:
+        return {**candidate,**pinned_asset_effect(effect,info,data,values,maps,canvas,assets)}
+    if (maps and profile not in ANIMATED_PROFILES) or 2002 in data or effect["id"] not in IDENTITIES:
         raise ValueError("Active animated or proprietary visual effect requires mapping")
     display,rid,name=IDENTITIES[effect["id"]]
     if effect["display"]!=display or info["id"]!=rid or info["name"]!=name:
@@ -99,14 +161,14 @@ def effect_candidate(effect, canvas, *, profile=PROFILE):
         native={"optic":"hue_shift","optic_hue_turns":value("Hue",5,-100,100)/100,
                 "optic_mix":value("alpha",5,0,100)/100 if "alpha" in values else 1}
         bindings={"Hue":("optic_hue_turns",5,Fraction(1,100)),"alpha":("optic_mix",5,Fraction(1,100))}
-    elif eid==RADIAL_ID and profile==ANIMATED_PROFILE and set(values)=={"BlurIntension"}:
+    elif eid==RADIAL_ID and profile in ANIMATED_PROFILES and set(values)=={"BlurIntension"}:
         native={"optic":"zoom_blur","optic_amount":value("BlurIntension",5,0,100)/100}
         bindings={"BlurIntension":("optic_amount",5,Fraction(1,100))}
-    elif eid==DRAWING_ID and profile==ANIMATED_PROFILE and set(values)=={"Rotary","Blur"}:
+    elif eid==DRAWING_ID and profile in ANIMATED_PROFILES and set(values)=={"Rotary","Blur"}:
         native={"optic":"drawing_blur","optic_amount":value("Blur",5,0,100)/100,
                 "optic_angle":value("Rotary",5,-100,100)*3.6}
         bindings={"Blur":("optic_amount",5,Fraction(1,100)),"Rotary":("optic_angle",5,Fraction(18,5))}
-    elif eid==DIRECTION_ID and profile==ANIMATED_PROFILE and set(values)=={"blur_length","direction"}:
+    elif eid==DIRECTION_ID and profile in ANIMATED_PROFILES and set(values)=={"blur_length","direction"}:
         native={"optic":"directional","optic_amount":value("blur_length",5,0,100)/100,
                 "optic_angle":value("direction",3,-3600,3600)}
         bindings={"blur_length":("optic_amount",5,Fraction(1,100)),"direction":("optic_angle",3,Fraction(1))}
@@ -119,7 +181,7 @@ def effect_candidate(effect, canvas, *, profile=PROFILE):
                                            for color in ("red","green","blue")}}
         bindings={color.capitalize()+"_Offset":(f"optic_{color}_offset",3,Fraction(1,100))
                   for color in ("red","green","blue")}
-    elif eid==HALATION_ID and profile==ANIMATED_PROFILE and set(values)=={"Radius","Color","Glow","Intensity"}:
+    elif eid==HALATION_ID and profile in ANIMATED_PROFILES and set(values)=={"Radius","Color","Glow","Intensity"}:
         # Native comparison candidate: interpret opaque signed ARGB,
         # radius as output px, glow as mask gain and intensity as mix.
         # Vendor kernel, colour space and radius units remain unverified.

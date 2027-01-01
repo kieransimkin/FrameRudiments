@@ -181,7 +181,7 @@ class CompoundCompiler:
                 if kind==1 and c.get("type")==8 and self.adjustment_profile is not None:
                     from .filmora_adjustment import adjustment_candidate
                     layer,evidence=adjustment_candidate(c,tid,canvas,profile=self.adjustment_profile,
-                        transform_profile=self.profiles.get("transform_profile"),effects_profile=self.profiles.get("effects_profile"),
+                        transform_profile=self.profiles.get("transform_profile"),effects_profile=self.profiles.get("effects_profile"),effect_assets=self.profiles.get("effect_assets"),
                         numeric_zero_normal=self.numeric_zero_normal)
                     rows.append((begin,end,i,j,layer))
                     self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"adjustment":evidence})

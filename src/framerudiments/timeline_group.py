@@ -92,7 +92,7 @@ class TimelineGroupLayer:
             "source_hue_curves":self.source_hue_curves.config if self.source_hue_curves else None,
             "source_sharpen":self.source_sharpen,"source_color_wheels":self.source_wheels,
             "source_zone_grade":self.source_zone_grade}
-        self.optical_stack=ClipOpticalStack(cfg.get("clip_optics",[]),canvas)
+        self.optical_stack=ClipOpticalStack(cfg.get("clip_optics",[]),canvas,project)
         local=copy(project)
         local.width,local.height=self.size
         local.duration=duration
