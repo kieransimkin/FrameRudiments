@@ -11,8 +11,8 @@ MATCH_ID = "779373A8-DBFA-41CD-BD17-741C46015D49"
 DISPLAYS = {SHARPEN_ID: "Sharpen", WHEEL_ID: "ColorWheel", MATCH_ID: "matchcolorV2"}
 
 
-def sharpen_candidate(effect):
-    """Only accept known metadata and schemas. Active wheel/match stay blocked."""
+def sharpen_candidate(effect, *, wheel_profile=None):
+    """Only accept known metadata and schemas; authored wheels require their own profile."""
     if not isinstance(effect, dict):
         raise ValueError("Unknown colour-chain payload")
     eid = effect.get("id")
@@ -54,9 +54,19 @@ def sharpen_candidate(effect):
         strength = values.get("amount", 0) / 100 if enabled else 0
         native = {"strength": strength}
     elif eid == WHEEL_ID:
-        if set(values) != {"version"}:
+        from ..color_wheels import validate_color_wheels
+        from .filmora_wheels import PROFILE as WHEEL_PROFILE
+        if set(values) == {"version"}:
+            native = {} if wheel_profile == WHEEL_PROFILE else None
+        elif wheel_profile == WHEEL_PROFILE and set(values) == {"version", "gain_lightness", "gain_red",
+                                                               "gain_green", "gain_blue", "gain_hue", "gain_saturation"}:
+            mapped = {k: values["gain_"+k] for k in ("red", "green", "blue", "hue", "saturation")}
+            mapped["exposure"] = values["gain_lightness"]
+            native = validate_color_wheels({"gain": mapped})
+            if not enabled:
+                native = {}
+        else:
             raise ValueError("Active or unknown colour wheel parameters need mapping")
-        native = None
     else:
         if enabled or set(values) != {f"f{i}" for i in range(9)}:
             raise ValueError("Active or unknown colour match parameters need mapping")

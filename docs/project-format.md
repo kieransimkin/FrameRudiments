@@ -897,3 +897,19 @@ after keying and global colour correction, before HSL/RGBY curves and
 placement. The same operator is available as `optic: "sharpen"` with
 `optic_sharpness` (-1..1), `optic_amount` and `optic_mix` (0..1);
 strength can be keyframed through the existing optical controls.
+
+
+### Native three-zone colour wheels
+
+Still and video clips accept `"color_wheels": {"gain": {"exposure": -1,
+"red": -0.5, "hue": 30, "saturation": 0.2}}`. The three available
+regions are lift (shadows), gamma (midtones), gain (highlights).
+Their weights smoothly interpolate at encoded Rec.709 luminance 0, .5 and 1.
+Exposure and red/green/blue channel controls are stops (-6..6),
+hue is degrees (-360..360), saturation is a signed multiplier adjustment
+(-1..3, zero neutral). Weighted stops are applied before HSL hue/saturation.
+All weights use the original source luminance; exact neutral, alpha and
+hidden RGB are preserved. The native operator is applied after source
+RGBY curves and before geometry. For effect graphs use
+`optic: "color_wheels"` with `optic_color_wheels`, amount and mix.
+This is SDR encoded-RGB math, not a scene-linear HDR transform.

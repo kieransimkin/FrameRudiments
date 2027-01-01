@@ -13,6 +13,7 @@ from .color_correction import ColorCorrectionAnimation, validate_color_correctio
 from .tone_curves import ToneCurves
 from .hue_curves import HueCurves
 from .sharpen import validate_sharpen
+from .color_wheels import validate_color_wheels
 from .effects import alpha_scaled, transformed_bounds
 from .transforms import MAX_TRANSFORM_PIXELS
 
@@ -44,7 +45,7 @@ class StillImageClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "geometry", "blend_mode", "chroma_key", "canvas_fill", "source_alpha",
-                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen"},
+                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels"},
                "native image clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.clock = ClipClock(*(cfg[k] for k in ("ticks_per_second", "timeline_start", "timeline_end",
@@ -65,6 +66,7 @@ class StillImageClipLayer:
         self.source_curves = ToneCurves(cfg["tone_curves"]) if "tone_curves" in cfg else None
         self.source_hue_curves = HueCurves(cfg["hue_curves"]) if "hue_curves" in cfg else None
         self.source_sharpen = validate_sharpen(cfg["source_sharpen"]) if "source_sharpen" in cfg else None
+        self.source_wheels = validate_color_wheels(cfg["color_wheels"]) if "color_wheels" in cfg else None
         self.source_key = validate_source_key(cfg["chroma_key"], self.size) if "chroma_key" in cfg else None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -99,6 +101,7 @@ class StillImageClipLayer:
                          "source_color_animation": self.color_animation.document() if self.color_animation else None,
                          "source_tone_curves": self.source_curves.config if self.source_curves else None,
                          "source_sharpen": self.source_sharpen,
+                         "source_color_wheels": self.source_wheels,
                          "source_hue_curves": self.source_hue_curves.config if self.source_hue_curves else None,
                          "canvas_fill": cfg.get("canvas_fill"), "source_alpha": self.source_alpha}
 
@@ -123,8 +126,8 @@ class StillImageClipLayer:
                 image.close()
                 image = keyed
             if self.color_animation is None and (self.source_color is not None or self.source_curves is not None
-                                                 or self.source_hue_curves is not None or self.source_sharpen is not None):
-                corrected = prepare_source_color(image,None,self.source_color,self.source_curves,self.source_hue_curves,self.source_sharpen)
+                                                 or self.source_hue_curves is not None or self.source_sharpen is not None or self.source_wheels is not None):
+                corrected = prepare_source_color(image,None,self.source_color,self.source_curves,self.source_hue_curves,self.source_sharpen,self.source_wheels)
                 image.close()
                 image = corrected
         except BaseException:
@@ -188,7 +191,7 @@ class StillImageClipLayer:
             color = self.color_animation.sample(color, color_time)
         if placement != self._placement or color != self._last_color:
             if self.color_animation:
-                with prepare_source_color(self._source,None,color,self.source_curves,self.source_hue_curves,self.source_sharpen) as corrected:
+                with prepare_source_color(self._source,None,color,self.source_curves,self.source_hue_curves,self.source_sharpen,self.source_wheels) as corrected:
                     sampled = self._sample(placement, corrected)
             else:
                 sampled = self._sample(placement, self._source)
@@ -207,6 +210,7 @@ class StillImageClipLayer:
                              "color_animation_time": str(color_time) if color_time is not None else None,
                              "source_tone_curves": self.source_curves.config if self.source_curves else None,
                          "source_sharpen": self.source_sharpen,
+                         "source_color_wheels": self.source_wheels,
                          "source_hue_curves": self.source_hue_curves.config if self.source_hue_curves else None,
                              "canvas_fill": self.cfg.get("canvas_fill"),
                              "source_alpha": self.source_alpha}

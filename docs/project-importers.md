@@ -640,3 +640,16 @@ rgbcurve, ColorWheel, matchcolorV2 ordering is enforced; HDRColor remains
 unmapped. Actual anonymized project inventory: 11 Sharpen payloads (8
 explicitly disabled), 10 version-only ColorWheel payloads, 2 disabled
 matchcolorV2 payloads; 2 active authored ColorWheel records remain unmapped.
+
+
+### Filmora authored colour wheel candidate
+
+`--wheel-profile three-zone-rgb-stops-hsl` independently enables the
+version-1 ColorWheel mapping: exact observed gain_lightness is interpreted as
+exposure stops, gain_red/green/blue as channel stops, gain_hue in degrees,
+and gain_saturation as signed saturation adjustment. The 10 version-only
+and 2 authored ColorWheel records in the two real project inventories now
+have explicit mapping candidates. Original metadata and effect order are
+retained. Unknown versions, channels, animations and nonfinite/out-of-range
+values remain blocked. Filmora's proprietary wheel equations and resulting
+pixel parity are not established. HDRColor is a separate unmapped effect.

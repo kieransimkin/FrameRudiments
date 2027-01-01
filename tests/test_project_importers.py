@@ -2059,3 +2059,79 @@ def test_sharpen_candidate_rejects_unmapped_and_out_of_order():
     effects[:] = [effects[1], effects[0], effects[2]]
     with pytest.raises(ValueError, match="order"):
         default_basic_candidate(fields, sharpen_profile="signed-binomial-sharpen")
+
+
+
+def wheel_fields():
+    fields = sharpen_fields(0)
+    wheel = fields["effectChainList"][1]["effectList"][1]
+    for name, value in {"lightness": -1, "red": -1.77, "green": -.67, "blue": -.56,
+                        "hue": 184.6, "saturation": .773}.items():
+        wheel["paramList"].append({"name": "gain_"+name, "fxParam": {"paramType":3, "unValue":value}})
+    return fields
+
+
+@pytest.mark.parametrize("kind", ["image","video"])
+def test_filmora_wheel_through_native_clip(tmp_path, kind):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.color_wheels import color_wheels
+    from framerudiments.project_importers.filmora_wheels import wheel_candidate, PROFILE
+
+    original, media = fixture(tmp_path)
+    fields = wheel_fields()
+    wheel = wheel_candidate(fields["effectChainList"][1]["effectList"][1])
+    assert wheel["native"]["gain"]["exposure"] == -1
+    with Image.new("RGB",(32,32),(202,221,230)) as image:
+        with image.convert("RGBA") as rgba, color_wheels(rgba,wheel["native"]) as graded:
+            expect = graded.getpixel((15,15))[:3]
+        assert expect != image.getpixel((15,15))
+        if kind == "image":
+            image.save(media["image"])
+        else:
+            try:
+                ffmpeg, _ = binaries()
+            except ValueError:
+                pytest.skip("FFmpeg and FFprobe required")
+            media["image"] = tmp_path/"wheel.mkv"
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24",
+                            "-s","32x32","-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",str(media["image"])],
+                           input=image.tobytes()*3,check=True,timeout=30)
+    source=tmp_path/"wheel.wfp"
+    with ZipFile(original) as src, ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,sharpen_profile="signed-binomial-sharpen").blockers
+    plan=adapter.compile(source,media,sharpen_profile="signed-binomial-sharpen",wheel_profile=PROFILE)
+    assert not plan.blockers
+    out=tmp_path/"native-wheel"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((15,15))[:3]==expect
+                assert comp.frame_reports()["filmora-clip-0"]["source_color_wheels"]==wheel["native"]
+    finally:
+        comp.close()
+
+
+def test_wheel_candidate_strict():
+    from framerudiments.project_importers.filmora_wheels import wheel_candidate
+    effect=wheel_fields()["effectChainList"][1]["effectList"][1]
+    effect["enable"]=False
+    assert wheel_candidate(effect)["native"]=={}
+    effect["paramList"][1]["fxParam"]["unValue"]=99
+    with pytest.raises(ValueError,match="outside"):
+        wheel_candidate(effect)
+    effect["paramList"].pop()
+    with pytest.raises(ValueError,match="wheel parameters"):
+        wheel_candidate(effect)
