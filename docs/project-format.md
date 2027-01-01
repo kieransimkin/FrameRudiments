@@ -837,6 +837,14 @@ receipts or immutable render jobs are rewritten.
 
 Native still/video `chroma_key` accepts `matte_pedestal` (0..1, default 0) to raise the soft keep-mask black point before edge refinement. Source alpha remains a limiting mask.
 
+Native still, video and compound clips accept `source_effect_order`, an explicit
+list containing each authored source operator exactly once. Operators are
+`chroma_key`, `color_correction`, `source_sharpen`, `hue_curves`, `tone_curves`,
+`color_wheels` and `zone_grade`. When omitted, the historical order is retained.
+The native effect DAG links the sampled operators at the source raster size,
+before affine placement; colour animation is evaluated at its existing exact
+clock. No cross-domain reordering of source and canvas effects is implied.
+
 Native still/video clips also accept a static `color_correction` object.
 It runs after any chroma key and before crop/fit/affine placement, preserving
 straight source alpha. Available signed controls (-1..1, neutral zero)

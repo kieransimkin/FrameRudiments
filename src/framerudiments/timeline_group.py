@@ -13,7 +13,7 @@ from PIL import Image
 from .io import fields, integer
 from .keyframes import clip_animation_side
 from .video_clip import ClipClock, VideoPlacement, VideoGeometryAnimation, clip_source_time, VideoClipLayer
-from .video_clip import validate_source_key, prepare_source_color
+from .video_clip import validate_source_key, prepare_source_color, source_effect_order
 from .color_correction import ColorCorrectionAnimation, validate_color_correction
 from .tone_curves import ToneCurves
 from .hue_curves import HueCurves
@@ -40,7 +40,7 @@ class TimelineGroupLayer:
         fields(cfg,{"id","type","ticks_per_second","timeline_start","timeline_end","source_in","source_out",
                     "source_duration_ticks","source_size","layers","geometry","clip_optics","blend_mode",
                     "chroma_key","color_correction","color_animation","tone_curves","hue_curves",
-                    "source_sharpen","color_wheels","zone_grade","canvas_fill","retime","source_dissolves"},
+                    "source_sharpen","color_wheels","zone_grade","canvas_fill","retime","source_dissolves","source_effect_order"},
                "timeline group")
         if depth>MAX_DEPTH:
             raise ValueError("Timeline group nesting exceeds bound")
@@ -77,6 +77,7 @@ class TimelineGroupLayer:
         self.placement=VideoPlacement.from_spec(cfg.get("geometry",{}),self.size,canvas)
         animation=cfg.get("geometry",{}).get("animation")
         self.animation=VideoGeometryAnimation.from_spec(animation) if animation is not None else None
+        self.source_effect_order=source_effect_order(cfg)
         self.source_key=validate_source_key(cfg["chroma_key"],self.size) if "chroma_key" in cfg else None
         self.source_color=validate_color_correction(cfg["color_correction"]) if "color_correction" in cfg else None
         self.color_animation=ColorCorrectionAnimation.from_spec(cfg["color_animation"]) if "color_animation" in cfg else None
@@ -86,7 +87,7 @@ class TimelineGroupLayer:
         self.source_wheels=validate_color_wheels(cfg["color_wheels"]) if "color_wheels" in cfg else None
         self.source_zone_grade=validate_zone_grade(cfg["zone_grade"]) if "zone_grade" in cfg else None
         self.source_grade_evidence={
-            "source_chroma_key":self.source_key,"source_color_correction":self.source_color,
+            "source_effect_order":list(self.source_effect_order),"source_chroma_key":self.source_key,"source_color_correction":self.source_color,
             "source_color_animation":self.color_animation.document() if self.color_animation else None,
             "source_tone_curves":self.source_curves.config if self.source_curves else None,
             "source_hue_curves":self.source_hue_curves.config if self.source_hue_curves else None,
@@ -202,7 +203,7 @@ class TimelineGroupLayer:
             if any(v is not None for v in (self.source_key,color,self.source_curves,self.source_hue_curves,
                                            self.source_sharpen,self.source_wheels,self.source_zone_grade)):
                 with prepare_source_color(canvas,self.source_key,color,self.source_curves,self.source_hue_curves,
-                                          self.source_sharpen,self.source_wheels,self.source_zone_grade) as graded:
+                                          self.source_sharpen,self.source_wheels,self.source_zone_grade,order=self.source_effect_order) as graded:
                     sample=self.fill.sample(placement,graded)
             else:
                 sample=self.fill.sample(placement,canvas)

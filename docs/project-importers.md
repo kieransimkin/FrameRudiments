@@ -1125,3 +1125,11 @@ An observed paired audio track with no clips and explicit mute may retain the
 exact eight-byte all-zero track userdata key 19. Its vendor semantics are
 not inferred; nonzero values, audible tracks or populated tracks with this
 field remain blocked.
+
+Source-grade effect ordering follows the serialized Filmora BasicFollow and
+Color chains through the native effect DAG. An explicit source_effect_order
+records each supported active native operation once, instead of sorting by
+a hard-coded editor effect list. The observed AutoEnhance tail at exactly
+zero amount is validated and recorded but not applied. Nonzero or animated
+AutoEnhance remains unmapped. Source and post-placement stages remain separate
+coordinate domains; cross-domain order still requires a verified mapping.

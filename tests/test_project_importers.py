@@ -672,7 +672,7 @@ def test_pip_exact_empty_v3_opacity_container():
 
 def test_native_video_source_key_blend_and_animation(tmp_path, monkeypatch):
     import subprocess
-    import framerudiments.video_clip as module
+    import framerudiments.effect_graph as module
     from framerudiments.encoding import binaries
     from framerudiments.project import Project
     from framerudiments.compositor import Compositor
@@ -702,9 +702,9 @@ def test_native_video_source_key_blend_and_animation(tmp_path, monkeypatch):
     publish(plan, out)
     original_key = module.chroma_key
     calls = []
-    def counted(image, config):
+    def counted(image, config, **kwargs):
         calls.append(image.size)
-        return original_key(image, config)
+        return original_key(image, config, **kwargs)
     monkeypatch.setattr(module, "chroma_key", counted)
     for cache in (False, None):
         calls.clear()
@@ -1672,6 +1672,40 @@ def test_filmora_chroma_profile_through_native_compositor(tmp_path, kind, capsys
         comp.close()
 
 
+def test_filmora_basicfollow_zero_auto_enhance_and_source_graph_order():
+    from copy import deepcopy
+    from framerudiments.project_importers.filmora_basic import default_basic_candidate
+    from framerudiments.project_importers.filmora_chroma import AUTO_ENHANCE_ID
+    from framerudiments.video_clip import source_color_graph, source_effect_order
+
+    clip = chroma_clip_fields()
+    auto = deepcopy(clip["effectChainList"][1]["effectList"][0])
+    auto.update(id=AUTO_ENHANCE_ID, display="AutoEnhance", paramList=[
+        {"name": "amount", "fxParam": {"paramType": 3, "unValue": 0.0}}])
+    auto["userData"] = [row for row in auto["userData"] if row["key"] in (3, 7)]
+    clip["effectChainList"][1]["effectList"].append(auto)
+    candidate = default_basic_candidate(clip, chroma_profile="rgb24-rms-edge")
+    assert candidate["source_effect_order"] == ["chroma_key"]
+    assert candidate["inactive_basicfollow"][0]["native"] is None
+    auto["paramList"][0]["fxParam"]["unValue"] = .5
+    with pytest.raises(ValueError, match="AutoEnhance"):
+        default_basic_candidate(clip,chroma_profile="rgb24-rms-edge")
+    key = {"key_color": "#123456", "tolerance": 0, "softness": 0}
+    color = {"brightness": .5}
+    cfg = {"chroma_key": key, "color_correction": color}
+    first = source_color_graph(key,color,None,order=source_effect_order(cfg))
+    reverse = source_color_graph(key,color,None,order=source_effect_order({**cfg,
+        "source_effect_order": ["color_correction", "chroma_key"]}))
+    assert tuple(first.order)==("source", "chroma_key", "color_correction")
+    assert tuple(reverse.order)==("source", "color_correction", "chroma_key")
+    with Image.new("RGBA",(16,16),(18,52,86,255)) as image:
+        with first.render({"source":image}) as a, reverse.render({"source":image}) as b:
+            assert a.getpixel((8,8))[3]==0 and b.getpixel((8,8))[3]==255
+            assert image.getpixel((8,8))==(18,52,86,255)
+    with pytest.raises(ValueError,match="exactly once"):
+        source_effect_order({**cfg,"source_effect_order":["chroma_key"]})
+
+
 def test_filmora_chroma_defaults_disabled_and_color_audit():
     from framerudiments.project_importers.filmora_chroma import chroma_candidate
     from framerudiments.project_importers.filmora_basic import default_basic_candidate
@@ -2031,14 +2065,17 @@ def test_filmora_rgb_curve_order_through_native_clip(tmp_path,kind):
         comp.close()
 
 
-def test_filmora_bezier_curve_rejects_unknown_order_or_parameters():
+def test_filmora_bezier_curve_preserves_order_and_rejects_bad_parameters():
     from framerudiments.project_importers.filmora_basic import default_basic_candidate
     from framerudiments.project_importers.filmora_rgbcurve import rgb_curve_candidate
     fields=rgb_curve_fields()
     effects=fields["effectChainList"][1]["effectList"]
     effects.reverse()
+    assert default_basic_candidate(fields,color_profile="global-sdr-controls",tone_curve_profile="rgby-bezier-luma")["source_effect_order"] == ["tone_curves", "color_correction"]
+    effects.append(effects[-1])
     with pytest.raises(ValueError,match="order"):
         default_basic_candidate(fields,color_profile="global-sdr-controls",tone_curve_profile="rgby-bezier-luma")
+    effects.pop()
     curve=effects[0]
     curve["paramList"][0]["fxParam"]["unValue"]='[{"_time":0,"_value":0},{"_time":0,"_value":1}]'
     with pytest.raises(ValueError,match="monotone"):
@@ -2117,15 +2154,14 @@ def test_filmora_hue_curve_through_native_clip(tmp_path,kind):
         comp.close()
 
 
-def test_filmora_hue_curve_metadata_rejects_wrong_order_or_payload():
+def test_filmora_hue_curve_metadata_preserves_order_and_rejects_bad_payload():
     from framerudiments.project_importers.filmora_huecurve import hue_curve_candidate
     from framerudiments.project_importers.filmora_basic import default_basic_candidate
     fields=hue_curve_fields()
     effect=fields["effectChainList"][1]["effectList"][0]
     assert len(hue_curve_candidate(effect)["curve_sha256"])==6
     fields["effectChainList"][1]["effectList"].insert(0,rgb_curve_fields()["effectChainList"][1]["effectList"][-1])
-    with pytest.raises(ValueError,match="order"):
-        default_basic_candidate(fields,hue_curve_profile="six-cross-hsl-bezier",tone_curve_profile="rgby-bezier-luma")
+    assert default_basic_candidate(fields,hue_curve_profile="six-cross-hsl-bezier",tone_curve_profile="rgby-bezier-luma")["source_effect_order"] == ["tone_curves", "hue_curves"]
     row=effect["curve_color"][0]
     key=next(iter(row))
     row[key]=row[key][:-1]
@@ -2197,7 +2233,7 @@ def test_filmora_sharpen_through_native_clip(tmp_path, kind):
         comp.close()
 
 
-def test_sharpen_candidate_rejects_unmapped_and_out_of_order():
+def test_sharpen_candidate_rejects_unmapped_and_preserves_source_order():
     from framerudiments.project_importers.filmora_sharpen import sharpen_candidate
     from framerudiments.project_importers.filmora_basic import default_basic_candidate
     fields = sharpen_fields(1)
@@ -2216,8 +2252,7 @@ def test_sharpen_candidate_rejects_unmapped_and_out_of_order():
         sharpen_candidate(effects[1])
     effects[1]["paramList"].pop()
     effects[:] = [effects[1], effects[0], effects[2]]
-    with pytest.raises(ValueError, match="order"):
-        default_basic_candidate(fields, sharpen_profile="signed-binomial-sharpen")
+    assert default_basic_candidate(fields, sharpen_profile="signed-binomial-sharpen")["source_effect_order"] == ["source_sharpen"]
 
 
 
