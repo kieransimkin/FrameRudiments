@@ -422,7 +422,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -491,9 +491,12 @@ class FilmoraImporter:
             except (ValueError,OSError,TypeError,KeyError,TimeoutExpired) as exc:
                 return blocked(f"Reference frame grid blocked: {exc}")
             inv["frame_grid_candidate"]=grid
-        from .filmora_compound import PROFILE as COMPOUND_PROFILE, CompoundCompiler
+        from .filmora_compound import PROFILE as COMPOUND_PROFILE, BACKGROUND_PROFILE, CompoundCompiler
         if nested_profile not in (None,COMPOUND_PROFILE) or nested_track_order not in (None,"file-forward","file-reverse"):
             return blocked("Unknown compound profile or nested track order")
+        if compound_background_profile not in (None,BACKGROUND_PROFILE) or (compound_background_profile is not None and nested_profile is None):
+            return blocked("Compound background profile requires explicit supported nested profile")
+        inv["compound_background_profile_candidate"]=compound_background_profile
         if nested_profile is None and (len(timelines)!=1 or nested_track_order is not None):
             return blocked("Nested or multiple timelines need a qualified mapping")
         compound=None
@@ -537,7 +540,8 @@ class FilmoraImporter:
                       "sharpen_profile":sharpen_profile,"wheel_profile":wheel_profile,"hdr_profile":hdr_profile,
                       "effects_profile":effects_profile}
             compound=CompoundCompiler(timelines,inv,media,pinned_media,profiles=profiles,still_fit=still_fit,
-                numeric_zero_normal=numeric_zero_normal,track_order=nested_track_order,omit_muted_audio=omit_muted_audio)
+                numeric_zero_normal=numeric_zero_normal,track_order=nested_track_order,omit_muted_audio=omit_muted_audio,
+                background_profile=compound_background_profile)
         tracks = root_timeline["trackInfos"]
         for track_index, track in enumerate(tracks):
             kind = track.get("trackType")

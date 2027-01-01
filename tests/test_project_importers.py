@@ -2570,7 +2570,7 @@ def test_explicit_grid_temporal_supersampling_preserves_video_domain(tmp_path):
 
 
 
-def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=None):
+def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=None,parent_fill=None):
     original,media=fixture(tmp_path)
     import struct
     for name,color in (("red","red"),("blue","blue")):
@@ -2599,6 +2599,8 @@ def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=No
                 parent=compound(1,2,200000,800000,200000,800000)
                 if parent_chain is not None:
                     parent["effectChainList"]=parent_chain
+                if parent_fill is not None:
+                    parent.update(parent_fill)
                 if bad_speed:
                     parent["speed"]={"reverse":True}
                 if bad_effect:
@@ -2694,3 +2696,43 @@ def test_compound_importer_maps_explicit_parent_grade(tmp_path,animated):
             assert report["color_animation_time"]==("1/50" if animated else None)
     finally:
         comp.close()
+
+def test_compound_importer_explicit_background_candidate(tmp_path,capsys):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_compound import PROFILE,BACKGROUND_PROFILE
+    source,media=compound_fixture(tmp_path,parent_fill={"backgroundFillEnable":True,
+        "backgroundFillType":2,"backgroundFillBluredness":20})
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,nested_profile=PROFILE).blockers
+    assert adapter.compile(source,media,compound_background_profile=BACKGROUND_PROFILE).blockers
+    plan=adapter.compile(source,media,nested_profile=PROFILE,compound_background_profile=BACKGROUND_PROFILE)
+    assert not plan.blockers,plan.blockers
+    layer=plan.project["layers"][0]
+    assert layer["canvas_fill"]=={"mode":"source-blur","radius":20,"matte":"#000000"}
+    receipt=next(r for r in plan.inventory["project_profile_candidate"]["compound_occurrences"]
+                 if r["parent"]==1 and r["role"]=="visual")
+    assert receipt["parent_profile"]["background_fill"]["output_parity"]=="unverified"
+    out=tmp_path/"native-background-compound"
+    from framerudiments.project_importers.__main__ import main
+    media_map=tmp_path/"compound-media-map.json"
+    media_map.write_text(json.dumps({k:str(v) for k,v in media.items()}),encoding="utf-8")
+    assert main(["convert",str(source),"--media-map",str(media_map),"--output",str(out),
+                 "--nested-profile",PROFILE,"--compound-background-profile",BACKGROUND_PROFILE])==0
+    assert json.loads(capsys.readouterr().out)["output_parity"]=="unverified"
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        with comp.frame(1)[0] as image:
+            assert image.getpixel((15,15))[:3]==(0,0,255)
+            assert comp.frame_reports()["filmora-clip-0"]["canvas_fill"]["radius"]==20
+    finally:
+        comp.close()
+
+
+@pytest.mark.parametrize("change",[{"backgroundFillType":1},{"backgroundFillBluredness":21},
+    {"backgroundFillEnable":1},{"backgroundFillEnable":False},{"backgroundFillType":2.0}])
+def test_compound_background_candidate_refuses_other_payloads(change):
+    from framerudiments.project_importers.filmora_compound import compound_background_candidate,BACKGROUND_PROFILE
+    payload={"backgroundFillEnable":True,"backgroundFillType":2,"backgroundFillBluredness":20,**change}
+    with pytest.raises(ValueError):
+        compound_background_candidate(payload,BACKGROUND_PROFILE)

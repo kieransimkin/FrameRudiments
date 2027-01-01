@@ -1,9 +1,8 @@
 """Exact-clock pinned still images sharing native video geometry and blends."""
 
-from dataclasses import replace
 from pathlib import Path
 
-from PIL import Image, ImageColor
+from PIL import Image
 
 from .io import fields, sha256
 from .video_clip import ClipClock, VideoPlacement, VideoGeometryAnimation, validate_source_key, prepare_source_color, clip_source_time
@@ -16,7 +15,8 @@ from .sharpen import validate_sharpen
 from .color_wheels import validate_color_wheels
 from .zone_grade import validate_zone_grade
 from .clip_optics import ClipOpticalStack, apply_clip_optics
-from .effects import alpha_scaled, transformed_bounds
+from .effects import transformed_bounds
+from .clip_canvas_fill import ClipCanvasFill
 from .transforms import MAX_TRANSFORM_PIXELS
 
 
@@ -77,15 +77,7 @@ class StillImageClipLayer:
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
             raise ValueError("Unknown image clip blend mode")
-        self.fill = cfg.get("canvas_fill")
-        if self.fill is not None:
-            if not isinstance(self.fill, str):
-                raise ValueError("Image clip canvas fill must be an opaque RGB color")
-            self.fill = ImageColor.getrgb(self.fill)
-            if len(self.fill) != 3:
-                raise ValueError("Image clip canvas fill must be an opaque RGB color")
-            if project.width * project.height > MAX_TRANSFORM_PIXELS:
-                raise ValueError("Image clip fill exceeds bounded canvas size")
+        self.fill=ClipCanvasFill(cfg.get("canvas_fill"),self.size,(project.width,project.height))
         first, stop = self.clock.frame_interval(project.fps, output_limit=project.frame_count if getattr(project,"explicit_output_grid",False) else None,
             output_limit_slack=getattr(project,"_time_sampling_factor",1))
         if (first>=stop and not getattr(project,"fractional_timeline_sampling",False)) or stop>project.frame_count:
@@ -163,28 +155,7 @@ class StillImageClipLayer:
         self._placement = self._origin = self.bounds = self._last_color = self._last_optics = None
 
     def _sample(self, placement, source):
-        canvas = (self.project.width, self.project.height)
-        if self.fill is None:
-            return placement.sample(source, canvas)
-        if placement.opacity == 0:
-            return None
-        # Fill and image are one authored clip. Only then apply its opacity;
-        # transparent source pixels reveal the explicitly chosen canvas fill.
-        result = Image.new("RGBA", canvas, (*self.fill, 255))
-        try:
-            sampled = replace(placement, opacity=1).sample(source, canvas)
-            if sampled is not None:
-                tile, origin = sampled
-                with tile:
-                    result.alpha_composite(tile, origin)
-            if placement.opacity != 1:
-                adjusted = alpha_scaled(result, placement.opacity)
-                result.close()
-                result = adjusted
-            return result, (0, 0)
-        except BaseException:
-            result.close()
-            raise
+        return self.fill.sample(placement,source)
 
     def draw(self, image, ctx):
         time=clip_source_time(self.clock,ctx,self.project.fps)

@@ -49,9 +49,11 @@ def main(argv=None):
             from .filmora_wheels import PROFILE as WHEEL_PROFILE
             from .filmora_hdr import PROFILE as HDR_PROFILE
             from .filmora_effects import PROFILES as EFFECTS_PROFILES
-            from .filmora_compound import PROFILE as COMPOUND_PROFILE
+            from .filmora_compound import PROFILE as COMPOUND_PROFILE, BACKGROUND_PROFILE
             cmd.add_argument("--nested-profile",choices=(COMPOUND_PROFILE,))
             cmd.add_argument("--nested-track-order",choices=("file-forward","file-reverse"))
+            cmd.add_argument("--compound-background-profile",choices=(BACKGROUND_PROFILE,),
+                             help="Explicit unverified native type-2 background trial")
             cmd.add_argument("--frame-grid-reference",type=Path,
                              help="Existing editor render used only for explicit metadata-backed output frame count")
             cmd.add_argument("--reference-ffprobe",default="ffprobe")
@@ -144,13 +146,15 @@ def main(argv=None):
                 if (args.visual_track_order is not None or args.still_fit is not None or args.numeric_zero_normal
                         or args.audio_tail_silence or args.omit_muted_audio or args.transform_profile is not None
                         or args.chroma_profile is not None or args.color_profile is not None
-                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None or args.frame_grid_reference is not None or args.nested_profile is not None or args.nested_track_order is not None):
+                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None or args.frame_grid_reference is not None or args.nested_profile is not None or args.nested_track_order is not None or args.compound_background_profile is not None):
                     if adapter.name != "filmora":
                         raise ValueError("This adapter does not support explicit Filmora fit or track order")
                     if args.nested_profile is not None:
                         options["nested_profile"]=args.nested_profile
                     if args.nested_track_order is not None:
                         options["nested_track_order"]=args.nested_track_order
+                    if args.compound_background_profile is not None:
+                        options["compound_background_profile"]=args.compound_background_profile
                     if args.frame_grid_reference is not None:
                         options["frame_grid_reference"]=args.frame_grid_reference
                         options["reference_ffprobe"]=args.reference_ffprobe

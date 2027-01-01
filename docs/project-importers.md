@@ -796,3 +796,16 @@ composed sequence before parent placement and clip optics, including
 exact-clock colour animation. No unsupported background fill, resource
 effect, speed curve or unknown userdata is silently discarded; vendor
 export parity still requires reference comparisons.
+
+
+The compound background inventory observes one enabled type-2 record
+(strength 20) in Dmitri and none in Lost Girls. The native renderer now
+supports opaque solid or centered-cover blurred clip background fills
+for stills, video and isolated sequences. The optional
+`--compound-background-profile type2-gaussian-cover-20px` maps only that
+exact enabled/type/strength tuple to a black-matted source cover and a
+20-output-pixel Gaussian blur, as an explicitly selected comparison
+candidate. This is not proof that the Filmora numeric token or strength
+means that kernel/radius. Without the explicit candidate, the authored
+background still blocks conversion; other values are not inferred.
+The same compound has other active effects that still need mapping.
