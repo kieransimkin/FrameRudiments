@@ -94,7 +94,7 @@ def _hungarian(cost):
     return assignment
 
 
-def match_edge_network(ea,eb):
+def match_edge_network(ea,eb,canonical_a=None,canonical_b=None):
     """Match an entire pair of detected edge networks with actual edge points."""
     count=min(MAX_REPRESENTATIVES,int(ea[0].sum()),int(eb[0].sum()))
     if count<8:
@@ -114,7 +114,13 @@ def match_edge_network(ea,eb):
         shape[start:start+32]=.5*np.sum((x-y)**2/np.maximum(x+y,1e-8),axis=2)
     spatial=np.sum(((a[:,None]-b[None,:])/scale)**2,axis=2)
     orientation=1-np.clip(oa@ob.T,-1,1)
-    cost=.92*shape+.11*orientation+.50*spatial
+    if canonical_a is None:
+        cost=1.8*shape+.20*orientation+.025*spatial
+    else:
+        ca=canonical_a[a[:,1].astype(int),a[:,0].astype(int)]
+        cb=canonical_b[b[:,1].astype(int),b[:,0].astype(int)]
+        common_space=np.sum(((ca[:,None]-cb[None,:])/scale)**2,axis=2)
+        cost=.85*shape+.12*orientation+5.0*common_space
     assignment=_hungarian(cost)
     target=b[assignment]
     target_mass=mb[assignment]

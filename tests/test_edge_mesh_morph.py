@@ -162,3 +162,24 @@ def test_network_assignment_is_bijective_and_minimum_cost():
     assert cost[np.arange(len(cost)),assignment].sum()==min(
         cost[np.arange(len(cost)),candidate].sum()
         for candidate in permutations(range(len(cost))))
+
+
+def test_major_structure_transport_tracks_substantial_displacement():
+    a=Image.new("RGBA",(256,256),"#1c2842")
+    b=a.copy()
+    ImageDraw.Draw(a).ellipse((14,45,108,183),fill="#efe9bb",outline="#b6b5b2",width=4)
+    ImageDraw.Draw(b).ellipse((139,61,235,199),fill="#ecd9a3",outline="#b6b5b2",width=4)
+    p=EdgeMeshMorph(a,b,match_mode="network")
+    r=p.report()["edge_network"]
+    assert r["coarse_structure_motion_px"]>60
+    assert r["mean_pair_distance_analysis_px"]>110
+    assert r["mean_pair_fit_residual_after"]<2
+    assert r["pixel_pair_constraints"]==r["source_points_matched"]+r["target_points_matched"]
+    assert p.minimum_area_ratio>=MIN_AREA_RATIO
+    with p.render(.5) as midpoint:
+        # The bright, moving object should be centered at the halfway point,
+        # rather than leaving two bright ghosts at the old endpoint positions.
+        pixels=np.asarray(midpoint)
+        y,x=np.where(pixels[:,:,0]>180)
+        assert 95<x.mean()<155
+        assert x.std()<40
