@@ -1683,3 +1683,45 @@ def test_filmora_global_color_rejects_unmapped_semantics(variant):
         clip["effectChainList"][1]["effectList"].append({"id":"other"})
     with pytest.raises(ValueError):
         default_basic_candidate(clip,color_profile="global-sdr-controls")
+
+
+def test_filmora_selective_color_profile_native_clip(tmp_path):
+    from framerudiments.project_importers.filmora_color import color_candidate, SELECTIVE_PROFILE
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+
+    fields = global_color_fields()
+    effect = fields["effectChainList"][1]["effectList"][0]
+    effect["paramList"][-1] = {"name":"Red_hueVal","fxParam":{"paramType":3,"unValue":100}}
+    effect["paramList"].append({"name":"Blue_satVal","fxParam":{"paramType":3,"unValue":-100}})
+    with pytest.raises(ValueError):
+        color_candidate(effect)
+    result = color_candidate(effect,profile=SELECTIVE_PROFILE)
+    assert result["native"] == {"red_hue":1,"blue_saturation":-1}
+    original, media = fixture(tmp_path)
+    with Image.new("RGB",(32,32),(255,0,0)) as image:
+        image.paste((0,0,255),(16,0,32,32))
+        image.save(media["image"])
+    source = tmp_path/"selective.wfp"
+    with ZipFile(original) as src, ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    plan=importer_for(source).compile(source,media,color_profile=SELECTIVE_PROFILE)
+    assert not plan.blockers
+    out=tmp_path/"selective-native"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"))
+    try:
+        with comp.frame(0)[0] as image:
+            assert image.getpixel((5,5))[:3] == (255,255,0)
+            assert image.getpixel((20,5))[:3] == (128,128,128)
+    finally:
+        comp.close()
+    effect["paramMapList"]=[{"name":"Red_hueVal"}]
+    with pytest.raises(ValueError,match="animated"):
+        color_candidate(effect,profile=SELECTIVE_PROFILE)
