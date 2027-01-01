@@ -7,7 +7,7 @@ from . import optics
 from .transforms import MAX_TRANSFORM_PIXELS
 
 # Only intrinsically time-independent operators may be animated through exact sampled controls.
-STATIC_MODES = {"hue","hue_shift","rgb_split","channel_offset","highlight","halation","zoom_blur",
+STATIC_MODES = {"hue","hue_shift","rgb_split","channel_offset","highlight","halation","tinted_halation","zoom_blur",
                 "spin_blur","directional","drawing_blur","mini_zoom","color_correction",
                 "tone_curves","hue_curves","color_wheels","zone_grade","sharpen"}
 

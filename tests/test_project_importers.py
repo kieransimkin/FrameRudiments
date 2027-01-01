@@ -2736,3 +2736,113 @@ def test_compound_background_candidate_refuses_other_payloads(change):
     payload={"backgroundFillEnable":True,"backgroundFillType":2,"backgroundFillBluredness":20,**change}
     with pytest.raises(ValueError):
         compound_background_candidate(payload,BACKGROUND_PROFILE)
+
+def halation_effect():
+    import base64
+    from framerudiments.project_importers.filmora_effects import HALATION_ID
+    effect=clip_optics_fields()["effectChainList"][-1]["effectList"][0]
+    effect.update(id=HALATION_ID,display="Halation",paramList=[
+        {"name":name,"fxParam":{"paramType":5,"unValue":value}}
+        for name,value in (("Radius",4),("Color",-16711936),("Glow",100),("Intensity",0))])
+    def ud(key,data):
+        return {"key":key,"size":len(data),"data":base64.b64encode(data).decode()}
+    effect["userData"]=[v for v in effect["userData"] if v["key"] in (3,7)]
+    effect["userData"] += [ud(12,json.dumps({"id":34845674,"infoType":7,"is_custom":0,"smart_resource":0,
+        "res_type":3,"name":"Halation","user_string":{}}).encode()),ud(50,b"Halation")]
+    payload={"Version":3,"ParameterType":1,"_minVal":-100,"_maxVal":100,"_baseRatio":1,
+        "keyframeSets":[{"_time":0,"_value":0,"Interpolation":1,"_rightDerivative":2500},
+                         {"_time":.04,"_value":100,"Interpolation":1,"_leftDerivative":2500}],"MD5":"a"*32}
+    effect["paramMapList"]=[{"key":5,"name":"Intensity","keyFrame":{"parameter":json.dumps(payload)}}]
+    return effect
+
+
+def test_filmora_halation_native_candidate(tmp_path):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_effects import ANIMATED_PROFILE,PROFILE
+    original,media=fixture(tmp_path)
+    with Image.new("RGB",(32,32),"black") as image:
+        image.paste("white",(12,12,20,20))
+        image.save(media["image"])
+    fields=clip_optics_fields()
+    fields["effectChainList"][-1]["effectList"]=[halation_effect()]
+    source=tmp_path/"halation.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,effects_profile=PROFILE).blockers
+    plan=adapter.compile(source,media,effects_profile=ANIMATED_PROFILE)
+    assert not plan.blockers,plan.blockers
+    out=tmp_path/"native-halation"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                r,g,b=image.getpixel((10,16))[:3]
+                assert r==b==0
+                assert (g>0)==bool(n)
+                report=comp.frame_reports()["filmora-clip-0"]
+                stage=report["sampled_clip_optics"][0]
+                assert stage["optic_tint_green"]==1 and stage["optic_radius_px"]==4
+                assert stage["optic_amount"]==n
+                assert report["clip_optics_times"]==["1/25" if n else "0"]
+    finally:
+        comp.close()
+
+
+def test_filmora_halation_refuses_nonopaque_packed_color():
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE
+    effect=halation_effect()
+    next(p for p in effect["paramList"] if p["name"]=="Color")["fxParam"]["unValue"]=0x7fff0000
+    with pytest.raises(ValueError,match="opaque"):
+        effect_candidate(effect,(32,32),profile=ANIMATED_PROFILE)
+
+
+def test_filmora_rgb_channel_exact_curve():
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE
+    from framerudiments.clip_optics import ClipOpticalStack
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    effect=clip_optics_fields()["effectChainList"][-1]["effectList"][0]
+    payload={"Version":3,"ParameterType":0,"keyframeSets":[
+        {"_time":0,"_value":0,"Interpolation":1,"_rightDerivative":500},
+        {"_time":.04,"_value":20,"Interpolation":1,"_leftDerivative":500}],"MD5":"b"*32}
+    effect["paramMapList"]=[{"key":3,"name":"Red_Offset","keyFrame":{"parameter":json.dumps(payload)}}]
+    native=effect_candidate(effect,(32,32),profile=ANIMATED_PROFILE)["native"]
+    stack=ClipOpticalStack([native],(32,32))
+    sampled,times=stack.sample(ClipClock(1000,0,80,0,80),Fraction(1,50),SimpleNamespace())
+    assert times==["1/50"]
+    assert sampled[0]["optic_red_offset"]==.1 and sampled[0]["optic_green_offset"]==0
+
+
+def test_filmora_chromatic_fade_exact_curve():
+    import base64
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE,CHROMA_ID
+    from framerudiments.clip_optics import ClipOpticalStack
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    effect=halation_effect()
+    effect.update(id=CHROMA_ID,display="Chromatic Aberration",
+                  paramList=[{"name":"Fade","fxParam":{"paramType":3,"unValue":0}}])
+    resource=json.dumps({"id":38888,"infoType":7,"is_custom":0,"smart_resource":0,
+        "res_type":3,"name":"Chromatic_Aberration","user_string":{}}).encode()
+    effect["userData"]=[r for r in effect["userData"] if r["key"] in (3,7)]
+    effect["userData"] += [{"key":k,"size":len(v),"data":base64.b64encode(v).decode()}
+                          for k,v in ((12,resource),(50,b"Chromatic Aberration"))]
+    payload={"Version":3,"ParameterType":0,"keyframeSets":[
+        {"_time":0,"_value":0,"Interpolation":1,"_rightDerivative":25},
+        {"_time":.04,"_value":1,"Interpolation":1,"_leftDerivative":25}],"MD5":"b"*32}
+    effect["paramMapList"]=[{"key":3,"name":"Fade","keyFrame":{"parameter":json.dumps(payload)}}]
+    native=effect_candidate(effect,(32,32),profile=ANIMATED_PROFILE)["native"]
+    stack=ClipOpticalStack([native],(32,32))
+    sampled,times=stack.sample(ClipClock(1000,0,80,0,80),Fraction(1,50),SimpleNamespace())
+    assert times==["1/50"] and sampled[0]["optic_mix"]==.5

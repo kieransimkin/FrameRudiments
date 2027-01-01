@@ -17,12 +17,14 @@ HUE_ID="12E5BC38-3508-44b0-AD1A-D0B37D19289F"
 RGB_ID="1BF4E413-4DB5-437C-A34D-06165B864A46"
 CHROMA_ID="50D37319-8F37-4593-BBAF-9FF0A6307C01"
 GLOW_ID="25E4478A-C617-4c60-B95A-F378D2923E17"
+HALATION_ID="7F4D5B7E-E11E-428E-BF51-2945B49C695E"
 IDENTITIES={HUE_ID:("HueShift",38919,"Hue_Shift"),RGB_ID:("RGB Split",1872806,"RGB_Split"),
             CHROMA_ID:("Chromatic Aberration",38888,"Chromatic_Aberration"),
             GLOW_ID:("Glow",38912,"Glow"),
             RADIAL_ID:("RadialBlur",1300180,"4_RadialBlur"),
             DRAWING_ID:("Drawing Blur",15706170,"Drawing_Blur_225291"),
-            DIRECTION_ID:("Direction_blur",766760,"Direction_blur")}
+            DIRECTION_ID:("Direction_blur",766760,"Direction_blur"),
+            HALATION_ID:("Halation",34845674,"Halation")}
 RESOURCE_FIELDS={"id","infoType","is_custom","smart_resource","resourceRate","sale_mode","source",
                  "res_sub_type","res_type","smart_res_relative_path","related_slug","name","user_string"}
 
@@ -115,11 +117,27 @@ def effect_candidate(effect, canvas, *, profile=PROFILE):
     elif eid==RGB_ID and set(values)=={"Red_Offset","Green_Offset","Blue_Offset"}:
         native={"optic":"channel_offset",**{f"optic_{color}_offset":value(color.capitalize()+"_Offset",3,-100,100)/100
                                            for color in ("red","green","blue")}}
+        bindings={color.capitalize()+"_Offset":(f"optic_{color}_offset",3,Fraction(1,100))
+                  for color in ("red","green","blue")}
+    elif eid==HALATION_ID and profile==ANIMATED_PROFILE and set(values)=={"Radius","Color","Glow","Intensity"}:
+        # Native comparison candidate: interpret opaque signed ARGB,
+        # radius as output px, glow as mask gain and intensity as mix.
+        # Vendor kernel, colour space and radius units remain unverified.
+        packed=int(value("Color",5,-2**31,2**31-1)) & 0xffffffff
+        if packed >> 24 != 255:
+            raise ValueError("Halation color must be opaque signed ARGB for this candidate")
+        native={"optic":"tinted_halation","optic_radius_px":value("Radius",5,0,100),
+                "optic_glow":value("Glow",5,0,100)/100,"optic_amount":value("Intensity",5,0,100)/100,
+                **{f"optic_tint_{name}":((packed>>shift)&255)/255
+                   for name,shift in (("red",16),("green",8),("blue",0))}}
+        bindings={"Radius":("optic_radius_px",5,Fraction(1)),
+                  "Glow":("optic_glow",5,Fraction(1,100)),"Intensity":("optic_amount",5,Fraction(1,100))}
     elif eid==CHROMA_ID and set(values) in (set(),{"Fade"}):
         # Default strength is a hypothesis in this named candidate, not a
         # verified vendor setting. Use the observed explicit Fade baseline.
         native={"optic":"rgb_split","optic_spread":.3,
                 "optic_mix":value("Fade",3,0,1) if "Fade" in values else .2}
+        bindings={"Fade":("optic_mix",3,Fraction(1))}
     elif eid==GLOW_ID and not values:
         native={"optic":"highlight","optic_amount":.5}
     else:

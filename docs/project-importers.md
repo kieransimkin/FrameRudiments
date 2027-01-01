@@ -809,3 +809,14 @@ candidate. This is not proof that the Filmora numeric token or strength
 means that kernel/radius. Without the explicit candidate, the authored
 background still blocks conversion; other values are not inferred.
 The same compound has other active effects that still need mapping.
+
+
+The explicit animated optical profile now maps 18 observed Halation
+records in Dmitri using a native tinted highlight halo. Candidate
+interpretation: opaque signed ARGB colour, radius in output pixels,
+glow as highlight-mask gain, intensity as halo mix; the original
+payload and exact interpolation-1 intensity curve are retained.
+Vendor kernel, colour handling and radius units are unverified.
+RGB Split channel offsets and Chromatic Aberration Fade additionally
+accept typed exact source-clock curves. Interpolation-15 and unknown
+additional radial parameters remain blocked, not treated as linear.
