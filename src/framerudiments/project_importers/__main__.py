@@ -9,7 +9,7 @@ from zipfile import BadZipFile
 
 from ..io import read_json
 from . import importer_for, publish, registry, report
-from .parity import compare
+from .parity import compare,compare_project_samples
 
 
 def main(argv=None):
@@ -128,6 +128,12 @@ def main(argv=None):
     for name in ("reference-frames", "candidate-frames", "reference-audio", "candidate-audio",
                  "reference-fps", "candidate-fps"):
         cmd.add_argument("--" + name, required=True)
+    sampled=commands.add_parser("compare-project-samples",help="Render selected native frames and compare exact original reference PTS")
+    sampled.add_argument("project",type=Path)
+    sampled.add_argument("--reference",required=True,type=Path)
+    sampled.add_argument("--frame",type=int,action="append",required=True)
+    sampled.add_argument("--ffmpeg",default="ffmpeg")
+    sampled.add_argument("--ffprobe",default="ffprobe")
     args = parser.parse_args(argv)
     try:
         if args.command == "list":
@@ -141,6 +147,8 @@ def main(argv=None):
             from ..audio_mix import render_mix
             receipt, path = render_mix(read_json(args.manifest), args.output, base=args.manifest.resolve().parent)
             result = {**receipt, "receipt_path": str(path)}
+        elif args.command == "compare-project-samples":
+            result=compare_project_samples(args.project,args.reference,args.frame,ffmpeg=args.ffmpeg,ffprobe=args.ffprobe)
         elif args.command == "compare":
             result = compare(args.reference_frames, args.candidate_frames, args.reference_audio,
                              args.candidate_audio, reference_fps=args.reference_fps,
@@ -289,7 +297,8 @@ def main(argv=None):
                 result = report(plan) if plan.blockers else publish(plan, args.output)
         print(json.dumps(result, indent=2, allow_nan=False))
         return 2 if (args.command == "convert" and result["blockers"]
-                     or args.command == "compare" and result["status"] != "exact-decoded-match") else 0
+                     or args.command == "compare" and result["status"] != "exact-decoded-match"
+                     or args.command == "compare-project-samples" and result["status"] != "sampled-exact") else 0
     except (ValueError, OSError, RuntimeError, TypeError, KeyError, ZeroDivisionError,
             BadZipFile, wave.Error, EOFError, TimeoutExpired) as exc:
         print(f"FrameRudiments project import: {exc}", file=sys.stderr)
