@@ -1085,6 +1085,8 @@ def observed_project_fixture(tmp_path, variant=None):
         if name == "ducking":
             e["enable"] = variant == "ducking"
         effects.append(e)
+    if variant == "neutral-subset":
+        effects.pop()  # Observed audio default chain without an equalizer.
     audio_fields = {"effectChainList": [{"name": "Basic", "effectList": []},
                     {"name": "BasicFollow", "effectList": effects}, {"name": "Effect", "effectList": []},
                     {"name": "_wes_hold_effectchain_", "effectList": []}],
@@ -1128,6 +1130,13 @@ def observed_project_fixture(tmp_path, variant=None):
                 raw = json.dumps(doc)
             dst.writestr(name, raw)
     return source, media
+
+
+def test_observed_neutral_audio_subset_imports(tmp_path):
+    source, media = observed_project_fixture(tmp_path, "neutral-subset")
+    plan = importer_for(source).compile(source, media)
+    assert not plan.blockers
+    assert plan.audio_mix is None
 
 
 def test_observed_project_audio_defaults_and_hidden_tracks(tmp_path):

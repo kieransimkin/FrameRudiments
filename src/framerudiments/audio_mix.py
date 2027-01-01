@@ -22,6 +22,7 @@ except ImportError:  # core installation has no optional numerical dependency
 from .io import file_ref, fields, sha256, read_json
 from .wav_float_audit import FloatWav
 from .video_clip import media_offset_rational
+from .audio_effect_graph import AudioEffectGraph
 
 SCHEMA = "framerudiments.audio-mix.v1"
 RECEIPT_SCHEMA = "framerudiments.audio-mix-receipt.v1"
@@ -115,7 +116,7 @@ def _float_to_pcm32(raw, count):
 
 
 def validate_mix(document, base):
-    fields(document, {"schema", "sample_rate", "channels", "sample_count", "clips"}, "audio mix")
+    fields(document, {"schema", "sample_rate", "channels", "sample_count", "clips", "effect_graph"}, "audio mix")
     if document.get("schema") != SCHEMA:
         raise ValueError("Expected native audio mix v1")
     rate = _int(document["sample_rate"], "mix sample rate", minimum=1, maximum=192000)
@@ -130,7 +131,7 @@ def validate_mix(document, base):
     for clip in clips:
         fields(clip, {"id", "source", "timeline_start_sample", "source_start_sample", "sample_count",
                       "gain", "mute", "fade_in_samples", "fade_out_samples",
-                      "channel_mapping", "source_tail_silence", "float_quantization", "retime"}, "audio clip")
+                      "channel_mapping", "source_tail_silence", "float_quantization", "retime", "effect_graph"}, "audio clip")
         uid = clip.get("id")
         if not isinstance(uid, str) or not uid or uid in ids:
             raise ValueError("Missing or duplicate audio clip identifier")
@@ -184,14 +185,17 @@ def validate_mix(document, base):
         fo = _int(clip.get("fade_out_samples", 0), "fade out", maximum=rate * 120)
         if fi + fo > length:
             raise ValueError("Overlapping audio fades require an explicit curve")
+        graph = AudioEffectGraph(clip["effect_graph"], channels).config if "effect_graph" in clip else None
         result.append({"id": uid, "source": {"path": pinned["path"], "sha256": pinned["sha256"]},
                        "timeline_start_sample": start, "source_start_sample": source, "sample_count": length,
                        "gain": [gain.numerator, gain.denominator], "mute": mute,
                        "fade_in_samples": fi, "fade_out_samples": fo, "channel_mapping": mapping,
                        "source_tail_silence": tail, "float_quantization": quantization,
-                       **({"retime":retime} if retime is not None else {})})
+                       **({"retime":retime} if retime is not None else {}),
+                       **({"effect_graph":graph} if graph is not None else {})})
+    master = AudioEffectGraph(document["effect_graph"], channels, master=True).config if "effect_graph" in document else None
     return {"schema": SCHEMA, "sample_rate": rate, "channels": channels, "sample_count": count,
-            "clips": result}, sources
+            "clips": result, **({"effect_graph":master} if master is not None else {})}, sources
 
 
 def _pcm32(raw, width, count, channels):
@@ -306,7 +310,7 @@ def _retimed_samples_numpy(wav,clip,offset,count):
     return out
 
 
-def _mix_block_python(plan, opened, first, stop):
+def _mix_block_python(plan, opened, first, stop, graphs=None, master=None):
     channels = plan["channels"]
     result = [0] * ((stop - first) * channels)
     for clip in plan["clips"]:
@@ -332,6 +336,7 @@ def _mix_block_python(plan, opened, first, stop):
         numerator, denominator = clip["gain"]
         fi, fo = clip["fade_in_samples"], clip["fade_out_samples"]
         dest = (a - first) * channels
+        scaled = []
         for i, sample in enumerate(values):
             position = offset + i // channels
             v = _scale_python(sample, numerator, denominator)
@@ -339,14 +344,20 @@ def _mix_block_python(plan, opened, first, stop):
                 v = _scale_python(v, min(position, fi), fi)
             if fo:
                 v = _scale_python(v, min(length - 1 - position, fo), fo)
+            scaled.append(v)
+        if graphs and clip["id"] in graphs:
+            scaled = graphs[clip["id"]].process(scaled, first=a, offset=offset, rate=plan["sample_rate"])
+        for i, v in enumerate(scaled):
             result[dest + i] += v
+    if master is not None:
+        result = master.process(result, first=first, offset=first, rate=plan["sample_rate"])
     if min(result) < -(2**31) or max(result) > 2**31 - 1:
         raise ValueError("Audio mix would clip; explicit gain required, no normalization applied")
     return struct.pack(f"<{len(result)}i", *result)
 
-def _mix_block(plan, opened, first, stop):
+def _mix_block(plan, opened, first, stop, graphs=None, master=None):
     if np is None:
-        return _mix_block_python(plan, opened, first, stop)
+        return _mix_block_python(plan, opened, first, stop, graphs, master)
     result = np.zeros((stop - first, plan["channels"]), dtype=np.int64)
     for clip in plan["clips"]:
         begin = clip["timeline_start_sample"]
@@ -377,7 +388,11 @@ def _mix_block(plan, opened, first, stop):
             values = _scale(values, np.minimum(positions, fi), fi)
         if fo:
             values = _scale(values, np.minimum(length - 1 - positions, fo), fo)
+        if graphs and clip["id"] in graphs:
+            values = graphs[clip["id"]].process(values, first=a, offset=offset, rate=plan["sample_rate"], numpy=np)
         result[a - first:b - first] += values
+    if master is not None:
+        result = master.process(result, first=first, offset=first, rate=plan["sample_rate"], numpy=np)
     if np.any(result > (2**31 - 1)) or np.any(result < -(2**31)):
         raise ValueError("Audio mix would clip; explicit gain required, no normalization applied")
     return result.astype("<i4", copy=False).tobytes()
@@ -385,6 +400,9 @@ def _mix_block(plan, opened, first, stop):
 
 def render_mix(document, output, *, base):
     plan, sources = validate_mix(document, base)
+    graphs = {clip["id"]: AudioEffectGraph(clip["effect_graph"], plan["channels"])
+              for clip in plan["clips"] if "effect_graph" in clip}
+    master = AudioEffectGraph(plan["effect_graph"], plan["channels"], master=True) if "effect_graph" in plan else None
     requested = Path(output).absolute()
     if requested.is_symlink():
         raise ValueError("Audio output must not be a symlink")
@@ -407,7 +425,7 @@ def render_mix(document, output, *, base):
             wav = stack.enter_context(wave.open(stream, "wb"))
             wav.setparams((plan["channels"], 4, plan["sample_rate"], plan["sample_count"], "NONE", "not compressed"))
             for first in range(0, plan["sample_count"], CHUNK):
-                wav.writeframesraw(_mix_block(plan, opened, first, min(first + CHUNK, plan["sample_count"])))
+                wav.writeframesraw(_mix_block(plan, opened, first, min(first + CHUNK, plan["sample_count"]), graphs, master))
         for pinned, _, _, _, _ in sources.values():
             if sha256(pinned["path"]) != pinned["sha256"]:
                 raise ValueError("Audio source changed while materializing the mix")
