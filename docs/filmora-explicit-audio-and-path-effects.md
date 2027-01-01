@@ -30,3 +30,25 @@ Four more descriptors use the existing path-stroke DAG:
 These are native graph references, not vendor shader/pose/UV/temporal
 parity. An author may supply tracked local geometry from an existing
 PixelCue/RasterMoves workflow; this catalogue layer does not estimate it.
+
+## Vector path texture stamps
+
+Vector Path Effect and Vector Path Material Effect have separate installed
+GUIDs but identical observed default controls and no selected image.
+The new generic path_texture_stamps optical node uses an explicit RGBA
+texture plate and normalized open/closed path. It crops existing visible
+alpha once and reuses the native fractional transform sampler for
+arc-length-spaced stamps. Size and spacing are explicitly in pixels;
+native diffusion is a perpendicular pixel displacement, not an inferred
+vendor unit. Seeded size/opacity/angle variation is stable across seeks,
+and path progress reveals the same fixed stamps without relocating earlier
+ones. The count is bounded to 4096, closed paths do not double the first
+stamp, progression from zero produces a transparent layer, and graph
+opacity/composition are independent of the source texture. Use a native
+composite node to overlay the result on programme video.
+
+The installed name and GUID are checked and the descriptor is pinned.
+Missing asset paths are never guessed. Size, spacing and diffusion must
+be explicitly authored; the vendor life-mode and blend enums, exact
+randomness and diffusion distribution, and vendor output parity are
+unverified. Nondefault unresolved modes are rejected.

@@ -14,13 +14,15 @@ __all__ = ["project"]
 def spec(mode, **kwargs):
     if mode == "cube_strip":
         kwargs.setdefault("optic_size", 0)
+    if mode in ("path_trim_stroke", "path_texture_stamps"):
+        kwargs.setdefault("optic_path_spec",{"points":[[.1,.5],[.9,.5]],"closed":False})
     return dict(
         nodes=[
             dict(id="background", type="source"),
             dict(
                 id="lens",
                 type="optical",
-                inputs=["background"] * (2 if mode == "cube_strip" else 1),
+                inputs=["background"] * (2 if mode in ("cube_strip","history_shutter","stereo_anaglyph","stereo_side_by_side") else 1),
                 optic=mode,
                 **kwargs,
             ),
