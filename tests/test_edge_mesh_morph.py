@@ -132,3 +132,33 @@ def test_masked_occlusion_follows_coherent_warped_contours():
         assert first.tobytes()==a.tobytes() and last.tobytes()==b.tobytes()
     with pytest.raises(ValueError,match="both reviewed"):
         EdgeMeshMorph(a,b,occlusion=True)
+
+
+def test_network_matches_every_detected_edge_bidirectionally():
+    a,b=sources()
+    p=EdgeMeshMorph(a,b,match_mode="network")
+    r=p.report()["edge_network"]
+    assert r["all_detected_edges_assigned"]
+    assert r["matched_pairs"]==r["representatives"]
+    assert r["source_points_matched"]==r["source"]["edge_pixels"]
+    assert r["target_points_matched"]==r["target"]["edge_pixels"]
+    assert r["pixel_pair_constraints"]==r["source_points_matched"]+r["target_points_matched"]
+    assert r["applied"]
+    assert r["mean_pair_fit_residual_after"]<=r["mean_pair_fit_residual_before"]
+    assert p.minimum_area_ratio>=MIN_AREA_RATIO
+    local=EdgeMeshMorph(a,b,match_mode="local")
+    assert local.report()["edge_network"] is None
+    assert local.report()["match_mode"]=="local"
+    with pytest.raises(ValueError,match="mesh_match_mode"):
+        EdgeMeshMorph(a,b,match_mode="unknown")
+
+
+def test_network_assignment_is_bijective_and_minimum_cost():
+    from itertools import permutations
+    from framerudiments.edge_network_matching import _hungarian
+    cost=np.array([[4.,3.,1.,2.],[2.,8.,6.,4.],[9.,5.,4.,6.],[7.,2.,5.,9.]])
+    assignment=_hungarian(cost)
+    assert sorted(assignment)==list(range(len(cost)))
+    assert cost[np.arange(len(cost)),assignment].sum()==min(
+        cost[np.arange(len(cost)),candidate].sum()
+        for candidate in permutations(range(len(cost))))

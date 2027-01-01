@@ -89,7 +89,7 @@ def render(output, ffmpeg="ffmpeg", ffprobe="ffprobe", font_path=None):
     output.mkdir(parents=True, exist_ok=False)
     cv2.setNumThreads(1)
     a, b, ma, mb, provenance = sources()
-    plain = EdgeMeshMorph(a, b)
+    plain = EdgeMeshMorph(a, b, match_mode="local")
     contour = EdgeMeshMorph(a, b, source_mask=ma, target_mask=mb, occlusion=True)
     font = ImageFont.truetype(font_path, 19) if font_path else ImageFont.load_default(size=19)
     small = ImageFont.truetype(font_path, 14) if font_path else ImageFont.load_default(size=14)

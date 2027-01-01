@@ -330,7 +330,10 @@ def _edge_distance(cv2,distance,points):
 
 
 def validate_mesh_controls(config):
-    cells=config.get("mesh_cells",GRID_CELLS)
+    match_mode=config.get("mesh_match_mode","local" if config.get("transition_style")=="edge_mesh_region_morph" else "network")
+    if match_mode not in ("local","network"):
+        raise ValueError("mesh_match_mode must be local or network")
+    cells=config.get("mesh_cells",16 if match_mode=="network" else GRID_CELLS)
     if type(cells) is not int or not 4<=cells<=24:
         raise ValueError("mesh_cells must be an integer from 4 to 24")
     anchors=config.get("mesh_landmarks",[])
@@ -346,7 +349,7 @@ def validate_mesh_controls(config):
     occlusion=config.get("mesh_occlusion",False)
     if type(occlusion) is not bool:
         raise ValueError("mesh_occlusion must be boolean")
-    return cells,anchors,occlusion
+    return cells,anchors,occlusion,match_mode
 
 
 def _snap_near(edge,point,radius):
@@ -428,11 +431,88 @@ def _landmark_rows(a,b,base,tri,ea,eb,anchors,w,h,interior):
                "mean_residual_before":residual(a,b),"mean_residual_after":residual(p,q)}
 
 
+def _fit_network(a,b,base,tri,ea,eb,interior):
+    """Distribution-weighted whole-network fit on the same shared mesh."""
+    from .edge_network_matching import match_edge_network
+    matched=match_edge_network(ea,eb)
+    if matched is None:
+        return a,b,{"method":"insufficient-contours","all_detected_edges_assigned":False}
+    target_a,target_b,weights,evidence=matched
+    common=(target_a+target_b)*.5
+    # Every midpoint lies in one triangle of the regular reference mesh.
+    # Build sparse three-vertex barycentric rows and accumulate the normal
+    # equations directly. This avoids a pixels-by-handles dense allocation.
+    width,height=base.max(axis=0)
+    nx=len(np.unique(base[:,0]))-1
+    ny=len(np.unique(base[:,1]))-1
+    gx=np.clip(common[:,0]*nx/width,0,nx)
+    gy=np.clip(common[:,1]*ny/height,0,ny)
+    ix=np.minimum(gx.astype(int),nx-1)
+    iy=np.minimum(gy.astype(int),ny-1)
+    faces=2*(iy*nx+ix)
+    # Determine the containing face from the actual topology (works with
+    # either diagonal orientation).
+    def barycentric(face):
+        vertices=base[tri[face]]
+        e=vertices[:,1]-vertices[:,0]
+        f=vertices[:,2]-vertices[:,0]
+        delta=common-vertices[:,0]
+        det=_cross(e,f)
+        u=_cross(delta,f)/det
+        v=_cross(e,delta)/det
+        return np.stack((1-u-v,u,v),axis=1)
+    coordinates=barycentric(faces)
+    other=np.min(coordinates,axis=1)<-1e-8
+    faces+=other
+    coordinates=barycentric(faces)
+    if coordinates.min()<-1e-7:
+        raise ValueError("Matched edge pair lies outside the common grid")
+    nodes=tri[faces]
+    # Smooth displacement with a sparse distribution-weighted data term.
+    connectivity=np.zeros((len(base),len(base)))
+    for i,j,k in tri:
+        for x,y in ((i,j),(i,k),(j,k)):
+            connectivity[x,y]=connectivity[y,x]=1
+    lap=np.diag(connectivity.sum(axis=1))-connectivity
+    squared=(6.*weights)**2
+    normal=.65**2*np.eye(len(base))+3.5**2*(lap.T@lap)
+    for j in range(3):
+        for k in range(3):
+            np.add.at(normal,(nodes[:,j],nodes[:,k]),squared*coordinates[:,j]*coordinates[:,k])
+    matrix=normal[np.ix_(interior,interior)]
+    def projected(existing):
+        return np.sum(existing[nodes]*coordinates[...,None],axis=1)
+    def solve(existing,targets):
+        delta=(targets-projected(existing))*squared[:,None]
+        rhs=np.zeros_like(existing)
+        for j in range(3):
+            np.add.at(rhs,nodes[:,j],coordinates[:,j,None]*delta)
+        result=existing.copy()
+        result[interior]+=np.linalg.solve(matrix,rhs[interior])
+        return result
+    desired_a,desired_b=solve(a,target_a),solve(b,target_b)
+    p,q,relax=_relax_local(a,b,desired_a,desired_b,tri,base)
+    def residual(left,right):
+        return float(np.concatenate((np.linalg.norm(projected(left)-target_a,axis=1),
+                                     np.linalg.norm(projected(right)-target_b,axis=1))).mean())
+    evidence["mean_pair_fit_residual_before"]=residual(a,b)
+    evidence["mean_pair_fit_residual_after"]=residual(p,q)
+    evidence["mean_handle_relaxation"]=float(relax[interior].mean())
+    # An unsuccessful global fit must not degrade a proven local mesh.
+    if evidence["mean_pair_fit_residual_after"]>evidence["mean_pair_fit_residual_before"]:
+        evidence["applied"]=False
+        return a,b,evidence
+    evidence["applied"]=True
+    return p,q,evidence
+
+
 class EdgeMeshMorph:
     """A fixed correspondence mesh reused across arbitrary progress/seeks."""
 
-    def __init__(self,a,b,*,cells=GRID_CELLS,landmarks=None,occlusion=False,source_mask=None,target_mask=None):
-        cells,landmarks,occlusion=validate_mesh_controls({"mesh_cells":cells,"mesh_landmarks":landmarks if landmarks is not None else [],"mesh_occlusion":occlusion})
+    def __init__(self,a,b,*,cells=None,landmarks=None,occlusion=False,source_mask=None,target_mask=None,match_mode=None):
+        match_mode=match_mode if match_mode is not None else ("local" if occlusion else "network")
+        cells,landmarks,occlusion,match_mode=validate_mesh_controls({"mesh_cells":cells if cells is not None else (16 if match_mode=="network" else GRID_CELLS),"mesh_landmarks":landmarks if landmarks is not None else [],"mesh_occlusion":occlusion,"mesh_match_mode":match_mode})
+        self.match_mode=match_mode
         self.occlusion=occlusion
         if (source_mask is None)!=(target_mask is None) or (occlusion and source_mask is None):
             raise ValueError("Region-guided mesh occlusion requires both reviewed endpoint masks")
@@ -546,6 +626,9 @@ class EdgeMeshMorph:
                 except ValueError:
                     continue
                 mask_landmarks.append(row)
+        self.network_report=None
+        if match_mode=="network":
+            p,q,self.network_report=_fit_network(p,q,base,self.triangles,ea,eb,interior)
         self.mask_landmark_count=len(mask_landmarks)
         p,q,self.landmark_fit=_landmark_rows(p,q,base,self.triangles,ea,eb,(landmarks+mask_landmarks)[:48],sw,sh,interior)
         self.analysis_a,self.analysis_b=p,q
@@ -575,7 +658,7 @@ class EdgeMeshMorph:
                 "analysis_size":list(self.analysis_size),"handle_count":len(self.base),
                 "triangle_count":len(self.triangles),"continuous_minimum_area_ratio":self.minimum_area_ratio,
                 "max_handle_motion_analysis_px":float(np.linalg.norm(self.analysis_b-self.analysis_a,axis=1).max()),
-                "fit":self.fit,"landmarks":self.landmark_fit,"prior":self.prior_report,
+                "fit":self.fit,"landmarks":self.landmark_fit,"prior":self.prior_report,"match_mode":self.match_mode,"edge_network":self.network_report,
                 "intermediate_generation":False,"center_reveal":False,
                 "expanded_search_handles":self.expanded_search,
                 "matched_contours":self.matched_contour_count,"curve_guided_handles":self.curve_guided_handles,
@@ -657,9 +740,9 @@ class EdgeMeshMorph:
         return out
 
 
-def edge_mesh_morph(a,b,progress,*,cells=GRID_CELLS,landmarks=None,occlusion=False,source_mask=None,target_mask=None):
+def edge_mesh_morph(a,b,progress,*,cells=None,landmarks=None,occlusion=False,source_mask=None,target_mask=None,match_mode=None):
     if progress==0:
         return a.copy()
     if progress==1:
         return b.copy()
-    return EdgeMeshMorph(a,b,cells=cells,landmarks=landmarks,occlusion=occlusion,source_mask=source_mask,target_mask=target_mask).render(progress)
+    return EdgeMeshMorph(a,b,cells=cells,landmarks=landmarks,occlusion=occlusion,source_mask=source_mask,target_mask=target_mask,match_mode=match_mode).render(progress)
