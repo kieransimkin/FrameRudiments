@@ -181,3 +181,34 @@ checks. They use the same recurrence in portable and NumPy block processing.
 
 Both reuse the native sample-clock graph and bounded ring/recurrence
 infrastructure; no external audio plugin, model download or separate renderer.
+
+### Branch-based sidechain ducking
+
+The `sidechain_duck` node takes **two graph inputs**, the programme and
+detector. Each input names any upstream node, so an EQ detector branch can
+drive dynamics without altering the audible programme path. The linked peak
+detector uses `threshold_db`, maximum `depth`, and attack/release using the
+existing seconds/beats/ticks/pips duration contract. The node returns the
+ducked programme only; explicitly sum another branch to hear it.
+
+For cross-track sidechains, the master effect graph may declare up to 16
+additional input ports with the exact format `clip:<clip-id>`. The mix
+exposes each selected clip on the same programme sample grid after its own
+gain, fades and effect graph, with silence outside its interval. The ordinary
+`input` port is still the sum of all clips, so do not implicitly add it to
+selected branches unless that duplication is intended. Unknown, unused or
+unbound ports fail validation. No separate automation timeline or mixer is
+created; all routing and ordering are ordinary audio graph connections.
+
+```json
+{
+  "schema": "framerudiments.audio-effect-graph.v1",
+  "inputs": ["clip:music-bed", "clip:dialogue"],
+  "nodes": [
+    {"id":"detector","type":"highpass","inputs":["clip:dialogue"],"frequency_hz":100},
+    {"id":"ducked","type":"sidechain_duck","inputs":["clip:music-bed","detector"],"threshold_db":-30,"depth":"1/2"},
+    {"id":"mix","type":"sum","inputs":["ducked","clip:dialogue"]}
+  ],
+  "output":"mix"
+}
+```

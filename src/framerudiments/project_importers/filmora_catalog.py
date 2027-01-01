@@ -448,7 +448,8 @@ def annotate_native_comparisons(report):
                        native_chain=list(BUILTIN_AUDIO[row["name"]]),wfp_binding="not-observed",output_parity="unverified")
         elif row["kind"]=="audio-effect" and row["name"] in AUDIO_COMPARISONS:
             row.update(native_status="native-comparison",native_kind="audio-dag-recipe",
-                       stereo_required=row["name"] in STEREO_ONLY,wfp_binding="not-observed",output_parity="unverified")
+                       stereo_required=row["name"] in STEREO_ONLY,
+                       explicit_clip_branches_required=row["name"]=="audio_ducking",wfp_binding="not-observed",output_parity="unverified")
         elif (row["kind"],row["name"]) in BUILTIN_OPTICS:
             row.update(native_status="native-comparison",native_kind="optical",
                        native_style=BUILTIN_OPTICS[(row["kind"],row["name"])],

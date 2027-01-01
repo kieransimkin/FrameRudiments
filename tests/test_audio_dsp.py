@@ -192,3 +192,49 @@ def test_zero_pitch_is_exact_and_transient_declick_is_causal():
     assert got[-1]==10**8
     split=AudioEffectGraph(settings,1,rate=rate)
     assert split.process(raw[:32],first=0,offset=0,rate=rate)+split.process(raw[32:],first=32,offset=32,rate=rate)==[10000]*len(raw)
+
+
+def test_sidechain_can_branch_from_any_upstream_audio_node():
+    rate=8000
+    spec=graph([node("detector","gain",["input"],gain=2),
+                node("duck","sidechain_duck",["input","detector"],threshold_db=-40,depth="1/2",
+                     attack={"samples":1},release={"samples":4})])
+    x=[10**8]*20+[0]*20
+    fx=AudioEffectGraph(spec,1,rate=rate)
+    got=fx.process(x,first=0,offset=0,rate=rate)
+    assert got[15]<6*10**7
+    assert got[20:]==[0]*20
+
+
+def test_master_sidechain_named_clip_branches_and_real_pcm_mix(tmp_path,monkeypatch):
+    rate=8000
+    a=pcm16(tmp_path/"programme.wav",[10000]*40,rate=rate)
+    b=pcm16(tmp_path/"detector.wav",[8000]*10,rate=rate)
+    spec=graph([node("duck","sidechain_duck",["clip:programme","clip:detector"],
+                     threshold_db=-40,depth="1/2",attack={"samples":1},release={"samples":2}),
+                node("out","sum",["duck","clip:detector"])],inputs=["clip:programme","clip:detector"])
+    plan=mix_plan(40,[clip("programme",a,0,0,40),clip("detector",b,10,0,10)],rate=rate)
+    plan["effect_graph"]=spec
+    monkeypatch.setattr(audio_mix,"CHUNK",7)
+    path=tmp_path/"duck.wav"
+    audio_mix.render_mix(plan,path,base=tmp_path)
+    data=read32(path)
+    assert data[:10]==(10000<<16,)*10
+    assert 8000<<16 < data[19] < 14000<<16
+    assert data[-1]==10000<<16 or abs(data[-1]-(10000<<16))<50000
+    monkeypatch.setattr(audio_mix,"CHUNK",13)
+    monkeypatch.setattr(audio_mix,"np",None)
+    out=tmp_path/"duck-portable.wav"
+    audio_mix.render_mix(plan,out,base=tmp_path)
+    assert path.read_bytes()==out.read_bytes()
+    # Missing graph port, unknown clip and unreachable declared input fail.
+    with pytest.raises(ValueError,match="master"):
+        AudioEffectGraph(spec,1,rate=rate)
+    fx=AudioEffectGraph(spec,1,rate=rate,master=True)
+    with pytest.raises(ValueError,match="declared clip"):
+        fx.process([1],first=0,offset=0,rate=rate)
+    bad=graph([node("duck","sidechain_duck",["clip:programme","clip:missing"])],
+              inputs=["clip:programme","clip:missing"])
+    plan["effect_graph"]=bad
+    with pytest.raises(ValueError,match="unknown clip"):
+        audio_mix.validate_mix(plan,tmp_path)

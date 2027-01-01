@@ -229,6 +229,8 @@ def validate_mix(document, base):
     if "effect_graph" in document:
         compiled = AudioEffectGraph(document["effect_graph"], channels, master=True, rate=rate)
         master = compiled.config
+        if any(uid[5:] not in ids for uid in compiled.external_inputs):
+            raise ValueError("Master audio graph references unknown clip input branch")
         if state_bytes + compiled.state_bytes > MAX_STATE_BYTES:
             raise ValueError("Audio DSP state exceeds mix memory budget")
     plan={"schema": SCHEMA, "sample_rate": rate, "channels": channels, "sample_count": count,
@@ -353,6 +355,7 @@ def _retimed_samples_numpy(wav,clip,offset,count,output_rate):
 def _mix_block_python(plan, opened, first, stop, graphs=None, master=None, visual=None):
     channels = plan["channels"]
     result = [0] * ((stop - first) * channels)
+    branches={uid:[0]*len(result) for uid in master.external_inputs} if master is not None else {}
     for clip in plan["clips"]:
         begin, length = clip["timeline_start_sample"], clip["sample_count"]
         a, b = max(begin, first), min(begin + length, stop)
@@ -394,8 +397,11 @@ def _mix_block_python(plan, opened, first, stop, graphs=None, master=None, visua
             scaled = fx.process(scaled, first=a, offset=offset, rate=plan["sample_rate"],visual_sink=visual.sink("clip",clip["id"]) if visual else None)
         for i, v in enumerate(scaled):
             result[dest + i] += v
+        uid="clip:"+clip["id"]
+        if uid in branches:
+            branches[uid][dest:dest+len(scaled)]=scaled
     if master is not None:
-        result = master.process(result, first=first, offset=first, rate=plan["sample_rate"],visual_sink=visual.sink("master") if visual else None)
+        result = master.process(result, first=first, offset=first, rate=plan["sample_rate"],visual_sink=visual.sink("master") if visual else None,source_values=branches)
     if min(result) < -(2**31) or max(result) > 2**31 - 1:
         raise ValueError("Audio mix would clip; explicit gain required, no normalization applied")
     return struct.pack(f"<{len(result)}i", *result)
@@ -404,6 +410,7 @@ def _mix_block(plan, opened, first, stop, graphs=None, master=None, visual=None)
     if np is None:
         return _mix_block_python(plan, opened, first, stop, graphs, master, visual)
     result = np.zeros((stop - first, plan["channels"]), dtype=np.int64)
+    branches={uid:np.zeros_like(result) for uid in master.external_inputs} if master is not None else {}
     for clip in plan["clips"]:
         begin = clip["timeline_start_sample"]
         length = clip["sample_count"]
@@ -444,8 +451,11 @@ def _mix_block(plan, opened, first, stop, graphs=None, master=None, visual=None)
                 b = declared_stop
             values = fx.process(values, first=a, offset=offset, rate=plan["sample_rate"], numpy=np,visual_sink=visual.sink("clip",clip["id"]) if visual else None)
         result[a - first:b - first] += values
+        uid="clip:"+clip["id"]
+        if uid in branches:
+            branches[uid][a-first:b-first]=values
     if master is not None:
-        result = master.process(result, first=first, offset=first, rate=plan["sample_rate"], numpy=np,visual_sink=visual.sink("master") if visual else None)
+        result = master.process(result, first=first, offset=first, rate=plan["sample_rate"], numpy=np,visual_sink=visual.sink("master") if visual else None,source_values=branches)
     if np.any(result > (2**31 - 1)) or np.any(result < -(2**31)):
         raise ValueError("Audio mix would clip; explicit gain required, no normalization applied")
     return result.astype("<i4", copy=False).tobytes()

@@ -12,7 +12,7 @@ from .keyframes import exact_rational
 from .musical_timing import unit_value
 
 FILTERS = {"lowpass", "highpass", "bandpass", "notch", "peaking_eq", "low_shelf", "high_shelf"}
-DSP_KINDS = FILTERS | {"delay", "compressor", "gain_db", "modulated_delay", "modulation", "expander", "limiter", "channel_map", "pitch_shift", "declick"}
+DSP_KINDS = FILTERS | {"delay", "compressor", "gain_db", "modulated_delay", "modulation", "expander", "limiter", "channel_map", "pitch_shift", "declick", "sidechain_duck"}
 MAX_STATE_BYTES = 64 * 1024**2
 PCM = 2**31
 
@@ -349,6 +349,30 @@ class Compressor:
             out.extend(_round(x*gain, headroom) for x in frame)
         return out
 
+class SidechainDuck:
+    """Two-branch linked dynamics; the detector is never mixed implicitly."""
+    state_bytes=8
+
+    def __init__(self,threshold_db,depth,attack,release,rate,channels):
+        self.threshold=10**(float(threshold_db)/20)*PCM
+        self.depth=float(depth)
+        self.attack=math.exp(-1/(float(attack)*rate))
+        self.release=math.exp(-1/(float(release)*rate))
+        self.channels=channels
+        self.gain=1.
+
+    def process(self,data,headroom,detector):
+        if len(detector)!=len(data):
+            raise ValueError("Sidechain detector must share programme sample grid")
+        out=[]
+        for i in range(0,len(data),self.channels):
+            peak=max(abs(x) for x in detector[i:i+self.channels])
+            target=1-self.depth*min(1.,max(0.,(peak-self.threshold)/self.threshold))
+            coefficient=self.attack if target<self.gain else self.release
+            self.gain=target+coefficient*(self.gain-target)
+            out.extend(_round(x*self.gain,headroom) for x in data[i:i+self.channels])
+        return out
+
 
 def compile_dsp(node, rate, channels, beat):
     """Validate & normalize authored static controls; allocate delay lazily."""
@@ -393,6 +417,15 @@ def compile_dsp(node, rate, channels, beat):
         if "channel" in node:
             normalized["channel"]=selected
         proc = Delay(count,feedback,channels,selected)
+    elif kind=="sidechain_duck":
+        if set(node)-base-{"threshold_db","depth","attack","release"}:
+            raise ValueError("Unknown sidechain ducking control")
+        threshold=_number(node.get("threshold_db",-30),"detector threshold",-80,0)
+        depth=_number(node.get("depth","1/2"),"ducking depth",0,1)
+        attack,a=_duration(node.get("attack",{"seconds":"1/50"}),beat,rate,"duck attack",maximum=10)
+        release,r=_duration(node.get("release",{"seconds":"1/4"}),beat,rate,"duck release",maximum=10)
+        normalized={"threshold_db":str(threshold),"depth":str(depth),"attack":attack,"release":release}
+        proc=SidechainDuck(threshold,depth,a,r,rate,channels)
     elif kind=="pitch_shift":
         if set(node)-base-{"semitones","window"}:
             raise ValueError("Unknown audio pitch shift controls")

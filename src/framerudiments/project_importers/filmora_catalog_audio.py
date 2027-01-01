@@ -52,7 +52,7 @@ SPECIAL={
     "chorus","stereo_haas","variation_wide_voice","variation_magnetic","voice_change_robot",
     "voice_change_robot2","voice_change_transformers","voice_change_water","expander","limiter",
     "change_channel","fade","click_removal","speech_enhance","speech_enhance_v2",
-    "reverb_denoise","audio_rain","audio_wind",
+    "reverb_denoise","audio_rain","audio_wind","audio_ducking",
 }
 AUDIO_COMPARISONS=set(ROOMS)|set(TONAL)|set(PITCH)|SPECIAL
 STEREO_ONLY={"audio_circular","audio_rotating","audio_surround360","stereo_haas","variation_wide_voice","change_channel"}
@@ -137,6 +137,13 @@ def audio_comparison_graph(name,rate,channels=2,*,bpm=None,start_beat=0,duration
         x=eq(x,"highpass",100 if name=="audio_rain" else 220)
         x=eq(x,"lowpass",4800 if name=="audio_rain" else 6800)
         x=add("expander",x,threshold_db=-38,ratio=2)
+    elif name=="audio_ducking":
+        # Two explicit master graph ports. The detector can alternatively be
+        # any other upstream graph node; neither signal is mixed implicitly.
+        spec["inputs"]=["clip:programme","clip:detector"]
+        x=add("sidechain_duck","clip:programme","clip:detector",threshold_db=-30,depth="1/2",
+              attack=period("1/16","1/50"),release=period("1/2","1/4"))
+        x=add("sum",x,"clip:detector")
     elif name=="audio_electrical":
         x=mod(x,"ring",sec("1/50"),"1/2")
         x=eq(x,"bandpass",2200)
@@ -182,5 +189,5 @@ def audio_comparison_graph(name,rate,channels=2,*,bpm=None,start_beat=0,duration
         x=add("gain",x,gain=1,animation={"clock":clock,"keys":[
             {"time":str(start),"value":"0","ease":"smoothstep"},{"time":str(start+length),"value":"1"}]})
     spec["output"]=x
-    AudioEffectGraph(spec,channels,rate=rate)
+    AudioEffectGraph(spec,channels,rate=rate,master=bool(spec.get("inputs")))
     return spec

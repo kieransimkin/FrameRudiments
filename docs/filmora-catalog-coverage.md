@@ -206,5 +206,8 @@ independent native choices. Click removal uses a causal isolated-spike
 processor with a detection multiplier of 8 and bounded 10-sample predictor.
 Speech enhancement, rain/wind and reverb-denoise names have conservative
 native spectral/dynamic comparisons, not claims about proprietary neural
-cleanup, source separation or blind dereverberation. Audio ducking still
-requires explicit inter-track sidechain input binding.
+cleanup, source separation or blind dereverberation. Audio ducking now binds two explicit upstream audio DAG branches:
+the programme and detector. The catalogue master graph declares the
+`clip:programme` and `clip:detector` port names; bind those to the corresponding
+real clip IDs in the mix. Detector audio is audible only if the graph
+explicitly sums it back in. The ordinary mixed input remains available.
