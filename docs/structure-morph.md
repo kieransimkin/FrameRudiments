@@ -18,3 +18,25 @@ When frame interpolation is absent or `"auto"`, a sped-up or slowed-down native 
 The release gallery generates a silent 800×272, 60 fps video from original synthetic landmarks moving independently. The captioned panels compare a linear crossfade to structure morph on the same inputs and normalized four-beat (120 BPM) interval. It verifies decoded frame count, measures actual midpoint landmarks and correspondence confidence, and checks connected components of both landmarks at seven intermediate positions in `evidence.json`. PR smoke tests also measure endpoint equality, independent movement, alpha, scene-cut handling, and native clip speed/rate selection. The demo page is `structure-morph/` under the published gallery root.
 
 This is deterministic native interpolation for matching local visual structures, not a claim that all unrelated images admit a meaningful correspondence or that it reproduces a specific editor's proprietary morphology.
+
+## Different image structures
+
+For an explicit morph between two opaque images that have less than 20% valid
+round-trip local correspondence, the default now attempts coarse structure
+matching. It measures contour orientation and contrast at two spatial scales,
+matches saliency mass on a bounded 12-by-12 (aspect-adjusted) grid using
+spatially regularised entropic transport, and derives both warp fields from the
+same transport. Edge-anchored displacement and a bounded spatial derivative
+keep the motion continuous and prevent foldovers. Original endpoint images
+are preserved exactly; the warped full-resolution textures blend with a
+uniform temporal weight instead of patch-shaped local fades.
+
+The receipt distinguishes `coarse-structure-transport` from verified dense
+local flow, preserves the genuine local-flow confidence, and records transport
+grid, marginal error and mean correspondence distance. A structureless image
+cannot supply landmarks, so it does not receive an invented transport. The
+unrelated-structures CI gallery demonstrates this automatically selected path.
+This is **visual structure matching**, not recognition of semantic objects or
+generation of new frames. Unmatched details still blend; wholly unrelated
+subjects may need explicit semantic annotations or generated intermediates.
+Video retiming/frame-rate conversion never uses this artistic fallback.

@@ -35,6 +35,24 @@ def sources():
                 last.resize((320,192),Image.Resampling.LANCZOS))
 
 
+def unrelated_sources():
+    # Deliberately distinct geometry: irregular line structure versus rounded
+    # clusters. Native deterministic assets; no copied media or model downloads.
+    a=Image.new("RGBA",(240,180),"#061526")
+    b=Image.new("RGBA",(240,180),"#363014")
+    d,e=ImageDraw.Draw(a),ImageDraw.Draw(b)
+    rng=np.random.default_rng(150)
+    for _ in range(50):
+        x,y=rng.integers(0,240),rng.integers(0,180)
+        d.line((x,y,x+int(rng.integers(7,70)),y+int(rng.integers(5,20))),
+               fill=tuple(int(z) for z in rng.integers(40,240,3))+(255,),width=5)
+    for _ in range(28):
+        x,y=rng.integers(40,210),rng.integers(20,165)
+        r=int(rng.integers(6,25))
+        e.ellipse((x-r,y-r,x+r,y+r),fill=tuple(int(z) for z in rng.integers(40,240,3))+(255,))
+    return a,b
+
+
 def measured(image):
     arr=np.asarray(image)
     groups={"yellow":(arr[...,0]>180)&(arr[...,1]>180)&(arr[...,2]<100),
@@ -60,10 +78,10 @@ def edge_continuity(image):
     return result
 
 
-def render_gallery(output,ffmpeg="ffmpeg",ffprobe="ffprobe"):
+def render_gallery(output,ffmpeg="ffmpeg",ffprobe="ffprobe",*,unrelated=False):
     output=Path(output)
     output.mkdir(parents=True,exist_ok=False)
-    a,b=sources()
+    a,b=unrelated_sources() if unrelated else sources()
     plan=StructureMorph(a,b)
     video=output/"video.mp4"
     command=[ffmpeg,"-nostdin","-v","error","-n","-f","rawvideo","-pix_fmt","rgb24","-s",f"{SIZE[0]}x{SIZE[1]}",
@@ -78,14 +96,20 @@ def render_gallery(output,ffmpeg="ffmpeg",ffprobe="ffprobe"):
             with Image.blend(a,b,p) as dissolve,plan.render(p) as morph:
                 with Image.new("RGB",SIZE,"#0b1425") as frame:
                     draw=ImageDraw.Draw(frame)
-                    draw.text((18,10),"CROSSFADE / two ghosted positions",font=font,fill="#c8d5e9")
-                    draw.text((410,10),"STRUCTURE MORPH / matched motion",font=font,fill="#b7faff")
-                    frame.paste(dissolve.resize((380,228),Image.Resampling.LANCZOS),(10,34))
-                    frame.paste(morph.resize((380,228),Image.Resampling.LANCZOS),(410,34))
+                    draw.text((18,10),"CROSSFADE / mixed images" if unrelated else "CROSSFADE / two ghosted positions",font=font,fill="#c8d5e9")
+                    draw.text((410,10),"COARSE STRUCTURE TRANSPORT" if unrelated else "STRUCTURE MORPH / matched motion",font=font,fill="#b7faff")
+                    panel=(304,228) if unrelated else (380,228)
+                    inset=(380-panel[0])//2
+                    frame.paste(dissolve.resize(panel,Image.Resampling.LANCZOS),(10+inset,34))
+                    frame.paste(morph.resize(panel,Image.Resampling.LANCZOS),(410+inset,34))
                     if index==60:
                         frame.save(output/"poster.png")
-                        middle={"crossfade":measured(dissolve),"structure_morph":measured(morph)}
-                    if index in range(15,120,15):
+                        if unrelated:
+                            middle={"mean_absolute_difference_from_crossfade":float(np.abs(
+                                np.asarray(dissolve,dtype=int)-np.asarray(morph,dtype=int)).mean())}
+                        else:
+                            middle={"crossfade":measured(dissolve),"structure_morph":measured(morph)}
+                    if not unrelated and index in range(15,120,15):
                         connected=edge_continuity(morph)
                         if min(connected.values())<.98:
                             raise ValueError("Morph landmark fragments across intermediate frames")
@@ -107,18 +131,28 @@ def render_gallery(output,ffmpeg="ffmpeg",ffprobe="ffprobe"):
             or int(streams[0]["nb_read_frames"])!=FRAMES):
         raise ValueError("Morph gallery failed video-only frame count verification")
     info=plan.report()
-    evidence={"schema":"framerudiments.structure-morph-demo.v1","source":"original synthetic landmarks",
+    evidence={"schema":"framerudiments.structure-morph-demo.v1","source":"unrelated synthetic structures" if unrelated else "original synthetic landmarks",
               "bpm":BPM,"transition_beats":4,"fps":FPS,"frame_count":FRAMES,"flow":info,"midpoint":middle,
               "edge_continuity":continuity,"video_sha256":hashlib.sha256(video.read_bytes()).hexdigest(),"audio":False}
-    for label in ("yellow","cyan"):
-        if middle["structure_morph"][label]["pixels"]<=2*middle["crossfade"][label]["pixels"]:
-            raise ValueError("Structure correspondence did not outperform the explicit crossfade")
+    if unrelated:
+        if info["method"]!="coarse-structure-transport" or middle["mean_absolute_difference_from_crossfade"]<=2:
+            raise ValueError("Unrelated structures must invoke a nontrivial coarse transport")
+    else:
+        for label in ("yellow","cyan"):
+            if middle["structure_morph"][label]["pixels"]<=2*middle["crossfade"][label]["pixels"]:
+                raise ValueError("Structure correspondence did not outperform the explicit crossfade")
     (output/"evidence.json").write_text(json.dumps(evidence,indent=2)+"\n",encoding="utf-8")
     (output/"index.html").write_text("""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Structure-aware morph | FrameRudiments</title><style>body{background:#0b1425;color:#eef5ff;font:18px system-ui;max-width:900px;margin:36px auto;padding:20px}video,img{width:100%}a{color:#8cecff}</style>
 <h1>Structure-aware morph</h1><p>Two independent geometric landmarks move in different directions. Compare a conventional crossfade to bidirectional checked optical flow. The generated silent clip uses four beats at 120 BPM and 60 fps.</p>
 <video controls muted loop playsinline poster="poster.png" src="video.mp4"></video>
-<p><a href="evidence.json">Measured midpoint landmarks and exact render evidence</a> · <a href="../">Gallery index</a></p></html>""",encoding="utf-8")
+<p><a href="unrelated/">Unrelated structures demo</a> · <a href="evidence.json">Measured midpoint landmarks and exact render evidence</a> · <a href="../">Gallery index</a></p></html>""",encoding="utf-8")
+    if unrelated:
+        page=output/"index.html"
+        page.write_text(page.read_text(encoding="utf-8").replace(
+            "Two independent geometric landmarks move in different directions. Compare a conventional crossfade to bidirectional checked optical flow.",
+            "Unrelated line and rounded structures are registered by coarse saliency transport. Textures with no geometric correspondence still blend."
+        ).replace("Measured midpoint landmarks","Measured difference from crossfade").replace('<a href="unrelated/">Unrelated structures demo</a> · ',''),encoding="utf-8")
     return evidence
 
 
@@ -127,5 +161,6 @@ if __name__=="__main__":
     parser.add_argument("--output",required=True)
     parser.add_argument("--ffmpeg",default="ffmpeg")
     parser.add_argument("--ffprobe",default="ffprobe")
+    parser.add_argument("--unrelated",action="store_true")
     args=parser.parse_args()
-    print(json.dumps(render_gallery(args.output,args.ffmpeg,args.ffprobe),indent=2))
+    print(json.dumps(render_gallery(args.output,args.ffmpeg,args.ffprobe,unrelated=args.unrelated),indent=2))
