@@ -1,0 +1,419 @@
+"""Read-only installed Filmora coverage inventory and native graph comparisons.
+
+Catalogue availability, native comparison, observed WFP binding and measured
+output parity are deliberately different claims. Never read vendor executable
+shader content, download a resource, or copy proprietary media into the project.
+"""
+from collections import Counter, defaultdict
+from contextlib import closing
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import sqlite3
+import uuid
+
+# Directory names are the actual native installation layout, not resource
+# names inferred from marketing. Enumerate all children even when unmapped.
+BUILTIN_GROUPS = {
+    "video-transition": "resources/wfx_effect/Transition",
+    "video-effect": "resources/wfx_effect/nle_default",
+    "core-effect": "resources/wfx_effect/desc_core",
+    "service-effect": "resources/wfx_effect/desc_service",
+    "effect-plugin": "resources/wfx_effect/plugin",
+    "video-merge": "resources/wfx_effect/VideoMerge",
+    "boris-effect": "resources/ofx_effect/Boris",
+    "newblue-effect": "resources/ofx_effect/NewBlue",
+    "audio-effect": "resources/audio_effect",
+    "audio-transition": "resources/transition",
+    "default-transition": "configs/Transition/Default Transitions",
+    "clip-motion": "configs/Motion",
+    "mask-preset": "configs/MaskPreset/default",
+    "default-effect-normal": "sysconfigs/default_effect/normal",
+    "default-effect-advanced": "sysconfigs/default_effect/advanced",
+    "colour-lut-preset": "configs/ColorAnd3dLutPreset/default",
+}
+# Exact installed registry resource type labels where confirmed. Retain all
+# other resource types separately rather than pretend they are video effects.
+TYPE_GROUPS = {
+    2:"video-transition",3:"filter",4:"overlay",14:"background-removal",
+    28:"clip-motion",34:"audio-reactive-effect",83:"colour-filter",
+    89:"subject-effect",98:"sound-effect-transition",155:"subject-cutout",
+    162:"visual-effect",164:"ai-relight",167:"ai-mosaic",171:"visual-effect",
+    172:"ai-transition",173:"ai-effect",
+}
+MAX_METADATA=2*1024*1024
+MAX_ROWS=100_000
+
+# Exact Filmora 15.7.20 preset ID, slug and installed shader-config GUID
+# where all three were observed. These use *existing* independent FR
+# transitions; no vendor shader implementation is imported.
+BUILTIN_TRANSITIONS = {
+    "A679E80D-8647-4028-A366-6BFFEE34715A":(39136,"Cross_Zoom","CrossZoom","cross_zoom"),
+    "976B2502-3B22-4dd4-AEB4-0AAA2C1E5AC8":(39147,"Doorway","DoorWay","doorway"),
+    "667A322D-7351-44fd-AACC-17B0F766DA5F":(39150,"Erase","erase","wipe"),
+    "FD4A4891-4E1C-4e05-B290-8195CC55E8C5":(39178,"Linear_Wipe","linear wipe","wipe"),
+    "668D3D30-43B8-41ef-A222-86E7912A497E":(39195,"Pinwheel","Pinwheel","pinwheel"),
+    "925C36FB-9EE1-4fca-899F-549D8328F2DC":(39200,"Push","push","slide_push"),
+    "1EE81222-189E-4159-A917-D15EE518D2FF":(39206,"Roll_Clockwise","Roll_clockwise","roll_clockwise"),
+    "97D5B991-903E-43bc-9B03-A808F74692D3":(39209,"Round_Zoom_Out","Round_zoom_out","round_pull"),
+    "2D4099D2-9B28-437f-8FEB-2A7E25C0B549":(39235,"Skew_Right_Split","Skew_right_split","skew_split"),
+}
+# Verified installed IDs/slugs from local resource catalogue, new independent
+# native comparisons. Asset-dependent and AI presets remain explicitly
+# unqualified rather than silently discarding their assets.
+TRANSITION_COMPARISONS = {
+    (1653438,"2_Color_Dissolve_3"):"colour_distance",
+    (1668922,"2_Fast_Zoom"):"fast_blur_zoom",
+    (1668930,"2_Glitch_Dissolve"):"glitch_dissolve",
+    (1479498,"Black_Reverse"):"reverse_black",
+    (54562374,"Double_Zoom_Transition_01"):"double_zoom",
+    (58933762,"Energy_Burst_Conversion_Transition_03"):"energy_burst",
+    (30869510,"Fast_Blur_Dissolve"):"blur_dissolve",
+    (30779594,"Flash_Zoom_In"):"flash_push",
+    (30869066,"Flashback_Zoom"):"flashback",
+    (15585794,"Glitter_Particles_Transition_01"):"glitter",
+    (1509740821,"Happy_Holi_Transition_02_fg"):"holi",
+    (6620242,"Holi_Celebration_Transition_03_16-9"):"holi",
+    (59912190,"Movie_Light_Transition_10"):"light_pass",
+    (31107438,"Neon_Mosaic_Transition_01new"):"neon_mosaic",
+    (1925314,"Phantom_parallax_zoom_out_129036"):"phantom_out",
+    (1875278,"Phantom_parallax_zoom_up_298692"):"phantom_up",
+    (1925986,"RGB_Bloom_Transition_529728"):"rgb_bloom",
+    (6321654,"RGB_Glitch_Transition_288477"):"glitch_dissolve",
+    (15770506,"Random_Dissolve_02"):"random_dissolve",
+    (30794458,"Shake_Zoom_In"):"shake_zoom",
+    (358149,"Shape_Transitions_Pack_Transition_148"):"shape_split",
+    (39236,"Star"):"star_iris",
+    (39272,"Wormhole_1"):"wormhole",
+}
+# Builtin native comparisons that do not yet have an independently verified
+# project resource ID. Direct use only, never implicit WFP conversion.
+BUILTIN_TRANSITION_NAMES={
+    "drop":"drop_in","Evaporate 1":"evaporate","fade":"dissolve",
+    "fade_black":"dip_black","Kaleidoscope":"kaleidoscope",
+    "Pixelate":"pixel_steps","Whirl 1":"whirl_in","Whirl 2":"whirl_out",
+    "Twrl":"spiral_wipe","TrDissolve":"dissolve",
+}
+BUILTIN_OPTICS={
+    ("boris-effect","BCC Cartoon Look"):"cartoon",
+    ("boris-effect","BCC Damaged TV"):"vcr",
+    ("boris-effect","BCC Lightning"):"lightning",
+    ("boris-effect","BCC Mosaic"):"mosaic",
+    ("boris-effect","BCC Pencil Sketch"):"pencil",
+    ("boris-effect","BCC Tile Mosaic"):"mirror_tile",
+    ("newblue-effect","Cartoonr Plus"):"cartoon",
+    ("newblue-effect","Metallic"):"metal",
+    ("newblue-effect","Mosaic"):"mosaic",
+    ("newblue-effect","Oil"):"oil",
+    ("newblue-effect","Old TV"):"vcr",
+}
+
+# Exact installed built-in folder identities whose perceptual family is already
+# available in the independent optical implementation. The defaults are native
+# comparison choices, never a vendor LUT or kernel claim.
+BUILTIN_VIDEO_OPTICS = {
+    "AsciiArt":"ascii","AmMosaic":"mosaic","Basic Blur":"box_blur",
+    "Blur":"box_blur","Blur2":"box_blur","Boarder":"frame_border",
+    "Bokeh_Paralax":"bokeh","Bubble":"bubbles","Cartoon":"cartoon",
+    "Charcoal":"pencil","Chromatic Aberration":"rgb_split","Cinema_21_9":"film_bars",
+    "ColorCorrection":"color_correction","ColorSketch":"pencil","ComicBook":"cartoon",
+    "Diamonds":"diamonds","Disc 1":"disc","Emboss":"emboss","Enlarge":"magnify",
+    "Equalize":"equalize","Extreme":"shake","FacetEyeVision":"lens_facets",
+    "FilmGrain":"grain","Fisheye":"fisheye","Flip":"mirror_x","Flip Up":"mirror_y",
+    "FocusColor":"selective_colour","Frosted":"frost","FuzzyImg":"box_blur",
+    "Glow":"afterglow","Grey":"mono","HueShift":"hue_shift",
+    "InkWell":"ink","Kaleidoscope":"kaleido","LensFlare":"flare",
+    "LumaSharpen":"sharpen","magnifier":"magnify","Mirror":"mirror_x",
+    "Mosaic":"mosaic","Mosaic 1":"mosaic","Mosaic 2":"mosaic",
+    "Pixelated_Edges":"edge_pixelate","Plexus_Particles":"plexus",
+    "Progress Bar Color 02":"progress_bar","Rainbow1":"rainbow","Rainbow2":"rainbow",
+    "RainDrop":"rain","Retro":"retro","Ribbon":"ribbon","Rings":"vortex_rings",
+    "Ripple 1":"waves","Ripple 2":"waves","Scales":"scales","Sharp":"sharpen",
+    "Sketch":"pencil","Slant Blur":"directional","SmartDeNoise":"denoise",
+    "Snow 2":"snow","Static":"grain","TVWall":"tile","Textile":"woven",
+    "Tunnel":"tunnel","VCR distortion":"vcr","VideoWall":"tile",
+    "VignetteOverlay":"vignette","VignetteRadius":"vignette",
+    "VignetteWhite":"white_vignette","Vintage":"retro","WaterRipple":"waves",
+    "Whirl":"vortex","WindowShades":"blinds","Woven":"woven",
+    **{f"Black & White {i}":"mono" for i in range(1,6)},
+    **{f"Jigsaw_{letter}":"jigsaw" for letter in "ABCDEF"},
+}
+BUILTIN_VIDEO_CHAINS={
+    "BW_Noise":("mono","grain"),"Grey Grid":("mono","checker"),
+    "Old video":("vcr","grain"),"WS_OLD_PHOTO":("sepia","grain"),
+}
+# Only processors already in the native audio DAG. Comparison parameters are
+# explicit modest defaults, not guessed Filmora authored parameters.
+BUILTIN_AUDIO={
+    "clip_volume":({"type":"gain_db","gain_db":-3},),
+    "media_volume":({"type":"gain_db","gain_db":-3},),
+    "volume":({"type":"gain_db","gain_db":-3},),
+    "compressor":({"type":"compressor","threshold_db":-18,"ratio":4},),
+    "equalizer":({"type":"peaking_eq","frequency_hz":1000,"q":1,"gain_db":3},),
+    "echo":({"type":"delay","duration":{"seconds":"1/4"},"feedback":"1/3"},),
+    "phone":({"type":"bandpass","frequency_hz":1300,"q":"7/10"},),
+    "voice_change_phone":({"type":"bandpass","frequency_hz":1300,"q":"7/10"},),
+    "voice_change_radio":({"type":"bandpass","frequency_hz":1700,"q":"4/5"},),
+    "walkie_talkie":({"type":"bandpass","frequency_hz":1800,"q":1},),
+    "audio_megaphone":({"type":"bandpass","frequency_hz":1500,"q":1},),
+    "dehum":({"type":"notch","frequency_hz":50,"q":12},),
+    "humming_denoise":({"type":"notch","frequency_hz":50,"q":12},),
+    "variation_bass_boost":({"type":"low_shelf","frequency_hz":150,"gain_db":4},),
+    "variation_bass_boost2":({"type":"low_shelf","frequency_hz":150,"gain_db":6},),
+    "variation_super_bass":({"type":"low_shelf","frequency_hz":120,"gain_db":9},),
+    "variation_treble_boost":({"type":"high_shelf","frequency_hz":3500,"gain_db":4},),
+    "variation_mute":({"type":"gain","gain":0},),
+}
+
+
+def _json_file(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>MAX_METADATA:
+        raise ValueError("Missing or oversized catalogue metadata")
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def _title(value, fallback):
+    if isinstance(value,str):
+        try:
+            value=json.loads(value)
+        except ValueError:
+            return fallback
+    if isinstance(value,dict) and isinstance(value.get("en"),str):
+        return value["en"][:256]
+    return fallback
+
+
+def _app_version(root):
+    if re.fullmatch(r"\d+(?:\.\d+){2,4}",root.name):
+        return root.name
+    raise ValueError("Select the actual versioned Filmora installation directory")
+
+
+def _builtin_groups(app_root):
+    rows=[]
+    for kind,relative in BUILTIN_GROUPS.items():
+        base=app_root/relative
+        if not base.is_dir() or base.is_symlink():
+            continue
+        for item in sorted(base.iterdir(),key=lambda p:p.name.casefold()):
+            if item.is_symlink() or not (item.is_file() or item.is_dir()):
+                continue
+            key=f"builtin:{kind}:{item.stem if item.is_file() else item.name}"
+            record={"key":key,"kind":kind,"name":item.stem if item.is_file() else item.name,
+                    "availability":"installed-builtin","location":str(item.relative_to(app_root)).replace("\\","/"),
+                    "descriptors":[]}
+            configs=[item] if item.is_file() and item.suffix.lower()==".conf" else []
+            if item.is_dir():
+                configs=sorted([*item.glob("*.conf"),*item.glob("description.json")])
+            for config in configs:
+                try:
+                    obj=_json_file(config)
+                    guid=obj.get("GUID") if isinstance(obj,dict) else None
+                    safe={"name":config.name,"sha256":sha256(config.read_bytes()).hexdigest()}
+                    if isinstance(guid,str):
+                        safe["guid"]=str(uuid.UUID(guid))
+                    if isinstance(obj,dict) and isinstance(obj.get("PARAMS"),list):
+                        safe["parameter_count"]=len(obj["PARAMS"])
+                    record["descriptors"].append(safe)
+                except (OSError,ValueError,TypeError):
+                    record["descriptors"].append({"name":config.name,"unparsed":True})
+            rows.append(record)
+    return rows
+
+
+def _resource_rows(profile_root):
+    rows={}
+    db=profile_root/"resInfo.db"
+    if not db.is_file() or db.is_symlink():
+        raise ValueError("Filmora resource catalogue database is missing")
+    with closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True)) as conn:
+        conn.execute("PRAGMA query_only=ON")
+        for table,flag in (("onlineCloudResourceInfo","online_listed"),("cloudResourceInfo","cached_metadata")):
+            count=conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            if count>MAX_ROWS:
+                raise ValueError("Filmora catalogue exceeds bounded row limit")
+            # Do not select res_info_json, URLs, secrets, account-specific
+            # tables, or opaque resource bodies.
+            for rid,slug,title,typ,sub in conn.execute(
+                    f"SELECT res_id,res_slug,res_titles,res_type,res_sub_type FROM {table} WHERE res_is_custom=0"):
+                rid,typ,sub=int(rid),int(typ),int(sub)
+                key=f"resource:{typ}:{rid}"
+                row=rows.setdefault(key,{"key":key,"kind":TYPE_GROUPS.get(typ,f"resource-type-{typ}"),
+                    "resource_id":rid,"resource_type":typ,"resource_subtype":sub,
+                    "slug":slug,"name":_title(title,slug),"online_listed":False,"cached_metadata":False,
+                    "availability":"metadata-only"})
+                if row["slug"]!=slug or row["resource_subtype"]!=sub:
+                    row["identity_conflict"]=True
+                row[flag]=True
+    download=profile_root/"Download"/"Filmora"
+    if download.is_dir() and not download.is_symlink():
+        for category in sorted(download.iterdir()):
+            if not category.is_dir() or category.is_symlink():
+                continue
+            for pkg in sorted(category.iterdir()):
+                if not pkg.is_dir() or pkg.is_symlink() or not (pkg/"resinfo.json").is_file():
+                    continue
+                try:
+                    obj=_json_file(pkg/"resinfo.json")
+                    rid,typ=int(obj["id"]),int(obj["type"])
+                    slug=obj["slug"]
+                    if not isinstance(slug,str) or not slug:
+                        raise ValueError("Invalid resource slug")
+                    sub=obj.get("element_sub_type")
+                    sub=0 if sub in (None,"") else int(sub)
+                except (OSError,ValueError,TypeError,KeyError):
+                    continue
+                key=f"resource:{typ}:{rid}"
+                row=rows.setdefault(key,{"key":key,"kind":TYPE_GROUPS.get(typ,f"resource-type-{typ}"),
+                    "resource_id":rid,"resource_type":typ,"resource_subtype":sub,
+                    "slug":slug,"name":_title(obj.get("titles"),slug),"online_listed":False,"cached_metadata":False,
+                    "availability":"metadata-only"})
+                if row["slug"]!=slug:
+                    row["identity_conflict"]=True
+                # A thumbnail or preview video alone is not a render payload.
+                # Record local render data presence without reading media/shaders.
+                data=any(p.is_dir() and not p.is_symlink() and any(p.iterdir()) for p in (pkg/"Data",pkg/"All"/"Data"))
+                row.update(availability="downloaded-payload" if data else "downloaded-metadata",
+                           local_package=str(pkg.relative_to(profile_root)).replace("\\","/"),
+                           resource_version=str(obj.get("version") or "")[:64])
+    return list(rows.values())
+
+
+def scan_installed_catalog(app_root,profile_root):
+    """Full local and cached online inventory with no native imports/downloads."""
+    app_root,profile_root=Path(app_root),Path(profile_root)
+    version=_app_version(app_root)
+    entries=sorted([*_builtin_groups(app_root),*_resource_rows(profile_root)],key=lambda r:r["key"])
+    counts=Counter((row["kind"],row["availability"]) for row in entries)
+    return {"schema":"framerudiments.filmora-installed-catalog.v1","filmora_version":version,
+            "entries":entries,"count_by_kind":{kind:dict(sorted((status,n) for (k,status),n in counts.items() if k==kind))
+                                               for kind in sorted({key[0] for key in counts})},
+            "catalogue_scope":"installed resources and cached online listings; no downloads",
+            "output_parity":"unverified"}
+
+
+def resource_comparisons():
+    """Extend, rather than duplicate, existing registered transition families."""
+    from . import filmora_transitions as ft
+    known={}
+    def register(resource,style,*,needs_assets=False):
+        known[(resource["id"],resource["name"])]=(style,"registered-comparison",needs_assets)
+    register(ft.RESOURCE,"dissolve")
+    for _,style,_,resource in ft.OPTICAL_RESOURCES.values():
+        register(resource,style)
+    for _,style,variants in ft.DMITRI_OPTICAL_RESOURCES.values():
+        for _,_,resource in variants:
+            register(resource,style)
+    for style,variants in ft.EMBEDDED_TRANSITIONS.values():
+        for _,_,resource in variants:
+            register(resource,style)
+    register(ft.VLOG_MASK_RESOURCE,"pinned_mask",needs_assets=True)
+    register(ft.SFX_GLITCH_RESOURCE,"sfx_rgb_glitch",needs_assets=True)
+    # Reuse the existing named style for the auxiliary-resource transition.
+    register(ft.DATA_SIGNAL_RESOURCE,"signal_crack")
+    for _,(rid,slug,_,style) in BUILTIN_TRANSITIONS.items():
+        known.setdefault((rid,slug),(style,"catalog-identity-comparison",False))
+    for identity,style in TRANSITION_COMPARISONS.items():
+        known.setdefault(identity,(style,"not-observed",False))
+    return known
+
+
+def registered_effect_resources():
+    from . import filmora_effects as fe, filmora_reactive_effects as fre
+    return {(row[1],row[2]) for registry in
+            (fe.IDENTITIES,fe.COMPACT_PARALLAX,fe.SUBJECT_OUTLINES,fe.ASSET_EFFECTS,fre.RESOURCES)
+            for row in registry.values()}
+
+
+def annotate_native_comparisons(report):
+    """Native support is separate from actual WFP and reference-render evidence."""
+    registered_effects=registered_effect_resources()
+    known=resource_comparisons()
+    for row in report["entries"]:
+        row["native_status"]="unmapped"
+        if row.get("identity_conflict"):
+            row["native_status"]="identity-conflict"
+            continue
+        identity=(row.get("resource_id"),row.get("slug"))
+        match=known.get(identity)
+        if match and row.get("resource_type") in (2,98):
+            style,binding,assets=match
+            row.update(native_status="requires-pinned-assets" if assets else "native-comparison",
+                       native_kind="transition",native_style=style,
+                       wfp_binding=binding,
+                       output_parity="unverified")
+        elif identity in registered_effects and row.get("resource_type") not in (2,98,172):
+            row.update(native_status="existing-wfp-candidate",wfp_binding="registered-comparison",output_parity="unverified")
+        elif row["kind"]=="video-transition" and row["availability"]=="installed-builtin":
+            # Confirm exact descriptor GUID where registered. Missing GUID
+            # remains a separately labelled name-based direct preview.
+            descriptors={d.get("guid") for d in row["descriptors"]}
+            verified=next((v[3] for guid,v in BUILTIN_TRANSITIONS.items()
+                           if str(uuid.UUID(guid)) in descriptors and v[2]==row["name"]),None)
+            style=verified or BUILTIN_TRANSITION_NAMES.get(row["name"])
+            if style:
+                row.update(native_status="native-comparison",native_kind="transition",native_style=style,
+                           wfp_binding="catalog-identity-comparison" if verified else "not-observed",output_parity="unverified")
+            elif row["name"]=="MaskBlend":
+                row.update(native_status="requires-mask-input",native_kind="matte",wfp_binding="not-observed")
+        elif row["kind"]=="video-effect" and row["name"] in BUILTIN_VIDEO_OPTICS:
+            row.update(native_status="native-comparison",native_kind="optical",
+                       native_style=BUILTIN_VIDEO_OPTICS[row["name"]],wfp_binding="not-observed",output_parity="unverified")
+        elif row["kind"]=="video-effect" and row["name"] in BUILTIN_VIDEO_CHAINS:
+            row.update(native_status="native-comparison",native_kind="optical-chain",
+                       native_chain=list(BUILTIN_VIDEO_CHAINS[row["name"]]),wfp_binding="not-observed",output_parity="unverified")
+        elif row["kind"]=="audio-effect" and row["name"] in BUILTIN_AUDIO:
+            row.update(native_status="native-comparison",native_kind="audio-dag",
+                       native_chain=list(BUILTIN_AUDIO[row["name"]]),wfp_binding="not-observed",output_parity="unverified")
+        elif (row["kind"],row["name"]) in BUILTIN_OPTICS:
+            row.update(native_status="native-comparison",native_kind="optical",
+                       native_style=BUILTIN_OPTICS[(row["kind"],row["name"])],
+                       wfp_binding="not-observed",output_parity="unverified")
+    coverage=defaultdict(Counter)
+    for row in report["entries"]:
+        coverage[row["kind"]][row["native_status"]]+=1
+    report["native_coverage"]={kind:dict(sorted(counts.items())) for kind,counts in sorted(coverage.items())}
+    return report
+
+
+def catalog_preview_graph(report,key,progress=.5):
+    """Generate a native EffectGraph, not a separate execution system."""
+    candidates=[row for row in report.get("entries",[]) if row.get("key")==key]
+    if len(candidates)!=1 or candidates[0].get("native_status")!="native-comparison":
+        raise ValueError("No asset-independent native catalogue comparison is registered")
+    row=candidates[0]
+    if row["native_kind"]=="transition":
+        from .. import optics
+        from ..effect_graph_transition_geometry import GEOMETRIC_STYLES
+        style=row["native_style"]
+        if style not in optics.JOINS|GEOMETRIC_STYLES|{"dissolve","wipe","radial","coverage_morph"}:
+            raise ValueError("Catalogue comparison does not use a known native transition")
+        return {"nodes":[{"id":"a","type":"source"},{"id":"b","type":"source"},
+                         {"id":"result","type":"transition","inputs":["a","b"],"transition_style":style,
+                          "progress":progress}],"output":"result"}
+    if row["native_kind"]=="audio-dag":
+        from ..audio_effect_graph import SCHEMA
+        stages=BUILTIN_AUDIO.get(row["name"])
+        if stages is None or list(stages)!=row.get("native_chain"):
+            raise ValueError("Unknown catalogue audio chain")
+        nodes=[]
+        prior="input"
+        for index,stage in enumerate(stages):
+            uid=f"effect-{index}"
+            nodes.append({"id":uid,"inputs":[prior],**stage})
+            prior=uid
+        return {"schema":SCHEMA,"nodes":nodes,"output":prior}
+    from .. import optics
+    modes=row.get("native_chain") if row["native_kind"]=="optical-chain" else [row["native_style"]]
+    if row["native_kind"]=="optical-chain" and tuple(modes)!=BUILTIN_VIDEO_CHAINS.get(row["name"]):
+        raise ValueError("Unknown catalogue optical chain")
+    if not modes or any(style not in optics.MODES for style in modes):
+        raise ValueError("Unknown catalogue optical operator")
+    nodes=[{"id":"a","type":"source"}]
+    prior="a"
+    for index,style in enumerate(modes):
+        uid=f"effect-{index}"
+        nodes.append({"id":uid,"type":"optical","inputs":[prior],"optic":style})
+        prior=uid
+    return {"nodes":nodes,"output":prior}

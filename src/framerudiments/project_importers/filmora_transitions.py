@@ -173,6 +173,7 @@ SFX_GLITCH_MARKER=b"{23C00CB1-3DBB-4572-9A35-7721C5418CBF}"
 SFX_GLITCH_DISPLAY="SFX Trans Glitch 02"
 DATA_SIGNAL_ID="61431FEB-3C24-4B8A-AEA9-08C424312E3F"
 DATA_SIGNAL_AUX_SHA256="ec08a6bc3ef72b60a8710eac2bfac282d95bdce4d35f38839fe3e19f553479f0"
+DATA_SIGNAL_RESOURCE=_resource(61704350,"Data_Signal_Crack",sale=1,source=1,rate=-1,sub=203)
 
 
 def _embedded_optical_style(q,direction):
@@ -208,13 +209,59 @@ def _signal_style(q,direction):
         raise ValueError("Unmapped signal transition resource chain or direction")
     standard={**q,"userData":[row for row in q["userData"] if row["key"]!=2002]}
     validate_transition_resource(standard,direction,DATA_SIGNAL_ID,"Data_Signal_Crack",
-        _resource(61704350,"Data_Signal_Crack",sale=1,source=1,rate=-1,sub=203),
+        DATA_SIGNAL_RESOURCE,
         {b"{507B66C3-1417-4eab-9B33-ADD00412C94D}"})
     return "signal_crack"
 
 
+def _catalog_builtin_style(q,direction):
+    from .filmora_catalog import BUILTIN_TRANSITIONS
+    from .filmora_basic import _userdata
+    eid=q.get("id")
+    if eid not in BUILTIN_TRANSITIONS:
+        raise ValueError("Unknown installed builtin transition")
+    rid,slug,name,style=BUILTIN_TRANSITIONS[eid]
+    data=_userdata(q["userData"])
+    if set(data)!={3,8,12,80}:
+        raise ValueError("Unmapped builtin transition metadata")
+    resource=json.loads(data[12])
+    if not isinstance(resource,dict):
+        raise ValueError("Invalid builtin transition resource")
+    # Actual installed .conf identity plus exact numeric catalogue ID/slug.
+    # Only the standard source-backed declaration form is admitted. Unknown
+    # controls or non-default resource flags must be inspected separately.
+    required={"id","infoType","is_custom","smart_resource","sale_mode","res_sub_type","res_type",
+              "related_slug","name","resourceRate","user_string"}
+    if (set(resource)-required-{"smart_res_relative_path","source"} or not required<=set(resource)
+            or type(resource["id"]) is not int or resource["id"]!=rid or resource["name"]!=slug
+            or any(type(resource[k]) is not int for k in
+                   ("infoType","is_custom","smart_resource","sale_mode","res_sub_type","res_type","resourceRate"))
+            or (resource["infoType"],resource["is_custom"],resource["smart_resource"],resource["sale_mode"],
+                resource["res_sub_type"],resource["res_type"])!=(7,0,0,0,0,2)
+            or resource["resourceRate"] not in (-1,4,6)
+            or resource["related_slug"]!="" or resource["user_string"]!={}
+            or resource.get("smart_res_relative_path","")!=""
+            or ("source" in resource and (type(resource["source"]) is not int or resource["source"] not in (0,1)))):
+        raise ValueError("Unmapped builtin transition identity or resource settings")
+    def normalized(value):
+        return "".join(c for c in value.casefold() if c.isalnum())
+    display=q.get("display")
+    if not isinstance(display,str) or normalized(display) not in {normalized(name),normalized(slug)}:
+        raise ValueError("Unmapped builtin transition display")
+    marker=data[3].rstrip(b"\0")
+    try:
+        if not (marker.startswith(b"{") and marker.endswith(b"}") and len(marker)==38):
+            raise ValueError("Invalid builtin transition template marker")
+        uuid.UUID(marker[1:-1].decode("ascii"))
+    except (ValueError,UnicodeError) as exc:
+        raise ValueError("Invalid builtin transition template marker") from exc
+    validate_transition_resource(q,direction,eid,display,resource,{marker})
+    return style
+
+
 def _is_optical(q):
-    return isinstance(q,dict) and (q.get("id") in OPTICAL_RESOURCES.keys()|DMITRI_OPTICAL_RESOURCES.keys()|{DATA_SIGNAL_ID,VLOG_MASK_ID,SFX_GLITCH_ID}
+    from .filmora_catalog import BUILTIN_TRANSITIONS
+    return isinstance(q,dict) and (q.get("id") in OPTICAL_RESOURCES.keys()|DMITRI_OPTICAL_RESOURCES.keys()|BUILTIN_TRANSITIONS.keys()|{DATA_SIGNAL_ID,VLOG_MASK_ID,SFX_GLITCH_ID}
                                    or q.get("id")=="" and "timeline_json_" in q)
 
 
@@ -235,6 +282,8 @@ def _optical_style(q,direction):
             except ValueError:
                 pass
         raise ValueError("Unmapped Dmitri optical transition resource version or direction")
+    if eid not in OPTICAL_RESOURCES:
+        return _catalog_builtin_style(q,direction)
     display,style,marker,resource=OPTICAL_RESOURCES[eid]
     validate_transition_resource(q,direction,eid,display,resource,{marker})
     return style
