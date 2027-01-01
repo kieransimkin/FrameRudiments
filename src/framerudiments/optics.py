@@ -53,6 +53,7 @@ DEFAULTS = dict(
     path_trim_start=0, path_trim_end=1, path_trim_offset=0, path_reverse=0, path_stroke_width=3,
     path_taper_start=1, path_taper_end=1, path_alpha_start=1, path_alpha_end=1,
     path_wave_amplitude=0, path_wave_cycles=3, path_wave_phase=0,
+    stereo_shift_px=0, stereo_swap=0, stereo_fit=0,
 )
 DEFAULTS.update(dict.fromkeys(BAND_CONTROLS, 0))
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))
@@ -92,6 +93,7 @@ BOUNDS.update(
     path_sides=(3,10),
     path_trim_offset=(-1,1), path_stroke_width=(0,128),
     path_wave_amplitude=(0,128), path_wave_cycles=(0,16), path_wave_phase=(-10000,10000),
+    stereo_shift_px=(-128,128),
 )
 BOUNDS.update(BAND_CONTROLS)
 FIELDS = {"optic", "optic_path_spec", "optic_keys", "optic_easing", "optic_curves", "optic_hue_curves", "optic_color_wheels", "optic_zone_grade", *("optic_" + k for k in DEFAULTS)}
@@ -152,6 +154,8 @@ MODES = {
     "fire_trail": "amount phase",
     "neon_saber": "amount phase",
     "light_leak": "amount phase",
+    "stereo_anaglyph": "stereo_shift_px stereo_swap stereo_fit",
+    "stereo_side_by_side": "stereo_shift_px stereo_swap stereo_fit",
     "terror": "amount phase",
     "clone_fan": "amount size",
 }
@@ -186,7 +190,7 @@ def validate(c, n):
         or mode not in MODES
         or (
             n != 2
-            if mode == "cube_strip"
+            if mode in ("cube_strip","stereo_anaglyph","stereo_side_by_side")
             else n != 1 and not (n == 2 and mode in ("depth_focus", "depth_haze"))
         )
     ):
@@ -275,6 +279,11 @@ def render(im, c, seconds=0):
     m = c["optic"]
     if m in optical_studio.MODES:
         return optical_studio.render(im, c, float(seconds))
+    if m in ("stereo_anaglyph","stereo_side_by_side"):
+        from .stereo_optics import stereo_render
+        return stereo_render(im,c["_reference"],m,shift=base(c,"optic_stereo_shift_px"),
+                             swap=base(c,"optic_stereo_swap")>=.5,fit=base(c,"optic_stereo_fit")>=.5,
+                             mix=base(c,"optic_mix"))
     if m=="edge_antialias":
         # Reuse the presentation-quality implementation as a native graph node.
         from .quality_effects import edge_aware_antialias
