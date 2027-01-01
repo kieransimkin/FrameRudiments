@@ -52,6 +52,10 @@ def test_zero_mix_is_byte_exact_and_independent(surface, kind):
 def test_tiles_determinism_alpha_and_immutable_inputs(surface, kind, border):
     cfg = {'warp_type': kind, 'warp_border': border, 'warp_radius': 15, 'warp_phase': .7,
            'warp_amplitude': [2.25, -1.75]}
+    # The identity corner pin must preserve even hidden source RGB exactly;
+    # exercise a real projective transform for the interpolation assertions.
+    if kind == 'corner_pin':
+        cfg['warp_top_left'] = [.15, .1]
     saved = deepcopy(cfg)
     source_bytes = surface.tobytes()
     map_image = Image.new('RGBA', surface.size, (200, 40, 0, 123)) if kind == 'displacement' else None
