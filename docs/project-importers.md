@@ -37,7 +37,11 @@ follow project-authored paths outside explicit media roots or mutate source file
 
 The initial native candidate is intentionally narrow: one flat timeline,
 integer FPS, nonoverlapping full-canvas RGB PNG or local full-canvas decoded
-video clips, and one untrimmed full-duration PCM WAV at timeline zero. PNG cuts
+video clips, and checksum-pinned forward 1x PCM WAV audio clips with exact
+sample-grid trims, overlapping placement and explicit track mute. The old single
+full-duration WAV remains directly referenced; multi-clip audio is prepared once
+through the native sample-clock mixer, bound to a source manifest and verified
+without staging duplicate original audio files. PNG cuts
 must be exact on the output frame grid. Neutral forward 1x video cuts admit raw
 integer-tick intervals (including subframe edges) and nonzero source trims via
 the native `video-clip` layer; output frame instants in the half-open interval
@@ -54,7 +58,7 @@ resource catalog. Both are blocked for exact native conversion by unsupported
 features; neither project nor its source media is included in the repository.
 No real Filmora reference render has been qualified.
 WFP bundles, legacy WVE, fractional native FPS, embedded media extraction,
-general video retiming/interpolation, audio mixing, transforms, keyframes, transitions, titles,
+general video retiming/interpolation, float/encoded audio mixing, sample-rate conversion, audio automation/effects, transforms, keyframes, transitions, titles,
 nested timelines, masks and proprietary effects are not yet supported.
 
 The native renderer currently requires a beat clock. The candidate sets a
@@ -75,6 +79,9 @@ framerudiments-import audit-media my-edit.wfp --media-root /approved/assets \
 framerudiments-import audit-reference my-edit.wfp --reference original-export.mp4
 framerudiments-import audit-clip my-edit.wfp --timeline-id 1 --track-index 0 --clip-index 2 \
   --media /approved/assets/source.mp4 --decode-samples
+framerudiments-import audit-audio my-edit.wfp --timeline-id 1 --track-index 1 --clip-index 0 \
+  --media /approved/assets/master.wav
+framerudiments-import mix-audio mix.json --output prepared.wav
 framerudiments-import convert my-edit.wfp --media-map media.json --output imported
 framerudiments render imported/project.json --output rendered
 ```
@@ -112,6 +119,21 @@ per clip and no frame-folder output. Two private real-project clips with off-gri
 locally: each indexed a genuine 97-frame 24fps source; all six sampled frames
 were independently decoded. Their 720p source sizes differ from the authored
 4K canvas, so this is timing/source evidence, not finished layer pixel parity.
+
+The audio audit preserves exact rational source and project sample positions,
+explicit track mute state, declared-versus-actual source format/extent and
+speed offset agreement, and hashes up to three small raw PCM blocks from the
+nominated source. It reads integer PCM and raw IEEE float WAV source metadata
+without quantization; float/encoded audio, channel layout changes, default
+Filmora effect chains and rate conversion are not silently mixed. Two private
+real 15.4 projects illustrate why: one project has a single audio clip not
+explicitly muted and a master trim 566 samples beyond its actual 44.1kHz PCM
+source; the other has 99 explicitly muted audio clips and six not explicitly
+muted, including a mono float WAV and encoded sources. The first real master
+has an export audio rate that differs from its project rate. These are
+observations, not assumptions about Filmora padding, upmixing or processing.
+Tiny isolated native mix tests on both real integer PCM masters independently
+verified all 3,072 channel samples; temporary test artifacts were removed.
 
 The media map is an operator-authored JSON object mapping Filmora source
 UUIDs (from inspection) to actual local paths. Relative paths resolve against
@@ -152,7 +174,9 @@ not exact decoded parity.
    speed curves, layer ordering, source trims and audio sample identity. Extend native clock/mix support
    rather than silently approximate.
 3. Map opacity, transforms, crop, easing, transitions, text/fonts, color,
-   compositing, compound clips and audio envelopes to native effects. For
+   compositing, compound clips and audio envelopes to native effects. Extend
+   the native neutral PCM mix to proven float/encoded formats, explicit rate
+   and channel mapping, documented padding and real Filmora audio effects. For
    unknown opaque effects report the source identifier and block exact claims.
 4. Automate original/native export comparison with independently verified
    per-frame presentation timestamps and channel/sample layouts. Add

@@ -89,7 +89,7 @@ def _resources(document, limit):
         for kind, fields in (("vidStreamInfo", ("vidStreamId", "width", "height", "frameRate",
                                                  "streamLength", "startTimestamp", "totalFrames", "rotation")),
                              ("audStreamInfo", ("audStreamId", "sampleRate", "channels", "streamLength",
-                                                 "startTimestamp", "bitsDepth"))):
+                                                 "startTimestamp", "bitsDepth", "bitDepth"))):
             streams = r.get(kind, [])
             if not isinstance(streams, list) or len(streams) > 64 or any(not isinstance(v, dict) for v in streams):
                 raise ValueError("Invalid/oversized Filmora stream metadata")
@@ -171,6 +171,7 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
     timings, types, effects, transitions = Counter(), Counter(), Counter(), Counter()
     track_timings = Counter()
     speed_counts = Counter()
+    audio_mute_counts = Counter()
     nested, timeline_rows, track_index = [], [], 0
     for t in timelines:
         tid = t.get("timelineId")
@@ -181,7 +182,11 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
             track_index += 1
             summary.update({"track_index": idx, "track_uuid": tr.get("uuid"),
                             "track_tag": tr.get("trackTag"), "mute": tr.get("mute"),
-                            "visible": tr.get("visible"), "locked": tr.get("locked")})
+                            "visible": tr.get("visible"), "locked": tr.get("locked"),
+                            "audio_bus_uuids": tr.get("busUuids")})
+            if tr.get("trackType") == 2:
+                state = "muted" if tr.get("mute") is True else "unmuted" if tr.get("mute") is False else "not-explicitly-muted" if tr.get("mute") is None else "unknown"
+                audio_mute_counts[state] += len(tr["clipList"])
             for c, row in zip(tr["clipList"], summary["clips"], strict=True):
                 types[str(c.get("type"))] += 1
                 row["clock"] = {key: _clock(c[key], rate, ticks_per_second) for key in
@@ -227,7 +232,9 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
         timeline_rows.append({"id": tid, "type": t.get("type"), "current": tid == current,
                               "fps": [rate.numerator, rate.denominator], "track_count": len(rows),
                               "clip_count": sum(len(tr["clipList"]) for tr in t["trackInfos"]),
-                              "fields": sorted(t)})
+                              "fields": sorted(t), "audio_buses": [
+                                  {k: bus.get(k) for k in ("busUid", "gain", "balance")}
+                                  for bus in t.get("audioBusInfos", []) if isinstance(bus, dict)]})
     gaps = []
     if len(timelines) != 1 or nested:
         gaps.append("Nested/multiple timeline graph needs native composition mapping")
@@ -245,6 +252,7 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
             "sample_rate": info.get("project_sample_rate"), "color_space": info.get("project_color_space"),
             "clip_type_counts": dict(types), "clock_grid_counts": dict(timings),
             "clock_grid_counts_by_track_type": dict(track_timings), "speed_kind_counts": dict(speed_counts),
+            "audio_clip_mute_counts": dict(audio_mute_counts),
             "effect_id_counts": dict(effects), "transition_id_counts": dict(transitions),
             "nested_references": nested, "unresolved_nested_references": [r for r in nested if r["child"] not in timeline_ids],
             "resources": resources, "referenced_source_ids": sorted(references),

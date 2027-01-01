@@ -1,4 +1,5 @@
 """Read-only third-party project adapters and native project conversion."""
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -14,6 +15,7 @@ class ImportPlan:
     inventory: dict
     project: dict | None
     blockers: tuple[str, ...]
+    audio_mix: dict | None = None
 
 
 class Importer(Protocol):
@@ -58,7 +60,7 @@ def report(plan):
     return {"schema": "framerudiments.project-import.v1", "editor": plan.editor,
             "source_sha256": plan.source_sha256, "inventory": plan.inventory,
             "blockers": list(plan.blockers), "native_candidate": plan.project is not None,
-            "output_parity": "unverified"}
+            "audio_mix_preparation": plan.audio_mix is not None, "output_parity": "unverified"}
 
 
 def publish(plan, output):
@@ -71,7 +73,13 @@ def publish(plan, output):
     output.mkdir()
     try:
         project_path = output / "project.json"
-        project_path.write_text(json.dumps(plan.project, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        document = deepcopy(plan.project)
+        if plan.audio_mix is not None:
+            from ..audio_mix import render_mix
+            _, mix_receipt = render_mix(plan.audio_mix, output / "audio-mix.wav", base=output)
+            document["audio"]["source"] = pin(output / "audio-mix.wav")
+            document["audio"]["mix_manifest"] = pin(mix_receipt)
+        project_path.write_text(json.dumps(document, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         project = Project.load(project_path)
         compositor = Compositor(project)
         try:

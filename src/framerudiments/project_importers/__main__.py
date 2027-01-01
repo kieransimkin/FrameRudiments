@@ -16,7 +16,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
-    for name in ("inspect", "convert", "audit-media", "audit-reference", "audit-clip"):
+    mix = commands.add_parser("mix-audio")
+    mix.add_argument("manifest", type=Path)
+    mix.add_argument("--output", required=True, type=Path)
+    for name in ("inspect", "convert", "audit-media", "audit-reference", "audit-clip", "audit-audio"):
         cmd = commands.add_parser(name)
         cmd.add_argument("source", type=Path)
         cmd.add_argument("--editor", choices=sorted(registry()))
@@ -26,13 +29,14 @@ def main(argv=None):
         if name == "audit-reference":
             cmd.add_argument("--reference", required=True, type=Path)
             cmd.add_argument("--ffprobe", default="ffprobe")
-        if name == "audit-clip":
+        if name in ("audit-clip", "audit-audio"):
             cmd.add_argument("--timeline-id", type=int, required=True)
             cmd.add_argument("--track-index", type=int, required=True)
             cmd.add_argument("--clip-index", type=int, required=True)
             cmd.add_argument("--media", type=Path, required=True)
-            cmd.add_argument("--ffprobe")
-            cmd.add_argument("--decode-samples", action="store_true")
+            if name == "audit-clip":
+                cmd.add_argument("--ffprobe")
+                cmd.add_argument("--decode-samples", action="store_true")
         if name == "convert":
             cmd.add_argument("--media-map", required=True, type=Path)
             cmd.add_argument("--output", required=True, type=Path)
@@ -44,6 +48,10 @@ def main(argv=None):
     try:
         if args.command == "list":
             result = {name: list(adapter.extensions) for name, adapter in registry().items()}
+        elif args.command == "mix-audio":
+            from ..audio_mix import render_mix
+            receipt, path = render_mix(read_json(args.manifest), args.output, base=args.manifest.resolve().parent)
+            result = {**receipt, "receipt_path": str(path)}
         elif args.command == "compare":
             result = compare(args.reference_frames, args.candidate_frames, args.reference_audio,
                              args.candidate_audio, reference_fps=args.reference_fps,
@@ -52,6 +60,10 @@ def main(argv=None):
             adapter = importer_for(args.source, args.editor)
             if args.command == "inspect":
                 result = report(adapter.inspect(args.source))
+            elif args.command == "audit-audio":
+                if adapter.name != "filmora":
+                    raise ValueError("This adapter does not support audio clip audit")
+                result = adapter.audit_audio(args.source, args.timeline_id, args.track_index, args.clip_index, args.media)
             elif args.command == "audit-clip":
                 if adapter.name != "filmora":
                     raise ValueError("This adapter does not support clip audit")
