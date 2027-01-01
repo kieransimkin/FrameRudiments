@@ -290,3 +290,19 @@ These cover the named utilities, not arbitrary encrypted vendor kernels or
 unobserved controls. Other nested descriptors are retained as unmapped
 inventory with local hashes. All routes remain distinct from WFP and
 cross-render output parity.
+
+### Installed audio transitions
+
+Six installed audio transition/mix descriptors now have exact local identity
+and metadata fingerprints. The native comparison implements edge fade-in,
+constant-gain crossfade, constant-power crossfade, exponential and logarithmic
+crossfade, and a two-input sum. Crossfades operate on two explicit aligned
+audio DAG clip ports, not an implicitly mixed programme; nonlinear ones use
+separate outgoing and incoming gain branches followed by the native sum.
+Analytic comparison curves have exact endpoint gains and up to 65
+bounded rational envelope keys, rather than claiming the vendor's
+unobserved transfer function. All graphs use the native sample clock;
+`--bpm` and `--duration-beats` select beat timing (two beats by default
+with a known tempo). Explicit seconds remain available. The native audio
+mixer and original graph execution handle PCM and channel alignment. The
+ambiguous audio_dealiasing descriptor remains unmapped.
