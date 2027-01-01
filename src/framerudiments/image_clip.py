@@ -18,6 +18,7 @@ from .zone_grade import validate_zone_grade
 from .clip_optics import ClipOpticalStack, apply_clip_optics
 from .effects import transformed_bounds
 from .clip_canvas_fill import ClipCanvasFill
+from .clip_opacity import ClipOpacityEnvelope
 from .transforms import MAX_TRANSFORM_PIXELS
 
 
@@ -48,7 +49,7 @@ class StillImageClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "geometry", "blend_mode", "chroma_key", "canvas_fill", "source_alpha", "retime",
-                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "clip_optics"},
+                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "opacity_envelope", "clip_optics"},
                "native image clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.clock = ClipClock.from_spec(cfg)
@@ -63,6 +64,7 @@ class StillImageClipLayer:
         self.placement = VideoPlacement.from_spec(cfg.get("geometry", {}), self.size, canvas)
         animation = cfg.get("geometry", {}).get("animation")
         self.animation = VideoGeometryAnimation.from_spec(animation) if animation is not None else None
+        self.opacity_envelope=ClipOpacityEnvelope(cfg["opacity_envelope"]) if "opacity_envelope" in cfg else None
         self.source_color = validate_color_correction(cfg["color_correction"]) if "color_correction" in cfg else None
         self.color_animation = ColorCorrectionAnimation.from_spec(cfg["color_animation"]) if "color_animation" in cfg else None
         self.source_curves = ToneCurves(cfg["tone_curves"]) if "tone_curves" in cfg else None
@@ -187,11 +189,16 @@ class StillImageClipLayer:
             self._placement = placement
             self._last_color = color
             self._last_optics = effects
-        if self._tile is not None:
+        opacity=None
+        if self.opacity_envelope is not None:
+            opacity=self.opacity_envelope.sample(self.clock,time,ctx)
+            self.bounds=self.opacity_envelope.composite(image,self._tile,self._origin,opacity)
+        elif self._tile is not None:
             image.alpha_composite(self._tile, self._origin)
         self.frame_report = {"source_time": str(time), "source_frame": 0, "geometry": placement.document(),
                              "animation_time": str(animation_time) if animation_time is not None else None,
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,
+                             **({"opacity_envelope_value":str(opacity)} if opacity is not None else {}),
                              "source_chroma_key": self.source_key, "source_color_correction": color,
                              "color_animation_time": str(color_time) if color_time is not None else None,
                              "source_tone_curves": self.source_curves.config if self.source_curves else None,
