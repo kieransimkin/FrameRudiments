@@ -81,6 +81,7 @@
   "dust": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","type":"optical","inputs":["plate"],"optic":"dust"}],"output":"fx0"},
   "dust_bright_star": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","inputs":["plate"],"type":"optical","optic":"dust"},{"id":"fx1","inputs":["fx0"],"type":"optical","optic":"bright_star"}],"output":"fx1"},
   "dust_spiral_flare": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","inputs":["plate"],"type":"optical","optic":"dust"},{"id":"fx1","inputs":["fx0"],"type":"optical","optic":"spiral_flare"}],"output":"fx1"},
+  "edge_antialias": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","type":"optical","inputs":["plate"],"optic":"edge_antialias","optic_amount":1,"optic_size":0.18181818181818182,"optic_softness":0.08421052631578947}],"output":"fx0"},
   "edge_blur": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","type":"optical","inputs":["plate"],"optic":"edge_blur"}],"output":"fx0"},
   "edge_chase": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","inputs":["plate"],"type":"optical","optic":"edge_chase"}],"output":"fx0"},
   "edge_pixelate": {"nodes":[{"id":"plate","type":"source"},{"id":"fx0","inputs":["plate"],"type":"optical","optic":"edge_pixelate"}],"output":"fx0"},

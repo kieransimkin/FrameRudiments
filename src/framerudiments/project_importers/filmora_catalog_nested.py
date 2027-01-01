@@ -44,9 +44,11 @@ CONTOUR_IDENTITIES = {
 }
 
 
+FIELD_IDENTITIES = {'Beam Shape Noise': ('Data/Beam Shape Noise.conf', '2626CC6E-9F50-78E9-FD00-0BF7E02E6C40'), 'BGColor': ('Data/BGColor.conf', '22CB3F28-3DE4-411E-A555-6A19D91C0B36'), 'FractalNoise': ('Data/FractalNoise.conf', 'D6545134-70B8-4E1A-8669-A11268EA325B'), 'FXAA': ('Data/FXAA.conf', '508D116E-422F-4360-843A-034765A6B39B'), 'progressBar': ('Data/progressBar.conf', 'f229f247-55ae-4082-9654-10d65f7f72c3'), 'UFT_FractalNoise': ('Data/UFT_FractalNoise.conf', '47F0E9B6-2087-4F2F-92E5-820C8211AAEE'), 'UFT_NoiseSimplex': ('Data/UFT_NoiseSimplex.conf', '01F1E4E8-284D-4763-9382-5D5A98C6C606')}
+
 def inspect_nested(folder,name):
     try:
-        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES)[name]
+        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES)[name]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -61,7 +63,10 @@ def inspect_nested(folder,name):
                 **({"comparison_scope":"alpha-contour-core-and-glow-only",
                     "source_requirement":"transparent or explicitly keyed input; no automatic segmentation",
                     "unverified_components":["vendor distortion","temporal path animation","vector path reconstruction"]}
-                   if name in CONTOUR_IDENTITIES else {})}
+                   if name in CONTOUR_IDENTITIES else {}),
+                **({"comparison_scope":"native-field-and-quality-reference",
+                    "unverified_components":["vendor noise algorithm","vendor shader units","vendor antialias kernel","rounded UI endpoints"]}
+                    if name in FIELD_IDENTITIES else {})}
     except (KeyError,OSError,ValueError,TypeError,AttributeError):
         return None
 
@@ -79,6 +84,9 @@ def nested_graph(row,progress,*,install_root,canvas):
     def optic(style,**controls):
         add("optical",optic=style,**{"optic_"+k:v for k,v in controls.items()})
     d=recipe["observed_defaults"]
+    if name in FIELD_IDENTITIES:
+        from .filmora_nested_fields import field_graph
+        return field_graph(name,d,progress,canvas)
     if name in CONTOUR_IDENTITIES:
         from ..clip_contour import append_contour, validate_contour
         # Use the same reusable alpha contour DAG as ordinary keyed clips.
