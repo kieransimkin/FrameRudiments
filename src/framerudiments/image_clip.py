@@ -18,7 +18,7 @@ from .clip_optics import ClipOpticalStack, apply_clip_optics
 from .effects import transformed_bounds
 from .clip_canvas_fill import ClipCanvasFill
 from .clip_opacity import ClipOpacityEnvelope
-from .source_matte import SourceMatte
+from .source_matte import source_matte
 from .effect_graph_layer_styles import STYLE_FIELDS, validate_style, validate_style_inputs
 from .transforms import MAX_TRANSFORM_PIXELS
 
@@ -77,7 +77,7 @@ class StillImageClipLayer:
         self.clip_optics = self.optical_stack.config
         self._last_optics = None
         self.source_effect_order = source_effect_order(cfg)
-        self.source_matte = SourceMatte(project,cfg["source_matte"],self.size) if "source_matte" in cfg else None
+        self.source_matte = source_matte(project,cfg["source_matte"],self.size) if "source_matte" in cfg else None
         self.source_style = cfg.get("source_style")
         if self.source_style is not None:
             if not isinstance(self.source_style,dict) or set(self.source_style)-STYLE_FIELDS:
@@ -163,6 +163,8 @@ class StillImageClipLayer:
                 image.close()
                 setattr(self, name, None)
         self._placement = self._origin = self.bounds = self._last_color = self._last_optics = None
+        if self.source_matte:
+            self.source_matte.close()
 
     def _sample(self, placement, source):
         return self.fill.sample(placement,source)
@@ -208,6 +210,7 @@ class StillImageClipLayer:
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,
                              **({"opacity_envelope_value":str(opacity)} if opacity is not None else {}),
                              "source_effect_order": list(self.source_effect_order), "source_matte": self.source_matte.config if self.source_matte else None, "source_style": self.source_style, "source_chroma_key": self.source_key, "source_color_correction": color,
+                             **({"source_matte_tracking":self.source_matte.report()} if getattr(self.source_matte,"dynamic",False) else {}),
                              "color_animation_time": str(color_time) if color_time is not None else None,
                              "source_tone_curves": self.source_curves.config if self.source_curves else None,
                          "source_sharpen": self.source_sharpen,

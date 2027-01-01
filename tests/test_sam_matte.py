@@ -142,3 +142,76 @@ def test_no_implicit_download_or_unverified_models(tmp_path):
     (path / "config.json").write_bytes(b"{}")
     with pytest.raises(ValueError, match="Checksum"):
         verified_model(tmp_path, "sam2.1-hiera-tiny")
+
+
+def test_source_segmentation_uses_original_alpha_and_background(log,tmp_path):
+    from framerudiments.source_matte import source_matte
+    from framerudiments.video_clip import prepare_source_color
+    project=SimpleNamespace(base=tmp_path)
+    with Image.new("RGBA",(8,8),(200,50,30,128)) as image:
+        for region,sample,absent in (("subject",(2,2),(6,2)),("background",(6,2),(2,2))):
+            matte=source_matte(project,{"encoding":"sam","sam_target":"person","sam_region":region},image.size)
+            try:
+                with prepare_source_color(image,None,None,None,matte=matte) as result:
+                    assert result.getpixel(sample)==(200,50,30,128)
+                    assert result.getpixel(absent)[3]==0
+                    assert matte.report()["history"]=="acquired"
+                with prepare_source_color(image,None,None,None,matte=matte) as result:
+                    assert result.getpixel(sample)[3]==128
+                    assert matte.report()["history"]=="held"
+            finally:
+                matte.close()
+        missing=source_matte(project,{"encoding":"sam","sam_target":"missing","sam_region":"background","sam_missing":"empty"},image.size)
+        try:
+            with prepare_source_color(image,None,None,None,matte=missing) as result:
+                assert not result.getbbox()
+        finally:
+            missing.close()
+        with pytest.raises(ValueError,match="sam_region=background"):
+            source_matte(project,{"encoding":"sam","sam_target":"person","invert":True},image.size)
+
+
+@pytest.mark.parametrize("kind",["image-clip","video-clip","timeline-group"])
+def test_native_segmentation_matte_is_chroma_key_like_in_source_chain(log,tmp_path,kind):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from test_native_timeline_group import native_document,still,asset,group
+    doc=native_document(tmp_path)
+    doc["background"]["colour"]="#0000ff"
+    if kind=="image-clip":
+        layer=still(tmp_path,"subject",(255,0,0,255),0,80)
+    elif kind=="timeline-group":
+        layer=group([still(tmp_path,"inside",(255,0,0,255),0,80)],
+                    id="subject",timeline_start=0,timeline_end=80,source_in=0,source_out=80)
+    else:
+        ffmpeg,_=binaries()
+        path=tmp_path/"subject.mkv"
+        with Image.new("RGB",(32,32),(255,0,0)) as a,Image.new("RGB",(32,32),(240,0,0)) as b:
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32",
+                           "-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",str(path)],
+                           input=a.tobytes()+b.tobytes(),check=True,timeout=30)
+        layer={"id":"subject","type":"video-clip","asset":asset(path),"ticks_per_second":1000,
+               "timeline_start":0,"timeline_end":80,"source_in":0,"source_out":80}
+    layer.update(source_matte={"encoding":"sam","sam_target":"person","sam_device":"cpu"},
+                 source_style={"style_type":"outline","style_width":1,"style_color":"#00ff00"},
+                 source_effect_order=["source_matte","source_style"])
+    doc["layers"]=[layer]
+    comp=Compositor(Project(doc,tmp_path))
+    try:
+        assert not log  # model load occurs only when rendering the selected source
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((2,2))[:3]==((240,0,0) if kind=="video-clip" and n else (255,0,0))
+                assert image.getpixel((16,16))[:3]==(0,0,255)
+                assert image.getpixel((4,2))[1]>0
+            report=comp.frame_reports()["subject"]
+            assert report["source_effect_order"]==["source_matte","source_style"]
+            if kind=="video-clip":
+                assert report["source_matte_tracking"]["history"]==("tracked" if n==1 else "acquired")
+        if kind=="video-clip":
+            assert len([e for e in log if isinstance(e,tuple) and e[0]=="find"])==2
+    finally:
+        comp.close()
+    assert log[-1]=="close"

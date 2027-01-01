@@ -40,7 +40,7 @@ class TimelineGroupLayer:
         fields(cfg,{"id","type","ticks_per_second","timeline_start","timeline_end","source_in","source_out",
                     "source_duration_ticks","source_size","layers","geometry","clip_optics","blend_mode",
                     "chroma_key","color_correction","color_animation","tone_curves","hue_curves",
-                    "source_sharpen","color_wheels","zone_grade","canvas_fill","retime","source_dissolves","source_effect_order"},
+                    "source_sharpen","color_wheels","zone_grade","canvas_fill","retime","source_dissolves","source_effect_order","source_matte","source_style"},
                "timeline group")
         if depth>MAX_DEPTH:
             raise ValueError("Timeline group nesting exceeds bound")
@@ -78,6 +78,15 @@ class TimelineGroupLayer:
         animation=cfg.get("geometry",{}).get("animation")
         self.animation=VideoGeometryAnimation.from_spec(animation) if animation is not None else None
         self.source_effect_order=source_effect_order(cfg)
+        from .source_matte import source_matte
+        from .effect_graph_layer_styles import STYLE_FIELDS,validate_style,validate_style_inputs
+        self.source_matte=source_matte(project,cfg["source_matte"],self.size) if "source_matte" in cfg else None
+        self.source_style=cfg.get("source_style")
+        if self.source_style is not None:
+            if not isinstance(self.source_style,dict) or set(self.source_style)-STYLE_FIELDS:
+                raise ValueError("Invalid timeline group source style fields")
+            validate_style(self.source_style)
+            validate_style_inputs(self.source_style,1)
         self.source_key=validate_source_key(cfg["chroma_key"],self.size) if "chroma_key" in cfg else None
         self.source_color=validate_color_correction(cfg["color_correction"]) if "color_correction" in cfg else None
         self.color_animation=ColorCorrectionAnimation.from_spec(cfg["color_animation"]) if "color_animation" in cfg else None
@@ -88,6 +97,7 @@ class TimelineGroupLayer:
         self.source_zone_grade=validate_zone_grade(cfg["zone_grade"]) if "zone_grade" in cfg else None
         self.source_grade_evidence={
             "source_effect_order":list(self.source_effect_order),"source_chroma_key":self.source_key,"source_color_correction":self.source_color,
+            "source_matte":self.source_matte.config if self.source_matte else None,"source_style":self.source_style,
             "source_color_animation":self.color_animation.document() if self.color_animation else None,
             "source_tone_curves":self.source_curves.config if self.source_curves else None,
             "source_hue_curves":self.source_hue_curves.config if self.source_hue_curves else None,
@@ -145,7 +155,11 @@ class TimelineGroupLayer:
                 layer.before_draw_time(None)
             self.frame_report=None
             self.bounds=None
+            if self.source_matte:
+                self.source_matte.close()
         else:
+            if self.source_matte:
+                self.source_matte.check()
             active=self.dissolves.active(time,side) if self.dissolves else None
             for layer in self.children:
                 sample,sample_side=SourceDissolves.child_time(layer,time,side,active)
@@ -202,9 +216,10 @@ class TimelineGroupLayer:
                 color_time=self.color_animation.sample_time(self.clock,time,ctx)
                 color=self.color_animation.sample(color,color_time,side=clip_animation_side(self.color_animation.clock,self.clock,ctx))
             if any(v is not None for v in (self.source_key,color,self.source_curves,self.source_hue_curves,
-                                           self.source_sharpen,self.source_wheels,self.source_zone_grade)):
+                                           self.source_sharpen,self.source_wheels,self.source_zone_grade,self.source_matte,self.source_style)):
                 with prepare_source_color(canvas,self.source_key,color,self.source_curves,self.source_hue_curves,
-                                          self.source_sharpen,self.source_wheels,self.source_zone_grade,order=self.source_effect_order) as graded:
+                                          self.source_sharpen,self.source_wheels,self.source_zone_grade,order=self.source_effect_order,
+                                          matte=self.source_matte,style=self.source_style,matte_frame=floor(time*self.project.fps),matte_seconds=time) as graded:
                     sample=self.fill.sample(placement,graded)
             else:
                 sample=self.fill.sample(placement,canvas)
@@ -219,12 +234,18 @@ class TimelineGroupLayer:
         self.frame_report={"source_time":str(time),"source_side":side,"source_frame_position":str(time*self.project.fps),
             "visible_bounds":self.bounds,"geometry":placement.document(),"canvas_fill":self.fill.config,"sampled_clip_optics":stages,
             **self.source_grade_evidence,"source_color_correction":color,
+            **({"source_matte_tracking":self.source_matte.report()} if getattr(self.source_matte,"dynamic",False) else {}),
             "color_animation_time":str(color_time) if color_time is not None else None,
             "clip_optics_times":times,**({"source_dissolve":transition_report} if transition_report is not None else {}),"children":{x.id:x.frame_report for x in self.children if x.frame_report is not None}}
         return self.bounds
 
     def close(self):
         error=None
+        if self.source_matte:
+            try:
+                self.source_matte.close()
+            except Exception as exc:
+                error=exc
         for layer in self.children:
             try:
                 layer.close()
