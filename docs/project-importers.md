@@ -135,6 +135,19 @@ Darken blend and color adjustment; the other has animated 72.51–125 percent
 scale, a fractional vertical-position token, chroma key and other effects.
 Those editor effects and animation semantics remain unqualified.
 
+Filmora geometry reports preserve the original decimal keyframe time, value
+and derivative tokens as exact decimal strings alongside numeric observations
+and a hash of the serialized parameter. Native video geometry animation
+supports explicit clip/source/timeline/beat clocks, exact rational keyframes,
+linear, hold, smoothstep and Hermite segments. A controlled *candidate* mapping
+of one private source's raw scale curve to clip-relative Hermite with
+percent-to-factor conversion matched an independent cubic basis exactly at
+all 91 output instants; four small actual source-only samples showed
+continuous scale change even when two consecutive output instants selected
+the same decoded picture. This does not prove Filmora's interpolation code,
+time basis or transform origin semantics; no automatic effect mapping is
+claimed. Newly authored music-synced animation can use the native beat clock.
+
 The audio audit preserves exact rational source and project sample positions,
 explicit track mute state, declared-versus-actual source format/extent and
 speed offset agreement, and hashes up to three small raw PCM blocks from the

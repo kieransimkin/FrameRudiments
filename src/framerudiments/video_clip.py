@@ -4,7 +4,7 @@ The layer never infers source fitting, color grading, alpha, display rotation,
 speed curves or audio. Explicit authored native geometry is optional. It uses the native VideoInput decoded
 PTS index and one owned RGB frame rather than preparing PNG frame directories.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import ceil, isfinite
 
@@ -13,6 +13,7 @@ from .video_adapters import VideoInput, _rate
 from .encoding import binaries, probe
 from .transforms import sample_rgba_tile
 from .effects import alpha_scaled, transformed_bounds
+from .keyframes import ExactEnvelope, exact_rational
 
 
 @dataclass(frozen=True)
@@ -131,7 +132,7 @@ class VideoPlacement:
 
     @classmethod
     def from_spec(cls, spec, source, canvas):
-        fields(spec, {"fit", "scale", "offset", "rotation", "opacity", "expected_source_size"}, "video geometry")
+        fields(spec, {"fit", "scale", "offset", "rotation", "opacity", "expected_source_size", "animation"}, "video geometry")
         expected = spec.get("expected_source_size")
         if expected is not None and (not isinstance(expected, (list, tuple)) or len(expected) != 2
                                      or any(type(v) is not int for v in expected)
@@ -176,6 +177,47 @@ class VideoPlacement:
                 image.close()
 
 
+@dataclass(frozen=True)
+class VideoGeometryAnimation:
+    clock: str
+    curves: tuple
+
+    @classmethod
+    def from_spec(cls, spec):
+        fields(spec, {"clock", "channels"}, "video geometry animation")
+        clock = spec.get("clock")
+        if clock not in ("clip", "source", "timeline", "beat"):
+            raise ValueError("Video geometry animation needs an explicit clip/source/timeline/beat clock")
+        bounds = {"scale_x": (Fraction(1, 1024), 1024), "scale_y": (Fraction(1, 1024), 1024),
+                  "offset_x": (-65536, 65536), "offset_y": (-65536, 65536),
+                  "rotation": (-36000, 36000), "opacity": (0, 1)}
+        channels = spec.get("channels")
+        fields(channels, bounds, "video geometry animation channels")
+        if not channels:
+            raise ValueError("Video geometry animation needs at least one property")
+        curves = tuple((name, ExactEnvelope.from_spec(value, minimum=bounds[name][0], maximum=bounds[name][1]))
+                       for name, value in sorted(channels.items()))
+        return cls(clock, curves)
+
+    def sample_time(self, clip_clock, source_time, ctx):
+        if self.clock == "source":
+            return source_time
+        if self.clock == "clip":
+            return source_time - clip_clock.source_begin
+        if self.clock == "timeline":
+            return source_time - clip_clock.source_begin + clip_clock.begin
+        return exact_rational(ctx.beat, "native beat position")
+
+    def sample(self, base, time):
+        values = {name: float(curve.sample(time)) for name, curve in self.curves}
+        return replace(base, scale=(values.get("scale_x", base.scale[0]), values.get("scale_y", base.scale[1])),
+                       offset=(values.get("offset_x", base.offset[0]), values.get("offset_y", base.offset[1])),
+                       rotation=values.get("rotation", base.rotation), opacity=values.get("opacity", base.opacity))
+
+    def document(self):
+        return {"clock": self.clock, "channels": {name: curve.document() for name, curve in self.curves}}
+
+
 class VideoClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
@@ -190,6 +232,8 @@ class VideoClipLayer:
                                      ffprobe=ffprobe, stream=cfg.get("stream", 0))
         self.placement = VideoPlacement.from_spec(cfg.get("geometry", {}), (self.video.width, self.video.height),
                                                   (project.width, project.height))
+        animation = cfg.get("geometry", {}).get("animation")
+        self.animation = VideoGeometryAnimation.from_spec(animation) if animation is not None else None
         streams = probe(self.video.path, ffprobe, timeout=30)["streams"]
         row = next(s for s in streams if s["index"] == self.video.stream_index)
         if any(float(side.get("rotation", 0)) != 0 for side in row.get("side_data_list", [])):
@@ -207,6 +251,7 @@ class VideoClipLayer:
                          end_exclusive=self.exclusive)
         self.reader = self.video.sequential_reader(ffmpeg=self.ffmpeg)
         self._last_index = None
+        self._last_placement = None
         self._image = None
         self._origin = None
         self.bounds = None
@@ -216,7 +261,8 @@ class VideoClipLayer:
                                                         "source_in", "source_out")},
                          "output_frame_interval": [first, stop], "display_end": str(self.end),
                          "display_end_exclusive": self.exclusive,
-                         "geometry": self.placement.document()}
+                         "geometry": self.placement.document(),
+                         "animation": self.animation.document() if self.animation else None}
 
     def before_draw(self, frame):
         """Release inactive decoders even if native layer pixels are cache hits."""
@@ -231,6 +277,7 @@ class VideoClipLayer:
                     self._origin = None
                     self.bounds = None
                     self._last_index = None
+                    self._last_placement = None
             self.frame_report = None
         else:
             self.reader.check_unchanged()
@@ -241,20 +288,27 @@ class VideoClipLayer:
         index = source_frame(self.video, time, self.end, end_exclusive=self.exclusive)
         if index is None:
             return None
-        if index != self._last_index:
+        placement = self.placement
+        animation_time = None
+        if self.animation:
+            animation_time = self.animation.sample_time(self.clock, time, ctx)
+            placement = self.animation.sample(placement, animation_time)
+        if index != self._last_index or placement != self._last_placement:
             with self.reader.read(index) as raw, raw.convert("RGBA") as converted:
-                sampled = self.placement.sample(converted, (self.project.width, self.project.height))
+                sampled = placement.sample(converted, (self.project.width, self.project.height))
             if self._image is not None:
                 self._image.close()
             self._image, self._origin = sampled if sampled is not None else (None, None)
             self.bounds = transformed_bounds(self._image, *self._origin) if self._image is not None else None
             self._last_index = index
+            self._last_placement = placement
         else:
             self.reader.check_unchanged()
         if self._image is not None:
             image.alpha_composite(self._image, self._origin)
         self.frame_report = {"source_time": str(time), "source_frame": index,
-                             "source_pts": self.video.pts[index], "geometry": self.placement.document(),
+                             "source_pts": self.video.pts[index], "geometry": placement.document(),
+                             "animation_time": str(animation_time) if animation_time is not None else None,
                              "visible_bounds": self.bounds}
         return self.bounds
 

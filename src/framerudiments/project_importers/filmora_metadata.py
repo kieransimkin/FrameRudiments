@@ -325,6 +325,9 @@ def media_candidates(inventory, roots, relocations=()):
 def geometry_evidence(clip, source_size, project_canvas, stream):
     # Report observed geometry tokens and possible fit ratios, not a mapping.
     import math
+    import json
+    from decimal import Decimal
+    from hashlib import sha256
 
     def scalar(value):
         return type(value) in (bool, str, int, float) and (
@@ -360,7 +363,11 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
             for row in effect.get("paramMapList", []):
                 if len(curves) >= 256:
                     raise ValueError("Too many Filmora transform curves")
-                data = object_string(row.get("keyFrame", {}).get("parameter"))
+                parameter = row.get("keyFrame", {}).get("parameter")
+                data = object_string(parameter)
+                # Validate once with the strict parser; then preserve the original
+                # decimal number tokens rather than round-tripping binary floats.
+                precise = json.loads(parameter, parse_float=Decimal)
                 keys = data.get("keyframeSets")
                 if not isinstance(keys, list) or len(keys) > 4096:
                     raise ValueError("Invalid or oversized Filmora transform keyframes")
@@ -369,6 +376,11 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
                     raise ValueError("Invalid Filmora transform keyframe")
                 curves.append({"name": row.get("name"), "version": data.get("Version"),
                                "parameter_type": data.get("ParameterType"),
+                               "parameter_sha256": sha256(parameter.encode("utf-8")).hexdigest(),
+                               "exact_numeric_keys": [{k: str(v) for k, v in key.items()
+                                                       if k in allowed - {"Interpolation"}
+                                                       and (type(v) is int or isinstance(v, Decimal))}
+                                                      for key in precise["keyframeSets"]],
                                "keys": [{k: v for k, v in key.items() if k in allowed and scalar(v)}
                                         for key in keys],
                                "other_key_fields": sorted({k for key in keys for k in key if k not in allowed})})

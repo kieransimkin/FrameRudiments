@@ -494,3 +494,98 @@ def test_neutral_same_aspect_fit_candidate_is_bound_to_declared_source_size(tmp_
     from framerudiments.video_clip import VideoPlacement
     with pytest.raises(ValueError, match="declared import evidence"):
         VideoPlacement.from_spec(plan.project["layers"][0]["geometry"], (32, 32), (32, 32))
+
+
+def test_exact_video_curve_hermite_and_original_clock():
+    from fractions import Fraction
+    from types import SimpleNamespace
+    from framerudiments.keyframes import ExactEnvelope, exact_rational
+    from framerudiments.video_clip import VideoGeometryAnimation, VideoPlacement, ClipClock
+
+    spec = {"keys": [{"time": "1/60", "value": "3/4", "ease": "hermite", "out_tangent": "1/2"},
+                     {"time": "61/60", "value": "5/4", "in_tangent": "1/2"}]}
+    curve = ExactEnvelope.from_spec(spec, minimum=0, maximum=2)
+    assert curve.sample(Fraction(31, 60)) == 1
+    assert curve.sample(Fraction(0)) == Fraction(3, 4)
+    assert curve.sample(Fraction(2)) == Fraction(5, 4)
+    assert curve.document()["keys"][0]["time"] == "1/60"
+    assert exact_rational(1e-7, "beat") == Fraction(1, 10**7)
+    animation = VideoGeometryAnimation.from_spec({"clock": "clip", "channels": {"scale_x": spec}})
+    clock = ClipClock(10_000_000, 23, 20_000_023, 500, 20_000_500)
+    media_time = clock.source_begin + Fraction(31, 60)
+    ctx = SimpleNamespace(beat=2.5)
+    assert animation.sample_time(clock, media_time, ctx) == Fraction(31, 60)
+    for basis, expected in (("source", media_time), ("timeline", clock.begin + Fraction(31, 60)),
+                            ("beat", Fraction(5, 2))):
+        other = VideoGeometryAnimation.from_spec({"clock": basis, "channels": {"scale_x": spec}})
+        assert other.sample_time(clock, media_time, ctx) == expected
+    base = VideoPlacement.from_spec({"fit": "exact", "scale": [2, 3]}, (16, 16), (16, 16))
+    assert animation.sample(base, Fraction(31, 60)).scale == (1, 3)
+
+
+def test_exact_curve_rejects_unsafe_or_ambiguous_segments():
+    from framerudiments.keyframes import ExactEnvelope, exact_rational
+
+    for spec in (
+        {"keys": [{"time": 0, "value": 0, "ease": "hermite"}, {"time": 1, "value": 1}]},
+        {"keys": [{"time": 0, "value": 0, "ease": "hermite", "out_tangent": -3},
+                  {"time": 1, "value": 1, "in_tangent": 0}]},
+        {"keys": [{"time": 0, "value": 0, "out_tangent": 1}, {"time": 1, "value": 1}]},
+        {"keys": [{"time": 0, "value": 0}, {"time": 0, "value": 1}]},
+    ):
+        with pytest.raises(ValueError):
+            ExactEnvelope.from_spec(spec, minimum=0, maximum=1)
+    with pytest.raises(ValueError):
+        exact_rational("1e500000000", "time")
+
+
+def test_video_animation_changes_geometry_on_repeated_source_frame(tmp_path):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers import pin
+
+    try:
+        ffmpeg, _ = binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe are required for native clip decoding")
+    video = tmp_path / "slow.mkv"
+    rgb = Image.new("RGB", (32, 32), "red").tobytes() * 3
+    subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "32x32", "-r", "5", "-i", "pipe:0", "-c:v", "ffv1",
+                    "-threads", "1", str(video)], input=rgb, check=True, timeout=30)
+    original, media = fixture(tmp_path)
+    plan = importer_for(original).compile(original, media)
+    plan.project["layers"] = [{"id": "animated", "type": "video-clip", "asset": pin(video),
+                               "ticks_per_second": 10_000_000, "timeline_start": 0, "timeline_end": 800000,
+                               "source_in": 0, "source_out": 800000,
+                               "geometry": {"fit": "exact", "animation": {"clock": "clip", "channels": {
+                                   "offset_x": {"keys": [{"time": "0", "value": 0}, {"time": "1/25", "value": 8}]}}}}}]
+    output = tmp_path / "animated"
+    publish(plan, output)
+    for cache in (False, None):
+        comp = Compositor(Project.load(output / "project.json"), layer_cache=cache)
+        try:
+            for index, expected in ((0, (0, 0, 32, 32)), (1, (8, 0, 32, 32)), (0, (0, 0, 32, 32))):
+                image = comp.frame(index)[0]
+                assert image.getpixel((0, 0))[:3] == ((0, 0, 0) if index else (255, 0, 0))
+                image.close()
+                report = comp.frame_reports()["animated"]
+                assert report["source_frame"] == 0 and tuple(report["visible_bounds"]) == expected
+                assert report["animation_time"] == ("1/25" if index else "0")
+            assert comp.layers[0].reader.stats["launches"] == 1
+        finally:
+            comp.close()
+
+
+def test_audit_retains_decimal_keyframe_tokens():
+    from framerudiments.project_importers.filmora_metadata import geometry_evidence
+
+    parameter = '{"Version":3,"keyframeSets":[{"_time":0.01666670,"_value":72.51000214,"_rightDerivative":44.35774592}]}'
+    clip = {"effectChainList": [{"effectList": [{"id": "video/effect/transform", "paramMapList": [
+        {"name": "Scale_x", "keyFrame": {"parameter": parameter}}]}]}]}
+    audit = geometry_evidence(clip, (1280, 720), (3840, 2160), {})
+    curve = audit["transforms"][0]["curves"][0]
+    assert curve["exact_numeric_keys"] == [
+        {"_time": "0.01666670", "_value": "72.51000214", "_rightDerivative": "44.35774592"}]
