@@ -214,10 +214,43 @@ An explicit native contain-black candidate preserving source alpha was
 rendered in memory at 320x180 and compared with the actual 1s reference
 frame (mean absolute RGB error 2.953; entire canvas opaque). Source and
 transformed tile were released on leaving the interval. The residual
-difference, numeric PIP enum and basic effect defaults still require
-reference mapping; it is not a lossless parity result. Native stills
+difference, numeric PIP enum and exact Basic-default pixel semantics still require
+reference qualification; it is not a lossless parity result. Native stills
 permit explicit opaque-RGB interpretation for controlled comparisons,
 but default to preserving source alpha, not assuming an editor override.
+
+The visual importer recognizes only an exact observed Basic-default
+candidate: ordered unparameterized `crop-pan-zoom`, followed by `transform`
+with the stored integer default `dwValue=1186339` and
+`EnableTransform=1`. Both effect identifiers, type, nonplaceholder state,
+known version/enable userdata bytes, GUID padding and absence of keyframes
+must match. Other chains must be recognized and empty. A known disabled
+visual-metadata profile additionally checks the stored zero-status
+denoise/stabilization settings, inactive AI-effect payloads, declared sizes,
+known userdata flags and exact timeline identity. It never follows embedded
+OriginPath strings or silently discards arbitrary binary data. Unknown
+keys, active parameters, other effects and animated transforms remain
+blockers for this narrow compiler profile.
+
+Real-project coverage: 4 of 37 and 129 of 302 plain visual clips match
+the default-only Basic-chain shape; 4 and 111 respectively also pass the
+strict visual metadata profile. These counts do not qualify every other
+component of those clips. The inventory reports independent component
+candidate counts and records payload hashes in the import receipt. For
+numeric PIP token 0, `--numeric-zero-normal` is an explicit candidate
+override only, supported by the first private cover-reference observation;
+the default remains to reject unknown numeric blend enums.
+
+A controlled local isolated preview used the actual first cover clip's
+complete selected effect and metadata payload, exact original virtual
+source clock, actual pinned PNG and the original resource declaration
+inside a minimal project with a silent placeholder audio track. With
+explicit contain-black, numeric-zero-to-normal and a 320x180 canvas, it
+compiled and rendered the expected output frame 60 at source time 3601s.
+The original full project, source media, other tracks and actual audio
+were not modified or replaced. The native candidate and the full Filmora
+export remain distinct until a lossless editor reference confirms parity.
+
 
 Native video clips now support source chroma key before animation and
 alpha-aware backdrop blending by reusing the existing effect-graph
