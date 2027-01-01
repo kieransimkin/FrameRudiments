@@ -820,3 +820,25 @@ Vendor kernel, colour handling and radius units are unverified.
 RGB Split channel offsets and Chromatic Aberration Fade additionally
 accept typed exact source-clock curves. Interpolation-15 and unknown
 additional radial parameters remain blocked, not treated as linear.
+
+
+### Exact subtitle cue extraction
+
+Filmora type-22 subtitleSource encodes version-1 cue items, style
+templates and animation templates. Inspection now reports exact
+10-million-tick source and projected parent intervals after intersecting
+the clip trim, cue layer and template references, content/source hashes
+and overlap counts, without exposing cue text. Explicit local
+`extract-subtitles PROJECT.wfp --output NEW.json` preserves original
+cue text (including whitespace), styles and animation templates in a
+versioned JSON document, and refuses to overwrite existing files.
+Malformed or dangling cue template relationships block extraction.
+No template typography, font size, layout or animation parity is inferred.
+
+Actual metadata: Dmitri has three type-22 tracks containing 29, 127 and
+3 cues (159 total, all visible and no same-lane overlaps). Lost Girls
+has no such records. The 83 type-8 media-less visual occurrences have
+Effect-chain IDs rather than subtitleSource; inspect inventories them
+separately as effect-only candidates, not as text titles or proven
+adjustment layer semantics. Their 3,600-second authored source offsets
+are retained rather than normalized speculatively.

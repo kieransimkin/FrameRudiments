@@ -2846,3 +2846,77 @@ def test_filmora_chromatic_fade_exact_curve():
     stack=ClipOpticalStack([native],(32,32))
     sampled,times=stack.sample(ClipClock(1000,0,80,0,80),Fraction(1,50),SimpleNamespace())
     assert times==["1/50"] and sampled[0]["optic_mix"]==.5
+
+def subtitle_clip():
+    source={"Version":1,"Start":0,"End":1000000,"Layout":{"Angle":0},
+        "Templates":{"Base":{"Text":"sample style","TextData":[{"Basic":{"FontName":"Explicit font"}}]}},
+        "AniTemplates":{"Base":{"effectList":[]}},"Items":[
+            {"Start":0,"End":200000,"Content":"before trim","Layer":0,"Template":"Base","AniTemplate":"Base","UserData":"same"},
+            {"Start":100000,"End":500000,"Content":"  exact  text\nline 2  ","Layer":0,"Template":"Base","AniTemplate":"Base","UserData":"same"},
+            {"Start":400000,"End":1000000,"Content":"second lane","Layer":1,"Template":"Base","AniTemplate":"Base","UserData":"same"},
+            {"Start":900000,"End":1000000,"Content":"after trim","Layer":0,"Template":"Base","AniTemplate":"Base","UserData":"same"}]}
+    return {"type":22,"thisUId":"subtitle-fixture","tlBegin":100000,"tlEnd":700000,
+        "inPoint":200000,"outPoint":800000,"subtitleSource":json.dumps(source),"effectChainList":[]}
+
+
+def test_filmora_subtitle_exact_trim_and_text_privacy(tmp_path,capsys):
+    from framerudiments.project_importers.filmora_subtitles import subtitle_source
+    from framerudiments.project_importers.__main__ import main
+    original,media=fixture(tmp_path)
+    source=tmp_path/"subtitles.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"].append(subtitle_clip())
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"].append({
+                    "type":8,"tlBegin":0,"tlEnd":200000,"inPoint":36000000000,"outPoint":36000200000,
+                    "effectChainList":[{"name":"Effect","effectList":[{"id":"test-effect"}]}]})
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    row=subtitle_source(subtitle_clip())
+    assert row["cue_count"]==4 and row["visible_cue_count"]==2
+    assert row["same_lane_overlap_count"]==1
+    assert [x["timeline_ticks"] for x in row["cues"]]==[None,[100000,400000],[300000,700000],None]
+    assert "exact  text" not in json.dumps(row)
+    inv=importer_for(source).inspect(source).inventory["subtitle_inventory"]
+    assert inv["subtitle_track_count"]==1 and inv["effect_only_clip_count"]==1 and inv["cue_count"]==4
+    assert "sample style" not in json.dumps(inv)
+    out=tmp_path/"subtitles.json"
+    assert main(["extract-subtitles",str(source),"--output",str(out)])==0
+    receipt=json.loads(capsys.readouterr().out)
+    assert receipt["cue_count"]==4 and receipt["output_parity"]=="unverified"
+    exported=json.loads(out.read_text(encoding="utf-8"))
+    assert exported["tracks"][0]["cues"][1]["text"]=="  exact  text\nline 2  "
+    assert exported["tracks"][0]["source_templates"]["Base"]["Text"]=="sample style"
+    original_bytes=out.read_bytes()
+    assert main(["extract-subtitles",str(source),"--output",str(out)])==2
+    assert out.read_bytes()==original_bytes
+    assert importer_for(source).compile(source,media).blockers
+
+
+@pytest.mark.parametrize("variant",["unknown_template","outside","bad_start","bool_layer","version","duplicate_json"])
+def test_filmora_subtitle_refuses_unsupported_schema(variant):
+    from framerudiments.project_importers.filmora_subtitles import subtitle_source,subtitle_inventory
+    clip=subtitle_clip()
+    d=json.loads(clip["subtitleSource"])
+    if variant=="unknown_template":
+        d["Items"][0]["Template"]="missing"
+    elif variant=="outside":
+        d["Items"][0]["End"]=1000001
+    elif variant=="bad_start":
+        d["Items"][0]["Start"]=-1
+    elif variant=="bool_layer":
+        d["Items"][0]["Layer"]=True
+    elif variant=="version":
+        d["Version"]=2
+    clip["subtitleSource"]=json.dumps(d)
+    if variant=="duplicate_json":
+        clip["subtitleSource"]=clip["subtitleSource"][:-1]+',"Version":1}'
+    with pytest.raises(ValueError):
+        subtitle_source(clip)
+    timelines=[{"timelineId":1,"trackInfos":[{"trackType":1,"clipList":[clip]}]}]
+    assert subtitle_inventory(timelines)["tracks"][0]["status"]=="blocked"
+    with pytest.raises(ValueError):
+        subtitle_inventory(timelines,include_content=True)

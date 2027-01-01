@@ -19,10 +19,12 @@ def main(argv=None):
     mix = commands.add_parser("mix-audio")
     mix.add_argument("manifest", type=Path)
     mix.add_argument("--output", required=True, type=Path)
-    for name in ("inspect", "convert", "audit-media", "audit-reference", "audit-clip", "audit-audio", "audit-stack", "audit-still"):
+    for name in ("inspect", "convert", "audit-media", "audit-reference", "audit-clip", "audit-audio", "audit-stack", "audit-still", "extract-subtitles"):
         cmd = commands.add_parser(name)
         cmd.add_argument("source", type=Path)
         cmd.add_argument("--editor", choices=sorted(registry()))
+        if name == "extract-subtitles":
+            cmd.add_argument("--output",required=True,type=Path)
         if name == "audit-media":
             cmd.add_argument("--media-root", required=True, action="append", type=Path)
             cmd.add_argument("--relocate", nargs=2, action="append", default=[], metavar=("OLD", "NEW"))
@@ -108,6 +110,16 @@ def main(argv=None):
             adapter = importer_for(args.source, args.editor)
             if args.command == "inspect":
                 result = report(adapter.inspect(args.source))
+            elif args.command == "extract-subtitles":
+                if adapter.name!="filmora":
+                    raise ValueError("This editor has no subtitle extraction adapter")
+                extraction=adapter.extract_subtitles(args.source)
+                with args.output.open("x",encoding="utf-8") as stream:
+                    json.dump(extraction,stream,ensure_ascii=False,indent=2,allow_nan=False)
+                    stream.write("\n")
+                result={"editor":adapter.name,"source_sha256":extraction["source_sha256"],
+                        "subtitle_track_count":extraction["subtitle_track_count"],"cue_count":extraction["cue_count"],
+                        "output":str(args.output),"output_parity":"unverified"}
             elif args.command == "audit-stack":
                 if adapter.name != "filmora":
                     raise ValueError("This adapter does not support stack audit")
