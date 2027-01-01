@@ -16,15 +16,24 @@ never marks a candidate as parity-qualified. Adapters must not create
 editor-specific parallel renderers. Extend native graph operations where
 a faithful mapping is missing.
 
-## Filmora (initial experimental module)
+## Filmora (experimental module)
 
-Filmora WFP projects are ZIP containers. For the observed 15.6.4/15.7.11
+Filmora WFP projects are ZIP containers. For the observed 15.4.2/15.6.4/15.7.11
 layout, read ProjectFolder/project_info.json, follow timeline_mediaId to
 ProjectFolder/Medias/<id>/timeline.wesproj, and inventory timelineInfos,
-trackInfos, clipList and their edit fields. Observed timeline values are
-100 ns ticks. Do not concatenate duplicate standalone timeline definitions.
+trackInfos, clipList and their edit fields. Real 15.4.2 projects use brace-wrapped
+UUIDs as archive routing identifiers; accept only safe tokens or an exact UUID,
+never traversal or arbitrary member paths. Observed timeline values are 100 ns
+ticks. The inventory retains ordered track and clip references, the current
+and nested timeline IDs, exact rational clock values, stream selectors, resource
+UUIDs, effect ID inventories and transition placements without concatenating
+nested definitions or treating unknown/default effects as neutral. It distinguishes
+exact frame boundaries, one-tick serialization rounding and genuine off-grid
+boundaries; the latter are not silently snapped. Source trims are reported
+against the timeline grid for diagnosis only, not a claim about source PTS.
+Audio timeline endpoints also retain their rational project sample positions.
 The importer does not extract ZIP entries, execute contents, download assets,
-follow project-authored paths or mutate source files.
+follow project-authored paths outside explicit media roots or mutate source files.
 
 The initial native candidate is intentionally narrow: one flat timeline,
 integer FPS, exact frame-aligned cuts between nonoverlapping full-canvas RGB
@@ -33,7 +42,12 @@ UUIDs must be explicitly mapped to local files. Unknown timeline, track or
 clip fields and nonempty effect chains block compilation; even default
 Filmora effect chains need an evidence-backed neutral mapping. Consequently
 ordinary real Filmora projects may be inspectable but not yet convertible.
-No real Filmora project or reference render has been qualified by this patch.
+Two private, operator-selected Filmora 15.4.2 projects were inspected locally:
+25 timelines / 173 tracks / 497 clips (including nested clips), and one timeline /
+28 tracks / 42 clips. All referenced resource UUIDs were present in the timeline
+resource catalog. Both are blocked for exact native conversion by unsupported
+features; neither project nor its source media is included in the repository.
+No real Filmora reference render has been qualified.
 WFP bundles, legacy WVE, fractional native FPS, embedded media extraction,
 video clip trims, audio mixing, transforms, keyframes, transitions, titles,
 nested timelines, masks and proprietary effects are not yet supported.
@@ -50,9 +64,29 @@ when relocating. All generated projects are candidates, not parity receipts.
 ```sh
 framerudiments-import list
 framerudiments-import inspect my-edit.wfp
+framerudiments-import audit-media my-edit.wfp --media-root /approved/assets
+framerudiments-import audit-media my-edit.wfp --media-root /approved/assets \
+  --relocate /old/project /approved/assets
+framerudiments-import audit-reference my-edit.wfp --reference original-export.mp4
 framerudiments-import convert my-edit.wfp --media-map media.json --output imported
 framerudiments render imported/project.json --output rendered
 ```
+
+Media audit produces candidate paths and byte sizes, not media-identity or
+conversion approval. Explicit old-to-new directory mappings support moved
+projects; both direct and relocated paths must stay inside the operator's
+approved roots after resolving symlinks. Windows file URIs (including exactly
+scoped UNC roots) are supported; unauthorized hosts, traversal, ambiguous
+matches and missing files remain unresolved. It never recursively scans a drive,
+hashes large media, opens unapproved paths, or downloads substitutes.
+
+Reference audit uses an installed FFprobe executable (`--ffprobe` if needed),
+reads local stream metadata including the declared frame count, duration/time
+base, average rate, canvas, sample rate and color signalling, and compares them
+with the project's exact rational duration. It emits metadata-only evidence and
+always retains `output_parity: unverified`. A declared frame count is not a
+decoded frame count; export sample rate may differ from project settings. No
+lossy correction, decode, media duplication or output rendering is performed.
 
 The media map is an operator-authored JSON object mapping Filmora source
 UUIDs (from inspection) to actual local paths. Relative paths resolve against
@@ -113,7 +147,10 @@ not exact decoded parity.
 - [Native project format](project-format.md), [timeline interchange](timeline-interchange-m13.md),
   [video I/O](video-io-m11-4.md): existing native constraints and reuse points.
 
-Tests use synthetic WFP-shaped metadata and native composition; they are not
-Filmora-generated goldens. Run the focused tests through the repository
+Regression tests use synthetic WFP metadata, including real-format UUID routing,
+clock and track graphs, local-root/relocation boundary checks, reference clock
+mismatches and native composition. They are not Filmora-generated goldens.
+The two private real-project inspections and reference metadata audits are
+separate local evidence, not exact render parity. Run the focused tests through the repository
 Invoke-Tests.ps1 wrapper and qualify against real fixtures before describing
 the importer as production-compatible.

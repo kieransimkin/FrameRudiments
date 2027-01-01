@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+from subprocess import TimeoutExpired
 import wave
 from zipfile import BadZipFile
 
@@ -15,10 +16,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
-    for name in ("inspect", "convert"):
+    for name in ("inspect", "convert", "audit-media", "audit-reference"):
         cmd = commands.add_parser(name)
         cmd.add_argument("source", type=Path)
         cmd.add_argument("--editor", choices=sorted(registry()))
+        if name == "audit-media":
+            cmd.add_argument("--media-root", required=True, action="append", type=Path)
+            cmd.add_argument("--relocate", nargs=2, action="append", default=[], metavar=("OLD", "NEW"))
+        if name == "audit-reference":
+            cmd.add_argument("--reference", required=True, type=Path)
+            cmd.add_argument("--ffprobe", default="ffprobe")
         if name == "convert":
             cmd.add_argument("--media-map", required=True, type=Path)
             cmd.add_argument("--output", required=True, type=Path)
@@ -38,6 +45,18 @@ def main(argv=None):
             adapter = importer_for(args.source, args.editor)
             if args.command == "inspect":
                 result = report(adapter.inspect(args.source))
+            elif args.command == "audit-reference":
+                from .reference import audit_reference, reference_metadata
+                plan = adapter.inspect(args.source)
+                result = audit_reference(plan.inventory, reference_metadata(args.reference, args.ffprobe))
+                result.update({"editor": adapter.name, "source_sha256": plan.source_sha256})
+            elif args.command == "audit-media":
+                if adapter.name != "filmora":
+                    raise ValueError("This adapter does not support media audit")
+                from .filmora_metadata import media_candidates
+                plan = adapter.inspect(args.source)
+                result = {"editor": adapter.name, "source_sha256": plan.source_sha256,
+                          "status": "proposals-only", "media": media_candidates(plan.inventory, args.media_root, args.relocate)}
             else:
                 mapping = read_json(args.media_map)
                 if not isinstance(mapping, dict) or any(not isinstance(v, str) for v in mapping.values()):
@@ -49,7 +68,7 @@ def main(argv=None):
         return 2 if (args.command == "convert" and result["blockers"]
                      or args.command == "compare" and result["status"] != "exact-decoded-match") else 0
     except (ValueError, OSError, RuntimeError, TypeError, KeyError, ZeroDivisionError,
-            BadZipFile, wave.Error, EOFError) as exc:
+            BadZipFile, wave.Error, EOFError, TimeoutExpired) as exc:
         print(f"FrameRudiments project import: {exc}", file=sys.stderr)
         return 2
 
