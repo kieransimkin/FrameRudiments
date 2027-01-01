@@ -516,3 +516,20 @@ boundary, not a native shader. Smooth Transition declares two image
 endpoints; an explicit native strong edge-mesh comparison is available,
 not a reproduction of generated hair motion. Neither calls external
 services, transfers images, nor claims vendor output parity.
+
+### Core and plugin descriptors; reference-only effects
+
+The installed four chroma plugin variants now expose native RGB24
+chroma-key comparisons, using the same mapping as source-clip import.
+The packed V2/V3 unselected colour sentinel requires explicit RGB input;
+legacy offset and unverified mode/shadow transfer functions are not
+guessed. Core LogRestoration and the LUT plugin require an exact local,
+hash-pinned LUT and declared encoding; AlphaTransition requires an
+explicit source matte. These are native component comparisons, not
+proprietary shader pixel equivalence.
+
+The six opaque video shaders (Aibao, AmPlash, Baltan, DelayGrab, Sequence 1
+and 2), fade2 and audio_dealiasing are identity-checked and labelled
+reference-required rather than counted as native coverage. Their
+metadata contains insufficient render semantics or media to reproduce
+their behavior; actual controlled Filmora reference renders are needed.
