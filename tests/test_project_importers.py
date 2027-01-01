@@ -3848,3 +3848,75 @@ def test_centered_dissolve_requires_exact_adjacent_clips(variant):
         rows[1]=(1200000,1600000,0,1,{"type":"image-clip"})
     with pytest.raises(ValueError):
         group_centered_dissolves(rows,{(0,0):candidate},(32,32),10_000_000)
+
+
+def audio_transition_fixture(begin,end,pre=True):
+    import base64
+    data={3:b"{5529E59B-26CF-4e3b-B3A9-C65C5E08D269}".ljust(64,b"\0"),8:(1 if pre else 2).to_bytes(4,"little")}
+    return {"display":"audio fade","id":"audio/blender/transition-fade","virtualTransitionId":"audio/blender/transition-fade",
+            "type":5,"placeholder":False,"placeholderStatus":0,"includeTrimFrames":False,
+            "thisUId":"0a8a5770-13f1-4ddc-bb61-9e7d75dce606","tlBegin":begin,"tlEnd":end,
+            "userData":[{"key":k,"size":len(v),"data":base64.b64encode(v).decode()} for k,v in data.items()]}
+
+
+def test_filmora_audio_edge_transition_exact_native_samples(tmp_path,capsys):
+    from fractions import Fraction
+    from framerudiments.project_importers.__main__ import main
+    from framerudiments.project_importers.filmora_audio_effects import PROFILE,EDGE_PROFILE
+    from test_audio_mix import read32
+    original,media=fixture(tmp_path)
+    wav(media["sound"],1000)
+    source=tmp_path/"audio-edges.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                clip=doc["timelineInfos"][0]["trackInfos"][1]["clipList"][0]
+                clip.update(preTransition=audio_transition_fixture(0,200001),postTransition=audio_transition_fixture(600000,800000,False))
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media).blockers
+    assert adapter.compile(source,media,audio_effects_profile=PROFILE).blockers
+    plan=adapter.compile(source,media,audio_effects_profile=EDGE_PROFILE)
+    assert not plan.blockers,plan.blockers
+    stages=plan.audio_mix["clips"][0]["effect_graph"]["nodes"]
+    assert [n["animation"]["clock"] for n in stages]==["timeline","timeline"]
+    assert stages[0]["animation"]["keys"][1]["time"]=="200001/10000000"
+    assert plan.inventory["project_profile_candidate"]["audio_effects"][0]["controls"][0]["exact_samples"][1]=="600003/625"
+    media_map=tmp_path/"media.json"
+    media_map.write_text(json.dumps({k:str(v) for k,v in media.items()}),encoding="utf-8")
+    out=tmp_path/"audio-edge-output"
+    assert main(["convert",str(source),"--media-map",str(media_map),"--output",str(out),"--audio-effects-profile",EDGE_PROFILE])==0
+    capsys.readouterr()
+    pcm=read32(out/"audio-mix.wav")
+    assert len(pcm)==3840
+    def scaled(factor):
+        value=(1000<<16)*factor
+        return (2*value.numerator+value.denominator)//(2*value.denominator)
+    assert pcm[0]==0 and pcm[480]==scaled(Fraction(100000,200001))
+    assert pcm[960]==scaled(Fraction(200000,200001)) and pcm[961]==1000<<16
+    assert pcm[2880]==1000<<16 and pcm[3360]==500<<16
+    assert pcm[-1]==scaled(Fraction(1,960))
+
+
+@pytest.mark.parametrize("variant",["centered","trim","marker","direction","overlap","missing-key"])
+def test_filmora_audio_edge_fade_rejects_unmapped_metadata(variant):
+    from framerudiments.project_importers.filmora_audio_transitions import EDGE_PROFILE,audio_edge_stages
+    q=audio_transition_fixture(0,500000)
+    clip={"tlBegin":0,"tlEnd":800000,"preTransition":q}
+    if variant=="centered":
+        q["tlBegin"]=-1
+    elif variant=="trim":
+        q["includeTrimFrames"]=True
+    elif variant=="marker":
+        q["userData"][0]["data"]="AAAA"
+    elif variant=="direction":
+        q["userData"][1]["data"]="AwAAAA=="
+    elif variant=="overlap":
+        clip["postTransition"]=audio_transition_fixture(400000,800000,False)
+    else:
+        q.pop("userData")
+    with pytest.raises(ValueError):
+        audio_edge_stages(clip,EDGE_PROFILE)
