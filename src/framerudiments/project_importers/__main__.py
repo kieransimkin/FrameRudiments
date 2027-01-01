@@ -16,6 +16,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
+    decoded = commands.add_parser("prepare-audio-source")
+    decoded.add_argument("source",type=Path)
+    decoded.add_argument("--output",required=True,type=Path)
+    decoded.add_argument("--stream-index",required=True,type=int)
+    decoded.add_argument("--ffmpeg",default="ffmpeg")
+    decoded.add_argument("--ffprobe",default="ffprobe")
+    decoded.add_argument("--max-bytes",type=int,default=256*1024**2)
     mix = commands.add_parser("mix-audio")
     mix.add_argument("manifest", type=Path)
     mix.add_argument("--output", required=True, type=Path)
@@ -65,6 +72,8 @@ def main(argv=None):
             from .filmora_audio_layout import PROFILE as AUDIO_LAYOUT_PROFILE
             cmd.add_argument("--audio-layout-profile",choices=(AUDIO_LAYOUT_PROFILE,),
                              help="Explicit observed mono duplication and float32 quantization candidate")
+            cmd.add_argument("--audio-stream-map",type=Path,
+                             help="Explicit original source UUID/Filmora streamId to prepared decode receipt bindings")
             cmd.add_argument("--retime-profile",choices=RETIME_PROFILES,help="Explicit affine visual offset candidate and direction")
             cmd.add_argument("--adjustment-profile",choices=(ADJUSTMENT_PROFILE,),help="Explicit type-8 backdrop optical candidate")
             cmd.add_argument("--subtitle-style-map",type=Path,help="Explicit hash-bound native lyric styles with pinned fonts")
@@ -112,6 +121,11 @@ def main(argv=None):
     try:
         if args.command == "list":
             result = {name: list(adapter.extensions) for name, adapter in registry().items()}
+        elif args.command == "prepare-audio-source":
+            from ..audio_decode import prepare_decoded_audio
+            receipt,path=prepare_decoded_audio(args.source,args.output,stream_index=args.stream_index,
+                ffmpeg=args.ffmpeg,ffprobe=args.ffprobe,max_bytes=args.max_bytes)
+            result={**receipt,"receipt_path":str(path)}
         elif args.command == "mix-audio":
             from ..audio_mix import render_mix
             receipt, path = render_mix(read_json(args.manifest), args.output, base=args.manifest.resolve().parent)
@@ -172,7 +186,7 @@ def main(argv=None):
                 if (args.visual_track_order is not None or args.still_fit is not None or args.numeric_zero_normal
                         or args.audio_tail_silence or args.omit_muted_audio or args.transform_profile is not None
                         or args.chroma_profile is not None or args.color_profile is not None
-                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None or args.frame_grid_reference is not None or args.nested_profile is not None or args.nested_track_order is not None or args.compound_background_profile is not None or args.subtitle_style_map is not None or args.adjustment_profile is not None or args.retime_profile is not None or args.audio_retime_profile is not None or args.audio_grid_profile is not None or args.audio_effects_profile is not None or args.audio_layout_profile is not None):
+                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None or args.frame_grid_reference is not None or args.nested_profile is not None or args.nested_track_order is not None or args.compound_background_profile is not None or args.subtitle_style_map is not None or args.adjustment_profile is not None or args.retime_profile is not None or args.audio_retime_profile is not None or args.audio_grid_profile is not None or args.audio_effects_profile is not None or args.audio_layout_profile is not None or args.audio_stream_map is not None):
                     if adapter.name != "filmora":
                         raise ValueError("This adapter does not support explicit Filmora fit or track order")
                     if args.nested_profile is not None:
@@ -189,6 +203,8 @@ def main(argv=None):
                         options["audio_effects_profile"]=args.audio_effects_profile
                     if args.audio_layout_profile is not None:
                         options["audio_layout_profile"]=args.audio_layout_profile
+                    if args.audio_stream_map is not None:
+                        options["audio_stream_map"]=args.audio_stream_map
                     if args.retime_profile is not None:
                         options["retime_profile"]=args.retime_profile
                     if args.adjustment_profile is not None:

@@ -961,3 +961,52 @@ The latter is eligible for native mono duplication and explicit float
 quantization; authored dB attenuation is separately mapped by the volume
 profile. The native PCM output tests use synthetic source samples and do
 not establish Filmora channel-law or complete export parity.
+
+### Explicit embedded audio stream preparation
+
+First prepare an **authorized local** MP4/MOV/MKV/WebM stream, choosing
+the absolute audio stream index reported by FFprobe (not an inferred
+Filmora stream ID). This produces one reusable float32 WAV and its
+checksum-bound decode receipt in a new directory:
+
+```powershell
+framerudiments-import prepare-audio-source source.mkv --stream-index 2 --output selected-audio
+```
+
+The selected stream's native sample rate and channel layout are preserved.
+No other streams are decoded. The decoder version, original SHA-256,
+selected stream metadata (including start/duration when available),
+decoded SHA-256 and actual sample count are recorded. The sample clock
+starts at the first emitted sample; no implicit timestamp gap repair or
+vendor-resampler equivalence is asserted. Disk preflight, a bounded
+output size (default 256 MiB, maximum 1 GiB), timeout and exact header
+readback apply. IEEE-float WAVE_FORMAT_EXTENSIBLE with standard mono/stereo
+mask is recognized by the shared native reader. Retain the prepared WAV
+and receipt for reuse rather than decoding per occurrence.
+
+Supply an explicit `--audio-stream-map` JSON file alongside the normal
+`--media-map` (which still points to the original container), with
+`--audio-layout-profile observed-pcm-mono-float-v1`:
+
+```json
+{
+  "schema": "framerudiments.filmora-audio-stream-map.v1",
+  "bindings": [{
+    "source_uuid": "SOURCE-UUID",
+    "filmora_stream_id": 1,
+    "container_stream_index": 2,
+    "decode_receipt": {"path": "selected-audio/decode.json", "sha256": "<actual receipt SHA-256>"}
+  }]
+}
+```
+
+Root ordinary audio clips resolve only their explicit matching binding.
+Where Filmora declares source sample rate/channels, the decoded header
+must agree. The original container, receipt and prepared WAV remain
+independently pinned in the native mix provenance. Unknown stream IDs,
+wrong original hashes, changed media, missing files and different
+timeline sample rates fail closed. The real project has three nominated
+unmuted embedded streams declared as 48 kHz stereo on a 44.1 kHz
+programme; an explicit native sample-rate-conversion candidate is still
+needed. No missing sources were fetched or recreated and no real
+embedded audio was decoded in this development step.

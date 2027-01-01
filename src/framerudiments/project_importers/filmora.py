@@ -434,7 +434,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None, audio_retime_profile=None, audio_grid_profile=None, audio_effects_profile=None, audio_layout_profile=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None, audio_retime_profile=None, audio_grid_profile=None, audio_effects_profile=None, audio_layout_profile=None, audio_stream_map=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -554,6 +554,17 @@ class FilmoraImporter:
         if audio_layout_profile not in (None,AUDIO_LAYOUT_PROFILE):
             return blocked("Unknown explicit audio layout profile")
         inv["audio_layout_profile_candidate"]=audio_layout_profile
+        from .filmora_audio_streams import stream_bindings,resolve_stream
+        bindings={}
+        if audio_stream_map is not None:
+            if audio_layout_profile is None:
+                return blocked("Embedded audio requires explicit native PCM layout profile")
+            try:
+                bindings=stream_bindings(audio_stream_map)
+            except (ValueError,KeyError,TypeError,OSError) as exc:
+                return blocked(f"Audio stream map blocked: {exc}")
+        stream_receipts=[]
+        resolved_streams={}
         from .filmora_adjustment import PROFILE as ADJUSTMENT_PROFILE
         if adjustment_profile not in (None,ADJUSTMENT_PROFILE) or (adjustment_profile is not None and effects_profile is None):
             return blocked("Adjustment candidate requires explicit supported optical effect profile")
@@ -644,7 +655,7 @@ class FilmoraImporter:
                                 raise ValueError("Compound occurrence has no output samples on selected grid")
                             video.append((begin,end,track_index,clip_index,layer))
                             visual_profiles[(track_index,clip_index)]={"compound":evidence}
-                        audio.extend((*entry,None) for entry in entries)
+                        audio.extend((*entry,None,None) for entry in entries)
                     except (ValueError,KeyError,TypeError,OverflowError,OSError) as exc:
                         return blocked(f"Compound sequence blocked: {exc}")
                     continue
@@ -713,8 +724,18 @@ class FilmoraImporter:
                         return blocked(f"Visual media candidate blocked: {exc}")
                     video.append((begin,end,track_index,clip_index,layer))
                 else:
+                    decode_receipt=None
                     if Path(ref["path"]).suffix.lower() != ".wav":
-                        return blocked("Neutral audio mix requires checksum-pinned PCM WAV sources")
+                        if audio_stream_map is None:
+                            return blocked("Neutral audio mix requires checksum-pinned PCM WAV sources")
+                        try:
+                            key=(source_id,clip["streamId"])
+                            if key not in resolved_streams:
+                                resolved_streams[key]=resolve_stream(bindings,source_id,clip["streamId"],ref,inv["resources"].get(source_id))
+                                stream_receipts.append(resolved_streams[key][2])
+                            ref,decode_receipt,_=resolved_streams[key]
+                        except (ValueError,KeyError,TypeError,OSError) as exc:
+                            return blocked(f"Embedded audio blocked: {exc}")
                     try:
                         tail = None
                         audio_retime=None
@@ -746,12 +767,13 @@ class FilmoraImporter:
                             audio_clock_candidate(clip,audio_retime_profile,pcm_tail_end=tail)
                     except (ValueError, KeyError, TypeError, OverflowError, wave.Error, OSError, EOFError) as exc:
                         return blocked(f"Audio clip clock blocked: {exc}")
-                    audio.append((begin,end,trim,out,ref,muted,tail is not None,audio_retime["native"] if audio_retime else None,audio_profile.get("authored_effects")))
+                    audio.append((begin,end,trim,out,ref,muted,tail is not None,audio_retime["native"] if audio_retime else None,audio_profile.get("authored_effects"),decode_receipt))
         if compound is not None:
             inv["project_profile_candidate"]["compound_occurrences"]=compound.receipts
         inv["project_profile_candidate"]["tracks"] = track_profiles
         inv["project_profile_candidate"]["excluded_tracks"] = excluded_tracks
         inv["project_profile_candidate"]["audio_clips"] = audio_profiles
+        inv["project_profile_candidate"]["audio_streams"]=stream_receipts
         inv["project_profile_candidate"]["excluded_audio_clips"] = excluded_audio
         inv["project_profile_candidate"]["audio_tail_silence"] = audio_tails
         inv["project_profile_candidate"]["excluded_frame_grid_clips"] = excluded_frame_grid
@@ -812,12 +834,12 @@ class FilmoraImporter:
             audio_mix = None
             grid_evidence=[]
             if (len(audio) == 1 and audio[0][:4] == (0, inv["duration_ticks"], 0, inv["duration_ticks"])
-                    and not audio[0][5] and audio[0][7] is None and audio[0][8] is None and whole_source):
+                    and not audio[0][5] and audio[0][7] is None and audio[0][8] is None and audio[0][9] is None and whole_source):
                 audio_doc["source"] = audio[0][4]
             else:
                 clips = []
                 effect_evidence=[]
-                for i, (begin,end,trim,out,ref,muted,tail_silence,retime,stages) in enumerate(audio):
+                for i, (begin,end,trim,out,ref,muted,tail_silence,retime,stages,decode_receipt) in enumerate(audio):
                     start,start_grid=grid_position(begin,sample_rate,audio_grid_profile)
                     stop,stop_grid=grid_position(end,sample_rate,audio_grid_profile)
                     if stop<=start:
@@ -841,7 +863,8 @@ class FilmoraImporter:
                                   "timeline_start_sample":start,"source_start_sample":source_start,
                                   "sample_count":stop-start,"mute":muted,"source_tail_silence":tail_silence,
                                   **({"retime":native_retime} if native_retime is not None else {}),
-                                  **({"effect_graph":effect_graph} if effect_graph is not None else {})})
+                                  **({"effect_graph":effect_graph} if effect_graph is not None else {}),
+                                  **({"decode_receipt":decode_receipt} if decode_receipt is not None else {})})
                     if audio_grid_profile is not None:
                         grid_evidence.append({"id":f"filmora-audio-{i}","start":start_grid,"end":stop_grid,
                                               "source":source_grid})

@@ -38,7 +38,17 @@ class FloatWav:
                 if tag == b"fmt ":
                     if fmt is not None or not 16 <= size <= 4096:
                         raise ValueError("Invalid or duplicate RIFF format chunk")
-                    fmt = struct.unpack("<HHIIHH", file.read(16))
+                    raw_fmt = file.read(size)
+                    fmt = struct.unpack_from("<HHIIHH",raw_fmt)
+                    if fmt[0]==0xfffe:
+                        # WAVE_FORMAT_EXTENSIBLE with the IEEE_FLOAT subformat,
+                        # standard mono/stereo or unspecified channel mask only.
+                        if (size<40 or struct.unpack_from("<H",raw_fmt,16)[0]<22
+                                or raw_fmt[24:40]!=bytes.fromhex("0300000000001000800000aa00389b71")
+                                or struct.unpack_from("<H",raw_fmt,18)[0]!=fmt[5]
+                                or struct.unpack_from("<I",raw_fmt,20)[0] not in (0,4 if fmt[1]==1 else 3 if fmt[1]==2 else -1)):
+                            raise ValueError("Unsupported extensible float WAV layout")
+                        fmt=(3,*fmt[1:])
                 elif tag == b"data":
                     if data is not None:
                         raise ValueError("Duplicate RIFF audio data chunk")
