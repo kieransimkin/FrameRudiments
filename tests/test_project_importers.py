@@ -1559,3 +1559,45 @@ def test_filmora_chroma_candidate_refuses_unmapped_payload(variant):
         effect["enable"] = 0
     with pytest.raises(ValueError):
         chroma_candidate(effect)
+
+
+def test_filmora_pedestal_candidate_through_native_clip(tmp_path):
+    from framerudiments.project_importers.filmora_chroma import chroma_candidate, PEDESTAL_PROFILE
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+
+    fields = chroma_clip_fields()
+    effect = fields["effectChainList"][1]["effectList"][0]
+    values = {r["name"]:r["fxParam"] for r in effect["paramList"]}
+    values["color"]["unValue"] = 0
+    values["pedestal"]["unValue"] = 50
+    with pytest.raises(ValueError,match="Nonzero"):
+        chroma_candidate(effect)
+    candidate = chroma_candidate(effect,profile=PEDESTAL_PROFILE)
+    assert candidate["native"]["matte_pedestal"] == .5
+    assert candidate["native"]["softness"] == .1
+    original, media = fixture(tmp_path)
+    with Image.new("RGB",(32,32),(20,20,20)) as image:
+        image.paste((255,255,255),(16,0,32,32))
+        image.save(media["image"])
+    source = tmp_path / "pedestal.wfp"
+    with ZipFile(original) as src, ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw = json.dumps(doc)
+            dst.writestr(name,raw)
+    plan = importer_for(source).compile(source,media,chroma_profile=PEDESTAL_PROFILE)
+    assert not plan.blockers
+    out = tmp_path / "pedestal-native"
+    publish(plan,out)
+    comp = Compositor(Project.load(out/"project.json"))
+    try:
+        with comp.frame(0)[0] as image:
+            assert 0 < image.getpixel((5,5))[0] < 20
+            assert image.getpixel((20,5))[:3] == (255,255,255)
+            assert comp.frame_reports()["filmora-clip-0"]["source_chroma_key"]["matte_pedestal"] == .5
+    finally:
+        comp.close()

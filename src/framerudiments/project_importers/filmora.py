@@ -389,8 +389,8 @@ class FilmoraImporter:
         from .filmora_transform import PROFILE
         if transform_profile not in (None, PROFILE):
             return blocked("Unknown Filmora transform candidate profile")
-        from .filmora_chroma import PROFILE as CHROMA_PROFILE
-        if chroma_profile not in (None, CHROMA_PROFILE):
+        from .filmora_chroma import PROFILES as CHROMA_PROFILES
+        if chroma_profile not in (None, *CHROMA_PROFILES):
             return blocked("Unknown Filmora chroma candidate profile")
         inv["chroma_profile_candidate"] = chroma_profile
         inv["transform_profile_candidate"] = transform_profile

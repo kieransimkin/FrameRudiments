@@ -6,6 +6,8 @@ from ..video_clip import validate_source_key
 
 CHROMA_ID = "A7B7429B-0DDA-46C0-8574-6FD16233F896"
 PROFILE = "rgb24-rms-edge"
+PEDESTAL_PROFILE = "rgb24-rms-edge-pedestal"
+PROFILES = (PROFILE, PEDESTAL_PROFILE)
 # The optional profile explicitly supplies these hypotheses for omitted slider
 # values. A fully specified disabled source payload exposed these values.
 DEFAULTS = {"tolerance": 32, "pedestal": 0, "feather": 0, "thickness": 0, "spill_suppression": 9}
@@ -13,7 +15,9 @@ LIMITS = {"color": (0, 0xffffff), "tolerance": (0, 100), "pedestal": (0, 100),
           "feather": (0, 100), "thickness": (-64, 64), "spill_suppression": (0, 100)}
 
 
-def chroma_candidate(effect):
+def chroma_candidate(effect, *, profile=PROFILE):
+    if profile not in PROFILES:
+        raise ValueError("Unknown Filmora chroma candidate profile")
     allowed = {"display", "id", "type", "thisUId", "enable", "placeholder", "placeholderStatus",
                "paramList", "paramMapList", "userData"}
     if (not isinstance(effect, dict) or set(effect) - allowed or effect.get("id") != CHROMA_ID
@@ -42,19 +46,24 @@ def chroma_candidate(effect):
                 or type(value["unValue"]) is not int or not LIMITS[name][0] <= value["unValue"] <= LIMITS[name][1]):
             raise ValueError("Unmapped Filmora chroma parameter type or range")
         params[name] = value["unValue"]
-    evidence = {"profile": PROFILE, "payload_sha256": _digest(effect), "raw_parameters": params,
+    evidence = {"profile": profile, "payload_sha256": _digest(effect), "raw_parameters": params,
                 "enabled_flag": effect.get("enable"), "status": "editor-parity-unverified"}
     if effect.get("enable") is False:
         return {**evidence, "native": None, "status": "explicit-disabled-chroma-candidate"}
     if "color" not in params:
         raise ValueError("Active Filmora chroma effect has no packed color")
     values = {**DEFAULTS, **params}
-    if values["pedestal"]:
-        raise ValueError("Nonzero Filmora chroma pedestal needs a qualified native mapping")
+    if values["pedestal"] and profile == PROFILE:
+        raise ValueError("Nonzero Filmora chroma pedestal needs a distinct native mapping candidate")
     native = {"key_color": f"#{values['color']:06x}", "key_space": "rgb",
               "tolerance": values["tolerance"] / 100, "softness": 0,
               "edge_expand": values["thickness"], "edge_feather": values["feather"],
               "despill": values["spill_suppression"] / 100}
+    if profile == PEDESTAL_PROFILE and values["pedestal"]:
+        # Formula and softness are explicit native hypotheses, not an
+        # assertion of Wondershare's unpublished offset algorithm.
+        native["matte_pedestal"] = values["pedestal"] / 100
+        native["softness"] = .1
     validate_source_key(native, (16, 16))
     return {**evidence, "native": native,
             "hypothesized_defaults": {k: v for k, v in DEFAULTS.items() if k not in params},

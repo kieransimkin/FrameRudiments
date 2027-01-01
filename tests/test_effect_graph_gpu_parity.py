@@ -97,3 +97,11 @@ def test_original_alpha_and_repeated_frame_determinism(gl):
     assert first.tobytes() == second.tobytes()
     assert first.getpixel((0,0))[3] <= 130
     assert first.tobytes() == gl.chroma_key(image,config,original_alpha=original).tobytes()
+
+
+@pytest.mark.parametrize("pedestal", [.25,.75,1])
+def test_matte_pedestal_cpu_gpu_parity(gl, pedestal):
+    image = Image.new("RGBA",(256,1))
+    image.putdata([(i,i,i,173) for i in range(256)])
+    config = {"key_color":"#000000","tolerance":0,"softness":1,"matte_pedestal":pedestal}
+    assert max(difference(chroma_key(image,config),gl.chroma_key(image,config))) <= 2

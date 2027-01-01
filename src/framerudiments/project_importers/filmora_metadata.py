@@ -556,17 +556,23 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
             if effect.get("id") == CROP_ID:
                 crops.append(crop_profile(effect))
             if effect.get("id") == "A7B7429B-0DDA-46C0-8574-6FD16233F896":
-                from .filmora_chroma import chroma_candidate
+                from .filmora_chroma import PEDESTAL_PROFILE, chroma_candidate
                 try:
                     candidate = {"candidate": chroma_candidate(effect), "status": "candidate"}
                 except (ValueError, KeyError, TypeError, OverflowError) as exc:
                     candidate = {"candidate": None, "status": str(exc)}
+                try:
+                    pedestal_candidate = {"candidate": chroma_candidate(effect, profile=PEDESTAL_PROFILE),
+                                          "status": "candidate"}
+                except (ValueError, KeyError, TypeError, OverflowError) as exc:
+                    pedestal_candidate = {"candidate": None, "status": str(exc)}
                 chroma.append({"id": effect["id"], "parameters": [
                     {"name": row.get("name"), "raw_value": row.get("fxParam", {}).get("unValue")}
                     for row in effect.get("paramList", [])
                     if scalar(row.get("name")) and scalar(row.get("fxParam", {}).get("unValue"))],
                     "animated_parameters": [row.get("name") for row in effect.get("paramMapList", [])],
-                    "status": "editor-key-distance-parity-unverified", "native_candidate": candidate})
+                    "status": "editor-key-distance-parity-unverified", "native_candidate": candidate,
+                    "pedestal_candidate": pedestal_candidate})
             if effect.get("id") != "video/effect/transform":
                 continue
             static = []

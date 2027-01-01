@@ -35,7 +35,7 @@ GENERIC_DEFAULTS = {
     'opacity': 1, 'mix': 1, 'feather': 0, 'tolerance': .1, 'softness': .1,
     'despill': 0, 'progress': 0, 'threshold': .5, 'mask_gamma': 1,
     'expand': 0, 'mask_opacity': 1, 'edge_expand': 0, 'edge_feather': 0,
-    'edge_decontaminate': 0, 'edge_radius': 3,
+    'edge_decontaminate': 0, 'edge_radius': 3, 'matte_pedestal': 0,
 }
 GENERIC_DEFAULTS.update(METEOR_DEFAULTS)
 

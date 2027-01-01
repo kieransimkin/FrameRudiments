@@ -148,10 +148,10 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
                 _default_effect(neutral, TRANSFORM_ID)
                 transform = affine_candidate(original, canvas)
         elif index > 0 and name == "BasicFollow" and chroma_profile is not None and chain["effectList"] != []:
-            from .filmora_chroma import PROFILE, chroma_candidate
-            if chroma_profile != PROFILE or not isinstance(chain["effectList"], list) or len(chain["effectList"]) != 1:
+            from .filmora_chroma import PROFILES, chroma_candidate
+            if chroma_profile not in PROFILES or not isinstance(chain["effectList"], list) or len(chain["effectList"]) != 1:
                 raise ValueError("Unknown Filmora chroma candidate or BasicFollow effect ordering")
-            chroma = chroma_candidate(chain["effectList"][0])
+            chroma = chroma_candidate(chain["effectList"][0], profile=chroma_profile)
         elif index > 0 and name in {"Effect", "Color", "BasicFollow", "Mask", "_wes_hold_effectchain_"}:
             if chain["effectList"] != []:
                 raise ValueError("Nonempty other effect chain requires mapping")

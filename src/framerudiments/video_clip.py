@@ -241,7 +241,7 @@ def validate_source_key(config, source_size):
     from PIL import ImageColor
 
     fields(config, {"key_color", "key_colors", "key_space", "tolerance", "softness", "despill",
-                    "edge_decontaminate", "edge_expand", "edge_feather", "edge_radius"}, "video chroma key")
+                    "edge_decontaminate", "edge_expand", "edge_feather", "edge_radius", "matte_pedestal"}, "video chroma key")
     if not ({"tolerance", "softness"} <= set(config)
             and ("key_color" in config or isinstance(config.get("key_colors"), list))):
         raise ValueError("Video chroma key needs explicit colours, tolerance and softness")

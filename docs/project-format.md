@@ -826,3 +826,5 @@ beat-phase filters just because their span is authored in beats. Their
 resolved interval is fixed at the explicit anchor. Existing native beat
 controls remain native. No already-authored numeric values, external timing
 receipts or immutable render jobs are rewritten.
+
+Native still/video `chroma_key` accepts `matte_pedestal` (0..1, default 0) to raise the soft keep-mask black point before edge refinement. Source alpha remains a limiting mask.

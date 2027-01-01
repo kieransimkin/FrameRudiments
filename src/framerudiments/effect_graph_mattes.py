@@ -75,7 +75,7 @@ def validate_key(config):
         except (ValueError, TypeError) as exc:
             raise ValueError("invalid chroma key colour") from exc
     for name, default in (("tolerance", 0.1), ("softness", 0.1), ("despill", 0),
-                          ("edge_decontaminate", 0)):
+                          ("edge_decontaminate", 0), ("matte_pedestal", 0)):
         _finite(config.get(name, default), f"chroma key {name}", 0, 1)
     _finite(config.get("edge_expand", 0), "chroma key edge_expand", -64, 64)
     _finite(config.get("edge_feather", 0), "chroma key edge_feather", 0, 128)
@@ -210,6 +210,13 @@ def chroma_key(image: Image.Image, config: dict, *, original_alpha=None) -> Imag
     else:
         keep = np.clip((dist - tolerance) / softness, 0, 1)
         keep = keep * keep * (3 - 2 * keep)
+    # Raise the black point of the keep matte while preserving opaque
+    # foreground. At the upper endpoint, retain only fully opaque samples.
+    pedestal = config.get("matte_pedestal", 0)
+    if pedestal == 1:
+        keep = (keep >= 1).astype(np.float32)
+    elif pedestal:
+        keep = np.clip((keep - pedestal) / (1 - pedestal), 0, 1)
     if config.get("edge_expand", 0):
         matte = Image.fromarray(np.uint8(np.rint(keep * 255)), "L")
         # Positive edge expansion should reveal more foreground, same as matte.
