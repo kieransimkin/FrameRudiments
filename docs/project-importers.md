@@ -75,7 +75,7 @@ framerudiments-import list
 framerudiments-import inspect my-edit.wfp
 framerudiments-import audit-media my-edit.wfp --media-root /approved/assets
 framerudiments-import audit-media my-edit.wfp --media-root /approved/assets \
-  --relocate /old/project /approved/assets
+  --relocate /old/project /approved/assets --write-map media.json
 framerudiments-import audit-reference my-edit.wfp --reference original-export.mp4
 framerudiments-import audit-clip my-edit.wfp --timeline-id 1 --track-index 0 --clip-index 2 \
   --media /approved/assets/source.mp4 --decode-samples
@@ -93,6 +93,14 @@ approved roots after resolving symlinks. Windows file URIs (including exactly
 scoped UNC roots) are supported; unauthorized hosts, traversal, ambiguous
 matches and missing files remain unresolved. It never recursively scans a drive,
 hashes large media, opens unapproved paths, or downloads substitutes.
+With explicit `--write-map`, the audit writes the unique candidate UUID-to-path
+bindings to a new converter-compatible JSON file (never overwriting an existing
+file). Unresolved or ambiguous references are omitted; the report indicates
+whether the export is partial. This is a candidate path map only, not proof
+of the original media contents. The converter separately validates and pins
+every used source. A partial map may suffice when all omitted sources are
+explicitly muted and the muted-audio omission profile is selected; active
+missing sources remain blockers.
 
 Reference audit uses an installed FFprobe executable (`--ffprobe` if needed),
 reads local stream metadata including the declared frame count, duration/time

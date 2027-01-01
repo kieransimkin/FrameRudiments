@@ -35,6 +35,8 @@ def main(argv=None):
         if name == "audit-media":
             cmd.add_argument("--media-root", required=True, action="append", type=Path)
             cmd.add_argument("--relocate", nargs=2, action="append", default=[], metavar=("OLD", "NEW"))
+            cmd.add_argument("--write-map", type=Path,
+                             help="Export only unique authorized candidates to a new converter media-map JSON")
         if name == "audit-reference":
             cmd.add_argument("--reference", required=True, type=Path)
             cmd.add_argument("--ffprobe", default="ffprobe")
@@ -177,8 +179,25 @@ def main(argv=None):
                     raise ValueError("This adapter does not support media audit")
                 from .filmora_metadata import media_candidates
                 plan = adapter.inspect(args.source)
+                candidates = media_candidates(plan.inventory, args.media_root, args.relocate)
+                mapping = {uid: row["candidate"] for uid, row in candidates.items()
+                           if row["status"] == "candidate"}
                 result = {"editor": adapter.name, "source_sha256": plan.source_sha256,
-                          "status": "proposals-only", "media": media_candidates(plan.inventory, args.media_root, args.relocate)}
+                          "status": "proposals-only", "media": candidates,
+                          "resolved_count":len(mapping), "referenced_count":len(candidates),
+                          "ambiguous_count":sum(row["status"]=="ambiguous" for row in candidates.values()),
+                          "unresolved_count":sum(row["status"]=="unresolved" for row in candidates.values())}
+                if args.write_map is not None:
+                    if not mapping:
+                        raise ValueError("No uniquely resolved media candidates to export")
+                    # Explicit user request: never include ambiguous/missing paths.
+                    # Native compile will still validate and pin each used source.
+                    with args.write_map.open("x",encoding="utf-8") as stream:
+                        json.dump(mapping,stream,ensure_ascii=False,indent=2,allow_nan=False)
+                        stream.write("\n")
+                    result["media_map"]={"path":str(args.write_map.resolve()),"count":len(mapping),
+                                         "complete":len(mapping)==len(candidates),
+                                         "status":"candidate-paths-not-identity-proof"}
             else:
                 mapping = read_json(args.media_map)
                 if not isinstance(mapping, dict) or any(not isinstance(v, str) for v in mapping.values()):

@@ -3491,3 +3491,57 @@ def test_filmora_nested_affine_audio_parent_then_unit_parent(tmp_path):
     entry=next(c for c in plan.audio_mix["clips"] if c["timeline_start_sample"]==960)
     assert entry["sample_count"]==2880
     assert entry["retime"]=={"mode":"varispeed","direction":"forward","source_start":"480","source_end":"1920"}
+
+
+def test_media_audit_exports_explicit_converter_map(tmp_path,capsys):
+    from framerudiments.project_importers.__main__ import main
+
+    original,media=fixture(tmp_path)
+    source=tmp_path/"mapped.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                d=json.loads(raw)
+                d["resources"]=[{"sourceUuid":uid,"filename":path.as_uri()} for uid,path in media.items()]
+                raw=json.dumps(d)
+            dst.writestr(name,raw)
+    target=tmp_path/"media.json"
+    args=["audit-media",str(source),"--media-root",str(tmp_path),"--write-map",str(target)]
+    assert main(args)==0
+    report=json.loads(capsys.readouterr().out)
+    assert report["resolved_count"]==report["referenced_count"]==2
+    assert report["media_map"]["complete"] is True
+    assert json.loads(target.read_text(encoding="utf-8"))=={uid:str(path.resolve()) for uid,path in media.items()}
+    assert main(["convert",str(source),"--media-map",str(target),"--output",str(tmp_path/"converted")])==0
+    assert json.loads(capsys.readouterr().out)["output_parity"]=="unverified"
+    before=target.read_bytes()
+    assert main(args)!=0
+    capsys.readouterr()
+    assert target.read_bytes()==before
+
+
+def test_media_audit_exports_only_unique_authorized_candidates(tmp_path,capsys):
+    from framerudiments.project_importers.__main__ import main
+    original,media=fixture(tmp_path)
+    root=tmp_path/"approved"
+    root.mkdir()
+    image=root/"image with spaces.png"
+    image.write_bytes(media["image"].read_bytes())
+    outside=media["sound"]
+    source=tmp_path/"partial.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                d=json.loads(raw)
+                d["resources"]=[{"sourceUuid":"image","filename":image.as_uri()},
+                                {"sourceUuid":"sound","filename":outside.as_uri()}]
+                raw=json.dumps(d)
+            dst.writestr(name,raw)
+    target=tmp_path/"partial.json"
+    assert main(["audit-media",str(source),"--media-root",str(root),"--write-map",str(target)])==0
+    report=json.loads(capsys.readouterr().out)
+    assert report["resolved_count"]==report["unresolved_count"]==1
+    assert report["media_map"]["complete"] is False
+    assert json.loads(target.read_text(encoding="utf-8"))=={"image":str(image.resolve())}
