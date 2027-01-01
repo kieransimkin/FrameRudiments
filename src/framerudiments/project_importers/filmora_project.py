@@ -172,6 +172,32 @@ def _empty_audio_envelope(raw):
         raise ValueError("Nonempty or unknown audio envelope")
 
 
+def neutral_audio_effects(effects):
+    """Strict observed neutral audio controls, allowing compound subset/order."""
+    if not isinstance(effects,list) or len(effects)>len(AUDIO_EFFECTS):
+        raise ValueError("Unknown audio effect chain")
+    seen=set()
+    for e in effects:
+        eid=e.get("id") if isinstance(e,dict) else None
+        if not isinstance(eid,str) or not eid.startswith("audio/effect/"):
+            raise ValueError("Unknown audio effect")
+        name=eid.removeprefix("audio/effect/")
+        if (name not in AUDIO_EFFECTS or name in seen or set(e)-{"id","display","type","placeholder",
+                "placeholderStatus","thisUId","userData","paramList","paramMapList","enable"}
+                or e.get("display")!=name or type(e.get("type")) is not int or e["type"]!=3
+                or e.get("placeholder") is not False or type(e.get("placeholderStatus")) is not int
+                or e["placeholderStatus"]!=0 or not isinstance(e.get("thisUId"),str)
+                or not re.fullmatch(GUID,e["thisUId"]) or e.get("paramList",[])!=[] or e.get("paramMapList",[])!=[]
+                or (name=="ducking" and e.get("enable") is not False)
+                or (name!="ducking" and e.get("enable",True) is not True)):
+            raise ValueError("Audio effect has an active or unknown parameter")
+        data=_userdata(e.get("userData"))
+        if (not {3,7}<=set(data)<={3,7,130} or not _guid(data[3],True)
+                or data[7]!=b"\x01" or data.get(130,b"{}")!=b"{}"):
+            raise ValueError("Unknown audio effect userdata")
+        seen.add(name)
+
+
 def audio_defaults_candidate(clip, timeline_id):
     chains = clip.get("effectChainList", [])
     if chains != []:
@@ -180,22 +206,7 @@ def audio_defaults_candidate(clip, timeline_id):
                 or [ch["name"] for ch in chains] != ["Basic", "BasicFollow", "Effect", "_wes_hold_effectchain_"]
                 or any(chains[i]["effectList"] != [] for i in (0, 2, 3))):
             raise ValueError("Unknown or active audio effect chains")
-        effects = chains[1]["effectList"]
-        if not isinstance(effects, list) or len(effects) != len(AUDIO_EFFECTS):
-            raise ValueError("Unknown audio default chain")
-        for name, e in zip(AUDIO_EFFECTS, effects, strict=True):
-            allowed = {"id", "display", "type", "placeholder", "placeholderStatus", "thisUId", "userData",
-                       "paramList", "paramMapList"} | ({"enable"} if name == "ducking" else set())
-            if (not isinstance(e, dict) or set(e) - allowed or e.get("id") != "audio/effect/" + name
-                    or e.get("display") != name or type(e.get("type")) is not int or e["type"] != 3
-                    or e.get("placeholder") is not False or not _int(e.get("placeholderStatus"), 0, 0)
-                    or not _uid(e.get("thisUId")) or e.get("paramList", []) != [] or e.get("paramMapList", []) != []
-                    or (name == "ducking" and e.get("enable") is not False)):
-                raise ValueError("Audio effect has an active or unknown parameter")
-            data = _userdata(e.get("userData"))
-            if (not {3, 7} <= set(data) <= {3, 7, 130} or not _guid(data[3], True)
-                    or data[7] != b"\x01" or data.get(130, b"{}") != b"{}"):
-                raise ValueError("Unknown audio effect userdata")
+        neutral_audio_effects(chains[1]["effectList"])
     expected = {"placeholder": False, "placeholderStatus": 0, "denoiseV3Strength": 50.0,
                 "audio_cloud_algorithm": {"info": [{"type": "audio"}], "version": 1}}
     for k, v in expected.items():

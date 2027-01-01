@@ -1,41 +1,14 @@
 """Evidence-bounded compilation of explicit forward-unit compound occurrences."""
 from pathlib import Path
 
-from .filmora_basic import GUID, _digest, _guid, _userdata, default_basic_candidate, visual_metadata_candidate
-from .filmora_project import (AUDIO_METADATA_FIELDS, AUDIO_EFFECTS, audio_defaults_candidate,
+from .filmora_basic import _digest, _guid, _userdata, default_basic_candidate, visual_metadata_candidate
+from .filmora_project import (AUDIO_METADATA_FIELDS, audio_defaults_candidate, neutral_audio_effects,
                               timeline_candidate, track_candidate, _empty_audio_envelope)
 from .filmora_metadata import unit_clip_clock,native_pip_candidate,visual_overlap_counts,resolve_visual_track_order
 
 PROFILE="isolated-unit-compounds"
 BACKGROUND_PROFILE="type2-gaussian-cover-20px"
 TICKS=10_000_000
-
-
-def neutral_audio_effects(effects):
-    """Strict observed neutral audio controls, allowing compound subset/order."""
-    if not isinstance(effects,list) or len(effects)>len(AUDIO_EFFECTS):
-        raise ValueError("Unknown compound audio effect chain")
-    seen=set()
-    import re
-    for e in effects:
-        eid=e.get("id") if isinstance(e,dict) else None
-        if not isinstance(eid,str) or not eid.startswith("audio/effect/"):
-            raise ValueError("Unknown compound audio effect")
-        name=eid.removeprefix("audio/effect/")
-        if (name not in AUDIO_EFFECTS or name in seen or set(e)-{"id","display","type","placeholder",
-                "placeholderStatus","thisUId","userData","paramList","paramMapList","enable"}
-                or e.get("display")!=name or type(e.get("type")) is not int or e["type"]!=3
-                or e.get("placeholder") is not False or type(e.get("placeholderStatus")) is not int
-                or e["placeholderStatus"]!=0 or not isinstance(e.get("thisUId"),str)
-                or not re.fullmatch(GUID,e["thisUId"]) or e.get("paramList",[])!=[] or e.get("paramMapList",[])!=[]
-                or (name=="ducking" and e.get("enable") is not False)
-                or (name!="ducking" and e.get("enable",True) is not True)):
-            raise ValueError("Authored or unknown compound audio effect")
-        data=_userdata(e.get("userData"))
-        if (not {3,7}<=set(data)<={3,7,130} or not _guid(data[3],True)
-                or data[7]!=b"\x01" or data.get(130,b"{}")!=b"{}"):
-            raise ValueError("Unknown compound audio effect userdata")
-        seen.add(name)
 
 
 def compound_background_candidate(clip,profile):

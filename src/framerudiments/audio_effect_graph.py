@@ -1,0 +1,180 @@
+"""Native sample-clock audio effect DAG for PCM mix preparation.
+
+Signals are integer PCM32 units with explicit internal headroom. Nodes are
+stateless; processing is independent of block size and never clips implicitly.
+"""
+from copy import deepcopy
+from fractions import Fraction
+
+from .keyframes import ExactEnvelope, exact_rational
+from .musical_timing import TICKS_PER_BEAT, PIPS_PER_BEAT
+
+SCHEMA = "framerudiments.audio-effect-graph.v1"
+MAX_NODES = 32
+HEADROOM = 2**45
+CONTROLS = {"gain": ("gain", 0, 16, 1), "balance": ("balance", -1, 1, 0),
+            "crossfade": ("mix", 0, 1, Fraction(1, 2))}
+KINDS = {"copy": 1, "gain": 1, "balance": 1, "polarity": 1, "sum": 2, "crossfade": 2}
+
+
+def _rational(value, label, low, high):
+    value = exact_rational(value, label, denominator_limit=1_000_000)
+    if not low <= value <= high:
+        raise ValueError(f"Audio graph {label} outside bounds")
+    return value
+
+
+def _scale(value, factor):
+    product = int(value) * factor.numerator
+    result = (abs(product) + factor.denominator // 2) // factor.denominator
+    return -result if product < 0 else result
+
+
+class AudioEffectGraph:
+    """One input, arbitrary acyclic branching, one output. No external plugins."""
+
+    def __init__(self, spec, channels, *, master=False):
+        if (not isinstance(spec, dict) or set(spec) - {"schema", "nodes", "output", "beat_clock"}
+                or spec.get("schema") != SCHEMA or not isinstance(spec.get("nodes"), list)
+                or not 1 <= len(spec["nodes"]) <= MAX_NODES):
+            raise ValueError("Invalid native audio effect graph")
+        self.channels = channels
+        self.config = deepcopy(spec)
+        self.nodes = {}
+        self.order = []
+        beat = spec.get("beat_clock")
+        self.beat = None
+        if beat is not None:
+            if (not isinstance(beat, dict) or set(beat) != {"bpm", "zero_sample"}
+                    or type(beat["zero_sample"]) is not int or not 0 <= beat["zero_sample"] <= 2**31-1):
+                raise ValueError("Audio graph beat clock needs exact BPM and zero sample")
+            self.beat = (_rational(beat["bpm"], "BPM", 1, 1000), beat["zero_sample"])
+            self.config["beat_clock"]["bpm"] = str(self.beat[0])
+        for node in self.config["nodes"]:
+            if not isinstance(node, dict):
+                raise ValueError("Audio graph node needs an object")
+            uid, kind, inputs = node.get("id"), node.get("type"), node.get("inputs")
+            if (not isinstance(uid, str) or not uid or len(uid) > 128 or uid == "input" or uid in self.nodes
+                    or not isinstance(kind, str) or kind not in KINDS or not isinstance(inputs, list)
+                    or len(inputs) != KINDS[kind] or any(not isinstance(x, str) for x in inputs)):
+                raise ValueError("Invalid or duplicate audio graph node")
+            if kind == "balance" and channels != 2:
+                raise ValueError("Audio graph balance requires stereo")
+            control = CONTROLS.get(kind)
+            allowed = {"id", "type", "inputs"} | ({control[0], "animation"} if control else set())
+            if set(node) - allowed:
+                raise ValueError("Unknown audio graph node control")
+            value = clock = curve = None
+            if control:
+                name, low, high, default = control
+                value = _rational(node.get(name, str(default)), name, low, high)
+                node[name] = str(value)
+                animation = node.get("animation")
+                if animation is not None:
+                    if (not isinstance(animation, dict) or set(animation) != {"clock", "keys"}
+                            or animation["clock"] not in ("clip", "timeline", "beats", "ticks", "pips")
+                            or master and animation["clock"] == "clip"):
+                        raise ValueError("Invalid audio graph automation clock")
+                    clock = animation["clock"]
+                    if clock in ("beats", "ticks", "pips") and self.beat is None:
+                        raise ValueError("Musical audio graph automation requires an explicit beat clock")
+                    curve = ExactEnvelope.from_spec({"keys": animation["keys"]}, minimum=low, maximum=high)
+                    node["animation"] = {"clock": clock, **curve.document()}
+            self.nodes[uid] = (kind, inputs, value, clock, curve)
+        self.output = spec.get("output")
+        if not isinstance(self.output, str) or self.output not in self.nodes:
+            raise ValueError("Audio graph output must name a node")
+        visiting, done = set(), {"input"}
+
+        def visit(uid):
+            if uid in done:
+                return
+            if uid in visiting or uid not in self.nodes:
+                raise ValueError("Audio graph has a cycle or unknown input")
+            visiting.add(uid)
+            for dependency in self.nodes[uid][1]:
+                visit(dependency)
+            visiting.remove(uid)
+            done.add(uid)
+            self.order.append(uid)
+
+        visit(self.output)
+        if len(self.order) != len(self.nodes):
+            raise ValueError("Audio graph has unreachable nodes")
+
+    def _factor(self, clock, curve, value, absolute, offset, rate):
+        if curve is None:
+            return value
+        if clock == "clip":
+            time = Fraction(offset, rate)
+        elif clock == "timeline":
+            time = Fraction(absolute, rate)
+        else:
+            bpm, zero = self.beat
+            time = Fraction(absolute-zero, rate) * bpm / 60
+            if clock == "ticks":
+                time *= TICKS_PER_BEAT
+            elif clock == "pips":
+                time *= PIPS_PER_BEAT
+        return curve.sample(time)
+
+    def process(self, values, *, first, offset, rate, numpy=None):
+        """Process interleaved Python PCM or a (samples, channels) NumPy block."""
+        signals = {"input": values}
+        channels = self.channels
+
+        def scale_array(data, factor):
+            num, den = factor.numerator, factor.denominator
+            # Bound intermediate multiplication even for rational gains.
+            whole, rem = numpy.divmod(numpy.abs(data), den)
+            return numpy.sign(data) * (whole*num + (rem*num + den//2)//den)
+
+        for uid in self.order:
+            kind, inputs, value, clock, curve = self.nodes[uid]
+            a = signals[inputs[0]]
+            b = signals[inputs[1]] if len(inputs) == 2 else None
+            if numpy is not None and curve is None:
+                if kind == "copy":
+                    out = a
+                elif kind == "polarity":
+                    out = -a
+                elif kind == "sum":
+                    out = a+b
+                elif kind == "gain":
+                    out = scale_array(a, value)
+                elif kind == "balance":
+                    out = numpy.column_stack((scale_array(a[:, 0], 1-max(value, 0)),
+                                              scale_array(a[:, 1], 1+min(value, 0))))
+                else:
+                    out = scale_array(a, 1-value)+scale_array(b, value)
+                if numpy.any(numpy.abs(out) > HEADROOM):
+                    raise ValueError("Audio graph exceeds internal headroom")
+            else:
+                if numpy is not None:
+                    a = a.ravel().tolist()
+                    b = b.ravel().tolist() if b is not None else None
+                out = []
+                factor = value
+                for i, sample in enumerate(a):
+                    if curve is not None and i % channels == 0:
+                        frame = i//channels
+                        factor = self._factor(clock, curve, value, first+frame, offset+frame, rate)
+                    if kind == "copy":
+                        v = sample
+                    elif kind == "polarity":
+                        v = -sample
+                    elif kind == "sum":
+                        v = sample+b[i]
+                    elif kind == "gain":
+                        v = _scale(sample, factor)
+                    elif kind == "balance":
+                        v = _scale(sample, 1-max(factor, 0) if i % 2 == 0 else 1+min(factor, 0))
+                    else:
+                        v = _scale(sample, 1-factor)+_scale(b[i], factor)
+                    if abs(v) > HEADROOM:
+                        raise ValueError("Audio graph exceeds internal headroom")
+                    out.append(v)
+                if numpy is not None:
+                    out = numpy.asarray(out, dtype=numpy.int64).reshape(-1, channels)
+            signals[uid] = out
+        return signals[self.output]

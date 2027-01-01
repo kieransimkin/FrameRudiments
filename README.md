@@ -2,6 +2,8 @@
 
 [Third-party project conversion](docs/project-importers.md) adds experimental Filmora WFP inspection (including real 15.4.2 timeline graphs), scoped media relinking and reference metadata audits, strictly bounded native conversion candidates including forward 1x exact-clock video trims with bounded sequential decoding, exact-sample PCM mix preparation and decoded audiovisual parity comparison. Real Filmora output parity remains unqualified.
 
+[Native audio effect graphs](docs/audio-effect-graph.md) support clip and master PCM processing, parallel signal paths, and sample-accurate musical automation.
+
 [Simulate a lava lamp in any alpha mask and cast its light onto a room](docs/lava-lamp.md).
 
 [Track a named subject with SAM](docs/sam-matte.md) anywhere in an effect graph.
