@@ -124,7 +124,8 @@ def _plan_details(compositor, frame):
     _frame(project, frame)
     context = compositor.context(frame)
     factor = compositor.output_quality.time_samples
-    virtual_count = ceil(project.duration * project.fps * factor)
+    from .super_sampling import output_sample_count
+    virtual_count = output_sample_count(project,factor)
     shutter = compositor.post_pipeline.temporal
     if shutter is None:
         indices, weights, settings, reports = [frame], [1], None, {}
@@ -357,7 +358,8 @@ def render_supersampled_frame(compositor, frame):
     factor = compositor.output_quality.time_samples
     if factor <= 1:
         raise ValueError('Temporal supersampling requires more than one sample')
-    virtual_count = ceil(compositor.project.duration * compositor.project.fps * factor)
+    from .super_sampling import output_sample_count
+    virtual_count = output_sample_count(compositor.project,factor)
     refs = _sample_refs(frame, factor, virtual_count)
     result = FrameRef('supersample', frame)
     tasks = [FrameTask(ref) for ref in dict.fromkeys(refs)] + [FrameTask(result, refs)]

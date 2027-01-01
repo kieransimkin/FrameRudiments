@@ -61,10 +61,16 @@ class ClipClock:
     def source_end(self):
         return Fraction(self.source_out, self.ticks_per_second)
 
-    def frame_interval(self, fps):
+    def frame_interval(self, fps, *, output_limit=None, output_limit_slack=1):
         """Output sample instants in [start,end); preserve off-grid boundaries."""
         rate = _rate(fps)
-        return ceil(self.begin * rate), ceil(self.end * rate)
+        first,stop=ceil(self.begin*rate),ceil(self.end*rate)
+        if output_limit is not None:
+            if (type(output_limit) is not int or output_limit<1 or type(output_limit_slack) is not int
+                    or not 1<=output_limit_slack<=16 or stop>output_limit+output_limit_slack):
+                raise ValueError("Clip exceeds explicit output grid by more than one frame")
+            stop=min(stop,output_limit)
+        return first,stop
 
     def source_time(self, frame, fps):
         if type(frame) is not int or frame < 0:
@@ -327,7 +333,8 @@ class VideoClipLayer:
         if row.get("sample_aspect_ratio") not in (None, "N/A", "0:1", "1:1"):
             raise ValueError("Native video clip does not map non-square source pixels")
         self.end, self.exclusive = display_end(self.video, streams)
-        first, stop = self.clock.frame_interval(project.fps)
+        first, stop = self.clock.frame_interval(project.fps, output_limit=project.frame_count if getattr(project,"explicit_output_grid",False) else None,
+            output_limit_slack=getattr(project,"_time_sampling_factor",1))
         if first >= stop or stop > project.frame_count:
             raise ValueError("Video clip must cover output frames within the native programme")
         if self.clock.source_end > self.end and self.exclusive:

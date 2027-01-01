@@ -5,6 +5,7 @@ Never extract ZIP entries or follow project-authored filesystem paths.
 """
 from fractions import Fraction
 from pathlib import Path
+from subprocess import TimeoutExpired
 import wave
 from zipfile import ZipFile
 
@@ -14,7 +15,7 @@ from .filmora_project import (AUDIO_METADATA_FIELDS, audio_defaults_candidate, o
                               root_candidate, timeline_candidate, track_candidate)
 from .filmora_basic import (OBSERVED_VISUAL_METADATA_FIELDS, default_basic_candidate,
                             observed_visual_profile, visual_metadata_candidate)
-from ..video_clip import fit_scales
+from ..video_clip import fit_scales, ClipClock
 from ..audio_mix import SCHEMA as AUDIO_MIX_SCHEMA, sample_grid_candidate, sample_position, validate_mix
 from . import ImportPlan, digest, pin
 from .filmora_metadata import (geometry_evidence, inventory_details, native_pip_candidate,
@@ -371,7 +372,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -426,6 +427,20 @@ class FilmoraImporter:
         inv["omit_muted_audio_candidate"] = omit_muted_audio
         inv["numeric_zero_normal_candidate"] = numeric_zero_normal
         inv["still_fit_candidate"] = still_fit
+        grid=None
+        if frame_grid_reference is not None:
+            from .reference import reference_metadata, frame_grid_candidate
+            try:
+                reference=Path(frame_grid_reference).resolve(strict=True)
+                before=reference.stat()
+                metadata=reference_metadata(reference,reference_ffprobe or "ffprobe")
+                after=reference.stat()
+                if (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):
+                    raise ValueError("Reference changed during metadata inspection")
+                grid=frame_grid_candidate(inv,metadata)
+            except (ValueError,OSError,TypeError,KeyError,TimeoutExpired) as exc:
+                return blocked(f"Reference frame grid blocked: {exc}")
+            inv["frame_grid_candidate"]=grid
         if len(timelines) != 1:
             return blocked("Nested or multiple timelines need a qualified mapping")
         try:
@@ -443,8 +458,9 @@ class FilmoraImporter:
             return blocked("Native project requires integer FPS; rational-rate support is pending")
         if not all(16 <= x <= 7680 and x % 2 == 0 for x in (width, height)):
             return blocked("Unsupported native canvas dimensions")
-        if duration <= 0 or (duration * fps).denominator != 1:
-            return blocked("Duration is not an exact native frame count")
+        if duration<=0 or (grid is None and (duration*fps).denominator!=1):
+            return blocked("Duration is not an exact native frame count; explicit reference frame grid required")
+        output_limit=grid["reference_frame_count"] if grid else None
         video, audio = [], []
         pinned_media = {}
         visual_profiles = {}
@@ -452,6 +468,7 @@ class FilmoraImporter:
         track_profiles = []
         excluded_tracks = []
         excluded_audio = []
+        excluded_frame_grid = []
         audio_tails = []
         tracks = timelines[0]["trackInfos"]
         for track_index, track in enumerate(tracks):
@@ -500,6 +517,17 @@ class FilmoraImporter:
                 source_id = clip.get("sourceUuid")
                 if not isinstance(source_id, str) or not source_id:
                     return blocked("Invalid source UUID")
+                if kind==1 and output_limit is not None:
+                    try:
+                        first,stop=ClipClock(TICKS,begin,end,trim,out).frame_interval(fps,output_limit=output_limit)
+                    except ValueError as exc:
+                        return blocked(str(exc))
+                    if first>=stop:
+                        excluded_frame_grid.append({"track_index":track_index,"clip_index":clip_index,
+                            "timeline_ticks":[begin,end],"source_ticks":[trim,out],"source_uuid":source_id,
+                            "visual_profile":visual_profiles[(track_index,clip_index)],
+                            "reason":"no-sampled-frames-on-explicit-output-grid"})
+                        continue
                 if kind == 2 and muted and omit_muted_audio:
                     try:
                         unit_clip_clock(clip, TICKS)
@@ -645,6 +673,7 @@ class FilmoraImporter:
         inv["project_profile_candidate"]["audio_clips"] = audio_profiles
         inv["project_profile_candidate"]["excluded_audio_clips"] = excluded_audio
         inv["project_profile_candidate"]["audio_tail_silence"] = audio_tails
+        inv["project_profile_candidate"]["excluded_frame_grid_clips"] = excluded_frame_grid
         if not video:
             return blocked("Native programme needs visual clips")
         overlaps = visual_overlap_counts([(begin, track, end) for begin, end, track, _, _ in video])
@@ -707,6 +736,8 @@ class FilmoraImporter:
             return blocked(f"Neutral audio mix cannot be conformed: {exc}")
         layers = [{"id": f"filmora-clip-{i}", **layer}
                   for i, (_, _, _, _, layer) in enumerate(video)]
+        if output_limit is not None and abs(Fraction(output_limit)-Fraction(sample_count,sample_rate)*fps)>1:
+            return blocked("Reference output grid would differ from exact audio duration by more than one frame")
         project = {"schema": "framerudiments.project.v1", "purpose": "visualiser",
                    "width": width, "height": height, "fps": int(fps),
                    "fps_reason": "Original Filmora output grid",
@@ -715,4 +746,7 @@ class FilmoraImporter:
                              "authority": "Non-musical computational placeholder; no beat-driven effects"},
                    "render_quality": {"enabled": False},
                    "background": {"colour": "#000000"}, "layers": layers}
+        if output_limit is not None:
+            project.update(output_frame_count=output_limit,
+                output_frame_count_reason="Explicit metadata-verified reference floor/ceil frame grid; authored audio and clip clocks preserved")
         return ImportPlan(self.name, sha, inv, project, (), audio_mix)

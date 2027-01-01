@@ -215,13 +215,21 @@ def _interpolate_native_motion(value):
             _interpolate_native_motion(nested)
 
 
+def output_sample_count(project,factor):
+    """Respect an explicit encoded video grid; otherwise keep the audio-derived lattice."""
+    return (project.frame_count*factor if getattr(project,"explicit_output_grid",False)
+            else math.ceil(project.duration*project.fps*factor))
+
+
 def _virtual_project(original, factor):
     """Derive a private render-time project at higher FPS, without time stretch."""
     virtual = copy(original)
     virtual.data = deepcopy(original.data)
     virtual.inputs = list(original.inputs)
     virtual.fps = original.fps * factor
-    virtual.frame_count = math.ceil(original.duration * virtual.fps)
+    virtual.frame_count = output_sample_count(original,factor)
+    if getattr(original,"explicit_output_grid",False):
+        virtual.data["output_frame_count"] = virtual.frame_count
     virtual.output_quality = original.output_quality.virtual_quality()
     virtual._time_sampling_factor = factor
     if getattr(original, "osc_control_take_ref", None) is not None:

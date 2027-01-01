@@ -718,3 +718,27 @@ Across all explicit profiles, complete Basic-chain candidates increase from
 172 to 185 of 392 visual clips in the larger project; the other project
 remains at 15/37 due to additional unrecognized chain effects. These
 counts are parser-level, not measured output parity.
+
+
+### Explicit reference-backed programme grid
+
+Use `convert --frame-grid-reference existing-editor-export.mp4` to inspect
+a nominated local reference for its output video grid. This requires one
+zero-based video stream with matching canvas and both integer rate fields,
+a declared integer frame count, and exact container duration equal to
+that count divided by FPS. The count must equal the floor or ceiling of
+the authored rational frame position; other references fail closed.
+The report retains original timeline ticks, exact frame position,
+delta, metadata and a digest of that metadata (not a content hash).
+The reference is not copied, decoded or used as imported media.
+The native project preserves authored audio and clip clocks while
+setting the explicit output frame count; clips with no sample on the
+selected grid are recorded and omitted. Other conversion blockers
+remain unchanged. This is metadata evidence, not decoded frame parity.
+
+Actual reference audit: Lost Girls authored 283.64 s at 60 fps, frame
+position 17018.4, exported 17018; Dmitri authored 259.9833334 s at 60 fps,
+frame position 15599.000004, exported 15600. The exports have different
+audio sample-rate/length evidence; matching reference video frames does
+not establish reference audio parity or authorize resampling. Exact
+programme audio sample and source conform requirements remain in place.
