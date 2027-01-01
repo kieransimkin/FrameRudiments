@@ -5023,3 +5023,107 @@ def test_filmora_shine_flare_materializes_ordered_graph(tmp_path):
             assert report["clip_optics_times"]==["0"]
     finally:
         comp.close()
+
+
+def parallax_effect(direction):
+    import base64
+    from framerudiments.project_importers.filmora_effects import COMPACT_PARALLAX, PARALLAX_LEFT_ID, PARALLAX_IN_ID
+    eid=PARALLAX_LEFT_ID if direction=="left" else PARALLAX_IN_ID
+    display,rid,name=COMPACT_PARALLAX[eid]
+    effect=shine_flare_effect()
+    resource={"id":rid,"infoType":7,"is_custom":0,"name":name,"res_sub_type":0,
+              "res_type":3,"resourceRate":-1,"sale_mode":1}
+    raw=json.dumps(resource).encode()
+    effect.update(id=eid,display=display,userData=[{"key":12,"size":len(raw),"data":base64.b64encode(raw).decode()}],
+                  paramList=[{"name":"Speed","fxParam":{"paramType":3,"unValue":100.0}}],paramMapList=[])
+    return effect
+
+
+@pytest.mark.parametrize("direction",["left","in"])
+def test_filmora_parallax_clip_fraction(direction):
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE, PROFILE
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    effect=parallax_effect(direction)
+    with pytest.raises(ValueError):
+        effect_candidate(effect,(96,96),profile=PROFILE)
+    result=effect_candidate(effect,(96,96),profile=ANIMATED_PROFILE)
+    assert result["comparison"]=="clip-relative-2d-zoom-pan-not-vendor-parallax"
+    native=result["native"]
+    stack=ClipOpticalStack([native],(96,96))
+    # Equal normalized phase on dissimilar duration clips, offset trims and
+    # both playback directions. Exact time is independent of seek order.
+    clocks=[ClipClock(1000,100,500,2000,2400),
+            ClipClock(1000,0,2000,0,2000),
+            ClipClock(1000,0,1000,0,2000,{"mode":"affine-reverse","source_start":"0","source_end":"2"})]
+    with Image.new("RGBA",(96,96),"black") as source:
+        source.paste("white",(52,43,59,51))
+        for clock in clocks:
+            outputs=[]
+            for phase in (Fraction(0),Fraction(1,2),Fraction(1),Fraction(1,2)):
+                t=clock.playback_start+clock.rate*(clock.end-clock.begin)*phase
+                sampled,times=stack.sample(clock,t,SimpleNamespace())
+                assert times==[str(phase)]
+                assert sampled[0]["optic_scale_x"]==pytest.approx(1+.18*float(phase))
+                expected=.06*float(phase) if direction=="left" else 0
+                assert sampled[0]["optic_x"]==pytest.approx(expected)
+                with clip_optical_graph(sampled).render({"source":source}) as out:
+                    outputs.append(out.tobytes())
+            assert outputs[0]!=outputs[1] and outputs[1]!=outputs[2] and outputs[1]==outputs[3]
+
+
+def test_filmora_parallax_rejects_unknown_speed_and_fraction_bound():
+    from framerudiments.project_importers.filmora_effects import effect_candidate, ANIMATED_PROFILE
+    from framerudiments.clip_optics import ClipOpticalStack
+    import base64
+    effect=parallax_effect("left")
+    effect["paramList"][0]["fxParam"]["unValue"]=90
+    with pytest.raises(ValueError,match="speed"):
+        effect_candidate(effect,(96,96),profile=ANIMATED_PROFILE)
+    effect=parallax_effect("left")
+    row=effect["userData"][0]
+    info=json.loads(base64.b64decode(row["data"]))
+    info["id"]+=1
+    raw=json.dumps(info).encode()
+    row.update(size=len(raw),data=base64.b64encode(raw).decode())
+    with pytest.raises(ValueError,match="identity"):
+        effect_candidate(effect,(96,96),profile=ANIMATED_PROFILE)
+    stage=effect_candidate(parallax_effect("left"),(96,96),profile=ANIMATED_PROFILE)["native"]
+    stage["animation"]["channels"]["optic_x"]["keys"][-1]["time"]="2"
+    with pytest.raises(ValueError,match="fraction"):
+        ClipOpticalStack([stage],(96,96))
+
+
+def test_filmora_parallax_materializes_native_graph(tmp_path):
+    from framerudiments.project_importers.filmora_effects import ANIMATED_PROFILE
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    original,media=fixture(tmp_path)
+    fields=clip_optics_fields()
+    fields["effectChainList"][-1]["effectList"]=[parallax_effect("left"),parallax_effect("in")]
+    source=tmp_path/"parallax.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc).encode()
+            dst.writestr(name,raw)
+    plan=importer_for(source).compile(source,media,effects_profile=ANIMATED_PROFILE)
+    assert not plan.blockers,plan.blockers
+    out=tmp_path/"native-parallax"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        with comp.frame(1)[0] as image:
+            assert image.size==(32,32)
+            report=comp.frame_reports()["filmora-clip-0"]
+            stages=report["sampled_clip_optics"]
+            assert len(stages)==2 and stages[0]["optic_x"]>0 and stages[1]["optic_x"]==0
+            assert stages[0]["optic_scale_x"]==stages[1]["optic_scale_x"]>1
+            assert report["clip_optics_times"][0]==report["clip_optics_times"][1]
+    finally:
+        comp.close()
