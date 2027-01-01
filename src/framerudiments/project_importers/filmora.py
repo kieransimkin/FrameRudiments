@@ -430,7 +430,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -532,6 +532,10 @@ class FilmoraImporter:
             return blocked("Unsupported native canvas dimensions")
         if duration<=0 or (grid is None and (duration*fps).denominator!=1):
             return blocked("Duration is not an exact native frame count; explicit reference frame grid required")
+        from .filmora_adjustment import PROFILE as ADJUSTMENT_PROFILE
+        if adjustment_profile not in (None,ADJUSTMENT_PROFILE) or (adjustment_profile is not None and effects_profile is None):
+            return blocked("Adjustment candidate requires explicit supported optical effect profile")
+        inv["adjustment_profile_candidate"]=adjustment_profile
         subtitle_bindings=None
         if subtitle_style_map is not None:
             from .filmora_subtitles import validate_subtitle_style_map
@@ -556,7 +560,7 @@ class FilmoraImporter:
                       "effects_profile":effects_profile}
             compound=CompoundCompiler(timelines,inv,media,pinned_media,profiles=profiles,still_fit=still_fit,
                 numeric_zero_normal=numeric_zero_normal,track_order=nested_track_order,omit_muted_audio=omit_muted_audio,
-                background_profile=compound_background_profile,subtitle_bindings=subtitle_bindings)
+                background_profile=compound_background_profile,subtitle_bindings=subtitle_bindings,adjustment_profile=adjustment_profile)
         tracks = root_timeline["trackInfos"]
         for track_index, track in enumerate(tracks):
             kind = track.get("trackType")
@@ -573,6 +577,22 @@ class FilmoraImporter:
                 continue
             for clip_index, clip in enumerate(track["clipList"]):
                 kind = track["trackType"]
+                if kind==1 and clip.get("type")==8 and adjustment_profile is not None:
+                    from .filmora_adjustment import adjustment_candidate
+                    try:
+                        layer,evidence=adjustment_candidate(clip,root_timeline["timelineId"],(width,height),
+                            profile=adjustment_profile,transform_profile=transform_profile,effects_profile=effects_profile,
+                            numeric_zero_normal=numeric_zero_normal)
+                        begin,end=clip["tlBegin"],clip["tlEnd"]
+                        if end>inv["duration_ticks"]:
+                            raise ValueError("Effect-only clip exceeds root programme")
+                        if output_limit is not None and ClipClock(TICKS,begin,end,clip["inPoint"],clip["outPoint"]).frame_interval(fps,output_limit=output_limit)[0]>=output_limit:
+                            raise ValueError("Effect-only clip has no output samples on selected grid")
+                        visual_profiles[(track_index,clip_index)]={"adjustment":evidence}
+                        video.append((begin,end,track_index,clip_index,layer))
+                    except (ValueError,KeyError,TypeError,OverflowError,OSError) as exc:
+                        return blocked(f"Effect-only clip blocked: {exc}")
+                    continue
                 if kind==1 and clip.get("type")==22 and subtitle_bindings is not None:
                     from .filmora_subtitles import subtitle_layer_candidate
                     try:
