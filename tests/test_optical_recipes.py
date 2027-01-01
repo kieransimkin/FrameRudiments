@@ -22,7 +22,8 @@ def test_fresh_graphs_and_stable_edits():
 
 def test_catalogue_and_one_way_source_clock():
     names = recipe_names()
-    assert len(names) == 449
+    assert len(names) == 450
+    assert "path_fill_polygon" in names
     assert "edge_antialias" in names
     assert "path_texture_stamps" in names
     assert "depth_path_stroke" in names
