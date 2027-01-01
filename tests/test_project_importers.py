@@ -2567,3 +2567,92 @@ def test_explicit_grid_temporal_supersampling_preserves_video_domain(tmp_path):
                 assert image.getpixel((15,15))[:3]==((255,0,0) if count==1 else (0,0,0))
         finally:
             comp.close()
+
+
+
+def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False):
+    original,media=fixture(tmp_path)
+    import struct
+    for name,color in (("red","red"),("blue","blue")):
+        path=tmp_path/(name+".png")
+        Image.new("RGB",(32,32),color).save(path)
+        media[name]=path
+    path=tmp_path/"nested.wav"
+    with wave.open(str(path),"wb") as stream:
+        stream.setparams((1,2,48000,0,"NONE","not compressed"))
+        stream.writeframes(struct.pack("<h",1000)*5760)
+    media["nested-audio"]=path
+    def media_clip(kind,uid,begin,end):
+        return {"thisUId":uid,"type":kind,"sourceUuid":uid,"filename":"/not-followed",
+            "streamId":kind-1,"tlBegin":begin,"tlEnd":end,"inPoint":0,"outPoint":end-begin,"effectChainList":[]}
+    def compound(role,target,begin,end,trim,out):
+        return {"thisUId":f"compound-{target}-{role}","type":6 if role==1 else 16,"timelineId":target,
+            "tlBegin":begin,"tlEnd":end,"inPoint":trim,"outPoint":out,"effectChainList":[],
+            **({"isSourceMode":True,"isAudio":0} if role==1 else {"streamId":1})}
+    source=tmp_path/"compound.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                d=json.loads(raw)
+                root=d["timelineInfos"][0]
+                parent=compound(1,2,200000,800000,200000,800000)
+                if bad_speed:
+                    parent["speed"]={"reverse":True}
+                if bad_effect:
+                    parent["effectChainList"]=[{"name":"Effect","effectList":[{"id":"unknown"}]}]
+                root["trackInfos"][0]["clipList"]=[parent]
+                root["trackInfos"][1]["clipList"].append(compound(2,2,200000,800000,200000,800000))
+                # Second sequence wraps a third, keeping local clip clocks.
+                middle={"timelineId":2,"type":0,"trackInfos":[
+                    {"trackType":1,"clipList":[compound(1,3,0,1200000,0,1200000)]},
+                    {"trackType":2,"clipList":[compound(2,3,0,1200000,0,1200000)]}]}
+                child={"timelineId":3,"type":0,"trackInfos":[
+                    {"trackType":1,"clipList":[media_clip(1,"red",0,400000),media_clip(1,"blue",400000,1200000)]},
+                    {"trackType":2,"clipList":[media_clip(2,"nested-audio",0,1200000)]}]}
+                d["timelineInfos"]=[root,middle,child]
+                d.update(currentTimelineId=1,productName="Filmora",projectName="synthetic compound",
+                         projectVersion="6, 11, 101, 21",serializationVersion="28",serialNumber=1)
+                raw=json.dumps(d)
+            dst.writestr(name,raw)
+    return source,media
+
+
+def test_compound_importer_native_visual_and_neutral_audio(tmp_path):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_compound import PROFILE
+    source,media=compound_fixture(tmp_path)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media).blockers
+    plan=adapter.compile(source,media,nested_profile=PROFILE)
+    assert not plan.blockers,plan.blockers
+    layer=plan.project["layers"][0]
+    assert layer["type"]=="timeline-group"
+    assert layer["source_in"]==200000 and layer["layers"][0]["type"]=="timeline-group"
+    entries=plan.audio_mix["clips"]
+    assert len(entries)==2
+    nested=next(c for c in entries if c["timeline_start_sample"]==960)
+    assert nested["source_start_sample"]==960 and nested["sample_count"]==2880
+    assert len(plan.inventory["project_profile_candidate"]["compound_occurrences"])==4
+    out=tmp_path/"native-compound"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for frame,expected in [(0,(0,0,0)),(1,(0,0,255)),(0,(0,0,0))]:
+            with comp.frame(frame)[0] as image:
+                assert image.getpixel((15,15))[:3]==expected
+                if frame:
+                    assert comp.frame_reports()["filmora-clip-0"]["source_time"]=="1/25"
+    finally:
+        comp.close()
+    # The native PCM mix receipt independently preserves exact sample placement.
+    assert (out/"audio-mix.wav").is_file()
+
+
+@pytest.mark.parametrize("options,reason",[({"bad_speed":True},"speed"),({"bad_effect":True},"effect")])
+def test_compound_importer_blocks_unknown_parent(tmp_path,options,reason):
+    from framerudiments.project_importers.filmora_compound import PROFILE
+    source,media=compound_fixture(tmp_path,**options)
+    plan=importer_for(source).compile(source,media,nested_profile=PROFILE)
+    assert plan.project is None and any(reason.lower() in b.lower() for b in plan.blockers)

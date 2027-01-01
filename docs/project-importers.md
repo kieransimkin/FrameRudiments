@@ -762,3 +762,29 @@ The native isolated timeline-group renderer now supports fractional
 child source times and parent geometry, but automatic compilation of
 Filmora compound graphs (including parent effect chains, audio, and
 title/template references) still requires evidence-backed mapping.
+
+
+### Explicit forward-unit compound compilation
+
+`--nested-profile isolated-unit-compounds` selects the verified current
+root and compiles supported type-6 occurrences as isolated native
+timeline-group layers, preserving source trims, local child clocks and
+parent geometry/opacity/optics. Nested source tracks reuse ordinary
+still/video and colour candidate mapping. Separate type-16 audio
+occurrences intersect child PCM clips with the source trim, then
+translate the resulting exact timeline and source ticks into the parent
+mix. Neutral observed compound audio control subsets are validated;
+parent mute propagates. Nested overlapping visual tracks require a
+separate explicit `--nested-track-order file-forward|file-reverse`.
+Unknown parent grade/matte, background fill, aspect fit, title/template,
+audio/retime metadata or unrecognized effects still block conversion.
+No inferred time stretch or flattening of group opacity is permitted.
+
+Actual Dmitri direct links have six explicit unit-speed candidates and
+two nonunit retimed records (the pair for child 43); raw matching span
+alone is not proof of a unit curve. Three audio parent records pass the
+explicit neutral compound mapping; their visual mates remain blocked by
+unmapped effect resource metadata, background fill or compound userdata.
+The synthetic two-level compound conversion was rendered with native
+group clocks and exact clipped child audio placement, but real complete
+programme parity remains unverified.

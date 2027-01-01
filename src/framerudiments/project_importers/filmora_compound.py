@@ -1,0 +1,245 @@
+"""Evidence-bounded compilation of explicit forward-unit compound occurrences."""
+from pathlib import Path
+
+from .filmora_basic import GUID, _digest, _guid, _userdata, default_basic_candidate, visual_metadata_candidate
+from .filmora_project import (AUDIO_METADATA_FIELDS, AUDIO_EFFECTS, audio_defaults_candidate,
+                              timeline_candidate, track_candidate, _empty_audio_envelope)
+from .filmora_metadata import unit_clip_clock,native_pip_candidate,visual_overlap_counts,resolve_visual_track_order
+
+PROFILE="isolated-unit-compounds"
+TICKS=10_000_000
+
+
+def neutral_audio_effects(effects):
+    """Strict observed neutral audio controls, allowing compound subset/order."""
+    if not isinstance(effects,list) or len(effects)>len(AUDIO_EFFECTS):
+        raise ValueError("Unknown compound audio effect chain")
+    seen=set()
+    import re
+    for e in effects:
+        eid=e.get("id") if isinstance(e,dict) else None
+        if not isinstance(eid,str) or not eid.startswith("audio/effect/"):
+            raise ValueError("Unknown compound audio effect")
+        name=eid.removeprefix("audio/effect/")
+        if (name not in AUDIO_EFFECTS or name in seen or set(e)-{"id","display","type","placeholder",
+                "placeholderStatus","thisUId","userData","paramList","paramMapList","enable"}
+                or e.get("display")!=name or type(e.get("type")) is not int or e["type"]!=3
+                or e.get("placeholder") is not False or type(e.get("placeholderStatus")) is not int
+                or e["placeholderStatus"]!=0 or not isinstance(e.get("thisUId"),str)
+                or not re.fullmatch(GUID,e["thisUId"]) or e.get("paramList",[])!=[] or e.get("paramMapList",[])!=[]
+                or (name=="ducking" and e.get("enable") is not False)
+                or (name!="ducking" and e.get("enable",True) is not True)):
+            raise ValueError("Authored or unknown compound audio effect")
+        data=_userdata(e.get("userData"))
+        if (not {3,7}<=set(data)<={3,7,130} or not _guid(data[3],True)
+                or data[7]!=b"\x01" or data.get(130,b"{}")!=b"{}"):
+            raise ValueError("Unknown compound audio effect userdata")
+        seen.add(name)
+
+
+def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal):
+    common={"thisUId","type","timelineId","tlBegin","tlEnd","inPoint","outPoint","effectChainList",
+            "placeholder","placeholderStatus","speed","userData"}
+    extra=({"isAudio","isSourceMode","pipBuf","pipBufSize","backgroundFillEnable","backgroundFillType",
+            "backgroundFillBluredness"} if role=="visual" else
+           {"filename","streamId","denoiseV3Strength","audioDuckingframe","volumeKeyframe"})
+    if set(clip)-common-extra or clip.get("type")!=(6 if role=="visual" else 16):
+        raise ValueError("Unknown compound clip metadata")
+    if (clip.get("placeholder",False) is not False or type(clip.get("placeholderStatus",0)) is not int
+            or clip.get("placeholderStatus",0)!=0):
+        raise ValueError("Unknown compound placeholder status")
+    unit_clip_clock(clip,TICKS)
+    if "userData" in clip:
+        d=_userdata(clip["userData"])
+        if d:
+            expected={1:19 if role=="visual" else 23,2:1,6:parent_id,102:0,103:13 if role=="visual" else 14,125:0}
+            if (set(d)!=set(expected)|{3,10} or not (_guid(d[3],True) or _guid(d[3],False))
+                    or not _guid(d[10],False)
+                    or any(len(d[k])!=4 or int.from_bytes(d[k],"little")!=v for k,v in expected.items())):
+                raise ValueError("Unknown compound clip userdata")
+    result={"profile":PROFILE,"payload_sha256":_digest(clip)}
+    if role=="audio":
+        if clip.get("streamId")!=1 or clip.get("denoiseV3Strength",50.0)!=50.0:
+            raise ValueError("Unknown compound audio stream or denoise")
+        for name in ("audioDuckingframe","volumeKeyframe"):
+            if name in clip:
+                _empty_audio_envelope(clip[name])
+        chains=clip.get("effectChainList",[])
+        if chains:
+            if (not isinstance(chains,list) or any(not isinstance(ch,dict) for ch in chains)
+                    or [ch.get("name") for ch in chains]!=["Basic","BasicFollow","Effect","_wes_hold_effectchain_"]
+                    or any(set(ch)!={"name","effectList"} for ch in chains)
+                    or any(chains[i]["effectList"]!=[] for i in (0,2,3))):
+                raise ValueError("Unknown compound audio chain")
+            neutral_audio_effects(chains[1]["effectList"])
+        return result
+    if (type(clip.get("isAudio",0)) is not int or clip.get("isAudio",0)!=0
+            or clip.get("isSourceMode",True) is not True or clip.get("backgroundFillEnable",False) is not False
+            or "backgroundFillType" in clip or clip.get("backgroundFillBluredness",20)!=20):
+        raise ValueError("Unknown compound visual source mode or background fill")
+    chains=clip.get("effectChainList",[])
+    if not isinstance(chains,list):
+        raise ValueError("Unknown compound visual chain")
+    filtered=[]
+    for ch in chains:
+        if not isinstance(ch,dict) or set(ch)!={"name","effectList"} or not isinstance(ch["effectList"],list):
+            raise ValueError("Invalid compound visual chain")
+        if ch["name"]=="BasicFollow":
+            channel=[e for e in ch["effectList"] if isinstance(e,dict) and e.get("id")=="audio/effect/change_channel"]
+            neutral_audio_effects(channel)
+            filtered.append({**ch,"effectList":[e for e in ch["effectList"] if e not in channel]})
+        else:
+            filtered.append(ch)
+    basic=default_basic_candidate({**clip,"effectChainList":filtered},canvas=canvas,**profiles)
+    if any(k in basic for k in ("chroma","color","tone_curves","hue_curves","sharpen","color_wheels","zone_grade")):
+        raise ValueError("Compound parent source colour or matte processing is not mapped")
+    geometry=basic.get("transform",{}).get("geometry",{}).copy()
+    if "pipBuf" in clip or "pipBufSize" in clip:
+        pip=native_pip_candidate(clip,numeric_zero_normal=numeric_zero_normal)
+        if pip["blend_mode"]!="normal":
+            raise ValueError("Compound parent non-normal blend needs mapping")
+        geometry["opacity"]=pip["opacity"]
+    result["geometry"]=geometry
+    result["clip_optics"]=[e["native"] for e in basic.get("clip_effects",[]) if e["native"] is not None]
+    result["effects"]=basic
+    return result
+
+
+class CompoundCompiler:
+    """Compile child visual sequences once; map paired audio intervals separately."""
+    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio):
+        self.timelines={t["timelineId"]:t for t in timelines}
+        self.inv=inventory
+        self.media=media
+        self.pinned=pinned
+        self.profiles=profiles
+        self.still_fit=still_fit
+        self.numeric_zero_normal=numeric_zero_normal
+        self.track_order=track_order
+        self.omit_muted_audio=omit_muted_audio
+        self.cache={}
+        self.graph=inventory["nested_timeline_graph"]
+        self.nodes={n["id"]:n for n in self.graph["nodes"]}
+        self.receipts=[]
+        self.expanded=0
+        self.occurrence_nodes=0
+
+    def media_ref(self,clip):
+        from . import pin
+        sid=clip.get("sourceUuid")
+        if not isinstance(sid,str) or sid not in self.media:
+            raise ValueError("Explicit local media mapping required for child source UUID")
+        if sid not in self.pinned:
+            self.pinned[sid]=pin(self.media[sid])
+        return self.pinned[sid]
+
+    def sequence(self,tid,path):
+        from .filmora import CLIP_FIELDS,visual_media_candidate
+        from .filmora_basic import OBSERVED_VISUAL_METADATA_FIELDS
+        if tid in path or len(path)>4 or tid not in self.timelines:
+            raise ValueError("Compound reference cycle or depth exceeded")
+        if tid in self.cache:
+            return self.cache[tid]
+        t=self.timelines[tid]
+        if t.get("type")!=0:
+            raise ValueError("Compound target is not a supported source sequence")
+        canvas=(t.get("resolutionWidth",self.inv["resolution"][0]),t.get("resolutionHeight",self.inv["resolution"][1]))
+        profile=timeline_candidate(t,{**self.inv,"resolution":list(canvas)},is_current=False,allow_compound=True)
+        extent=self.nodes[tid]["observed_extent_ticks"]
+        rows,audio=[],[]
+        for i,tr in enumerate(t["trackInfos"]):
+            kind=tr.get("trackType")
+            paired=i+1<len(t["trackInfos"]) and t["trackInfos"][i+1].get("trackType")==1
+            track=track_candidate(tr,i,profile["bus_uid"],paired_visual=paired)
+            if kind==1 and not track["visible"]:
+                continue
+            for j,c in enumerate(tr["clipList"]):
+                self.expanded+=1
+                if self.expanded>4096:
+                    raise ValueError("Compound compile clip budget exceeded")
+                unit_clip_clock(c,TICKS)
+                begin,end,trim,out=(c[k] for k in ("tlBegin","tlEnd","inPoint","outPoint"))
+                if end>extent:
+                    raise ValueError("Child clip exceeds sequence extent")
+                if c.get("type") in (6,16):
+                    layer,entries,evidence=self.occurrence(c,tid,kind,canvas,track["mute"],(*path,tid))
+                    self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,**evidence})
+                    if layer is not None:
+                        rows.append((begin,end,i,j,layer))
+                    audio.extend(entries)
+                    continue
+                allowed=CLIP_FIELDS|(({"pipBuf","pipBufSize","speed","picSequence"}|OBSERVED_VISUAL_METADATA_FIELDS)
+                  if kind==1 else AUDIO_METADATA_FIELDS)
+                if (set(c)-allowed or c.get("type")!=kind
+                        or c.get("streamId") not in ((0,) if kind==1 else (0,1))):
+                    raise ValueError("Unsupported child clip type or metadata")
+                if kind==1:
+                    if c.get("picSequence",False) is not False:
+                        raise ValueError("Child image sequence unsupported")
+                    basic=default_basic_candidate(c,canvas=canvas,**self.profiles)
+                    visual_metadata_candidate(c,tid)
+                    layer=visual_media_candidate(c,self.media_ref(c),basic,canvas,self.inv["resources"].get(c["sourceUuid"],{}),
+                                                 still_fit=self.still_fit,numeric_zero_normal=self.numeric_zero_normal)
+                    rows.append((begin,end,i,j,layer))
+                else:
+                    audio_defaults_candidate(c,tid)
+                    if track["mute"] and self.omit_muted_audio:
+                        continue
+                    ref=self.media_ref(c)
+                    if Path(ref["path"]).suffix.lower()!=".wav":
+                        raise ValueError("Nested audio needs pinned PCM WAV")
+                    audio.append((begin,end,trim,out,ref,track["mute"],False))
+        if not rows:
+            raise ValueError("Compound source sequence contains no supported visible layers")
+        overlaps=visual_overlap_counts([(b,i,e) for b,e,i,_,_ in rows])
+        if overlaps["same_track"]:
+            raise ValueError("Compound source has unmapped same-track overlaps")
+        if self.track_order is None:
+            if overlaps["different_track"]:
+                raise ValueError("Compound source visual overlap needs explicit nested track order")
+            rows.sort(key=lambda x:(x[0],x[2],x[3]))
+        else:
+            rank={v:i for i,v in enumerate(resolve_visual_track_order({x[2] for x in rows},self.track_order))}
+            rows.sort(key=lambda x:(rank[x[2]],x[0],x[3]))
+        layers=[{"id":f"sequence-{tid}-clip-{i}",**row[-1]} for i,row in enumerate(rows)]
+        result=(layers,audio,canvas,extent)
+        self.cache[tid]=result
+        return result
+
+    def occurrence(self,clip,parent,track_kind,parent_canvas,muted,path):
+        role="visual" if track_kind==1 else "audio"
+        candidate=compound_parent(clip,parent,role,parent_canvas,self.profiles,self.numeric_zero_normal)
+        tid=clip["timelineId"]
+        begin,end,trim,out=(clip[k] for k in ("tlBegin","tlEnd","inPoint","outPoint"))
+        if role=="audio" and muted and self.omit_muted_audio:
+            return None,[],{"child":tid,"role":role,"parent_profile":candidate,"omitted":"explicit-muted"}
+        layers,audio,size,extent=self.sequence(tid,path)
+        if out>extent:
+            raise ValueError("Compound trim exceeds actual source duration")
+        evidence={"child":tid,"role":role,"timeline_ticks":[begin,end],"source_ticks":[trim,out],
+                  "parent_profile":candidate}
+        if role=="visual":
+            if size[0]*parent_canvas[1]!=size[1]*parent_canvas[0]:
+                raise ValueError("Different compound source aspect ratio needs qualified fit mapping")
+            def measure(rows):
+                return sum(1+measure(row["layers"]) if row["type"]=="timeline-group" else 1 for row in rows)
+            def depth(rows):
+                return max((1+depth(row["layers"]) if row["type"]=="timeline-group" else 0 for row in rows),default=0)
+            if len(path)+depth(layers)>4:
+                raise ValueError("Compound visual occurrence nesting exceeds bound")
+            count=measure(layers)
+            self.occurrence_nodes+=count
+            if count>64 or self.occurrence_nodes>4096:
+                raise ValueError("Compound visual occurrence expansion exceeds bound")
+            layer={"type":"timeline-group","ticks_per_second":TICKS,"timeline_start":begin,"timeline_end":end,
+                   "source_in":trim,"source_out":out,"source_duration_ticks":extent,"source_size":list(size),
+                   "layers":layers,"geometry":candidate["geometry"],"clip_optics":candidate["clip_optics"]}
+            return layer,[],evidence
+        entries=[]
+        for cb,ce,si,so,ref,child_muted,tail in audio:
+            left,right=max(cb,trim),min(ce,out)
+            if left>=right:
+                continue
+            entries.append((begin+left-trim,begin+right-trim,si+left-cb,si+right-cb,ref,muted or child_muted,tail))
+        evidence["audio_leaf_occurrences"]=len(entries)
+        return None,entries,evidence
