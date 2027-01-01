@@ -52,7 +52,7 @@ class ToneCurve:
     second: tuple
 
     @classmethod
-    def from_spec(cls, spec):
+    def from_spec(cls, spec, *, allow_monotone_crossed_handles=False):
         if not isinstance(spec, dict) or set(spec) != {"knots","first_controls","second_controls"}:
             raise ValueError("Tone curve needs knots and paired Bezier controls")
         knots = _points(spec["knots"], "knot")
@@ -61,8 +61,13 @@ class ToneCurve:
         if len(knots)<2 or len(first)!=len(knots)-1 or len(second)!=len(first):
             raise ValueError("Tone curve segment/control counts disagree")
         for a,b,c,d in zip(knots[:-1],first,second,knots[1:],strict=True):
-            if a[0]>=d[0] or not a[0]<=b[0]<=c[0]<=d[0]:
+            if a[0]>=d[0] or not (a[0]<=b[0]<=d[0] and a[0]<=c[0]<=d[0]):
                 raise ValueError("Tone curve input coordinates must be monotone")
+            if b[0]>c[0]:
+                # Exact nonnegative derivative on [0,1] despite crossed handles.
+                if (not allow_monotone_crossed_handles or
+                        (b[0]-c[0])**2 > (b[0]-a[0])*(d[0]-c[0])):
+                    raise ValueError("Tone curve input coordinates must be monotone")
         return cls(knots,first,second)
 
     @property

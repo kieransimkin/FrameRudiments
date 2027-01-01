@@ -548,6 +548,7 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
             if chain.get("name") == "Color":
                 from .filmora_color import ADJUST_ID, ANIMATED_PROFILE, color_candidate
                 from .filmora_rgbcurve import RGB_ID, rgb_curve_candidate
+                from .filmora_huecurve import HUE_ID, hue_curve_candidate
                 if effect.get("id") == ADJUST_ID:
                     try:
                         color_status = {"candidate": color_candidate(effect, profile=ANIMATED_PROFILE),
@@ -557,6 +558,11 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
                 elif effect.get("id") == RGB_ID:
                     try:
                         color_status = {"candidate": rgb_curve_candidate(effect), "status": "candidate"}
+                    except (ValueError, KeyError, TypeError, OverflowError) as exc:
+                        color_status = {"candidate": None, "status": str(exc)}
+                elif effect.get("id") == HUE_ID:
+                    try:
+                        color_status = {"candidate": hue_curve_candidate(effect), "status": "candidate"}
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         color_status = {"candidate": None, "status": str(exc)}
                 else:

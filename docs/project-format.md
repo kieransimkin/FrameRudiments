@@ -872,3 +872,15 @@ to gamut clipping, then individual channel curves apply. Alpha is
 unchanged. Native clip order is key, correction, curves, geometry.
 The same reusable operator is available as optical `tone_curves` with
 `optic_curves` and amount/mix; graph without a curve is a neutral no-op.
+
+Native still/video `hue_curves` and optical `hue_curves` with
+`optic_hue_curves` support six normalized Bezier transfers: hue_hue,
+hue_sat, hue_lum, lum_sat, sat_sat, sat_lum. Each channel includes a curve
+and exact normalized `offset`: hue-input curves are periodic, close
+exactly at input 0/1, and use the offset to rotate the seam. Non-hue
+inputs require zero offset. Output 0.5 is neutral; hue output spans
+-180..180 degrees, gain outputs span 0..2. The six curves sample the
+same original HSL/encoded Rec.709 luma properties; saturation and
+lightness gain products are clamped, hue-dependent changes taper out
+near grayscale and alpha is unchanged. The native clip order is key,
+global/selective correction, hue curves, RGBY tone curves, geometry.

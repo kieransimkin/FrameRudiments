@@ -19,6 +19,7 @@ from .effect_graph_blend import BLEND_MODES
 from .effect_graph_mattes import chroma_key, validate_key
 from .color_correction import ColorCorrectionAnimation, color_correction, validate_color_correction
 from .tone_curves import ToneCurves
+from .hue_curves import HueCurves
 
 
 @dataclass(frozen=True)
@@ -250,7 +251,7 @@ def validate_source_key(config, source_size):
     return config.copy()
 
 
-def prepare_source_color(image, key, color, curves):
+def prepare_source_color(image, key, color, curves, hue_curves=None):
     """Apply ordered key, native correction, then curves; own only current result."""
     current = image
     try:
@@ -260,11 +261,12 @@ def prepare_source_color(image, key, color, curves):
                 if current is not image:
                     current.close()
                 current = new
-        if curves is not None:
-            new = curves.apply(current)
-            if current is not image:
-                current.close()
-            current = new
+        for operator in (hue_curves,curves):
+            if operator is not None:
+                new = operator.apply(current)
+                if current is not image:
+                    current.close()
+                current = new
         return current if current is not image else image.copy()
     except BaseException:
         if current is not image:
@@ -276,7 +278,7 @@ class VideoClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "stream", "geometry", "blend_mode", "chroma_key",
-                     "color_correction", "color_animation", "tone_curves"}, "native video clip")
+                     "color_correction", "color_animation", "tone_curves", "hue_curves"}, "native video clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -293,6 +295,7 @@ class VideoClipLayer:
         self.source_color = validate_color_correction(cfg["color_correction"]) if "color_correction" in cfg else None
         self.color_animation = ColorCorrectionAnimation.from_spec(cfg["color_animation"]) if "color_animation" in cfg else None
         self.source_curves = ToneCurves(cfg["tone_curves"]) if "tone_curves" in cfg else None
+        self.source_hue_curves = HueCurves(cfg["hue_curves"]) if "hue_curves" in cfg else None
         self.placement = VideoPlacement.from_spec(cfg.get("geometry", {}), (self.video.width, self.video.height),
                                                   (project.width, project.height))
         animation = cfg.get("geometry", {}).get("animation")
@@ -333,7 +336,8 @@ class VideoClipLayer:
                          "blend_mode": self.blend_mode, "source_chroma_key": self.source_key,
                          "source_color_correction": self.source_color,
                          "source_color_animation": self.color_animation.document() if self.color_animation else None,
-                         "source_tone_curves": self.source_curves.config if self.source_curves else None}
+                         "source_tone_curves": self.source_curves.config if self.source_curves else None,
+                         "source_hue_curves": self.source_hue_curves.config if self.source_hue_curves else None}
 
     def before_draw(self, frame):
         """Release inactive decoders even if native layer pixels are cache hits."""
@@ -375,10 +379,11 @@ class VideoClipLayer:
             color_time = self.color_animation.sample_time(self.clock, time, ctx)
             color = self.color_animation.sample(color, color_time)
         if index != self._last_index or placement != self._last_placement or color != self._last_color:
-            if self.source_key is not None or color is not None or self.source_curves is not None:
+            if (self.source_key is not None or color is not None or self.source_curves is not None
+                    or self.source_hue_curves is not None):
                 if index != self._keyed_index or self._keyed_image is None or color != self._keyed_color:
                     with self.reader.read(index) as raw, raw.convert("RGBA") as converted:
-                        prepared = prepare_source_color(converted,self.source_key,color,self.source_curves)
+                        prepared = prepare_source_color(converted,self.source_key,color,self.source_curves,self.source_hue_curves)
                     if self._keyed_image is not None:
                         self._keyed_image.close()
                     self._keyed_image = prepared
@@ -405,7 +410,8 @@ class VideoClipLayer:
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,
                              "source_chroma_key": self.source_key, "source_color_correction": color,
                              "color_animation_time": str(color_time) if color_time is not None else None,
-                             "source_tone_curves": self.source_curves.config if self.source_curves else None}
+                             "source_tone_curves": self.source_curves.config if self.source_curves else None,
+                         "source_hue_curves": self.source_hue_curves.config if self.source_hue_curves else None}
         return self.bounds
 
     def close(self):
