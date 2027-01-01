@@ -5240,3 +5240,101 @@ def test_dmitri_motion_phase_blur(motion):
         row.update(size=len(raw),data=base64.b64encode(raw).decode())
     with pytest.raises(ValueError):
         effect_candidate(e,(128,128),profile=ANIMATED_PROFILE)
+
+
+def transition_payload(identity,display,direction,marker,resource,begin,end,aux=None):
+    import base64
+    data={3:marker.ljust(64,b"\0"),8:direction.to_bytes(4,"little"),12:json.dumps(resource).encode(),80:b"\x01\0\0\0"}
+    if aux is not None:
+        data[2002]=json.dumps(aux).encode()
+    return {"display":display,"id":identity,"virtualTransitionId":identity,"type":5,
+            "placeholder":False,"placeholderStatus":0,"includeTrimFrames":False,
+            "thisUId":"0a8a5770-13f1-4ddc-bb61-9e7d75dce606","tlBegin":begin,"tlEnd":end,
+            "userData":[{"key":k,"size":len(v),"data":base64.b64encode(v).decode()} for k,v in data.items()]}
+
+
+@pytest.mark.parametrize("style,direction,version",[
+    ("push_pull",1,3),("push_pull",2,1),("push_pull",3,0),("push_pull",3,2),("fast_blur_zoom",1,0)])
+def test_filmora_embedded_transition_exact_fingerprint(monkeypatch,style,direction,version):
+    from framerudiments.project_importers import filmora_transitions as tr
+    from framerudiments.source_dissolves import SourceDissolves
+    from fractions import Fraction
+    variants=next(row[1] for row in tr.EMBEDDED_TRANSITIONS.values() if row[0]==style)
+    d,marker,resource=variants[version]
+    assert d==direction
+    # Synthetic schema fixture, pin independently; actual project fingerprint
+    # audit uses the real source template outside the repository.
+    template=json.dumps({"currentTimelineId":0,"timelineInfos":[]})
+    monkeypatch.setitem(tr.EMBEDDED_TRANSITIONS,tr._digest(template),(style,variants))
+    begin,end=((0,400000) if direction==1 else (400000,800000) if direction==2 else (400000,1200000))
+    q=transition_payload("","",direction,marker,resource,begin,end)
+    q.update(timelineId=44,timeline_json_=template,virtualTransitionId="11111111-2222-4333-8444-555555555555")
+    clip={"tlBegin":0,"tlEnd":800000,"preTransition" if direction==1 else "postTransition":q}
+    candidate=tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000)
+    rows=[(0,800000,0,0,{"type":"image-clip"})]
+    if direction==3:
+        rows.append((800000,1600000,0,1,{"type":"video-clip"}))
+    groups,_=tr.group_centered_dissolves(rows,{(0,0):candidate},(32,32),10_000_000)
+    declared=groups[0][4]["source_dissolves"][0]
+    assert declared["style"]==style and declared["begin_ticks"]==begin and declared["end_ticks"]==end
+    with Image.new("RGBA",(32,32),(255,0,0,127)) as left,Image.new("RGBA",(32,32),(0,0,255,255)) as right:
+        with SourceDissolves.blend(left,right,Fraction(0),style) as a,SourceDissolves.blend(left,right,Fraction(1),style) as b:
+            assert a.tobytes()==left.tobytes() and b.tobytes()==right.tobytes()
+        with SourceDissolves.blend(left,right,Fraction(1,2),style) as a,SourceDissolves.blend(left,right,Fraction(1,2),style) as b:
+            assert a.mode=="RGBA" and a.tobytes()==b.tobytes()
+    q["timeline_json_"]=template+" "
+    with pytest.raises(ValueError,match="embedded Filmora transition recipe"):
+        tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000)
+
+
+def test_filmora_signal_chain_validates_all_subresources():
+    from framerudiments.project_importers import filmora_transitions as tr
+    from framerudiments.source_dissolves import SourceDissolves
+    from fractions import Fraction
+    aux=[{**tr._resource(6321654,"RGB_Glitch_Transition_288477",sale=0,source=5,rate=6),"resourceState":0},
+         tr._resource(30869066,"Flashback_Zoom",sale=1,source=5,rate=6),
+         tr._resource(1925986,"RGB_Bloom_Transition_529728",sale=0,source=5,rate=6)]
+    assert tr._digest(aux)==tr.DATA_SIGNAL_AUX_SHA256
+    resource=tr._resource(61704350,"Data_Signal_Crack",sale=1,source=1,rate=-1,sub=203)
+    q=transition_payload(tr.DATA_SIGNAL_ID,"Data_Signal_Crack",1,b"{507B66C3-1417-4eab-9B33-ADD00412C94D}",resource,0,400000,aux)
+    clip={"tlBegin":0,"tlEnd":800000,"preTransition":q}
+    candidate=tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000)
+    assert candidate["optical_edges"][0]["style"]=="signal_crack"
+    with Image.new("RGBA",(32,32),(255,0,0,127)) as a,Image.new("RGBA",(32,32),(0,0,255,255)) as b:
+        with SourceDissolves.blend(a,b,Fraction(1,2),"signal_crack") as mid:
+            assert mid.mode=="RGBA"
+    aux[1]["id"]+=1
+    clip["preTransition"]=transition_payload(tr.DATA_SIGNAL_ID,"Data_Signal_Crack",1,b"{507B66C3-1417-4eab-9B33-ADD00412C94D}",resource,0,400000,aux)
+    with pytest.raises(ValueError,match="resource chain"):
+        tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000)
+
+
+def test_filmora_mixed_optical_and_standard_edge_graph():
+    from framerudiments.project_importers import filmora_transitions as tr
+    pre=transition_payload(tr.TRANSITION_ID,"Dissolve",1,b"{E7FC0AAA-D8DD-4ff2-B435-B0052E3B28F0}",tr.RESOURCE,0,200000)
+    eid="04C6C71A-E9ED-466C-AA18-90A451309927"
+    display,style,variants=tr.DMITRI_OPTICAL_RESOURCES[eid]
+    direction,marker,resource=variants[0]
+    post=transition_payload(eid,display,direction,marker,resource,600000,800000)
+    clip={"tlBegin":0,"tlEnd":800000,"preTransition":pre,"postTransition":post}
+    candidate=tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000)
+    assert candidate["native"] is None
+    groups,_=tr.group_centered_dissolves([(0,800000,0,0,{"type":"image-clip"})],{(0,0):candidate},(32,32),10_000_000)
+    edges=groups[0][4]["source_dissolves"]
+    assert [e["style"] for e in edges]==["dissolve",style]
+    assert [(e["begin_ticks"],e["end_ticks"]) for e in edges]==[(0,200000),(600000,800000)]
+    assert edges[0]["from"] is None and edges[1]["to"] is None
+    post["tlBegin"]=100000
+    with pytest.raises(ValueError,match="windows overlap"):
+        tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000)
+
+
+def test_filmora_centered_dissolve_exact_missing_source_variant():
+    from framerudiments.project_importers import filmora_transitions as tr
+    resource={k:v for k,v in tr.RESOURCE.items() if k!="source"}
+    q=transition_payload(tr.TRANSITION_ID,"Dissolve",3,b"{544708E1-2937-4e06-8B2A-2A56BE383860}",resource,600000,1000000)
+    clip={"tlBegin":0,"tlEnd":800000,"postTransition":q}
+    assert tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000)["centered"]["style"]=="dissolve"
+    q["userData"]=transition_payload(tr.TRANSITION_ID,"Dissolve",3,b"{E7FC0AAA-D8DD-4ff2-B435-B0052E3B28F0}",resource,600000,1000000)["userData"]
+    with pytest.raises(ValueError):
+        tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000)

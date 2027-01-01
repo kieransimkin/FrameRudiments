@@ -1271,3 +1271,24 @@ normalized Blur. The distinct Blur/Radial Blur resource maps its ZoomRate,
 PhaseIncrement and alpha into a native zoom-spin comparison with explicit
 mix. Vendor blur units, directions and phase equations are not established;
 other speed settings, resource states or animation remain unmapped.
+
+
+### Fingerprinted embedded transition comparison
+
+For the exact observed Quick Push And Pull and Fast Blur Zoom embedded timeline
+templates, validate the entire embedded JSON string fingerprint, virtual
+occurrence identity, resource version, marker and direction. The templates
+contain the two transition source placeholders and optical effects; they are
+not executed or materialized as independent vendor projects. The corresponding
+native push-pull and fast-blur-zoom joins operate on the actual adjacent sources
+or transparent backdrop at the declared exact window. Distinct embedded media,
+vendor overlays, unknown recipes and SFX resources remain unsupported.
+
+The observed Data Signal Crack resource also pins its complete three-element
+optical auxiliary chain before using the native signal-crack comparison.
+Two Color Dissolve variants use the native colour-distance comparison. One
+explicit centered standard dissolve metadata-version omits only the source
+field. For mixed standard and optical non-overlapping clip edges, promote
+the standard opacity envelope to an ordinary transparent-backdrop graph join
+exactly once; overlapping windows remain rejected. None of the named native
+comparisons claims verified vendor pixel parity.
