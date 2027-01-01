@@ -196,10 +196,10 @@ class EffectGraph:
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source', 'matte_pedestal',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
                                *ai_redetail.FIELDS, *sam_matte.FIELDS, 'progress_ramp',
-                               'timing', 'shader', 'wash_variant', 'mesh_cells', 'mesh_landmarks', 'mesh_occlusion', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *optics.FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS, *LUT_NODE_FIELDS, *OVERLAY_NODE_FIELDS}:
+                               'timing', 'shader', 'wash_variant', 'mesh_cells', 'mesh_landmarks', 'mesh_occlusion', 'mesh_match_mode', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *optics.FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS, *LUT_NODE_FIELDS, *OVERLAY_NODE_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
-            if {'mesh_cells','mesh_landmarks','mesh_occlusion'}.intersection(entry):
+            if {'mesh_cells','mesh_landmarks','mesh_occlusion','mesh_match_mode'}.intersection(entry):
                 if kind!='transition' or entry.get('transition_style') not in {'edge_mesh_morph','edge_mesh_region_morph'}:
                     raise ValueError('mesh controls require the edge_mesh_morph transition')
                 from .edge_mesh_morph import validate_mesh_controls
@@ -1324,21 +1324,21 @@ class EffectGraph:
                     validate_transition_geometry(config)
                     validate_meteor(config)
                     style = config.get('transition_style', 'dissolve')
-                    if {'mesh_cells','mesh_landmarks','mesh_occlusion'}.intersection(config):
+                    if {'mesh_cells','mesh_landmarks','mesh_occlusion','mesh_match_mode'}.intersection(config):
                         if style not in {'edge_mesh_morph','edge_mesh_region_morph'}:
                             raise ValueError('mesh controls require an edge mesh transition')
                         from .edge_mesh_morph import validate_mesh_controls
                         validate_mesh_controls(config)
                     if style == 'edge_mesh_region_morph':
                         from .edge_mesh_morph import edge_mesh_morph,validate_mesh_controls
-                        cells,landmarks,_=validate_mesh_controls(config)
+                        cells,landmarks,_,match_mode=validate_mesh_controls(config)
                         if gpu_backend is not None:
                             from .effect_graph_gpu import GPUUnsupported
                             if gpu_strict:
                                 raise GPUUnsupported("Region edge mesh uses the CPU reference")
                             gpu_backend.last_dispatch['cpu_fallbacks'] += 1
                         result=edge_mesh_morph(inputs[0],inputs[1],config.get('progress',0),
-                            cells=cells,landmarks=landmarks,occlusion=True,source_mask=inputs[2],target_mask=inputs[3])
+                            cells=cells,landmarks=landmarks,occlusion=True,source_mask=inputs[2],target_mask=inputs[3],match_mode=match_mode)
                     elif style == 'gl_transition':
                         from .gl_transitions import render_gl_transition
                         result = render_gl_transition(gpu_backend, inputs[0], inputs[1], config)

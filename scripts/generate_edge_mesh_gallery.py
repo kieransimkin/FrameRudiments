@@ -35,7 +35,7 @@ def render(output,ffmpeg="ffmpeg",ffprobe="ffprobe"):
     output.mkdir(parents=True,exist_ok=False)
     a,b,ma,mb=sources()
     mesh=EdgeMeshMorph(a,b,source_mask=ma,target_mask=mb,occlusion=True)
-    plain=EdgeMeshMorph(a,b)
+    plain=EdgeMeshMorph(a,b,match_mode="local")
     video=output/"video.mp4"
     process=subprocess.Popen([ffmpeg,"-nostdin","-v","error","-n","-f","rawvideo","-pix_fmt","rgb24",
         "-s","996x296","-r","60","-i","pipe:0","-an","-c:v","libx264","-pix_fmt","yuv420p",
