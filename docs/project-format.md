@@ -934,3 +934,19 @@ are exact identities. This is a native SDR candidate, not HDR PQ/HLG
 colour management. The operator follows source colour wheels before
 geometry, and is available in optical graphs with `optic: "zone_grade"`
 and `optic_zone_grade` plus amount/mix.
+
+
+### Ordered static clip optical effects
+
+Native image/video clips accept `clip_optics`, a bounded list of up to
+16 static optical node configurations. The source colour chain and
+placement run first; the placed tile is expanded to an isolated transparent
+programme canvas, then the ordered optical effects run before compositing
+against lower tracks. No neighbouring track pixels are sampled by the clip.
+The output is cached with the existing source/placement/colour identity.
+Static modes are validated explicitly; animated optical configurations
+require a future exact sampled clock and are not silently frozen.
+`optic: "channel_offset"` adds separate signed horizontal red, green,
+and blue offsets as fractions of canvas width (-1..1), with premultiplied
+bilinear resampling, transparent border and maximum shifted alpha.
+Other supported modes reuse the native optical implementations.

@@ -1,0 +1,95 @@
+"""Observed static optical candidates and explicit disabled effect records."""
+import re
+
+from ..io import parse_json, number
+from ..clip_optics import validate_clip_optics
+from .filmora_basic import GUID, _digest, _guid, _userdata
+
+PROFILE="post-placement-static-optics"
+HUE_ID="12E5BC38-3508-44b0-AD1A-D0B37D19289F"
+RGB_ID="1BF4E413-4DB5-437C-A34D-06165B864A46"
+CHROMA_ID="50D37319-8F37-4593-BBAF-9FF0A6307C01"
+GLOW_ID="25E4478A-C617-4c60-B95A-F378D2923E17"
+IDENTITIES={HUE_ID:("HueShift",38919,"Hue_Shift"),RGB_ID:("RGB Split",1872806,"RGB_Split"),
+            CHROMA_ID:("Chromatic Aberration",38888,"Chromatic_Aberration"),
+            GLOW_ID:("Glow",38912,"Glow")}
+RESOURCE_FIELDS={"id","infoType","is_custom","smart_resource","resourceRate","sale_mode","source",
+                 "res_sub_type","res_type","smart_res_relative_path","related_slug","name","user_string"}
+
+
+def effect_candidate(effect, canvas):
+    required={"id","display","type","placeholder","placeholderStatus","thisUId","userData"}
+    if (not isinstance(effect,dict) or not required<=set(effect)<=required|{"enable","paramList","paramMapList"}
+            or not isinstance(effect["id"],str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",effect["id"])
+            or not isinstance(effect["display"],str) or not 0<len(effect["display"])<=256
+            or type(effect["type"]) is not int or effect["type"]!=3
+            or effect["placeholder"] is not False or type(effect["placeholderStatus"]) is not int
+            or effect["placeholderStatus"]!=0 or not isinstance(effect["thisUId"],str)
+            or not re.fullmatch(GUID,effect["thisUId"]) or type(effect.get("enable",True)) is not bool):
+        raise ValueError("Unknown visual effect metadata")
+    data=_userdata(effect["userData"])
+    if (not {3,7,12,50}<=set(data)<={3,7,12,50,130,2002} or not _guid(data[3],True)
+            or data[7]!=b"\x00" or data.get(130,b"{}")!=b"{}"):
+        raise ValueError("Unknown visual effect userdata")
+    info=parse_json(data[12].decode("utf-8").rstrip("\0"))
+    if (not isinstance(info,dict) or set(info)-RESOURCE_FIELDS
+            or not {"id","infoType","is_custom","smart_resource","res_type","name","user_string"}<=set(info)
+            or type(info["id"]) is not int or info["infoType"]!=7 or info["is_custom"]!=0
+            or info["smart_resource"]!=0 or type(info["res_type"]) is not int
+            or info["res_type"] not in ((3,) if effect.get("enable",True) else (3,4,14,34,164))
+            or not isinstance(info["name"],str) or info["user_string"]!={}):
+        raise ValueError("Unknown visual effect resource metadata")
+    if not 0<len(data[50].decode("utf-8"))<=256:
+        raise ValueError("Unknown visual effect display label")
+    if 2002 in data and not isinstance(parse_json(data[2002].decode("utf-8").rstrip("\0")),list):
+        raise ValueError("Unknown effect resource auxiliary payload")
+    params=effect.get("paramList",[])
+    maps=effect.get("paramMapList",[])
+    if not isinstance(params,list) or len(params)>64 or not isinstance(maps,list) or len(maps)>64:
+        raise ValueError("Unknown visual effect parameter list")
+    values={}
+    for row in params:
+        if (not isinstance(row,dict) or set(row)!={"name","fxParam"} or not isinstance(row["name"],str)
+                or row["name"] in values or not isinstance(row["fxParam"],dict)
+                or set(row["fxParam"])!={"paramType","unValue"} or type(row["fxParam"]["paramType"]) is not int):
+            raise ValueError("Unknown visual effect parameter")
+        values[row["name"]]=row["fxParam"]
+    for row in maps:
+        if (not isinstance(row,dict) or set(row)!={"key","keyFrame","name"} or type(row["key"]) is not int
+                or not isinstance(row["name"],str) or not isinstance(row["keyFrame"],dict)
+                or set(row["keyFrame"])!={"parameter"} or not isinstance(row["keyFrame"]["parameter"],str)
+                or not isinstance(parse_json(row["keyFrame"]["parameter"]),dict)):
+            raise ValueError("Unknown visual effect animation metadata")
+    candidate={"profile":PROFILE,"payload_sha256":_digest(effect),"enabled":effect.get("enable",True),
+               "effect_id":effect["id"],"status":"explicit-candidate-editor-parity-unverified"}
+    if not candidate["enabled"]:
+        return {**candidate,"native":None,"status":"explicit-disabled-effect-candidate"}
+    if maps or 2002 in data or effect["id"] not in IDENTITIES:
+        raise ValueError("Active animated or proprietary visual effect requires mapping")
+    display,rid,name=IDENTITIES[effect["id"]]
+    if effect["display"]!=display or info["id"]!=rid or info["name"]!=name:
+        raise ValueError("Visual effect resource identity mismatch")
+    def value(k,kind,lo,hi):
+        param=values[k]
+        if param["paramType"]!=kind or (kind==5 and type(param["unValue"]) is not int):
+            raise ValueError("Unknown active effect parameter type")
+        return number(param["unValue"],k,minimum=lo,maximum=hi)
+    eid=effect["id"]
+    if eid==HUE_ID and set(values) in ({"Hue"},{"Hue","alpha"}):
+        hue=value("Hue",5,-100,100)
+        native={"optic":"hue","optic_amount":(hue%100)/100,
+                "optic_mix":value("alpha",5,0,100)/100 if "alpha" in values else 1}
+    elif eid==RGB_ID and set(values)=={"Red_Offset","Green_Offset","Blue_Offset"}:
+        native={"optic":"channel_offset",**{f"optic_{color}_offset":value(color.capitalize()+"_Offset",3,-100,100)/100
+                                           for color in ("red","green","blue")}}
+    elif eid==CHROMA_ID and set(values) in (set(),{"Fade"}):
+        # Default strength is a hypothesis in this named candidate, not a
+        # verified vendor setting. Use the observed explicit Fade baseline.
+        native={"optic":"rgb_split","optic_spread":.3,
+                "optic_mix":value("Fade",3,0,1) if "Fade" in values else .2}
+    elif eid==GLOW_ID and not values:
+        native={"optic":"highlight","optic_amount":.5}
+    else:
+        raise ValueError("Unknown active static effect parameters")
+    validate_clip_optics([native],canvas)
+    return {**candidate,"native":native}

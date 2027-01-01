@@ -35,6 +35,9 @@ DEFAULTS = dict(
     white_level=0,
     black_level=0,
     sharpness=0,
+    red_offset=0,
+    green_offset=0,
+    blue_offset=0,
 )
 DEFAULTS.update(dict.fromkeys(BAND_CONTROLS, 0))
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))
@@ -62,6 +65,9 @@ BOUNDS.update(
     white_level=(-1, 1),
     black_level=(-1, 1),
     sharpness=(-1, 1),
+    red_offset=(-1, 1),
+    green_offset=(-1, 1),
+    blue_offset=(-1, 1),
 )
 BOUNDS.update(BAND_CONTROLS)
 FIELDS = {"optic", "optic_keys", "optic_easing", "optic_curves", "optic_hue_curves", "optic_color_wheels", "optic_zone_grade", *("optic_" + k for k in DEFAULTS)}
@@ -76,6 +82,7 @@ MODES = {
     "hue": "amount",
     "chromatic_zoom": "amount spread",
     "rgb_split": "spread",
+    "channel_offset": "red_offset green_offset blue_offset",
     "mini_zoom": "amount",
     "perspective_clone": "size",
     "retro": "x y",
@@ -325,6 +332,24 @@ def render(im, c, seconds=0):
         out = out.convert("RGBa")
     elif m == "ghost":
         out = Image.blend(src, affine(1, 0, x, y), a)
+    elif m == "channel_offset":
+        offsets = [v(k) for k in ("red_offset", "green_offset", "blue_offset")]
+        if not any(offsets):
+            return im.copy()
+        channels = []
+        alpha = Image.new("L", im.size)
+        for i, shift in enumerate(offsets):
+            with src.transform(im.size, Image.Transform.AFFINE, (1, 0, -shift*w, 0, 1, 0),
+                               Image.Resampling.BILINEAR) as moved:
+                channels.append(moved.getchannel(i))
+                with moved.getchannel(3) as moved_alpha:
+                    combined = ImageChops.lighter(alpha, moved_alpha)
+                alpha.close()
+                alpha = combined
+        out = Image.merge("RGBa", (*channels, alpha))
+        for channel in channels:
+            channel.close()
+        alpha.close()
     elif m in ("prism", "chromatic_zoom", "rgb_split", "retro"):
         d = v("spread") * 0.06
         if m == "retro":

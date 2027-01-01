@@ -23,6 +23,7 @@ from .hue_curves import HueCurves
 from .sharpen import validate_sharpen, sharpen
 from .color_wheels import validate_color_wheels, color_wheels
 from .zone_grade import validate_zone_grade, zone_grade
+from .clip_optics import validate_clip_optics, apply_clip_optics
 
 
 @dataclass(frozen=True)
@@ -291,7 +292,7 @@ class VideoClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "stream", "geometry", "blend_mode", "chroma_key",
-                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade"}, "native video clip")
+                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "clip_optics"}, "native video clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -312,6 +313,7 @@ class VideoClipLayer:
         self.source_sharpen = validate_sharpen(cfg["source_sharpen"]) if "source_sharpen" in cfg else None
         self.source_wheels = validate_color_wheels(cfg["color_wheels"]) if "color_wheels" in cfg else None
         self.source_zone_grade = validate_zone_grade(cfg["zone_grade"]) if "zone_grade" in cfg else None
+        self.clip_optics = validate_clip_optics(cfg.get("clip_optics", []), (project.width,project.height))
         self.placement = VideoPlacement.from_spec(cfg.get("geometry", {}), (self.video.width, self.video.height),
                                                   (project.width, project.height))
         animation = cfg.get("geometry", {}).get("animation")
@@ -356,6 +358,7 @@ class VideoClipLayer:
                          "source_sharpen": self.source_sharpen,
                          "source_color_wheels": self.source_wheels,
                          "source_zone_grade": self.source_zone_grade,
+                         "clip_optics": self.clip_optics,
                          "source_hue_curves": self.source_hue_curves.config if self.source_hue_curves else None}
 
     def before_draw(self, frame):
@@ -412,6 +415,7 @@ class VideoClipLayer:
             else:
                 with self.reader.read(index) as raw, raw.convert("RGBA") as converted:
                     sampled = placement.sample(converted, (self.project.width, self.project.height))
+            sampled = apply_clip_optics(sampled, (self.project.width,self.project.height), self.clip_optics)
             if self._image is not None:
                 self._image.close()
             self._image, self._origin = sampled if sampled is not None else (None, None)
@@ -433,6 +437,7 @@ class VideoClipLayer:
                          "source_sharpen": self.source_sharpen,
                          "source_color_wheels": self.source_wheels,
                          "source_zone_grade": self.source_zone_grade,
+                         "clip_optics": self.clip_optics,
                          "source_hue_curves": self.source_hue_curves.config if self.source_hue_curves else None}
         return self.bounds
 

@@ -675,3 +675,20 @@ with a nonempty colour chain, 9/31 and 8/56 respectively qualify at the
 Basic-chain level; other chain/transform/matte metadata still blocks the
 remainder. These are parser candidate counts, not whole-clip or output
 parity results.
+
+
+### Filmora static post-placement optical chain
+
+`--effects-profile post-placement-static-optics` preserves effect-chain
+order and explicit disabled entries (payload hashes retained, no execution).
+Static candidates: HueShift (signed percentage of a full hue turn), RGB
+Split (independent signed horizontal percentage offsets), Chromatic
+Aberration (native RGB split with observed Fade or explicit hypothetical
+default .2; fixed candidate spread .3), Glow (native highlight with
+explicit hypothetical amount .5). The default-only records are not
+evidence of vendor parameter defaults or exact output parity. Unknown
+active effects, resource metadata, active animations and unsupported order
+remain blockers. No vendor plugin or external resource is loaded.
+Actual two-project audit: 22 static native candidates and 46 explicitly
+disabled effect records. Full Basic-chain candidate counts now 15/37 and
+172/392 visual clips, compared with 15/37 and 153/392 before this profile.

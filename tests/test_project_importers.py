@@ -2228,3 +2228,99 @@ def test_hdr_schema_strict():
     effect["hdr_color"]=json.dumps(decoded)+"\0"
     with pytest.raises(ValueError,match="zone schema"):
         hdr_candidate(effect)
+
+
+
+def clip_optics_fields():
+    import base64
+    from copy import deepcopy
+    from framerudiments.project_importers.filmora_effects import HUE_ID,RGB_ID
+    fields=default_basic_clip_fields()
+    effect=deepcopy(fields["effectChainList"][0]["effectList"][0])
+    def plugin(eid,display,rid,name,params):
+        e=deepcopy(effect)
+        e.update(id=eid,display=display,paramList=params)
+        def ud(key,data):
+            return {"key":key,"size":len(data),"data":base64.b64encode(data).decode()}
+        e["userData"]=[v for v in e["userData"] if v["key"]==3]
+        e["userData"] += [ud(7,b"\0"),ud(12,json.dumps({"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,
+                        "res_type":3,"name":name,"user_string":{}}).encode()),ud(50,display.encode())]
+        return e
+    def param(name,kind,value):
+        return {"name":name,"fxParam":{"paramType":kind,"unValue":value}}
+    hue=plugin(HUE_ID,"HueShift",38919,"Hue_Shift",[param("Hue",5,50)])
+    offset=plugin(RGB_ID,"RGB Split",1872806,"RGB_Split",
+                  [param("Red_Offset",3,25),param("Green_Offset",3,0),param("Blue_Offset",3,0)])
+    disabled=deepcopy(offset)
+    disabled["enable"]=False
+    disabled["id"]="test-unknown-disabled"
+    fields["effectChainList"]=[c for c in fields["effectChainList"] if c["name"]!="Effect"]
+    fields["effectChainList"].append({"name":"Effect","effectList":[offset,disabled,hue]})
+    return fields
+
+
+@pytest.mark.parametrize("kind",["image","video"])
+def test_filmora_static_optics_through_native_clip(tmp_path,kind):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_effects import PROFILE, effect_candidate
+    from framerudiments.optics import render
+    original,media=fixture(tmp_path)
+    fields=clip_optics_fields()
+    effects=fields["effectChainList"][-1]["effectList"]
+    stages=[c["native"] for e in effects if (c:=effect_candidate(e,(32,32)))["native"]]
+    assert len(stages)==2
+    with Image.new("RGB",(32,32),(80,80,80)) as image:
+        image.putpixel((6,15),(200,30,20))
+        with image.convert("RGBA") as rgba, render(rgba,stages[0]) as a,render(a,stages[1]) as b:
+            expect=b.getpixel((14,15))[:3]
+        if kind=="image":
+            image.save(media["image"])
+        else:
+            try:
+                ffmpeg,_=binaries()
+            except ValueError:
+                pytest.skip("FFmpeg and FFprobe required")
+            media["image"]=tmp_path/"optics.mkv"
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24",
+                            "-s","32x32","-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",str(media["image"])],
+                           input=image.tobytes()*3,check=True,timeout=30)
+    source=tmp_path/"optics.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media).blockers
+    plan=adapter.compile(source,media,effects_profile=PROFILE)
+    assert not plan.blockers
+    out=tmp_path/"native-optics"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((14,15))[:3]==expect
+                assert comp.frame_reports()["filmora-clip-0"]["clip_optics"]==stages
+    finally:
+        comp.close()
+
+
+def test_effect_unknown_active_or_animation_remains_blocked():
+    from framerudiments.project_importers.filmora_effects import effect_candidate
+    effects=clip_optics_fields()["effectChainList"][-1]["effectList"]
+    disabled=effects[1]
+    assert effect_candidate(disabled,(32,32))["native"] is None
+    disabled["enable"]=True
+    with pytest.raises(ValueError,match="requires mapping"):
+        effect_candidate(disabled,(32,32))
+    hue=effects[-1]
+    hue["paramMapList"]=[{"key":5,"name":"Hue","keyFrame":{"parameter":"{}"}}]
+    with pytest.raises(ValueError,match="animated"):
+        effect_candidate(hue,(32,32))
