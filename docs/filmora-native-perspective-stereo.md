@@ -69,3 +69,20 @@ axes are centered. Counts are bounded to 65,536 and raster work to
 plate supplies canvas dimensions only. This is an unlit CPU reference
 for the observed neutral deformation/lighting controls, not the vendor's
 particle simulation, material, noise, or true volumetric shading.
+
+## Installed text edge and volume reference components
+
+Five distinct text/mark descriptors now resolve their GUID plus actual
+local routing metadata: the three EdgeGrid routes (TextEdgeGrid,
+LogoShadowEdgeGrid, TextVolumeShineEdgeGrid), the 3DTextEdgeBeam fragment
+route, and VectorText3DWhiteMode's VectorPath/VectorText3D route. The
+native comparison requires an explicitly pre-rendered transparent unit
+plate, pixel widths, colors and, where used, extrusion distance/angle,
+grid period/line width, glow or bevel depth. It uses existing outline,
+long shadow, swept alpha extrusion, edge light, bevel and procedural
+stripe/matte DAG nodes; no new rasterizer or shader runtime is added.
+A supplied vector plate is white-filled with the observed white albedo
+before native bevel and extrusion. The native grid is an authored
+orthogonal field clipped to derived edge coverage, not a claim about
+the vendor's internal mesh. No mesh reconstruction, texture material
+rendering, 3D lighting or vendor animation parity is claimed.
