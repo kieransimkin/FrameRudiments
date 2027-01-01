@@ -226,3 +226,15 @@ Downloaded ContrastTwo uses the same native tiled RGBA table path. Its
 GPUFilter XML must point to the actual local config with a matching GUID,
 one declared Ash-family texture and alpha-only controls; both descriptors
 and the selected LUT are pinned.
+
+Fifty further installed visual descriptors resolve to independent native
+effect graphs. The exact local config/GUID and observed default controls
+are recorded, and revalidated at selection. Caption plate animation/glow
+uses native geometry, optical blur and alpha-derived styles; camera shake
+uses existing phase-shake, RGB split and directional blur; background
+blur bars use native composition; 3D plate movement uses the existing
+plane projection; wave/turbulence, light, grading and texture effects use
+existing graph operators. Subject and face effects need an explicit source
+matte and blend the processed branch against the original image through the
+native matte transition. No new segmentation model is implied. These
+sampled native comparisons do not claim proprietary Filmora effect parity.
