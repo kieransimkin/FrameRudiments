@@ -185,3 +185,15 @@ Given a known BPM, generate the style patch with `--duration-beats 2
 `timed-subtitles` style with its pinned font, text box and appearance.
 Without known BPM, `--duration-seconds` uses cue-relative timing; exit
 animations finish at the cue end. This adds no separate lyric renderer.
+
+A further 42 installed audio-effect names resolve to native DAG comparisons:
+room/echo dry/wet branching, tonal filters, linked dynamics, chorus, stereo
+Haas, channel mapping, ring modulation, tremolo, stereo rotation and fade.
+The catalogue reuses the audio DAG and its existing sample-clock controls.
+Use `--audio-channels 2 --sample-rate 48000 --bpm 142` for a stereo musical
+comparison (creative modulation periods and fades use beats; physical room
+delays retain milliseconds). Exact native graph state survives chunk
+boundaries. These are independent comparisons, not Filmora filter parity;
+the tonal speech/hiss filters do not claim learned denoising or enhancement.
+Pitch-shifting, sidechain ducking and specialised cleanup require separate
+native implementations or verified existing tools.
