@@ -15,7 +15,7 @@ from .effect_graph_transition_geometry import _sample
 from .effect_graph_layer_overlays import _texture_paint
 from .effect_graph_spatial import _sample_alpha
 
-RASTER_TYPES = frozenset({'pixelate', 'pixel_sort', 'dither', 'scanlines', 'crt', 'glitch', 'channel_extract', 'nearest_grid', 'alpha_erode'})
+RASTER_TYPES = frozenset({'pixelate', 'pixel_sort', 'dither', 'scanlines', 'crt', 'glitch', 'channel_extract', 'nearest_grid', 'alpha_erode', 'structure_tensor', 'hdr_to_sdr_preview', 'sdr_to_hdr_preview'})
 RASTER_ENUMS = {
     'raster_type': RASTER_TYPES,
     'raster_border': frozenset({'transparent', 'clamp', 'repeat', 'mirror'}),
@@ -30,6 +30,9 @@ RASTER_ENUMS = {
     'crt_mask': frozenset({'none', 'rgb', 'bgr'}),
     'channel_select': frozenset({'red','green','blue','alpha','luminance'}),
     'channel_output': frozenset({'grayscale','matte'}),
+    'hdr_transfer': frozenset({'pq','hlg'}),
+    'hdr_primaries': frozenset({'rec709','rec2020'}),
+    'hdr_tone_map': frozenset({'reinhard','clip'}),
 }
 RASTER_DEFAULTS = {
     'raster_type': 'pixelate', 'raster_mix': 1.0, 'raster_border': 'transparent',
@@ -47,6 +50,8 @@ RASTER_DEFAULTS = {
     'glitch_band_height': 16, 'glitch_density': .3,
     'glitch_offset': [32.0, 0.0], 'glitch_chromatic': 0.0,
     'channel_select': 'alpha', 'channel_output': 'grayscale', 'nearest_grid_size': [8,8], 'erode_radius': 2.,
+    'tensor_sigma':2.,'hdr_transfer':'pq','hdr_primaries':'rec2020','hdr_tone_map':'reinhard',
+    'hdr_white_nits':100.,'hdr_peak_nits':1000.,'hdr_hlg_gamma':1.2,
 }
 RASTER_RANGES = {
     'raster_mix': (0, 1), 'raster_seed': (0, 10000), 'raster_phase': (-10000, 10000),
@@ -65,6 +70,7 @@ RASTER_RANGES = {
     'glitch_chromatic': (0, 64),
     'nearest_grid_size.x': (1,8192), 'nearest_grid_size.y': (1,8192),
     'erode_radius': (0,16),
+    'tensor_sigma':(.25,4),'hdr_white_nits':(1,400),'hdr_peak_nits':(100,10000),'hdr_hlg_gamma':(1,1.8),
 }
 RASTER_FIELDS = frozenset(RASTER_DEFAULTS)
 RASTER_CONTROLS = frozenset(RASTER_ENUMS) | frozenset(RASTER_RANGES)
@@ -118,6 +124,11 @@ def validate_raster(config, input_count=None):
     for name, limits in RASTER_RANGES.items():
         _finite(raster_control_base(config, name), name, limits, integral=name in _INTEGER)
     _finite(config.get('opacity', 1), 'opacity', (0, 1))
+    if config.get('raster_type') in ('hdr_to_sdr_preview','sdr_to_hdr_preview'):
+        if config.get('raster_mix',1) not in (0,1):
+            raise ValueError('Signal transforms require exact zero or full mix; encoded spaces cannot be blended')
+        if config.get('hdr_transfer','pq')=='hlg' and config.get('hdr_white_nits',100)>config.get('hdr_peak_nits',1000):
+            raise ValueError('HLG reference white cannot exceed peak')
     if config.get('sort_low', 0) > config.get('sort_high', 1):
         raise ValueError('sort_low must not exceed sort_high')
     if config.get('sort_min_run', 2) > config.get('sort_span', 256):
@@ -151,7 +162,8 @@ def raster_parameter_descriptors(config=None, *, input_count=None):
     prefixes = {
         'pixelate': ('pixel_',), 'pixel_sort': ('sort_',), 'dither': ('dither_',),
         'scanlines': ('scan_',), 'crt': ('crt_', 'scan_'), 'glitch': ('glitch_',),
-        'channel_extract': ('channel_',), 'nearest_grid': ('nearest_grid_',), 'alpha_erode': ('erode_',),
+        'channel_extract': ('channel_',), 'nearest_grid': ('nearest_grid_',), 'alpha_erode': ('erode_',), 'structure_tensor': ('tensor_',),
+        'hdr_to_sdr_preview': ('hdr_',), 'sdr_to_hdr_preview': ('hdr_',),
     }[kind]
     active = {'raster_type', 'raster_mix', 'opacity'}
     if kind in {'crt', 'glitch'}:
@@ -167,8 +179,8 @@ def raster_parameter_descriptors(config=None, *, input_count=None):
             item.update(type='enum', choices=sorted(RASTER_ENUMS[name]), interpolation='discrete')
         else:
             units = ('pixels' if name.startswith(('pixel_size.', 'pixel_origin.', 'dither_origin.', 'glitch_offset.'))
-                     or name in {'sort_span', 'sort_min_run', 'glitch_band_height', 'glitch_chromatic', 'scan_spacing', 'crt_pitch', 'erode_radius'}
-                     else 'channel_255' if name == 'sort_alpha_floor' else 'cycles' if name == 'scan_phase'
+                     or name in {'sort_span', 'sort_min_run', 'glitch_band_height', 'glitch_chromatic', 'scan_spacing', 'crt_pitch', 'erode_radius','tensor_sigma'}
+                     else 'nits' if name in {'hdr_white_nits','hdr_peak_nits'} else 'channel_255' if name == 'sort_alpha_floor' else 'cycles' if name == 'scan_phase'
                      else 'state_index' if name == 'raster_phase' else 'integer' if name in _INTEGER else 'ratio')
             item.update(type='integer' if name in _INTEGER else 'number', units=units,
                         range=list((0, 1) if name == 'opacity' else RASTER_RANGES[name]),
@@ -179,6 +191,11 @@ def raster_parameter_descriptors(config=None, *, input_count=None):
         if kind == 'crt' and config.get('crt_mask', 'rgb') == 'none':
             if name in {'crt_pitch', 'crt_mask_strength'}:
                 item['active'] = False
+        if kind in ('hdr_to_sdr_preview','sdr_to_hdr_preview'):
+            if name=='raster_mix':
+                item.update(animatable=False,constraints=['zero_or_one'])
+            if (name in {'hdr_peak_nits','hdr_hlg_gamma'} and config.get('hdr_transfer','pq')=='pq') or (name=='hdr_tone_map' and kind=='sdr_to_hdr_preview'):
+                item['active']=False
         out[name] = item
     return deepcopy(out)
 
@@ -188,7 +205,7 @@ def raster_capabilities(config=None, *, input_count=None):
     validate_raster(config, input_count)
     return dict(schema='framerudiments.raster-effect.v1', backend='cpu', gpu_native=False,
                 input_count=1, deterministic=True, temporal_history=False, canvas_expansion=False,
-                colour_space='display-referred; optional linear-sRGB quantization',
+                colour_space=('explicit 8-bit signal preview, not HDR output' if config.get('raster_type') in ('hdr_to_sdr_preview','sdr_to_hdr_preview') else 'display-referred; optional linear-SRGB quantization'),
                 max_pixels=MAX_PIXELS, max_dimension=MAX_DIMENSION,
                 max_tile_pixels=MAX_TILE_PIXELS, max_sort_span=4096,
                 controls=raster_parameter_descriptors(config, input_count=input_count))
@@ -412,6 +429,12 @@ def render_raster_with_alpha(image, config, *, original_alpha=None, tile_rows=TI
         raise ValueError('tile_rows must be 1..256')
     if raster_is_identity(config):
         return image.copy(), original_alpha.copy() if original_alpha is not None else None
+    if config.get('raster_type') in ('hdr_to_sdr_preview','sdr_to_hdr_preview'):
+        from .hdr_signal import render_hdr_signal
+        return render_hdr_signal(image,config),original_alpha.copy() if original_alpha is not None else None
+    if config.get('raster_type')=='structure_tensor':
+        from .structure_tensor import tensor_map
+        return tensor_map(image,config.get('tensor_sigma',2),config.get('raster_mix',1)),original_alpha.copy() if original_alpha is not None else None
     if config.get('raster_type') == 'alpha_erode':
         # Reuse the matte morphology kernel, replacing coverage rather than
         # multiplying it by itself. Transport original alpha independently.

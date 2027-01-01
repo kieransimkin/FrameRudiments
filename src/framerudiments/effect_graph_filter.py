@@ -119,7 +119,7 @@ def _quantize(values):
     return (np.rint(np.clip(values, 0, 1) * 255).astype(np.uint8).astype(np.float32) / 255)
 
 
-def _gaussian(premul, sigma, axis, border):
+def _gaussian(premul, sigma, axis, border, *, quantize=True):
     import numpy as np
 
     if sigma <= 0:
@@ -136,7 +136,7 @@ def _gaussian(premul, sigma, axis, border):
             out += padded[:, j:j + premul.shape[1]] * float(weight)
         else:
             out += padded[j:j + premul.shape[0], :] * float(weight)
-    return _quantize(out)
+    return _quantize(out) if quantize else out
 
 
 def _encoded(premul):
