@@ -37,6 +37,14 @@ def test_all_graph_kinds_have_detached_native_descriptors_and_editable_values(ki
         settings['sam_target'] = 'squirrel'
     elif kind == 'space_flight':
         settings['space_survey'] = make_survey(tmp_path)
+    elif kind == 'pinned_overlay':
+        # Reuse the same genuine CFR colour/alpha fixture exercised by the
+        # native importer; descriptor validation must not bypass asset pins.
+        from test_project_importers import paired_overlay_videos
+        color, alpha = paired_overlay_videos(tmp_path)
+        settings.update(overlay_asset={'path': color.name, 'sha256': sha256(color.read_bytes()).hexdigest()},
+                        overlay_alpha_asset={'path': alpha.name, 'sha256': sha256(alpha.read_bytes()).hexdigest()},
+                        overlay_frame=1)
     elif kind == 'pinned_lut':
         lut = tmp_path / 'identity.cube'
         content = 'LUT_3D_SIZE 2\n' + '\n'.join(f'{r} {g} {b}' for b in range(2) for g in range(2) for r in range(2)) + '\n'

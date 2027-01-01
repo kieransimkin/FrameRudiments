@@ -90,7 +90,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: kieransimkin/RasterMoves
-          ref: ba7516302a5b8fa936eebe6c37332fcd545ee58e
+          ref: c0f83f6015f8917d238c23572880ed9ab1905f32
           path: _rastermoves_source
           persist-credentials: false
       - run: python -m pip install -e '.[dev]' -e './_rastermoves_source' 'scipy>=1.11' 'scikit-image>=0.23' 'opencv-python-headless==4.13.0.92'
@@ -106,7 +106,7 @@ jobs:
       - name: Require all selected integration checks to execute
         run: python -c "import xml.etree.ElementTree as E; r=E.parse('structure-results.xml'); assert r.findall('.//testcase') and not r.findall('.//skipped')"
   raster-legacy:
-    name: Legacy RasterMoves 0.8.1 compatibility
+    name: Legacy RasterMoves 0.8.1 refiner interface (isolated source test)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -114,7 +114,17 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - run: python -m pip install -e '.[dev]' 'rastermoves==0.8.1' 'scipy>=1.11' 'scikit-image>=0.23' 'opencv-python-headless==4.13.0.92'
+      # The old published RasterMoves wheel pins VibeFlow 0.3.0, whereas
+      # current FrameRudiments requires >=0.3.4 for its notification APIs.
+      # Do not pretend the two published packages are co-installable. Test
+      # the legacy refiner interface against current FR *source* in a clean
+      # legacy environment, without changing either package's requirements.
+      - run: python -m pip install 'rastermoves==0.8.1' 'Pillow>=10' 'dancerudiments>=0.3.0,<0.4' 'pytest>=8' 'numpy>=1.26' 'mido==1.3.3' 'scipy>=1.11' 'scikit-image>=0.23' 'opencv-python-headless==4.13.0.92'
+      - name: Verify the actual legacy dependency environment
+        run: |
+          python -m pip check
+          PYTHONPATH=src python -c "from importlib.metadata import version; import framerudiments, pathlib; assert version('rastermoves') == '0.8.1'; assert version('danceflow-vibeflow') == '0.3.0'; assert pathlib.Path(framerudiments.__file__).resolve().is_relative_to(pathlib.Path('src').resolve())"
+
       - name: Keep legacy graphs functional and reject unavailable new conditioning
         run: >-
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q
@@ -146,32 +156,8 @@ jobs:
       - name: Windows render dependencies
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg-9.0.1-shared.zip'
-          $install = Join-Path $env:RUNNER_TEMP 'ffmpeg-9.0.1-shared'
-          $url = 'https://github.com/GyanD/codexffmpeg/releases/download/9.0.1/ffmpeg-9.0.1-full_build-shared.zip'
-          $expected = '6fd54b3b4f49117a307877b570f5e1659090f178973298658b41f5c559b5b5ab'
-          curl.exe --fail --location --retry 5 --retry-all-errors --output $archive $url
-          if ($LASTEXITCODE -ne 0) {
-            throw "FFmpeg download failed with exit code $LASTEXITCODE"
-          }
-          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) {
-            throw "FFmpeg archive SHA-256 mismatch: expected $expected, got $actual"
-          }
-          Expand-Archive -LiteralPath $archive -DestinationPath $install
-          $ffmpeg = (Get-ChildItem -LiteralPath $install -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName
-          $ffprobe = (Get-ChildItem -LiteralPath $install -Recurse -Filter ffprobe.exe | Select-Object -First 1).FullName
-          foreach ($executable in @($ffmpeg, $ffprobe)) {
-            if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
-              throw "Pinned FFmpeg archive did not provide an executable: $executable"
-            }
-          }
-          "FRAMERUDIMENTS_TEST_FONT=C:\Windows\Fonts\arialbd.ttf" >> $env:GITHUB_ENV
-          "FRAMERUDIMENTS_FFMPEG=$ffmpeg" >> $env:GITHUB_ENV
-          "FRAMERUDIMENTS_FFPROBE=$ffprobe" >> $env:GITHUB_ENV
-          (Split-Path $ffmpeg -Parent) >> $env:GITHUB_PATH
-      - run: python -m pip install -e '.[dev,colour_aov,timeline_otio,vision,scope,echo_analysis,motion_flow]' 'onnx>=1.17,<2' 'rastermoves @ git+https://github.com/kieransimkin/RasterMoves.git@ba7516302a5b8fa936eebe6c37332fcd545ee58e'
+        run: ./scripts/Install-CiWindowsFfmpeg.ps1
+      - run: python -m pip install -e '.[dev,colour_aov,timeline_otio,vision,scope,echo_analysis,motion_flow]' 'onnx>=1.17,<2' 'rastermoves @ git+https://github.com/kieransimkin/RasterMoves.git@c0f83f6015f8917d238c23572880ed9ab1905f32'
       - name: Verify CPU analysis dependencies before render tests
         run: python -c "import cv2, librosa, soundfile; print(cv2.__version__, librosa.__version__, soundfile.__version__)"
       - run: ruff check .
