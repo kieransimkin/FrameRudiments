@@ -1215,3 +1215,15 @@ measured vendor parity (notably dip-black versus the authored fade-black,
 and the stylized resource-specific appearances). Opaque timeline-backed
 resources and transitions carrying embedded audio or unrecognized auxiliary
 resource chains remain blocked rather than silently discarded.
+
+
+Dmitri's observed Audio-Driven Blur, Pulse Blur, Glitch 02/03, ColorShift
+and Audio Motion Blur variants use the existing programme DAG port. Explicit
+threshold_min/threshold_max clamp the normalized RMS input before the native
+control response. The threshold maximum defaults to unity only in the named
+comparison when absent; missing sensitivity defaults to 0.5, recorded in
+comparison evidence rather than asserted as a Filmora default. Pulse Blur is
+an alpha-aware static blur controlled by audio; glitch approximates RGB split
+rather than the proprietary glitch script. Exact observed marker, version,
+resource-path presence and optional empty settings are checked. The original
+sound mix is unchanged, and unknown resource/parameters remain blocked.

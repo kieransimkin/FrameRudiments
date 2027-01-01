@@ -13,6 +13,10 @@ COLOR_BLUR_ID = "CDD6ABAB-0A2B-44FF-A7F9-E962B6FD9CE1"
 COLOR_SHIFT_ID = "253880C9-C926-46E5-A45E-256242F03E16"
 ZOOM_ID = "515D06A2-41AC-4547-BB70-5293B475A83F"
 GLITCH_ID = "18532725-D806-4262-9094-59759D4EBB8B"
+AUDIO_BLUR_ID="9009E84E-EDB6-49B0-81D4-2349960A4D3D"
+PULSE_ID="AED217D0-344B-47E7-B799-E508437165E4"
+GLITCH5_ID="EEF9264E-930A-4C35-868C-4DFEF093DE28"
+GLITCH6_ID="2E315066-EA28-467D-BEAA-57273B26D073"
 # Exact resource metadata observed in the real projects. No shader code copied.
 RESOURCES = {
     MOTION_ID: ("Audio Motion Blur",30959926,"Audio_Motion_Blur_Script",1,0,302,3,b"{78E9118D-759E-4865-85CE-D087D708D25A}",b"Audio Motion Blur"),
@@ -20,7 +24,26 @@ RESOURCES = {
     COLOR_BLUR_ID: ("ColorBlur",11923104,"3_Color_Blur_avatar",1,0,0,3,b"{19BB4154-D674-46a4-A27F-A105CC3709F2}",b"Color Blur"),
     COLOR_SHIFT_ID: ("Audio_Visualizer_ColorShift",1593502,"Audio_Visualizer_ColorShift",1,0,0,34,b"{47573D04-F1F0-4a2f-BA89-B3E0A9ED5412}",b"Audio-Driven ColorShift"),
     ZOOM_ID: ("Audio_Visualizer_Zoom",1630494,"Audio_Visualizer_Zoom",0,0,0,34,b"{901D25E7-CA3B-4a15-AC2A-F67DCC3036AC}",b"Audio-Driven Zoom"),
+    AUDIO_BLUR_ID:("Audio_Visualizer_Blur",1607866,"Audio_Visualizer_Blur",0,0,0,34,b"{585F97FD-F190-4b3d-BE8E-48DB720BCA98}",b"Audio-Driven Blur"),
+    PULSE_ID:("Audio-Driven Pulse Blur",1925870,"Audio_Driven_Pulse_Blur",1,0,0,34,b"{E3BA8E20-1FE2-40a9-B427-C011CF8C318F}",b"Audio Pulse Blur"),
+    GLITCH5_ID:("Audio_Visualizer_Glitch5",1593514,"Audio_Visualizer_Glitch2",1,5,0,34,b"{0B81515C-FFF4-4598-85B6-141266C2E6D9}",b"Audio-Driven Glitch 02"),
+    GLITCH6_ID:("Audio_Visualizer_Glitch6",1544934,"Audio_Visualizer_Glitch3",0,5,0,34,b"{BCC6145E-0189-43e9-A4A2-3B174FF77701}",b"Audio-Driven Glitch 03"),
     GLITCH_ID: ("Glitch_Scan_Line",1300036,"4_Glitch_Scan_Line",0,1,0,4,b"{89DCD737-2296-42d6-9F3F-7B54FFB68752}",b"Weak Signal 1"),
+}
+
+
+# Exact observed Dmitri resource triples: marker, resourceRate, path-key
+# presence, and allowed optional empty settings. Other versions still fail.
+VARIANTS={
+    COLOR_SHIFT_ID: [(RESOURCES[COLOR_SHIFT_ID][7],-1,True,False),
+        (b"{4B027152-906F-48cf-B0A1-46F7DAF1ECDA}",-1,True,False),
+        (b"{C6199450-5C33-4969-9D99-FCF2566E9930}",-1,True,False),
+        (b"{4647390E-F8FB-43d6-BE05-4759B6B0C0DE}",-1,True,False)],
+    MOTION_ID: [(RESOURCES[MOTION_ID][7],-1,True,False),
+        (b"{801FFE5D-4823-4551-9150-6A3D0346BD82}",-1,True,False),
+        (b"{07779E40-1C28-43b3-9EA0-72E66A1D4060}",6,True,False)],
+    AUDIO_BLUR_ID:[(RESOURCES[AUDIO_BLUR_ID][7],-1,False,False),
+        (b"{403C6BE1-38B0-466c-9BA4-8A6B38EAD5E4}",-1,True,True)],
 }
 
 
@@ -65,8 +88,18 @@ def reactive_candidate(effect,info,data,values,maps,canvas,assets):
     expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":sale,"source":source,
               "res_sub_type":sub,"res_type":kind,"smart_res_relative_path":"","related_slug":"","name":name,"resourceRate":-1,"user_string":{}}
     keys={3,7,12,50,2002} if eid==MOTION_ID else {3,7,12,50}
-    if (_digest(info)!=_digest(expected) or set(data)!=keys or data[3]!=marker.ljust(64,b"\0")
-            or data[50]!=label or effect["display"]!=display):
+    matching=False
+    for mark,rate,path_key,empty_settings in VARIANTS.get(eid,[(marker,-1,True,False)]):
+        resource={**expected,"resourceRate":rate}
+        if not path_key:
+            resource.pop("smart_res_relative_path")
+        if eid==COLOR_SHIFT_ID and mark==b"{C6199450-5C33-4969-9D99-FCF2566E9930}":
+            resource.pop("source")
+        if (_digest(info)==_digest(resource) and data[3]==mark.ljust(64,b"\0")
+                and (set(data)==keys or empty_settings and set(data)==keys|{130} and data[130]==b"{}")):
+            matching=True
+            break
+    if not matching or data[50]!=label or effect["display"]!=display:
         raise ValueError("Reactive optical resource identity mismatch")
     if eid!=GLITCH_ID and maps:
         raise ValueError("Unmapped reactive optical animation")
@@ -75,19 +108,24 @@ def reactive_candidate(effect,info,data,values,maps,canvas,assets):
         if p["paramType"]!=kind or (kind==5 and type(p["unValue"]) is not int):
             raise ValueError("Unknown reactive effect parameter type")
         return number(p["unValue"],k,minimum=lo,maximum=hi)
+    defaults={}
     if eid==MOTION_ID:
         aux=[{"name":n,"id":id,"res_type":3,"res_sub_type":0,"is_custom":0,"infoType":7,"sale_mode":1,"resourceRate":-1}
              for n,id in (("Direction_blur",766760),("Motion_Blur",1849514))]
-        if parse_json(data[2002].decode("utf-8").rstrip("\0"))!=aux or set(values)!={"Sensitivity"}:
+        if parse_json(data[2002].decode("utf-8").rstrip("\0"))!=aux or set(values) not in (set(),{"Sensitivity"}):
             raise ValueError("Unmapped audio motion blur resource chain")
-        sensitivity=value("Sensitivity",3,0,2)
+        sensitivity=value("Sensitivity",3,0,2) if values else .5
+        if not values:
+            defaults["Sensitivity"]=sensitivity
         native={"optic":"directional","optic_angle":0,"optic_amount":0,
                 "audio_drive":_audio_drive(assets,{"optic_amount":[0,min(1,sensitivity)]})}
         comparison="native-directional-blur-from-programme-rms-not-vendor-script"
     elif eid in (COLOR_SHIFT_ID,ZOOM_ID):
-        if set(values)!={"sensitivity"}:
+        if set(values)!={"sensitivity"} and not (eid==COLOR_SHIFT_ID and not values):
             raise ValueError("Unknown audio visualizer controls")
-        sensitivity=value("sensitivity",3,0,1)
+        sensitivity=value("sensitivity",3,0,1) if values else .5
+        if not values:
+            defaults["sensitivity"]=sensitivity
         if eid==COLOR_SHIFT_ID:
             native={"optic":"hue_shift","optic_hue_turns":0,
                     "audio_drive":_audio_drive(assets,{"optic_hue_turns":[0,sensitivity]})}
@@ -96,6 +134,30 @@ def reactive_candidate(effect,info,data,values,maps,canvas,assets):
             native={"optic":"transform","optic_scale_x":1,"optic_scale_y":1,
                     "audio_drive":_audio_drive(assets,{"optic_scale_x":[1,1+.5*sensitivity],"optic_scale_y":[1,1+.5*sensitivity]})}
             comparison="native-centred-zoom-from-programme-rms-not-vendor-shader"
+    elif eid in (AUDIO_BLUR_ID,PULSE_ID):
+        if eid==AUDIO_BLUR_ID:
+            if set(values) not in ({"threshold_min"},{"threshold_min","threshold_max"}):
+                raise ValueError("Unknown Audio-Driven Blur parameters")
+            lo=value("threshold_min",3,0,1)
+            hi=value("threshold_max",3,0,1) if "threshold_max" in values else 1.
+            if "threshold_max" not in values:
+                defaults["threshold_max"]=hi
+            if hi<=lo:
+                raise ValueError("Audio-Driven Blur thresholds must increase")
+            drive={**_audio_drive(assets,{"optic_amount":[0,1]}),"input_range":[lo,hi]}
+        else:
+            if values:
+                raise ValueError("Unknown Audio Pulse Blur parameters")
+            drive=_audio_drive(assets,{"optic_amount":[0,1]})
+        native={"optic":"pulse_blur","optic_amount":0,"optic_sensitivity":1,"audio_drive":drive}
+        comparison="native-alpha-correct-blur-from-programme-rms-not-vendor-script"
+    elif eid in (GLITCH5_ID,GLITCH6_ID):
+        if set(values)!={"sensitivity"}:
+            raise ValueError("Unknown audio glitch controls")
+        sensitivity=value("sensitivity",3,0,1)
+        native={"optic":"rgb_split","optic_spread":0,"optic_mix":0,
+                "audio_drive":_audio_drive(assets,{"optic_spread":[0,sensitivity],"optic_mix":[0,1]})}
+        comparison="native-rms-rgb-split-comparison-not-vendor-glitch"
     elif eid==SUN_ID:
         if set(values) not in (set(),{"alpha"}):
             raise ValueError("Unmapped SunKissed parameters")
@@ -124,4 +186,4 @@ def reactive_candidate(effect,info,data,values,maps,canvas,assets):
     else:
         raise ValueError("Unknown reactive effect")
     validate_clip_optics([native],canvas)
-    return {"native":native,"comparison":comparison}
+    return {"native":native,"comparison":comparison,**({"comparison_defaults":defaults} if defaults else {})}
