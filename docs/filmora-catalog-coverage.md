@@ -500,3 +500,19 @@ native blur/glow components for Style 3. Speed is recorded but not
 interpreted as a vendor clock; progress is normalized shot time. The
 native graph does not pretend different opaque variant names supply
 unobserved transforms.
+
+### Downloaded PNG animation and external AI templates
+
+The Aesthetic Music Player Effect 05 descriptor declares 125 frames at
+25 fps, while its installed folder contains 250 individual RGBA PNGs.
+The native comparison samples only the declared first cycle; the role of
+the additional 125 files and proprietary procedural rectangle/glow controls
+is unverified. A hash-pinned single RGBA plate uses the existing overlay and
+fractional transform implementation, retaining its alpha and aspect ratio
+without copying the sequence or reading audio.
+
+Planet in Hand is an identified one-image external image-to-video workflow
+boundary, not a native shader. Smooth Transition declares two image
+endpoints; an explicit native strong edge-mesh comparison is available,
+not a reproduction of generated hair motion. Neither calls external
+services, transfers images, nor claims vendor output parity.
