@@ -4,6 +4,7 @@ from hashlib import sha256
 from ..io import parse_json
 from .filmora_catalog_assets import _within,_relative_file,MAX_DESCRIPTOR
 from .filmora_nested_beams import IDENTITIES as BEAM_IDENTITIES
+from .filmora_nested_compositing import IDENTITIES as COMPOSITE_IDENTITIES
 
 IDENTITIES = {
     "Bad_TVSignal": ("Data/BadTV.conf", "9B5EFE7A-C286-406e-A286-681142AC8B66"),
@@ -52,7 +53,7 @@ DEPTH_FILTER_IDENTITIES = {'Bilateral Filter': ('Data/Bilateral Filter.conf', '7
 
 def inspect_nested(folder,name):
     try:
-        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES | BEAM_IDENTITIES)[name]
+        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES | BEAM_IDENTITIES | COMPOSITE_IDENTITIES)[name]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -78,7 +79,10 @@ def inspect_nested(folder,name):
                    if name=="FDOG" else {}),
                 **({"comparison_scope":"native-explicit-beam-path-or-alpha-glow-reference",
                     "unverified_components":["vendor geometry and shader units","vendor extrusion and temporal behaviour"]}
-                   if name in BEAM_IDENTITIES else {})}
+                   if name in BEAM_IDENTITIES else {}),
+                **({"comparison_scope":"native-matte-composite-or-reveal-reference",
+                    "unverified_components":["vendor blend enums, motion timing and shader kernel"]}
+                   if name in COMPOSITE_IDENTITIES else {})}
     except (KeyError,OSError,ValueError,TypeError,AttributeError):
         return None
 
@@ -96,6 +100,9 @@ def nested_graph(row,progress,*,install_root,canvas,source_matte=False,visual_co
     def optic(style,**controls):
         add("optical",optic=style,**{"optic_"+k:v for k,v in controls.items()})
     d=recipe["observed_defaults"]
+    if name in COMPOSITE_IDENTITIES:
+        from .filmora_nested_compositing import utility_graph
+        return utility_graph(name,d,progress,canvas,visual_controls)
     if name in BEAM_IDENTITIES:
         from .filmora_nested_beams import beam_graph
         return beam_graph(name,d,progress,canvas,visual_controls)

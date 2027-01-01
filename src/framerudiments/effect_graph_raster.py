@@ -15,7 +15,7 @@ from .effect_graph_transition_geometry import _sample
 from .effect_graph_layer_overlays import _texture_paint
 from .effect_graph_spatial import _sample_alpha
 
-RASTER_TYPES = frozenset({'pixelate', 'pixel_sort', 'dither', 'scanlines', 'crt', 'glitch', 'channel_extract', 'nearest_grid'})
+RASTER_TYPES = frozenset({'pixelate', 'pixel_sort', 'dither', 'scanlines', 'crt', 'glitch', 'channel_extract', 'nearest_grid', 'alpha_erode'})
 RASTER_ENUMS = {
     'raster_type': RASTER_TYPES,
     'raster_border': frozenset({'transparent', 'clamp', 'repeat', 'mirror'}),
@@ -46,7 +46,7 @@ RASTER_DEFAULTS = {
     'crt_curvature': .08, 'crt_vignette': .3, 'crt_gain': 1.0, 'crt_noise': 0.0,
     'glitch_band_height': 16, 'glitch_density': .3,
     'glitch_offset': [32.0, 0.0], 'glitch_chromatic': 0.0,
-    'channel_select': 'alpha', 'channel_output': 'grayscale', 'nearest_grid_size': [8,8],
+    'channel_select': 'alpha', 'channel_output': 'grayscale', 'nearest_grid_size': [8,8], 'erode_radius': 2.,
 }
 RASTER_RANGES = {
     'raster_mix': (0, 1), 'raster_seed': (0, 10000), 'raster_phase': (-10000, 10000),
@@ -64,6 +64,7 @@ RASTER_RANGES = {
     'glitch_offset.x': (-4096, 4096), 'glitch_offset.y': (-4096, 4096),
     'glitch_chromatic': (0, 64),
     'nearest_grid_size.x': (1,8192), 'nearest_grid_size.y': (1,8192),
+    'erode_radius': (0,16),
 }
 RASTER_FIELDS = frozenset(RASTER_DEFAULTS)
 RASTER_CONTROLS = frozenset(RASTER_ENUMS) | frozenset(RASTER_RANGES)
@@ -150,7 +151,7 @@ def raster_parameter_descriptors(config=None, *, input_count=None):
     prefixes = {
         'pixelate': ('pixel_',), 'pixel_sort': ('sort_',), 'dither': ('dither_',),
         'scanlines': ('scan_',), 'crt': ('crt_', 'scan_'), 'glitch': ('glitch_',),
-        'channel_extract': ('channel_',), 'nearest_grid': ('nearest_grid_',),
+        'channel_extract': ('channel_',), 'nearest_grid': ('nearest_grid_',), 'alpha_erode': ('erode_',),
     }[kind]
     active = {'raster_type', 'raster_mix', 'opacity'}
     if kind in {'crt', 'glitch'}:
@@ -166,7 +167,7 @@ def raster_parameter_descriptors(config=None, *, input_count=None):
             item.update(type='enum', choices=sorted(RASTER_ENUMS[name]), interpolation='discrete')
         else:
             units = ('pixels' if name.startswith(('pixel_size.', 'pixel_origin.', 'dither_origin.', 'glitch_offset.'))
-                     or name in {'sort_span', 'sort_min_run', 'glitch_band_height', 'glitch_chromatic', 'scan_spacing', 'crt_pitch'}
+                     or name in {'sort_span', 'sort_min_run', 'glitch_band_height', 'glitch_chromatic', 'scan_spacing', 'crt_pitch', 'erode_radius'}
                      else 'channel_255' if name == 'sort_alpha_floor' else 'cycles' if name == 'scan_phase'
                      else 'state_index' if name == 'raster_phase' else 'integer' if name in _INTEGER else 'ratio')
             item.update(type='integer' if name in _INTEGER else 'number', units=units,
@@ -197,6 +198,8 @@ def raster_is_identity(config):
     if config.get('raster_mix', 1) == 0:
         return True
     kind = config.get('raster_type', 'pixelate')
+    if kind == 'alpha_erode':
+        return config.get('erode_radius', 2) == 0
     if kind == 'pixelate':
         return config.get('pixel_size', [8, 8]) in ([1, 1], (1, 1))
     if kind == 'scanlines':
@@ -409,6 +412,19 @@ def render_raster_with_alpha(image, config, *, original_alpha=None, tile_rows=TI
         raise ValueError('tile_rows must be 1..256')
     if raster_is_identity(config):
         return image.copy(), original_alpha.copy() if original_alpha is not None else None
+    if config.get('raster_type') == 'alpha_erode':
+        # Reuse the matte morphology kernel, replacing coverage rather than
+        # multiplying it by itself. Transport original alpha independently.
+        from .effect_graph_mattes import _morph
+        radius=config.get('erode_radius',2)
+        mix=config.get('raster_mix',1)
+        def erode(alpha):
+            return Image.blend(alpha,_morph(alpha,-radius),mix)
+        alpha=erode(image.getchannel('A'))
+        output=image.copy()
+        output.putalpha(alpha)
+        output.paste((0,0,0,0),mask=alpha.point(lambda v:255 if v==0 else 0))
+        return output,erode(original_alpha) if original_alpha is not None else None
     source = np.asarray(image, dtype=np.uint8)
     lineage = np.asarray(original_alpha, dtype=np.uint8) if original_alpha is not None else None
     rows = min(tile_rows, max(1, MAX_TILE_PIXELS // image.width))
