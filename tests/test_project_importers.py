@@ -3834,8 +3834,8 @@ def standard_centered_dissolve(begin,end):
     return q
 
 
-@pytest.mark.parametrize("video",[False,True])
-def test_filmora_centered_dissolve_exact_source_pair(tmp_path,video):
+@pytest.mark.parametrize("video,blend",[(False,"Normal"),(True,"Normal"),(False,"Darken"),(False,"Linear Dodge")])
+def test_filmora_centered_dissolve_exact_source_pair(tmp_path,video,blend):
     from framerudiments.project import Project
     from framerudiments.compositor import Compositor
     from framerudiments.project_importers.filmora_transitions import CENTERED_PROFILE,PROFILE
@@ -3870,6 +3870,10 @@ def test_filmora_centered_dissolve_exact_source_pair(tmp_path,video):
                 tracks=doc["timelineInfos"][0]["trackInfos"]
                 first=tracks[0]["clipList"][0]
                 first.update(tlEnd=1200000,outPoint=1200000,postTransition=standard_centered_dissolve(400000,2000000))
+                if blend!="Normal":
+                    pip=json.dumps({"Algorithm":"Bilinear","BlendMode":blend,"BlenderName":"video/blender/simple-pip",
+                                    "Enable":True,"Opacity":100,"OpacityKeyFrame":""})
+                    first.update(pipBuf=pip,pipBufSize=len(pip))
                 second={k:v for k,v in first.items() if k!="postTransition"}
                 second.update(thisUId="blue",sourceUuid="blue",tlBegin=1200000,tlEnd=2400000)
                 tracks[0]["clipList"].append(second)
@@ -3883,6 +3887,11 @@ def test_filmora_centered_dissolve_exact_source_pair(tmp_path,video):
     assert len(plan.project["layers"])==1
     group=plan.project["layers"][0]
     assert group["type"]=="timeline-group"
+    mode=blend.lower().replace(" ","_")
+    assert group.get("blend_mode","normal")==mode
+    assert all(child.get("blend_mode","normal")=="normal" for child in group["layers"])
+    if mode!="normal":
+        plan.project["background"]={"colour":"#606060"}
     assert group["source_dissolves"][0]["outside_trim"]=="hold-inward-endpoint"
     assert group["layers"][0]["source_out"]==1200000 and group["layers"][1]["source_in"]==0
     out=tmp_path/"centered-output"
@@ -3891,7 +3900,9 @@ def test_filmora_centered_dissolve_exact_source_pair(tmp_path,video):
     try:
         for n,expected in ((0,(255,0,0)),(1,(255,0,0)),(2,(191,0,64)),(3,(128,0,128)),(4,(64,0,191)),(5,(0,0,255)),(2,(191,0,64))):
             with comp.frame(n)[0] as image:
-                assert image.getpixel((16,16))[:3]==expected
+                expected_pixel=(tuple(min(96,v) for v in expected) if mode=="darken" else
+                                tuple(min(255,96+v) for v in expected) if mode=="linear_dodge" else expected)
+                assert image.getpixel((16,16))[:3]==expected_pixel
                 evidence=comp.frame_reports()["filmora-clip-0"]
                 if n==2:
                     assert evidence["source_dissolve"]["progress"]=="1/4"
@@ -4110,8 +4121,8 @@ def test_filmora_optical_centered_transition_native_full_frame(tmp_path,identity
         comp.close()
 
 
-@pytest.mark.parametrize("pre",[True,False])
-def test_filmora_optical_edge_transition_transparent_counterpart(tmp_path,pre):
+@pytest.mark.parametrize("pre,blend",[(True,"Normal"),(False,"Normal"),(True,"Darken"),(False,"Linear Dodge")])
+def test_filmora_optical_edge_transition_transparent_counterpart(tmp_path,pre,blend):
     from framerudiments.project import Project
     from framerudiments.compositor import Compositor
     from framerudiments.effect_graph_transitions import render_transition
@@ -4125,17 +4136,27 @@ def test_filmora_optical_edge_transition_transparent_counterpart(tmp_path,pre):
                 doc=json.loads(raw)
                 clip=doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0]
                 clip["preTransition" if pre else "postTransition"]=filmora_optical_transition("0987B8A4-3D48-4EFF-933C-4378A1F518FE",0,800000,1 if pre else 2)
+                if blend!="Normal":
+                    pip=json.dumps({"Algorithm":"Bilinear","BlendMode":blend,"BlenderName":"video/blender/simple-pip",
+                                    "Enable":True,"Opacity":100,"OpacityKeyFrame":""})
+                    clip.update(pipBuf=pip,pipBufSize=len(pip))
                 raw=json.dumps(doc)
             dst.writestr(name,raw)
     plan=importer_for(source).compile(source,media,transition_profile=OPTICAL_PROFILE)
     assert not plan.blockers,plan.blockers
+    mode=blend.lower().replace(" ","_")
+    assert plan.project["layers"][0].get("blend_mode","normal")==mode
+    if mode!="normal":
+        plan.project["background"]={"colour":"#606060"}
     out=tmp_path/"optical-edge-out"
     publish(plan,out)
     comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
     try:
-        with Image.new("RGBA",(32,32),"red") as plate,Image.new("RGBA",(32,32)) as blank,Image.new("RGBA",(32,32),"black") as expected:
-            with render_transition(blank if pre else plate,plate if pre else blank,{"transition_style":"cross_zoom","progress":.5}) as blend:
-                expected.alpha_composite(blend)
+        with Image.new("RGBA",(32,32),"red") as plate,Image.new("RGBA",(32,32)) as blank,Image.new("RGBA",(32,32),"black" if mode=="normal" else "#606060") as expected:
+            with render_transition(blank if pre else plate,plate if pre else blank,{"transition_style":"cross_zoom","progress":.5}) as mixed:
+                from framerudiments.effect_graph_blend import composite_blend
+                with composite_blend(expected,mixed,mode) as result:
+                    expected.paste(result)
             with comp.frame(1)[0] as actual:
                 assert actual.convert("RGB").tobytes()==expected.convert("RGB").tobytes()
             report=comp.frame_reports()["filmora-clip-0"]["source_dissolve"]
