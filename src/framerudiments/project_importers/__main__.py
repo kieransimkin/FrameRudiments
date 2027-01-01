@@ -29,6 +29,7 @@ def main(argv=None):
     preview.add_argument("--sample-rate",type=int,default=48000)
     preview.add_argument("--audio-channels",type=int,choices=(1,2),default=2)
     preview.add_argument("--bpm",help="Explicit tempo for beat-timed audio modulation and automation")
+    preview.add_argument("--visual-controls",type=Path,help="JSON object of explicit installed visual control values")
     preview.add_argument("--source-matte",action="store_true",help="Require an explicit existing source matte graph input")
     motion_duration=preview.add_mutually_exclusive_group()
     motion_duration.add_argument("--duration-beats",help="Exact motion duration in beats (preferred at known BPM)")
@@ -174,7 +175,8 @@ def main(argv=None):
                                          sample_rate=args.sample_rate,source_matte=args.source_matte,
                                          duration_beats=args.duration_beats,duration_seconds=args.duration_seconds,
                                          start_beat=args.start_beat,canvas=(args.canvas_width,args.canvas_height),
-                                         audio_channels=args.audio_channels,bpm=args.bpm)
+                                         audio_channels=args.audio_channels,bpm=args.bpm,
+                                         visual_controls=read_json(args.visual_controls) if args.visual_controls else None)
         elif args.command == "prepare-audio-source":
             from ..audio_decode import prepare_decoded_audio
             receipt,path=prepare_decoded_audio(args.source,args.output,stream_index=args.stream_index,

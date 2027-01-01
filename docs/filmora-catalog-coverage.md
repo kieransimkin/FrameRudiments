@@ -238,3 +238,27 @@ existing graph operators. Subject and face effects need an explicit source
 matte and blend the processed branch against the original image through the
 native matte transition. No new segmentation model is implied. These
 sampled native comparisons do not claim proprietary Filmora effect parity.
+
+### Explicit interactive and mask controls
+
+Six additional built-in entries are fingerprinted from their actual root
+configuration files or `Data/data.xml` filter identities. The Light adjustment
+uses the existing full colour-correction node (native exposure in stops, six
+bounded tonal controls). Cursor spotlight and magnification use existing
+ellipse matte, colour overlay, outline, optical magnification and composite
+nodes with explicit pointer coordinates in target canvas pixels. The cursor
+position is not guessed from the vendor placeholder coordinates. Ratio Crop
+uses the existing optical mask family with a rectangular shape and normalized
+ROI; other numeric crop preset codes are not inferred. ImageMask and ShapMask
+require an explicit same-sized luminance matte supplied through the existing
+matte graph port. These are native comparisons, not output parity claims.
+
+Use `--visual-controls controls.json` to supply an object of values for the
+inspected descriptor, for example
+`{"iMouseX":640,"iMouseY":360,"Radius":0.12}` on a 1280×720 canvas.
+The default Light/ROI comparison preserves its source when all adjustments
+are neutral; missing pointer or mask input fails rather than returning a
+misleading effect. Descriptor changes or unrecognized controls fail validation.
+The remaining opaque vendor descriptors (Aibao, AmPlash, Baltan, DelayGrab,
+Sequence 1 and 2) are not assigned invented shader semantics; BaseFilter is
+an inventory container requiring separate child enumeration.

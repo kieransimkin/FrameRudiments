@@ -6,6 +6,7 @@ from PIL import Image, ImageChops, ImageFilter, ImageOps
 SHAPES = {
     "ellipse",
     "rounded_box",
+    "rectangle",
     "heart",
     "star",
     "triangle",
@@ -50,6 +51,8 @@ def _mask_field(shape, u, v):
 
     if shape == "ellipse":
         return np.hypot(u, v) - 1
+    if shape == "rectangle":
+        return np.maximum(abs(u), abs(v)) - 1
     if shape == "rounded_box":
         x = abs(u) - 0.76
         y = abs(v) - 0.76
