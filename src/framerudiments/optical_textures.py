@@ -17,6 +17,7 @@ MODES = {
     "hue_curves": "",
     "sharpen": "sharpness",
     "color_wheels": "",
+    "zone_grade": "",
     "cube_strip": "size",
     "auto_levels": "size",
     "equalize": "",
@@ -94,6 +95,9 @@ def render(im, c, t):
     if m == "tone_curves":
         from .tone_curves import ToneCurves
         return ToneCurves(c["optic_curves"]).apply(im,mix=a) if "optic_curves" in c else im.copy()
+    if m == "zone_grade":
+        from .zone_grade import zone_grade
+        return zone_grade(im, c.get("optic_zone_grade", {}), mix=a)
     if m == "color_wheels":
         from .color_wheels import color_wheels
         return color_wheels(im, c.get("optic_color_wheels", {}), mix=a)

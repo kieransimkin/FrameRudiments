@@ -913,3 +913,24 @@ hidden RGB are preserved. The native operator is applied after source
 RGBY curves and before geometry. For effect graphs use
 `optic: "color_wheels"` with `optic_color_wheels`, amount and mix.
 This is SDR encoded-RGB math, not a scene-linear HDR transform.
+
+
+### Native luminance-zone grade
+
+Still and video clips accept `zone_grade`, with an optional `global`
+wheel and up to 16 `zones`. Wheel fields are exposure (stops -6..6),
+saturation (0..4 multiplier), angle (0..360 degrees), and strength
+(0..1 channel tint stops). Each zone additionally supplies low, high,
+threshold (stops -16..16), direction (below or above) and falloff (0..1).
+Strictly ordered low < threshold < high is required. The original
+linearized sRGB Rec.709 luminance sets the EV coordinate relative to
+18% gray. Each wheel uses a one-sided smoothstep threshold with an
+asymmetric transition determined by falloff and the low/high bounds.
+Zero falloff is a hard threshold; above and below weights complement.
+Exposure plus hue-directed channel-stop vectors add, saturation factors
+multiply. Clip back to SDR and convert to sRGB before HSL saturation.
+Alpha and fully transparent RGB are preserved. Neutral grade/mix zero
+are exact identities. This is a native SDR candidate, not HDR PQ/HLG
+colour management. The operator follows source colour wheels before
+geometry, and is available in optical graphs with `optic: "zone_grade"`
+and `optic_zone_grade` plus amount/mix.

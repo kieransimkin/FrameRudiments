@@ -653,3 +653,25 @@ have explicit mapping candidates. Original metadata and effect order are
 retained. Unknown versions, channels, animations and nonfinite/out-of-range
 values remain blocked. Filmora's proprietary wheel equations and resulting
 pixel parity are not established. HDRColor is a separate unmapped effect.
+
+
+### Filmora HDRColor zone candidate
+
+`--hdr-profile sdr-log-luminance-zones` maps the observed NUL-terminated
+HDRColor JSON: six ordered zones with recorded bounds, direction,
+falloff, exposure, saturation and colour-angle/strength controls, plus
+the global wheel. The two projects contain 10 records (2 neutral and
+8 authored). Exact metadata and payload digest are retained, and the
+grade follows the preceding colour effects in their observed order.
+Non-neutral primary adjustments, unfamiliar schema, unsupported metadata
+and malformed controls remain blocked. The explicitly named native SDR
+zone model does not establish proprietary Filmora math or HDR transfer
+function parity.
+
+With all current explicit colour, affine and matte profiles enabled,
+the two audited project inventories have 15/37 and 153/392 visual clips
+whose Basic/effect-chain payloads are candidate-mappable. Among clips
+with a nonempty colour chain, 9/31 and 8/56 respectively qualify at the
+Basic-chain level; other chain/transform/matte metadata still blocks the
+remainder. These are parser candidate counts, not whole-clip or output
+parity results.
