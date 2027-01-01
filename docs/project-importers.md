@@ -887,5 +887,12 @@ metadata, all 12 forward-retimed Lost Girls visual clips, 114 Dmitri
 visual media clips, and one Dmitri compound visual occurrence meet
 this clock candidate. Other effect, geometry and source extent
 requirements still apply. Unknown/animated retimed property clocks,
-reverse records and retimed audio remain blocked; no PCM is silently
-copied at the wrong speed.
+retimed audio remains blocked; no PCM is silently copied at the wrong
+speed. The extended explicit `--retime-profile
+offset-affine-forward-reverse` admits the same forward candidates and
+the observed reverse descriptors, requiring consistent outer and inner
+reverse flags. It also admits the observed unit-speed reverse two-knot
+shape. Reverse uses ordered exact media bounds with inward PTS
+selection, not an approximate timestamp subtraction. All 13 reverse
+visual records in Lost Girls and 28 in Dmitri have clock candidates.
+Vendor visual parity and animated property clocks still need comparison.

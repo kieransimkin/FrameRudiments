@@ -1,7 +1,7 @@
 """Ordered post-placement static optical effects shared by native clips."""
 from copy import deepcopy
 from PIL import Image
-from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time
+from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time, clip_animation_side
 
 from . import optics
 from .transforms import MAX_TRANSFORM_PIXELS
@@ -46,7 +46,8 @@ class ClipOpticalStack:
         result,times=[],[]
         for base,clock,curves in self.stages:
             time=clip_animation_time(clock,clip_clock,source_time,ctx) if clock else None
-            result.append({**base,**{k:float(curve.sample(time)) for k,curve in curves.items()}})
+            side=clip_animation_side(clock,clip_clock,ctx) if clock else "right"
+            result.append({**base,**{k:float(curve.sample(time,side=side)) for k,curve in curves.items()}})
             times.append(str(time) if time is not None else None)
         return result,times
 

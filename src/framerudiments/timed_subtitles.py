@@ -97,10 +97,12 @@ class TimedSubtitleLayer:
         if time is None:
             return None
         ticks=time*self.clock.ticks_per_second
+        side=self.clock.source_side(getattr(ctx,"timeline_side","right"))
         active=[]
         self.bounds=None
         for index,c,digest in self.cues:
-            if not c["start"]<=ticks<c["end"]:
+            visible=c["start"]<=ticks<c["end"] if side=="right" else c["start"]<ticks<=c["end"]
+            if not visible:
                 continue
             with Image.new("RGBA",image.size) as tile:
                 # Reuse established caption layout, rich appearance and
@@ -117,7 +119,7 @@ class TimedSubtitleLayer:
                 active.append({"index":index,"layer":c["layer"],"style":c["style"],
                     "text_sha256":digest,"text_bounds":boxes})
         self._check()
-        self.frame_report={"source_time":str(time),"active_cues":active,"visible_bounds":self.bounds}
+        self.frame_report={"source_time":str(time),"source_side":side,"active_cues":active,"visible_bounds":self.bounds}
         return self.bounds
 
     def close(self):

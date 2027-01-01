@@ -61,7 +61,7 @@ def sample_envelope(keys, seconds):
     return a[1] + u * (b[1] - a[1])
 
 
-def exact_rational(raw, label):
+def exact_rational(raw,label,*,numerator_limit=10**24,denominator_limit=10**18):
     # Bound user-controlled integer lengths and reject nonfinite values.
     if type(raw) not in (int, float, str) or (type(raw) is float and not math.isfinite(raw)):
         raise ValueError(f"{label} needs a finite rational")
@@ -78,7 +78,7 @@ def exact_rational(raw, label):
         value = Fraction(text)
     except (ValueError, ZeroDivisionError) as exc:
         raise ValueError(f"{label} needs a finite rational") from exc
-    if abs(value.numerator) > 10**24 or value.denominator > 10**18:
+    if abs(value.numerator)>numerator_limit or value.denominator>denominator_limit:
         raise ValueError(f"{label} exceeds rational precision budget")
     return value
 
@@ -139,14 +139,16 @@ class ExactEnvelope:
                 raise ValueError("Non-Hermite segment must not specify tangents")
         return cls(tuple(result), tuple(k.time for k in result))
 
-    def sample(self, time):
+    def sample(self,time,*,side="right"):
+        if side not in ("left","right"):
+            raise ValueError("Unknown exact envelope sampling side")
         if not isinstance(time, Fraction):
             raise ValueError("Exact envelope sampling requires a rational time")
         if time <= self.times[0]:
             return self.keys[0].value
-        if time >= self.times[-1]:
+        if time > self.times[-1] or (side=="right" and time==self.times[-1]):
             return self.keys[-1].value
-        i = bisect.bisect_right(self.times, time) - 1
+        i=(bisect.bisect_left(self.times,time) if side=="left" else bisect.bisect_right(self.times,time))-1
         a, b = self.keys[i], self.keys[i + 1]
         width = b.time - a.time
         u = (time - a.time) / width
@@ -179,3 +181,12 @@ def clip_animation_time(clock, clip_clock, source_time, ctx):
     if clock == "beat":
         return exact_rational(ctx.beat, "native beat position")
     raise ValueError("Unknown native clip animation clock")
+
+def clip_animation_side(clock,clip_clock,ctx):
+    """Preserve the approaching side when traversing exact held keys."""
+    side=getattr(ctx,"timeline_side","right")
+    if clock=="source":
+        return clip_clock.source_side(side)
+    if clock in ("clip","timeline"):
+        return side
+    return "right"  # Programme beat remains forward through nested scenes.

@@ -536,8 +536,8 @@ class FilmoraImporter:
             return blocked("Unsupported native canvas dimensions")
         if duration<=0 or (grid is None and (duration*fps).denominator!=1):
             return blocked("Duration is not an exact native frame count; explicit reference frame grid required")
-        from .filmora_retime import PROFILE as RETIME_PROFILE, visual_clock_candidate
-        if retime_profile not in (None,RETIME_PROFILE):
+        from .filmora_retime import PROFILES as RETIME_PROFILES, visual_clock_candidate
+        if retime_profile not in (None,*RETIME_PROFILES):
             return blocked("Unknown explicit visual retime profile")
         inv["retime_profile_candidate"]=retime_profile
         from .filmora_adjustment import PROFILE as ADJUSTMENT_PROFILE

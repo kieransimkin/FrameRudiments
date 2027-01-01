@@ -3138,3 +3138,69 @@ def test_filmora_affine_compound_visual_preserves_independent_audio(tmp_path):
             assert comp.frame_reports()["filmora-clip-0"]["source_time"]=="1/20"
     finally:
         comp.close()
+
+def reverse_speed(initial=2.5,total=.3,offset=0,offset_end=.2):
+    speed=forward_speed(initial,total,offset,offset_end)
+    speed["reverse"]=True
+    d=json.loads(speed["speedParam"])
+    d["reverse"]=1
+    if initial==1:
+        d["keyframeSets"][0].pop("_rightDerivative")
+        d["keyframeSets"][1].pop("_leftDerivative")
+    speed["speedParam"]=json.dumps(d)
+    return speed
+
+
+def test_filmora_reverse_affine_exact_offset_and_profile():
+    from framerudiments.project_importers.filmora_retime import PROFILE,REVERSE_PROFILE,affine_candidate
+    clip={"type":1,"tlBegin":0,"tlEnd":800000,"inPoint":0,"outPoint":800000,
+          "speed":reverse_speed()}
+    with pytest.raises(ValueError):
+        affine_candidate(clip,PROFILE)
+    c=affine_candidate(clip,REVERSE_PROFILE)
+    assert c["direction"]=="reverse" and c["native_rate"]=="-5/2"
+    assert c["native"]=={"mode":"affine-reverse","source_start":"0","source_end":"1/5"}
+    # The real source offset may have a finite decimal denominator of 2e21.
+    clip["speed"]=reverse_speed(initial=1,total=.3,offset=2.656982360315695e-7,
+                                offset_end=.08000026569823603)
+    c=affine_candidate(clip,REVERSE_PROFILE)
+    assert c["native"]["source_start"]=="531396472063139/2000000000000000000000"
+
+
+def test_filmora_reverse_video_explicit_profile(tmp_path):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_retime import REVERSE_PROFILE
+    try:
+        ffmpeg,_=binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe required")
+    original,media=fixture(tmp_path)
+    media["image"]=tmp_path/"reverse.mkv"
+    with Image.new("RGB",(32,32),"red") as a,Image.new("RGB",(32,32),(0,255,0)) as b,Image.new("RGB",(32,32),"blue") as c:
+        subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32",
+            "-r","10","-i","pipe:0","-c:v","ffv1","-threads","1",str(media["image"])],
+            input=a.tobytes()+b.tobytes()+c.tobytes(),check=True,timeout=30)
+    source=tmp_path/"reverse-speed.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                d=json.loads(raw)
+                d["timelineInfos"][0]["trackInfos"][0]["clipList"][0]["speed"]=reverse_speed()
+                raw=json.dumps(d)
+            dst.writestr(name,raw)
+    plan=importer_for(source).compile(source,media,retime_profile=REVERSE_PROFILE)
+    assert not plan.blockers,plan.blockers
+    out=tmp_path/"reverse-output"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n,expected in ((0,(0,255,0)),(1,(255,0,0)),(0,(0,255,0))):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((16,16))[:3]==expected
+                assert comp.frame_reports()["filmora-clip-0"]["source_side"]=="left"
+    finally:
+        comp.close()

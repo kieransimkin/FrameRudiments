@@ -393,3 +393,92 @@ def test_native_affine_video_floor_pts_and_seek(tmp_path,nested):
                     assert report["source_frame"]==1
     finally:
         comp.close()
+
+def test_reverse_clock_preserves_exact_boundary_side_and_hold():
+    from fractions import Fraction
+    from types import SimpleNamespace
+    from framerudiments.video_clip import ClipClock
+    from framerudiments.keyframes import ExactEnvelope,clip_animation_side,clip_animation_time
+    clock=ClipClock(1000,0,80,0,80,retime={"mode":"affine-reverse","source_start":"1/10","source_end":"3/10"})
+    assert clock.rate==Fraction(-5,2)
+    assert clock.source_time_at(Fraction(0))==Fraction(3,10)
+    assert clock.source_side()=="left"
+    assert clock.source_side("left")=="right"
+    assert clock.source_time_at(Fraction(2,25),side="left")==Fraction(1,10)
+    assert clock.source_time_at(Fraction(2,25)) is None
+    assert clock.source_time_at(Fraction(0),side="left") is None
+    env=ExactEnvelope.from_spec({"keys":[{"time":"1/10","value":"0","ease":"hold"},
+                                        {"time":"1/5","value":"1"}]},minimum=0,maximum=1)
+    time=clock.source_time_at(Fraction(1,25))
+    ctx=SimpleNamespace()
+    assert time==Fraction(1,5)
+    assert clip_animation_time("clip",clock,time,ctx)==Fraction(1,25)
+    assert env.sample(time,side=clip_animation_side("source",clock,ctx))==0
+    assert env.sample(time)==1
+
+
+@pytest.mark.parametrize("cache",[False,None])
+def test_reversed_group_inward_child_boundary(tmp_path,cache):
+    doc=native_document(tmp_path)
+    doc["layers"]=[group([still(tmp_path,"red","red",0,40),still(tmp_path,"blue","blue",40,80)],
+        timeline_start=0,timeline_end=80,source_in=0,source_out=80,
+        retime={"mode":"affine-reverse","source_start":"0","source_end":"2/25"})]
+    comp=Compositor(Project(doc,tmp_path),layer_cache=cache)
+    try:
+        for n,expected in ((0,(0,0,255)),(1,(255,0,0)),(0,(0,0,255))):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((16,16))[:3]==expected
+                report=comp.frame_reports()["compound"]
+                assert report["source_side"]=="left"
+                assert list(report["children"])==(["blue"] if n==0 else ["red"])
+    finally:
+        comp.close()
+
+
+def test_reverse_video_uses_left_limit_at_pts_and_exclusive_end(tmp_path):
+    import subprocess
+    from framerudiments.encoding import binaries
+    try:
+        ffmpeg,_=binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe required")
+    doc=native_document(tmp_path)
+    path=tmp_path/"reverse.mov"
+    with Image.new("RGB",(32,32),"red") as a,Image.new("RGB",(32,32),(0,255,0)) as b,Image.new("RGB",(32,32),"blue") as c:
+        subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32",
+            "-r","10","-i","pipe:0","-c:v","png","-threads","1",str(path)],
+            input=a.tobytes()+b.tobytes()+c.tobytes(),check=True,timeout=30)
+    doc["layers"]=[{"id":"reverse","type":"video-clip","asset":asset(path),"ticks_per_second":1000,
+        "timeline_start":0,"timeline_end":80,"source_in":0,"source_out":80,
+        "retime":{"mode":"affine-reverse","source_start":"1/10","source_end":"3/10"}}]
+    comp=Compositor(Project(doc,tmp_path),layer_cache=False)
+    try:
+        for n,expected in ((0,(0,0,255)),(1,(0,255,0)),(0,(0,0,255))):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((16,16))[:3]==expected
+                report=comp.frame_reports()["reverse"]
+                assert report["source_time"]==("3/10" if not n else "1/5")
+                assert report["source_frame"]==(2 if not n else 1)
+                assert report["source_side"]=="left"
+    finally:
+        comp.close()
+
+
+def test_reversed_group_timed_subtitle_left_boundary(tmp_path):
+    doc=native_document(tmp_path)
+    layer={"id":"subtitles","type":"timed-subtitles","ticks_per_second":1000,
+           "timeline_start":0,"timeline_end":80,"source_in":0,"source_out":80,
+           "styles":{"plain":subtitle_style(subtitle_font(),"white")},
+           "cues":[{"start":0,"end":40,"layer":0,"style":"plain","text":"X"},
+                   {"start":40,"end":80,"layer":0,"style":"plain","text":"Y"}]}
+    doc["layers"]=[group([layer],timeline_start=0,timeline_end=80,source_in=0,source_out=80,
+        retime={"mode":"affine-reverse","source_start":"0","source_end":"2/25"})]
+    comp=Compositor(Project(doc,tmp_path),layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0]:
+                report=comp.frame_reports()["compound"]["children"]["subtitles"]
+                assert report["source_side"]=="left"
+                assert report["active_cues"][0]["index"]==1-n
+    finally:
+        comp.close()

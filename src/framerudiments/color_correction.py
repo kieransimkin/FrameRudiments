@@ -154,8 +154,8 @@ class ColorCorrectionAnimation:
     def sample_time(self, clip_clock, source_time, ctx):
         return clip_animation_time(self.clock, clip_clock, source_time, ctx)
 
-    def sample(self, base, time):
-        return {**(base or {}), **{name: float(curve.sample(time)) for name,curve in self.curves}}
+    def sample(self,base,time,*,side="right"):
+        return {**(base or {}), **{name: float(curve.sample(time,side=side)) for name,curve in self.curves}}
 
     def document(self):
         return {"clock": self.clock, "channels": {name: curve.document() for name,curve in self.curves}}
