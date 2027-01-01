@@ -724,6 +724,8 @@ class Compositor:
             return actual
 
         for layer in self.layers:
+            if isinstance(layer, VideoClipLayer):
+                layer.before_draw(ctx.frame)
             key = f"layer:{layer.id}"
             if getattr(layer, "reads_backdrop", False):
                 if self.layer_surfaces is not None:
@@ -929,6 +931,8 @@ class Compositor:
             if image.size != self.background.size or image.mode != "RGBA":
                 raise ValueError("Custom scene hook must return frame-sized RGBA")
         for layer in self.layers:
+            if isinstance(layer, VideoClipLayer):
+                layer.before_draw(ctx.frame)
             bounds = (self.layer_surfaces.direct(image, f"layer:{layer.id}", ctx,
                         lambda canvas, layer=layer: layer.draw(canvas, ctx),
                         canvas_dependent=getattr(layer, "reads_backdrop", False))
@@ -1014,6 +1018,15 @@ class Compositor:
                     or self.post_pipeline.temporal_fx is not None) else {})
 
     def close(self):
+        # Stop every owned decoder even if one source's final pin fails.
+        video_error = None
+        for layer in self.layers:
+            if isinstance(layer, VideoClipLayer):
+                try:
+                    layer.close()
+                except Exception as exc:
+                    if video_error is None:
+                        video_error = exc
         if self.effect_graph is not None:
             self.effect_graph.close()
         feedback = getattr(self, '_feedback_session', None)
@@ -1026,7 +1039,7 @@ class Compositor:
             virtual.close()
         for layer in self.layers:
             if isinstance(layer, (NaturalMaterialLayer, ParticleEmitter, NoteLayer, ShootingStarLayer,
-                                  SpriteGroupLayer, Sprite, SonicVisualiserLayer, TypeChoreographyLayer, VideoClipLayer)):
+                                  SpriteGroupLayer, Sprite, SonicVisualiserLayer, TypeChoreographyLayer)):
                 layer.close()
         for layer in self.lyric_art.values():
             layer.close()
@@ -1049,6 +1062,8 @@ class Compositor:
                 self.layer_surfaces.close()
                 self.layer_surfaces = None
         gc.collect()
+        if video_error is not None:
+            raise video_error
 
     def evidence(self):
         virtual = getattr(self, "_temporal_virtual", None)

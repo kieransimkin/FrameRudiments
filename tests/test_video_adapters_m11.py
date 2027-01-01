@@ -211,3 +211,142 @@ def test_finalize_staged_mp4_announces_verified_destination_once(tmp_path, monke
     receipt = video.finalize_staged_mp4(partial, final, frames=3, **options)
     assert receipt["full_decode"] == "passed"
     assert calls == [{"kind": "video", "stage": "final"}]
+
+
+def test_sequential_cfr_reuse_and_exact_backward_seek(tmp_path):
+    from framerudiments.encoding import binaries
+
+    try:
+        ffmpeg, ffprobe = binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe needed")
+    manifest = make_manifest(tmp_path, fps="25", count=7)
+    output = tmp_path / "sequential.mp4"
+    encode_manifest(manifest, output, ffmpeg=ffmpeg, ffprobe=ffprobe, preset="ultrafast")
+    video = VideoInput.open(output, sha256=sha(output), ffprobe=ffprobe)
+    with video.sequential_reader(ffmpeg=ffmpeg) as reader:
+        for n in (0, 0, 1, 3, 4, 6):
+            with reader.read(n) as actual, video.read(n, ffmpeg=ffmpeg) as expected:
+                assert actual.tobytes() == expected.tobytes()
+        assert reader.stats == {"launches": 1, "frames_read": 7, "repeat_hits": 1,
+                                "backward_restarts": 0, "gap_restarts": 0, "completed_streams": 1,
+                                "active": False}
+        with reader.read(2) as actual, video.read(2, ffmpeg=ffmpeg) as expected:
+            assert actual.tobytes() == expected.tobytes()
+        assert reader.stats["launches"] == 2 and reader.stats["backward_restarts"] == 1
+        reader.reset()
+        assert not reader.stats["active"]
+        with reader.read(4) as actual, video.read(4, ffmpeg=ffmpeg) as expected:
+            assert actual.tobytes() == expected.tobytes()
+    assert not reader.stats["active"]
+    with pytest.raises(ValueError, match="closed"):
+        reader.read(0)
+    with video.sequential_reader(ffmpeg=ffmpeg, max_forward_gap=1) as reader:
+        reader.read(0).close()
+        reader.read(5).close()
+        assert reader.stats["gap_restarts"] == 1 and reader.stats["launches"] == 2
+        assert reader.stats["frames_read"] == 2
+
+
+def test_sequential_vfr_exact_samples(tmp_path):
+    from framerudiments.encoding import binaries
+    try:
+        ffmpeg, ffprobe = binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe needed")
+    paths = []
+    for i in range(4):
+        path = tmp_path / f"vfr-{i}.png"
+        Image.new("RGB", (64, 48), (i * 41, i * 20, i * 9)).save(path)
+        paths.append(path)
+    concat = tmp_path / "vfr.ffconcat"
+    concat.write_text("ffconcat version 1.0\n" + "".join(
+        f"file '{p.name}'\nduration {d}\n" for p, d in zip(paths[:-1], ("0.08", "0.16", "0.04"))
+    ) + f"file '{paths[-1].name}'\n", encoding="utf-8")
+    output = tmp_path / "variable.mkv"
+    subprocess.run([ffmpeg, "-v", "error", "-n", "-f", "concat", "-safe", "0", "-i", str(concat),
+                    "-fps_mode", "vfr", "-c:v", "ffv1", str(output)], cwd=tmp_path, check=True, timeout=30)
+    video = VideoInput.open(output, sha256=sha(output), ffprobe=ffprobe)
+    assert video.is_vfr
+    with video.sequential_reader(ffmpeg=ffmpeg) as reader:
+        for n in (0, 1, 1, 3, 2):
+            with reader.read(n) as actual, video.read(n, ffmpeg=ffmpeg) as expected:
+                assert actual.tobytes() == expected.tobytes()
+        assert reader.stats["launches"] == 2 and reader.stats["completed_streams"] == 1
+
+
+def test_sequential_mutation_aborts_owned_worker(tmp_path, monkeypatch):
+    from framerudiments.encoding import binaries
+    try:
+        ffmpeg, ffprobe = binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe needed")
+    manifest = make_manifest(tmp_path, count=6)
+    output = tmp_path / "mutate.mp4"
+    encode_manifest(manifest, output, ffmpeg=ffmpeg, ffprobe=ffprobe, preset="ultrafast")
+    video = VideoInput.open(output, sha256=sha(output), ffprobe=ffprobe)
+    reader = video.sequential_reader(ffmpeg=ffmpeg)
+    reader.read(0).close()
+    signature = reader._stat()
+    monkeypatch.setattr(reader, "_stat", lambda: (*signature[:-1], signature[-1] + 1))
+    with pytest.raises(ValueError, match="changed"):
+        reader.read(1)
+    assert reader.failed and not reader.stats["active"]
+    reader.close()
+
+
+def test_sequential_timeout_and_extra_frame_fail_closed(tmp_path, monkeypatch):
+    from io import BytesIO
+    from threading import Event
+    from framerudiments import video_stream_reader as module
+
+    path = tmp_path / "source.bin"
+    path.write_bytes(b"pinned")
+    video = VideoInput(path, sha(path), 0, 0, 2, 2, Fraction(1, 25), (0,), Fraction(25))
+    monkeypatch.setattr(module, "binaries", lambda **_: ("fake", "fake"))
+
+    class BlockedPipe:
+        def __init__(self):
+            self.killed = Event()
+            self.stdout = self
+
+        def read(self, size):
+            self.killed.wait(timeout=2)
+            return b""
+
+        def close(self):
+            pass
+
+        def poll(self):
+            return 0 if self.killed.is_set() else None
+
+        def kill(self):
+            self.killed.set()
+
+        def wait(self, timeout):
+            assert self.killed.wait(timeout=timeout)
+            return 0
+
+    fake = BlockedPipe()
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: fake)
+    reader = video.sequential_reader(read_timeout=0.05)
+    with pytest.raises(ValueError, match="timeout"):
+        reader.read(0)
+    assert fake.killed.is_set() and not reader.stats["active"] and reader.failed
+    reader.close()
+
+    class ExtraPipe:
+        stdout = BytesIO(bytes(13))  # one RGB frame, then one invalid extra byte
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout):
+            return 0
+
+    monkeypatch.setattr(module.subprocess, "Popen", lambda *a, **k: ExtraPipe())
+    reader = video.sequential_reader()
+    with pytest.raises(ValueError, match="more frames"):
+        reader.read(0)
+    assert reader.failed and not reader.stats["active"]
+    reader.close()

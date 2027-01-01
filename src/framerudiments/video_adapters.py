@@ -217,6 +217,13 @@ class VideoInput:
         _pinned(self.path, self.sha256)
         return Image.frombytes("RGB", (self.width, self.height), result.stdout)
 
+    def sequential_reader(self, *, ffmpeg=None, read_timeout=DECODE_TIMEOUT, max_forward_gap=120):
+        """Own a bounded sequential decoder; close it to verify final source bytes."""
+        from .video_stream_reader import SequentialVideoReader
+
+        return SequentialVideoReader(self, ffmpeg=ffmpeg, read_timeout=read_timeout,
+                                     max_forward_gap=max_forward_gap)
+
     def document(self, *, include_frames=False):
         steps = [b - a for a, b in zip(self.pts, self.pts[1:])]
         result = {"schema": SCHEMA, "source": {"path": str(self.path), "sha256": self.sha256},

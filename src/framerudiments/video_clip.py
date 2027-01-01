@@ -9,7 +9,7 @@ from fractions import Fraction
 from math import ceil
 
 from .io import fields
-from .video_adapters import VideoInput, _pinned, _rate
+from .video_adapters import VideoInput, _rate
 from .encoding import binaries, probe
 
 
@@ -121,6 +121,7 @@ class VideoClipLayer:
             source_frame(self.video, self.clock.source_time(n, project.fps), self.end,
                          end_exclusive=self.exclusive)
         self.bounds = (0, 0, project.width, project.height)
+        self.reader = self.video.sequential_reader(ffmpeg=self.ffmpeg)
         self._last_index = None
         self._image = None
         self.frame_report = None
@@ -130,27 +131,44 @@ class VideoClipLayer:
                          "output_frame_interval": [first, stop], "display_end": str(self.end),
                          "display_end_exclusive": self.exclusive}
 
+    def before_draw(self, frame):
+        """Release inactive decoders even if native layer pixels are cache hits."""
+        if self.clock.source_time(frame, self.project.fps) is None:
+            if self._last_index is not None:
+                try:
+                    self.reader.reset()
+                finally:
+                    self._image.close()
+                    self._image = None
+                    self._last_index = None
+            self.frame_report = None
+        else:
+            self.reader.check_unchanged()
+
     def draw(self, image, ctx):
+        self.before_draw(ctx.frame)
         time = self.clock.source_time(ctx.frame, self.project.fps)
         index = source_frame(self.video, time, self.end, end_exclusive=self.exclusive)
         if index is None:
-            self.frame_report = None
             return None
         if index != self._last_index:
-            with self.video.read(index, ffmpeg=self.ffmpeg) as raw:
+            with self.reader.read(index) as raw:
                 converted = raw.convert("RGBA")
             if self._image is not None:
                 self._image.close()
             self._image, self._last_index = converted, index
         else:
-            _pinned(self.video.path, self.video.sha256)
+            self.reader.check_unchanged()
         image.alpha_composite(self._image, (0, 0))
         self.frame_report = {"source_time": str(time), "source_frame": index,
                              "source_pts": self.video.pts[index]}
         return self.bounds
 
     def close(self):
-        if self._image is not None:
-            self._image.close()
-            self._image = None
-        self._last_index = None
+        try:
+            self.reader.close()
+        finally:
+            if self._image is not None:
+                self._image.close()
+                self._image = None
+            self._last_index = None

@@ -270,7 +270,9 @@ def test_native_trimmed_video_candidate_uses_actual_decoded_frames(tmp_path):
     assert publish(plan, output)["output_parity"] == "unverified"
     project = Project.load(output / "project.json")
     source = VideoInput.open(video, sha256=digest(video), ffprobe=ffprobe)
-    compositor = Compositor(project)
+    # Disable the native surface cache to exercise the decoder's actual seek;
+    # the adjacent-layer test below deliberately leaves caching enabled.
+    compositor = Compositor(project, layer_cache=False)
     try:
         for n, index in ((0, 1), (1, 2), (0, 1)):
             actual = compositor.frame(n)[0].convert("RGB")
@@ -278,8 +280,32 @@ def test_native_trimmed_video_candidate_uses_actual_decoded_frames(tmp_path):
                 assert actual.tobytes() == expected.tobytes()
             assert compositor.frame_reports()["filmora-clip-0"]["source_frame"] == index
         project.verify_inputs()
+        assert compositor.layers[0].reader.stats["launches"] == 2
     finally:
         compositor.close()
+    assert not compositor.layers[0].reader.stats["active"]
+    # Two adjacent clips share a pinned source but never retain two decoders
+    # after crossing their half-open boundary, including native layer caching.
+    config = plan.project.copy()
+    base = plan.project["layers"][0]
+    config["layers"] = [dict(base, id="first", timeline_start=0, timeline_end=400000,
+                             source_in=0, source_out=400000),
+                        dict(base, id="second", timeline_start=400000, timeline_end=800000,
+                             source_in=400000, source_out=800000)]
+    two = tmp_path / "two-clips.json"
+    two.write_text(json.dumps(config), encoding="utf-8")
+    compositor = Compositor(Project.load(two))
+    try:
+        compositor.frame(0)[0].close()
+        assert compositor.layers[0].reader.stats["active"]
+        compositor.frame(1)[0].close()
+        assert not compositor.layers[0].reader.stats["active"]
+        assert compositor.layers[1].reader.stats["active"]
+        compositor.frame(0)[0].close()
+        assert not compositor.layers[1].reader.stats["active"]
+    finally:
+        compositor.close()
+    assert not any(layer.reader.stats["active"] for layer in compositor.layers)
 
 
 def test_native_offgrid_video_keeps_exact_ticks(tmp_path):

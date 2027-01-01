@@ -43,6 +43,40 @@ Every extraction fails if the PNG output already exists. On success it prints a
 receipt with the input/output SHA-256 and exact source presentation timestamp.
 No file changes are made to the source.
 
+## Bounded sequential source reading
+
+Use `VideoInput.sequential_reader()` for an ordered clip or rendering session:
+
+```python
+with video.sequential_reader() as reader:
+    for ordinal in range(video.frame_count):
+        with reader.read(ordinal) as rgb:
+            # consume the exact native RGB frame, without a prepared PNG cache
+            pass
+```
+
+This uses one owned FFmpeg rawvideo process per active reader, preserving the
+same decoded ordinal semantics as `VideoInput.read`. Repeated samples reuse one
+cached RGB frame; forward reads consume only the needed prefix. Backward reads
+and large forward gaps restart with exact ordinal selection from the beginning,
+not approximate keyframe seeking. EOF at the indexed last frame is checked for
+missing or extra bytes and the decoder's actual exit status. Each pipe read is
+bounded by a timeout; failure kills only that reader's owned decoder. The
+reader verifies the pinned file SHA at admission and session teardown, and
+checks file identity/size/change times during streaming; successful native
+exports additionally reverify source inputs before publication. This is a
+single-owner streaming contract, not the per-read rehash contract of the
+standalone random-access method. `reset()` releases the current process and
+buffer for a later seek; `close()` is final. `stats` reports actual decoder
+launches, frames read, repeat hits, seeks and completed streams.
+
+The native full-canvas `video-clip` layer uses this path by default and releases
+inactive readers even when a compositor layer surface is cached. No frame
+folders are written. Actual independent FFmpeg RGB framehash comparison on two
+private local video sources matched all 194 source frames and all 333 selected
+output sample instants, with one sequential decoder launch per clip. This is
+source-decoder and clock evidence, not a Filmora final-output parity claim.
+
 ## Output: explicitly ordered RGB PNG manifest to exact-CFR MP4
 
 `encode_manifest(manifest, output, ffmpeg=..., ffprobe=...)` accepts a UTF-8 JSON
