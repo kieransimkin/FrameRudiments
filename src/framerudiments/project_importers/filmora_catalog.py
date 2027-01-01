@@ -235,6 +235,11 @@ def _builtin_groups(app_root):
                     recipe=inspect_animation_folder(item,kind)
                 if recipe is not None:
                     record["motion_recipe"]=recipe
+            if kind=="animation-new" and "motion_recipe" not in record:
+                from .filmora_catalog_animation import inspect_animation_reference
+                recipe=inspect_animation_reference(item)
+                if recipe is not None:
+                    record["animation_reference"]=recipe
             configs=[item] if item.is_file() and item.suffix.lower()==".conf" else []
             if item.is_dir():
                 configs=sorted([*item.glob("*.conf"),*item.glob("description.json")])
@@ -402,6 +407,9 @@ def annotate_native_comparisons(report):
               and identity in SHADER_MOTION_COMPARISONS):
             row.update(native_status="native-comparison",native_kind="shader-motion-optical",
                        native_style=SHADER_MOTION_COMPARISONS[identity],wfp_binding="not-observed",output_parity="unverified")
+        elif row.get("animation_reference"):
+            row.update(native_status="requires-local-animation-reference",native_kind="animation-reference",
+                       wfp_binding="not-observed",output_parity="unverified")
         elif row.get("motion_recipe"):
             row.update(native_status="requires-local-motion-descriptor",
                        native_kind="geometry-animation",wfp_binding="not-observed",output_parity="unverified")
@@ -453,11 +461,15 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
                           duration_seconds=None,start_beat=0,canvas=(1920,1080)):
     """Generate a native EffectGraph, not a separate execution system."""
     candidates=[row for row in report.get("entries",[]) if row.get("key")==key]
-    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor"):
+    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference"):
         raise ValueError("No asset-independent native catalogue comparison is registered")
     row=candidates[0]
     if type(progress) not in (int,float) or not 0<=progress<=1:
         raise ValueError("Native catalogue preview progress must be in [0,1]")
+    if row.get("native_status")=="requires-local-animation-reference":
+        from .filmora_catalog_animation import reference_preview
+        return reference_preview(row,progress,install_root=install_root,canvas=canvas,duration_beats=duration_beats,
+                                 duration_seconds=duration_seconds,start_beat=start_beat)
     if row.get("native_status")=="requires-local-motion-descriptor":
         from .filmora_catalog_motion import motion_plan
         return motion_plan(row,install_root=install_root,profile_root=profile_root,canvas=canvas,
