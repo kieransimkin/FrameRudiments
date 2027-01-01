@@ -116,6 +116,16 @@ def inspect_service(folder,kind,name):
         return None
 
 
+def crop_to_fill_controls(x,y,w,h):
+    """Map normalized crop geometry onto the existing focal affine."""
+    if not (.1<=w<=1 and .1<=h<=1 and x+w<=1+1e-9 and y+h<=1+1e-9 and x>=0 and y>=0):
+        raise ValueError("Crop ROI outside supported native bounds")
+    tx,ty=(.5-x-w/2)/w,(.5-y-h/2)/h
+    if abs(tx)>1 or abs(ty)>1:
+        raise ValueError("Crop translation exceeds native transform bounds")
+    return {"scale_x":1/w,"scale_y":1/h,"x":tx,"y":ty}
+
+
 def service_graph(row,*,install_root,source_matte,canvas,rate,channels,bpm,start_beat,duration_beats,duration_seconds,visual_controls=None):
     kind,name=row["kind"],row["name"]
     recipe=row["service_recipe"]
@@ -161,7 +171,10 @@ def service_graph(row,*,install_root,source_matte,canvas,rate,channels,bpm,start
     controls={} if visual_controls is None else visual_controls
     allowed=({"Position_x":(0,1),"Position_y":(0,1),"Scale_x":(1,1000),"Scale_y":(1,1000),
               "Rotation":(-3600,3600),**({"Opacity":(0,100)} if name=="motion" else {})} if name in TRANSFORM else
-             {key:(0,1) for key in ("crop_x","crop_y","crop_width","crop_height")} if name=="crop_pan_zoom" else {})
+             {key:(0,1) for key in ("crop_x","crop_y","crop_width","crop_height")} if name=="crop_pan_zoom" else
+             {"x":(0,1),"y":(0,1),"width":(0,1),"height":(0,1),"angle":(-360,360),
+              "Intensity":(0,100),"Opacity":(0,100)} if name=="Mosaic" else
+             {"Size":(0,30),"Blur":(0,30),"Opacity":(0,100),"Start":(0,16777215),"End":(0,16777215)} if name=="pipBorder" else {})
     if not isinstance(controls,dict) or set(controls)-set(allowed):
         raise ValueError("Unknown service comparison control")
     if any(type(v) not in (int,float) or not math.isfinite(v) or not allowed[k][0]<=v<=allowed[k][1]
@@ -223,12 +236,7 @@ def service_graph(row,*,install_root,source_matte,canvas,rate,channels,bpm,start
         # Static normalized crop-to-fill using the existing optical transform.
         # Authored motion scripts remain the existing geometry-animation importer's domain.
         x,y,w,h=(d[key] for key in ("crop_x","crop_y","crop_width","crop_height"))
-        if not (.1<=w<=1 and .1<=h<=1 and x+w<=1+1e-9 and y+h<=1+1e-9):
-            raise ValueError("Crop ROI outside supported native bounds")
-        tx,ty=(.5-x-w/2)/w,(.5-y-h/2)/h
-        if abs(tx)>1 or abs(ty)>1:
-            raise ValueError("Crop translation exceeds native transform bounds")
-        out=optic(out,"transform",scale_x=1/w,scale_y=1/h,x=tx,y=ty)
+        out=optic(out,"transform",**crop_to_fill_controls(x,y,w,h))
     elif name=="panoramicrectify":
         out=optic(out,"panorama",amount=1,angle=d["yaw"],pitch=d["pitch"],size=d["fov"]/180)
     elif name=="Cinema_219":

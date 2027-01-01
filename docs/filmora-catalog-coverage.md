@@ -558,3 +558,16 @@ Type enum. Grain Smoothness remains unverified, and channel blur radii
 are bounded by the existing native implementation. Beam Eclosion has
 insufficient independent render semantics; its exact descriptor is
 recorded as reference-required.
+
+### Utility plugin components
+
+Eleven exact installed Utility descriptors expose native corner pin,
+crop/matte, independent rounded corners, supplied face replacement
+and image/path masking, mosaic, solid border and two tilt-shift modes.
+Crop zoom and duplicate Mosaic/Border descriptors reuse the existing
+core/service comparison paths. Image and shape masks take explicit
+native pose/path inputs instead of guessing unavailable profile/ROI
+semantics, and Face Off requires both an explicit face matte and
+replacement plate (no automatic vendor face tracking claim). Mask
+channel selection is explicit. Rounded corners use the shared native
+polygon coverage renderer and independent physical corner radii.

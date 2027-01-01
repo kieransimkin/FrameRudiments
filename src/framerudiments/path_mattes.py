@@ -269,3 +269,33 @@ def filled_path_coverage(x,y,vertices):
     """Render exact native _polygon_distance antialias coverage for a path."""
     import numpy as np
     return np.clip(.5-_polygon_distance(x,y,vertices),0,1)
+
+
+def rounded_rectangle_path(canvas, corners):
+    """Normalized bounded path with independent physical corner radii.
+
+    Corner values are fractions of half the shorter canvas edge, clockwise
+    from top left. The existing polygon matte rasterizer handles coverage.
+    """
+    if (not isinstance(canvas,(tuple,list)) or len(canvas)!=2 or any(type(v) is not int or v<1 for v in canvas)
+            or not isinstance(corners,(tuple,list)) or len(corners)!=4
+            or any(type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1 for v in corners)):
+        raise ValueError("Rounded rectangle requires four finite normalized corner radii")
+    w,h=canvas
+    points=[]
+    for f,(x,y),start in zip(corners,((0,0),(w,0),(w,h),(0,h)),(180,270,0,90),strict=True):
+        r=f*min(w,h)/2
+        if r==0:
+            arc=[(x/w,y/h)]
+        else:
+            cx=x+r if x==0 else x-r
+            cy=y+r if y==0 else y-r
+            arc=[(min(1,max(0,(cx+r*math.cos(math.radians(start+i*90/12)))/w)),
+                  min(1,max(0,(cy+r*math.sin(math.radians(start+i*90/12)))/h))) for i in range(13)]
+        for a,b in arc:
+            point=[round(a,14),round(b,14)]
+            if not points or point!=points[-1]:
+                points.append(point)
+    if points[0]==points[-1]:
+        points.pop()
+    return validate_path_spec({"points":points,"closed":True})
