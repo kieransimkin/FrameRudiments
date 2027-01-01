@@ -14,7 +14,7 @@ from .video_adapters import VideoInput, _rate
 from .encoding import binaries, probe
 from .transforms import sample_rgba_tile
 from .effects import alpha_scaled, transformed_bounds
-from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time
+from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time, exact_rational
 from .effect_graph_blend import BLEND_MODES
 from .effect_graph_mattes import chroma_key, validate_key
 from .color_correction import ColorCorrectionAnimation, color_correction, validate_color_correction
@@ -34,6 +34,7 @@ class ClipClock:
     timeline_end: int
     source_in: int
     source_out: int
+    retime: dict | None = None
 
     def __post_init__(self):
         values = (self.timeline_start, self.timeline_end, self.source_in, self.source_out)
@@ -43,8 +44,34 @@ class ClipClock:
             raise ValueError("Clip times must be bounded nonnegative integer ticks")
         if self.timeline_start >= self.timeline_end or self.source_in >= self.source_out:
             raise ValueError("Clip intervals must be nonempty")
-        if self.timeline_end - self.timeline_start != self.source_out - self.source_in:
-            raise ValueError("Native neutral clip requires exact 1x source duration")
+        if self.retime is None:
+            if self.timeline_end - self.timeline_start != self.source_out - self.source_in:
+                raise ValueError("Native neutral clip requires exact 1x source duration")
+            a,b=Fraction(self.source_in,self.ticks_per_second),Fraction(self.source_out,self.ticks_per_second)
+        else:
+            if not isinstance(self.retime,dict) or set(self.retime)!={"mode","source_start","source_end"} or self.retime["mode"]!="affine-forward":
+                raise ValueError("Native retime needs an explicit forward affine source interval")
+            a,b=(exact_rational(self.retime[k],f"retime {k}") for k in ("source_start","source_end"))
+            if not 0<=a<b<=86400:
+                raise ValueError("Invalid retimed media source interval")
+        rate=(b-a)/(self.end-self.begin)
+        if not Fraction(1,128)<=rate<=128:
+            raise ValueError("Native affine rate outside 1/128..128")
+        object.__setattr__(self,"_media_begin",a)
+        object.__setattr__(self,"_media_end",b)
+        object.__setattr__(self,"_rate",rate)
+
+    @classmethod
+    def from_spec(cls,cfg):
+        return cls(*(cfg[k] for k in ("ticks_per_second","timeline_start","timeline_end","source_in","source_out")),
+                   retime=cfg.get("retime"))
+
+    @property
+    def rate(self):
+        return self._rate
+
+    def clip_time_at_source(self,source_time):
+        return (source_time-self.source_begin)/self.rate
 
     @property
     def begin(self):
@@ -56,11 +83,11 @@ class ClipClock:
 
     @property
     def source_begin(self):
-        return Fraction(self.source_in, self.ticks_per_second)
+        return self._media_begin
 
     @property
     def source_end(self):
-        return Fraction(self.source_out, self.ticks_per_second)
+        return self._media_end
 
     def frame_interval(self, fps, *, output_limit=None, output_limit_slack=1):
         """Output sample instants in [start,end); preserve off-grid boundaries."""
@@ -85,7 +112,7 @@ class ClipClock:
             raise ValueError("Clip local time must be a nonnegative exact rational")
         if not self.begin<=t<self.end:
             return None
-        return self.source_begin+(t-self.begin)
+        return self.source_begin+(t-self.begin)*self.rate
 
 
 def clip_source_time(clock,ctx,fps):
@@ -310,13 +337,12 @@ class VideoClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "stream", "geometry", "blend_mode", "chroma_key",
-                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "clip_optics", "canvas_fill"}, "native video clip")
+                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "clip_optics", "canvas_fill", "retime"}, "native video clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
             raise ValueError("Unknown video blend mode")
-        self.clock = ClipClock(*(cfg[k] for k in ("ticks_per_second", "timeline_start", "timeline_end",
-                                                 "source_in", "source_out")))
+        self.clock = ClipClock.from_spec(cfg)
         self.asset = project.ref(cfg["asset"])
         ffmpeg, ffprobe = binaries()
         self.ffmpeg = ffmpeg
@@ -369,7 +395,7 @@ class VideoClipLayer:
         self.evidence = {"source": self.video.document(), "selection": "floor-presentation",
                          "clock": {k: cfg[k] for k in ("ticks_per_second", "timeline_start", "timeline_end",
                                                         "source_in", "source_out")},
-                         "output_frame_interval": [first, stop], "display_end": str(self.end),
+                         "output_frame_interval": [first, stop], "retime":cfg.get("retime"),"source_rate":str(self.clock.rate), "display_end": str(self.end),
                          "display_end_exclusive": self.exclusive,
                          "geometry": self.placement.document(),
                          "animation": self.animation.document() if self.animation else None,

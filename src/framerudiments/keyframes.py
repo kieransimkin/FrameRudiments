@@ -173,9 +173,9 @@ def clip_animation_time(clock, clip_clock, source_time, ctx):
     if clock == "source":
         return source_time
     if clock == "clip":
-        return source_time - clip_clock.source_begin
+        return clip_clock.clip_time_at_source(source_time)
     if clock == "timeline":
-        return source_time - clip_clock.source_begin + clip_clock.begin
+        return clip_clock.clip_time_at_source(source_time) + clip_clock.begin
     if clock == "beat":
         return exact_rational(ctx.beat, "native beat position")
     raise ValueError("Unknown native clip animation clock")

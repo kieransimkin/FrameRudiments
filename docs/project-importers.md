@@ -870,3 +870,22 @@ of 83 such occurrences mapped (14 Chromatic Aberration, 4 Glow,
 3 HueShift, 1 RGB Split); Lost Girls has none. Other active proprietary
 effects/unknown metadata still block conversion. This is an explicit
 backdrop-compositing comparison candidate, not proof of vendor parity.
+
+
+### Forward speed offset candidate
+
+`--retime-profile offset-affine-forward` accepts only the observed
+forward two-knot interpolation-6 descriptor, exact initial/terminal
+values and consistent secant derivatives, positive bounded source
+offsets, and endpoint span consistent with the initial rate within the
+serialized decimal and tick quantization budget. This is an explicit
+affine comparison hypothesis, not a claim that interpolation-6 is a
+verified editor speed-ramp rule. Native playback uses exact rational
+offset endpoints and output duration, never rounded source ticks.
+Raw integer trim fields and curve digest remain in evidence. On real
+metadata, all 12 forward-retimed Lost Girls visual clips, 114 Dmitri
+visual media clips, and one Dmitri compound visual occurrence meet
+this clock candidate. Other effect, geometry and source extent
+requirements still apply. Unknown/animated retimed property clocks,
+reverse records and retimed audio remain blocked; no PCM is silently
+copied at the wrong speed.

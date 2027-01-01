@@ -347,3 +347,49 @@ def test_adjustment_partial_opacity_preserves_associated_alpha(tmp_path):
         assert layer.draw(image,SimpleNamespace(frame=0)) is None
         assert image.tobytes()==before
         layer.close()
+
+def test_native_affine_clock_separates_media_and_output_animation_time():
+    from fractions import Fraction
+    from types import SimpleNamespace
+    from framerudiments.video_clip import ClipClock
+    from framerudiments.keyframes import clip_animation_time
+    clock=ClipClock(1000,100,200,0,100,retime={"mode":"affine-forward","source_start":"1/10","source_end":"3/10"})
+    source=clock.source_time_at(Fraction(7,50))
+    assert source==Fraction(9,50) and clock.rate==2
+    assert clip_animation_time("source",clock,source,SimpleNamespace())==Fraction(9,50)
+    assert clip_animation_time("clip",clock,source,SimpleNamespace())==Fraction(1,25)
+    assert clip_animation_time("timeline",clock,source,SimpleNamespace())==Fraction(7,50)
+    assert clock.source_time_at(Fraction(1,5)) is None
+    with pytest.raises(ValueError):
+        ClipClock(1000,100,200,0,150)
+
+
+@pytest.mark.parametrize("nested",[False,True])
+def test_native_affine_video_floor_pts_and_seek(tmp_path,nested):
+    import subprocess
+    from framerudiments.encoding import binaries
+    try:
+        ffmpeg,_=binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe required")
+    doc=native_document(tmp_path)
+    path=tmp_path/"retime.mkv"
+    with Image.new("RGB",(32,32),"red") as a,Image.new("RGB",(32,32),(0,255,0)) as b,Image.new("RGB",(32,32),"blue") as c:
+        subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32",
+            "-r","10","-i","pipe:0","-c:v","ffv1","-threads","1",str(path)],
+            input=a.tobytes()+b.tobytes()+c.tobytes(),check=True,timeout=30)
+    child={"id":"retimed","type":"video-clip","asset":asset(path),"ticks_per_second":1000,
+           "timeline_start":0,"timeline_end":80,"source_in":0,"source_out":80,
+           "retime":{"mode":"affine-forward","source_start":"0","source_end":"6/25"}}
+    doc["layers"]=[group([child])] if nested else [child]
+    comp=Compositor(Project(doc,tmp_path),layer_cache=False)
+    try:
+        for n in (1,0,1):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((16,16))[:3]==((0,255,0) if n else ((0,0,0) if nested else (255,0,0)))
+                if n:
+                    report=comp.frame_reports()["compound"]["children"]["retimed"] if nested else comp.frame_reports()["retimed"]
+                    assert report["source_time"]==("27/200" if nested else "3/25")
+                    assert report["source_frame"]==1
+    finally:
+        comp.close()

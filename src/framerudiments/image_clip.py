@@ -46,12 +46,11 @@ def _identity(path):
 class StillImageClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
-                     "source_in", "source_out", "geometry", "blend_mode", "chroma_key", "canvas_fill", "source_alpha",
+                     "source_in", "source_out", "geometry", "blend_mode", "chroma_key", "canvas_fill", "source_alpha", "retime",
                      "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "clip_optics"},
                "native image clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
-        self.clock = ClipClock(*(cfg[k] for k in ("ticks_per_second", "timeline_start", "timeline_end",
-                                                 "source_in", "source_out")))
+        self.clock = ClipClock.from_spec(cfg)
         self.asset = project.ref(cfg["asset"])
         self.source_alpha = cfg.get("source_alpha", "preserve")
         if self.source_alpha not in ("preserve", "opaque_rgb"):
@@ -93,7 +92,7 @@ class StillImageClipLayer:
                          "selection": "constant-still-no-source-seek",
                          "clock": {k: cfg[k] for k in ("ticks_per_second", "timeline_start", "timeline_end",
                                                       "source_in", "source_out")},
-                         "output_frame_interval": [first, stop], "geometry": self.placement.document(),
+                         "output_frame_interval": [first, stop], "retime":cfg.get("retime"),"source_rate":str(self.clock.rate),"geometry": self.placement.document(),
                          "animation": self.animation.document() if self.animation else None,
                          "blend_mode": self.blend_mode, "source_chroma_key": self.source_key,
                          "source_color_correction": self.source_color,

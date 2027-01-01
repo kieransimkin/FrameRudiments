@@ -38,7 +38,7 @@ class TimelineGroupLayer:
         fields(cfg,{"id","type","ticks_per_second","timeline_start","timeline_end","source_in","source_out",
                     "source_duration_ticks","source_size","layers","geometry","clip_optics","blend_mode",
                     "chroma_key","color_correction","color_animation","tone_curves","hue_curves",
-                    "source_sharpen","color_wheels","zone_grade","canvas_fill"},
+                    "source_sharpen","color_wheels","zone_grade","canvas_fill","retime"},
                "timeline group")
         if depth>MAX_DEPTH:
             raise ValueError("Timeline group nesting exceeds bound")
@@ -46,7 +46,7 @@ class TimelineGroupLayer:
         self.blend_mode=cfg.get("blend_mode","normal")
         if self.blend_mode!="normal":
             raise ValueError("Timeline group parent currently requires normal blend")
-        self.clock=ClipClock(*(cfg[k] for k in ("ticks_per_second","timeline_start","timeline_end","source_in","source_out")))
+        self.clock=ClipClock.from_spec(cfg)
         first,stop=self.clock.frame_interval(project.fps,output_limit=project.frame_count
             if getattr(project,"explicit_output_grid",False) else None,
             output_limit_slack=getattr(project,"_time_sampling_factor",1))
@@ -107,7 +107,7 @@ class TimelineGroupLayer:
                 typ=child.get("type")
                 if typ not in ("image-clip","video-clip","timeline-group","timed-subtitles","adjustment-clip"):
                     raise ValueError("Timeline group requires native timed child clips")
-                clock=ClipClock(*(child[k] for k in ("ticks_per_second","timeline_start","timeline_end","source_in","source_out")))
+                clock=ClipClock.from_spec(child)
                 if clock.end>duration:
                     raise ValueError("Child clip exceeds declared sequence duration")
                 if typ=="timeline-group":
@@ -127,7 +127,7 @@ class TimelineGroupLayer:
         self.bounds=None
         self.evidence={"clock":{k:cfg[k] for k in ("ticks_per_second","timeline_start","timeline_end","source_in","source_out")},
             "source_size":list(self.size),"source_duration_seconds":str(duration),
-            "output_frame_interval":[first,stop],"blend_mode":self.blend_mode,
+            "output_frame_interval":[first,stop],"retime":cfg.get("retime"),"source_rate":str(self.clock.rate),"blend_mode":self.blend_mode,
             "geometry":self.placement.document(),"canvas_fill":self.fill.config,"clip_optics":self.optical_stack.config,**self.source_grade_evidence,
             "children":{x.id:x.evidence for x in self.children}}
 

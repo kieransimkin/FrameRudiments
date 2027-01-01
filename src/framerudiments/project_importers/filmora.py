@@ -162,7 +162,7 @@ def source_grade_fields(basic):
     return layer
 
 
-def visual_media_candidate(clip,ref,basic,canvas,resource,*,still_fit=None,numeric_zero_normal=False):
+def visual_media_candidate(clip,ref,basic,canvas,resource,*,still_fit=None,numeric_zero_normal=False,retime=None):
     """Shared typed candidate for a normal source-backed visual clip."""
     width,height=canvas
     clock={"ticks_per_second":TICKS,"timeline_start":clip["tlBegin"],"timeline_end":clip["tlEnd"],
@@ -193,6 +193,10 @@ def visual_media_candidate(clip,ref,basic,canvas,resource,*,still_fit=None,numer
     effects=[e["native"] for e in basic.get("clip_effects",[]) if e["native"] is not None]
     if effects:
         layer["clip_optics"]=effects
+    if retime is not None:
+        from .filmora_retime import validate_static_retimed_effects
+        validate_static_retimed_effects(layer)
+        layer["retime"]=retime["native"]
     return layer
 
 
@@ -430,7 +434,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -532,6 +536,10 @@ class FilmoraImporter:
             return blocked("Unsupported native canvas dimensions")
         if duration<=0 or (grid is None and (duration*fps).denominator!=1):
             return blocked("Duration is not an exact native frame count; explicit reference frame grid required")
+        from .filmora_retime import PROFILE as RETIME_PROFILE, visual_clock_candidate
+        if retime_profile not in (None,RETIME_PROFILE):
+            return blocked("Unknown explicit visual retime profile")
+        inv["retime_profile_candidate"]=retime_profile
         from .filmora_adjustment import PROFILE as ADJUSTMENT_PROFILE
         if adjustment_profile not in (None,ADJUSTMENT_PROFILE) or (adjustment_profile is not None and effects_profile is None):
             return blocked("Adjustment candidate requires explicit supported optical effect profile")
@@ -560,7 +568,7 @@ class FilmoraImporter:
                       "effects_profile":effects_profile}
             compound=CompoundCompiler(timelines,inv,media,pinned_media,profiles=profiles,still_fit=still_fit,
                 numeric_zero_normal=numeric_zero_normal,track_order=nested_track_order,omit_muted_audio=omit_muted_audio,
-                background_profile=compound_background_profile,subtitle_bindings=subtitle_bindings,adjustment_profile=adjustment_profile)
+                background_profile=compound_background_profile,subtitle_bindings=subtitle_bindings,adjustment_profile=adjustment_profile,retime_profile=retime_profile)
         tracks = root_timeline["trackInfos"]
         for track_index, track in enumerate(tracks):
             kind = track.get("trackType")
@@ -639,13 +647,14 @@ class FilmoraImporter:
                     if clip.get("picSequence", False) is not False:
                         return blocked("Image sequence needs a qualified native mapping")
                     try:
-                        unit_clip_clock(clip, TICKS)
+                        retime=visual_clock_candidate(clip,retime_profile)
                         visual_profiles[(track_index, clip_index)] = {
                             "basic_effects": default_basic_candidate(
                                     clip, transform_profile=transform_profile, canvas=(width, height),
                                     chroma_profile=chroma_profile, color_profile=color_profile,
                                     tone_curve_profile=tone_curve_profile, hue_curve_profile=hue_curve_profile, sharpen_profile=sharpen_profile, wheel_profile=wheel_profile, hdr_profile=hdr_profile, effects_profile=effects_profile),
-                            "metadata": visual_metadata_candidate(clip, root_timeline["timelineId"])}
+                            "metadata": visual_metadata_candidate(clip, root_timeline["timelineId"]),
+                            "retime":retime}
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         return blocked(f"Visual clip profile blocked: {exc}")
                 else:
@@ -685,7 +694,7 @@ class FilmoraImporter:
                     basic=visual_profiles[(track_index,clip_index)]["basic_effects"]
                     try:
                         layer=visual_media_candidate(clip,ref,basic,(width,height),inv["resources"].get(source_id,{}),
-                            still_fit=still_fit,numeric_zero_normal=numeric_zero_normal)
+                            still_fit=still_fit,numeric_zero_normal=numeric_zero_normal,retime=visual_profiles[(track_index,clip_index)]["retime"])
                     except (ValueError,OSError) as exc:
                         return blocked(f"Visual media candidate blocked: {exc}")
                     video.append((begin,end,track_index,clip_index,layer))
