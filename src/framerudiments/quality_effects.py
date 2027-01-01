@@ -123,8 +123,42 @@ def _colour_tables():
     return linear, srgb
 
 
+def _rgba_shutter(images, fixed, scale):
+    """The same fixed-weight linear shutter with premultiplied coverage.
+
+    Process row stripes; transparent RGB contributes no energy. Exact RGB
+    behaviour remains in the established scalar/NumPy implementation below.
+    """
+    import numpy as np
+    w,h=images[-1].size
+    to_linear,to_srgb=_colour_tables()
+    linear=np.asarray(to_linear,dtype=np.int64)
+    srgb=np.asarray(to_srgb,dtype=np.uint8)
+    out=Image.new("RGBA",(w,h))
+    for top in range(0,h,max(1,min(32,131072//w))):
+        stop=min(h,top+max(1,min(32,131072//w)))
+        alpha=np.zeros((stop-top,w),dtype=np.int64)
+        colour=np.zeros((stop-top,w,3),dtype=np.int64)
+        for im,weight in zip(images,fixed):
+            if not weight:
+                continue
+            with im.crop((0,top,w,stop)) as tile:
+                raw=np.asarray(tile,dtype=np.uint8)
+                mass=raw[...,3].astype(np.int64)*weight
+                alpha+=mass
+                colour+=linear[raw[...,:3]]*mass[...,None]
+        safe=np.maximum(alpha,1)
+        indices=((colour+safe[...,None]//2)//safe[...,None]).clip(0,65535)
+        rgba=np.zeros((stop-top,w,4),dtype=np.uint8)
+        rgba[...,3]=((alpha+scale//2)//scale).clip(0,255)
+        rgba[...,:3]=srgb[indices]
+        rgba[rgba[...,3]==0,:3]=0
+        out.paste(Image.fromarray(rgba),(0,top))
+    return out
+
+
 def linear_shutter_composite(images, weights, strength):
-    """Weighted linear-light RGB integration with deterministic 16-bit LUTs.
+    """Weighted linear-light RGB/RGBA integration with deterministic 16-bit LUTs.
 
     An optional NumPy path accelerates the *same integer computation*; the
     pure-Python fallback produces identical pixels without new dependencies.
@@ -134,8 +168,8 @@ def linear_shutter_composite(images, weights, strength):
     first = images[-1]
     if strength <= 0 or len(images) == 1:
         return first.copy()
-    if any(im.mode != "RGB" or im.size != first.size for im in images):
-        raise ValueError("Temporal motion blur frames must have equal RGB dimensions")
+    if first.mode not in ("RGB","RGBA") or any(im.mode != first.mode or im.size != first.size for im in images):
+        raise ValueError("Temporal motion blur frames must have equal RGB or RGBA dimensions")
     if len(weights) != len(images) or any(not math.isfinite(w) or w < 0 for w in weights):
         raise ValueError("Invalid temporal shutter weights")
     if not sum(weights):
@@ -147,6 +181,8 @@ def linear_shutter_composite(images, weights, strength):
     scale = 1 << 20
     fixed = [round(w * scale) for w in effective]
     fixed[-1] += scale - sum(fixed)
+    if first.mode == "RGBA":
+        return _rgba_shutter(images,fixed,scale)
     to_linear, to_srgb = _colour_tables()
     sources = [im.tobytes() for im in images]
     try:
