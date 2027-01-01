@@ -126,9 +126,9 @@ DMITRI_OPTICAL_RESOURCES={
     "C7C1627B-49C1-4863-B17F-A5D3DBD1FCDB":("Dissolve 02","soft_dissolve",[(2,b"{5AAFD23F-3C4D-4663-8E3C-5521247DEC1E}",_resource(1479502,"Dissolve_02",sale=1,source=5,rate=6))]),
     "8E84F124-DC5B-475B-A8B8-518393DB1AE4":("Fade Dissolve Up","rise_dissolve",[
         (1,b"{128B5D6F-4308-49e7-BEDA-8CBD60D6405C}",_resource(15734546,"Fade_Dissolve_Up",sale=1,source=0,rate=-1,sub=201)),
-        (1,b"{624DAC77-6D34-4614-92EB-8473331ED63A}",_resource(15734546,"Fade_Dissolve_Up",sale=1,source=0,rate=-1,sub=201)),
         (1,b"{54208C8D-4BE6-4f6c-9440-1F5CEDE2F47B}",_resource(15734546,"Fade_Dissolve_Up",sale=1,source=0,rate=6,sub=201)),
-        (2,b"{54208C8D-4BE6-4f6c-9440-1F5CEDE2F47B}",_resource(15734546,"Fade_Dissolve_Up",sale=1,source=0,rate=6,sub=201))]),
+        (2,b"{54208C8D-4BE6-4f6c-9440-1F5CEDE2F47B}",_resource(15734546,"Fade_Dissolve_Up",sale=1,source=0,rate=6,sub=201)),
+        (1,b"{624DAC77-6D34-4614-92EB-8473331ED63A}",_resource(15734546,"Fade_Dissolve_Up",sale=1,source=0,rate=-1,sub=201))]),
     "AF3B9CF3-CB2F-4FC4-A9C7-6A1A9CA8B5B7":("Blur Dissolve Transition","blur_dissolve",[
         (1,b"{E3D120A0-E49B-4912-B17F-1FDEAEA06440}",_resource(31011814,"Blur_Dissolve_Transition",sale=1,source=0,rate=6,sub=201)),
         (3,b"{5DD480ED-AF33-4adf-9648-A7A3F43051AC}",_resource(31011814,"Blur_Dissolve_Transition",sale=1,source=0,rate=-1,sub=201))]),
