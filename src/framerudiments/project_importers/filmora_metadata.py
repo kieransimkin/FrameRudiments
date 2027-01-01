@@ -473,6 +473,24 @@ NAMED_PIP_BLEND_CANDIDATES = {
 }
 
 
+def _empty_pip_opacity_keys(raw):
+    """Recognize the exact observed Filmora v3 empty scalar keyframe container."""
+    if raw == "":
+        return True
+    if not isinstance(raw, str) or len(raw) > 65536:
+        return False
+    try:
+        data = parse_json(raw)
+    except (ValueError, OverflowError):
+        return False
+    return (isinstance(data, dict)
+            and set(data) == {"Version", "ParameterType", "keyframeSets", "MD5"}
+            and type(data["Version"]) is int and data["Version"] == 3
+            and type(data["ParameterType"]) is int and data["ParameterType"] == 0
+            and isinstance(data["keyframeSets"], list) and not data["keyframeSets"]
+            and data["MD5"] == "d41d8cd98f00b204e9800998ecf8427e")
+
+
 def native_pip_candidate(clip, *, numeric_zero_normal=False):
     """Narrow, named static PIP payload; candidate, not editor pixel parity."""
     from math import isfinite
@@ -491,7 +509,7 @@ def native_pip_candidate(clip, *, numeric_zero_normal=False):
     if (not isinstance(data, dict)
             or set(data) - {"Algorithm", "BlendMode", "BlenderName", "Enable", "Opacity", "OpacityKeyFrame"}
             or data.get("Algorithm") != "Bilinear" or data.get("BlenderName") != "video/blender/simple-pip"
-            or data.get("Enable") is not True or data.get("OpacityKeyFrame", "") != ""):
+            or data.get("Enable") is not True or not _empty_pip_opacity_keys(data.get("OpacityKeyFrame", ""))):
         raise ValueError("Unmapped PIP settings, algorithm or opacity animation")
     blend = data.get("BlendMode")
     if type(blend) is int and blend == 0 and numeric_zero_normal is True:
@@ -532,7 +550,8 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
         known = {"Algorithm", "BlendMode", "BlenderName", "Enable", "Opacity"}
         pip = {k: v for k, v in source.items() if k in known and scalar(v)}
         pip["other_fields"] = sorted(set(source) - known)
-        pip["opacity_keyframes_present"] = bool(source.get("OpacityKeyFrame"))
+        pip["opacity_keyframe_payload_present"] = bool(source.get("OpacityKeyFrame"))
+        pip["opacity_keyframes_present"] = not _empty_pip_opacity_keys(source.get("OpacityKeyFrame", ""))
     pip_candidate = None
     if "pipBuf" in clip:
         try:
