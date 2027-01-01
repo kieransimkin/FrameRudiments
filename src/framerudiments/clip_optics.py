@@ -12,7 +12,7 @@ from .transforms import MAX_TRANSFORM_PIXELS
 # Only intrinsically time-independent operators may be animated through exact sampled controls.
 STATIC_MODES = {"hue","hue_shift","rgb_split","channel_offset","highlight","halation","tinted_halation","zoom_blur",
                 "spin_blur","directional","drawing_blur","mini_zoom","color_correction",
-                "tone_curves","hue_curves","color_wheels","zone_grade","sharpen","transform","channel_blur"}
+                "tone_curves","hue_curves","color_wheels","zone_grade","sharpen","transform","channel_blur","pulse_blur"}
 
 
 class ClipOpticalStack:
@@ -71,14 +71,14 @@ class ClipOpticalStack:
                 kind=audio["motion"].get("kind")
                 if kind=="audio-graph":
                     from .audio_graph_visual import AudioGraphMotion,motion_key
-                    if set(audio)!={"clock","motion","axis","channels"} or audio["axis"] not in AudioGraphMotion.value_dimensions:
+                    if set(audio)-{"input_range"}!={"clock","motion","axis","channels"} or audio["axis"] not in AudioGraphMotion.value_dimensions:
                         raise ValueError("Invalid clip optical audio-graph axis or fields")
                     motion_key(audio["motion"])
                     motion=AudioGraphMotion(audio["motion"],project) if project is not None else None
                 elif kind=="analysis":
                     from .music_motion import AnalysisMotion
                     from .io import file_ref
-                    if set(audio)!={"clock","source","motion","channels"}:
+                    if set(audio)-{"input_range"}!={"clock","source","motion","channels"}:
                         raise ValueError("Invalid clip optical recording binding fields")
                     source=(project.ref(audio["source"]) if project is not None else file_ref(audio["source"],Path.cwd()))
                     if audio["motion"].get("source_sha256")!=source["sha256"]:
@@ -95,7 +95,11 @@ class ClipOpticalStack:
                         if type(endpoint) not in (float,int) or not isfinite(endpoint):
                             raise ValueError("Invalid audio binding endpoint")
                         optics.checked(name,endpoint)
-                driver=(motion,audio["channels"],audio.get("axis"))
+                interval=audio.get("input_range",[0,1])
+                if (not isinstance(interval,list) or len(interval)!=2 or any(type(v) not in (int,float) or not isfinite(v) for v in interval)
+                        or not 0<=interval[0]<interval[1]<=1):
+                    raise ValueError("Invalid clip optical audio input threshold range")
+                driver=(motion,audio["channels"],audio.get("axis"),interval)
             self.stages.append((base,clock,curves,driver))
 
     def sample(self,clip_clock,source_time,ctx):
@@ -105,13 +109,14 @@ class ClipOpticalStack:
             side=clip_animation_side(clock,clip_clock,ctx) if clock else "right"
             sampled={**base,**{k:float(curve.sample(time,side=side)) for k,curve in curves.items()}}
             if driver is not None:
-                motion,channels,axis=driver
+                motion,channels,axis,interval=driver
                 if motion is None:
                     raise ValueError("Clip optical audio graph must bind to the prepared project mix")
                 if axis is not None:
                     value=(motion.values_at_context(ctx)[motion.value_dimensions.index(axis)]+1)/2
                 else:
                     value=0 if all(motion.silent) else (motion.values(ctx.output_seconds)[0]+1)/2
+                value=min(1,max(0,(value-interval[0])/(interval[1]-interval[0])))
                 sampled.update({k:lo+(hi-lo)*value for k,(lo,hi) in channels.items()})
             result.append(sampled)
             times.append(str(time) if time is not None else (str(ctx.output_seconds) if driver is not None else None))

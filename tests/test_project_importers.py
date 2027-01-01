@@ -4816,3 +4816,82 @@ def test_dmitri_observed_optical_transition_variants(eid,direction,variant):
     q["userData"][0]["data"]=base64.b64encode(b"x"*64).decode()
     with pytest.raises(ValueError,match="resource version or direction"):
         transition_candidate(clip,OPTICAL_PROFILE,10_000_000)
+
+
+
+@pytest.mark.parametrize("family,variant,params,expected",[
+    ("AUDIO_BLUR_ID",0,[("threshold_min",3,.16),("threshold_max",3,.51)],"pulse_blur"),
+    ("AUDIO_BLUR_ID",1,[("threshold_min",3,.14)],"pulse_blur"),
+    ("PULSE_ID",0,[],"pulse_blur"),
+    ("GLITCH5_ID",0,[("sensitivity",3,.87)],"rgb_split"),
+    ("GLITCH6_ID",0,[("sensitivity",3,.83)],"rgb_split"),
+    ("COLOR_SHIFT_ID",1,[("sensitivity",3,.6)],"hue_shift"),
+    ("COLOR_SHIFT_ID",2,[],"hue_shift"),
+    ("MOTION_ID",1,[("Sensitivity",3,.58)],"directional"),
+    ("MOTION_ID",2,[],"directional"),
+])
+def test_dmitri_reactive_versions_and_thresholds(family,variant,params,expected):
+    import base64
+    from types import SimpleNamespace
+    from fractions import Fraction
+    from framerudiments.project_importers import filmora_reactive_effects as r
+    from framerudiments.project_importers.filmora_effects import effect_candidate
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    eid=getattr(r,family)
+    e=_reactive_filmora_fixture(eid,params)
+    variant_row=r.VARIANTS.get(eid,[(r.RESOURCES[eid][7],-1,True,False)])[variant]
+    marker,rate,path_key,empty=variant_row
+    def update(key,data):
+        existing=next((q for q in e["userData"] if q["key"]==key),None)
+        row={"key":key,"size":len(data),"data":base64.b64encode(data).decode()}
+        if existing is None:
+            e["userData"].append(row)
+        else:
+            existing.update(row)
+    info=json.loads(base64.b64decode(next(q["data"] for q in e["userData"] if q["key"]==12)))
+    info["resourceRate"]=rate
+    if not path_key:
+        info.pop("smart_res_relative_path")
+    if family=="COLOR_SHIFT_ID" and variant==2:
+        info.pop("source")
+    update(3,marker.ljust(64,b"\0"))
+    update(12,json.dumps(info).encode())
+    if empty:
+        update(130,b"{}")
+    candidate=effect_candidate(e,(32,32),profile=r.PROFILE)
+    stage=candidate["native"]
+    assert stage["optic"]==expected and stage["audio_drive"]["motion"]["node"]==r.PROGRAMME_PORT
+    if family=="AUDIO_BLUR_ID" and variant==1:
+        assert candidate["comparison_defaults"]["threshold_max"]==1
+    if not params and family in ("COLOR_SHIFT_ID","MOTION_ID"):
+        assert candidate["comparison_defaults"]
+    bins=[int(q*2**31) for q in (.1,.335,.8)]
+    project=SimpleNamespace(audio_graph_visual_outputs={("master",None,r.PROGRAMME_PORT):{"rms":bins,"peak":bins}},audio_mix_ref=None)
+    stack=ClipOpticalStack([stage],(32,32),project)
+    clock=ClipClock(10_000_000,0,10_000_000,0,10_000_000)
+    def at(i):
+        cfg,_=stack.sample(clock,0,SimpleNamespace(programme_audio_time=str(Fraction(i,120)),output_seconds=i/120))
+        return cfg[0]
+    quiet,mid,loud=at(1),at(2),at(3)
+    if family=="AUDIO_BLUR_ID" and variant==0:
+        assert quiet["optic_amount"]==0
+        assert mid["optic_amount"]==pytest.approx(.5)
+        assert loud["optic_amount"]==1
+    from PIL import ImageDraw
+    with Image.new("RGBA",(32,32),(255,0,0,128)) as img:
+        ImageDraw.Draw(img).rectangle((0,0,10,16),fill=(0,0,255,255))
+        with clip_optical_graph([quiet]).render({"source":img}) as a,clip_optical_graph([loud]).render({"source":img}) as b:
+            assert a.mode==b.mode=="RGBA" and a.tobytes()!=b.tobytes()
+    update(3,b"{00000000-0000-0000-0000-000000000000}".ljust(64,b"\0"))
+    with pytest.raises(ValueError,match="resource identity mismatch"):
+        effect_candidate(e,(32,32),profile=r.PROFILE)
+
+
+@pytest.mark.parametrize("interval",[[.6,.4],[-.1,.5],[0,1.1],[.5,.5],[True,1]])
+def test_native_reactive_input_threshold_rejects_invalid(interval):
+    from framerudiments.clip_optics import ClipOpticalStack
+    stage={"optic":"pulse_blur","optic_amount":0,"audio_drive":{"clock":"programme","motion":{"kind":"audio-graph","scope":"master","node":"signal"},
+        "axis":"rms","channels":{"optic_amount":[0,1]},"input_range":interval}}
+    with pytest.raises(ValueError,match="threshold range"):
+        ClipOpticalStack([stage],(32,32))
