@@ -8,6 +8,8 @@ import re
 from PIL import Image, ImageFilter
 
 MAX_LUT_BYTES=16*1024*1024
+LUT_ENCODINGS={"cube-3d-red-fastest","tiled-64-row-major-rgb","tiled-64-row-major-rgba-opaque",
+               "rgb-curve-256x1","rgb-curve-256x3-row-rgb"}
 
 
 def _identity(path):
@@ -63,15 +65,31 @@ def _load(path,digest,encoding,identity):
             values.extend(row)
         if size is None or len(values)!=size**3*3:
             raise ValueError("Cube row count differs from declared size")
-    elif encoding=="tiled-64-row-major-rgb":
+    elif encoding in ("tiled-64-row-major-rgb","tiled-64-row-major-rgba-opaque"):
         from io import BytesIO
         import numpy as np
         with Image.open(BytesIO(raw)) as image:
-            if image.format!="PNG" or image.mode!="RGB" or image.size!=(512,512) or getattr(image,"n_frames",1)!=1:
-                raise ValueError("64-step tiled LUT requires a single 512x512 RGB PNG")
+            expected="RGB" if encoding=="tiled-64-row-major-rgb" else "RGBA"
+            if image.format!="PNG" or image.mode!=expected or image.size!=(512,512) or getattr(image,"n_frames",1)!=1:
+                raise ValueError("64-step tiled LUT requires an explicit single 512x512 RGB/RGBA PNG")
+            if expected=="RGBA" and image.getchannel("A").getextrema()!=(255,255):
+                raise ValueError("Tiled RGBA LUT must be fully opaque")
             # Blue slices in row-major tiles, green rows, red columns.
-            values=(np.asarray(image,dtype=np.float32).reshape(8,64,8,64,3).transpose(0,2,1,3,4).reshape(-1)/255).tolist()
+            with image.convert("RGB") as rgb:
+                values=(np.asarray(rgb,dtype=np.float32).reshape(8,64,8,64,3).transpose(0,2,1,3,4).reshape(-1)/255).tolist()
             size=64
+    elif encoding in ("rgb-curve-256x1","rgb-curve-256x3-row-rgb"):
+        from io import BytesIO
+        height=1 if encoding=="rgb-curve-256x1" else 3
+        with Image.open(BytesIO(raw)) as image:
+            if image.format not in ("PNG","BMP") or image.mode not in ("RGB","RGBA","P") or image.size!=(256,height) or getattr(image,"n_frames",1)!=1:
+                raise ValueError("RGB curve requires a single explicitly sized 256x1 or 256x3 image")
+            with image.convert("RGBA") as rgba:
+                if rgba.getchannel("A").getextrema()!=(255,255):
+                    raise ValueError("RGB LUT curve must be fully opaque")
+                # Independent per-channel lookup, with an explicit common
+                # row or R/G/B rows. The graph applies alpha/mix as for 3D.
+                return tuple(rgba.getpixel((x,0 if height==1 else ch))[ch] for ch in range(3) for x in range(256))
     else:
         raise ValueError("Unknown local LUT encoding")
     return ImageFilter.Color3DLUT(size,values)
@@ -85,7 +103,7 @@ def render_lut(image,ref,encoding,mix=1):
     lut=load_lut(ref,encoding)
     if not mix:
         return image.copy()
-    with image.convert("RGB") as rgb,rgb.filter(lut) as graded:
+    with image.convert("RGB") as rgb,(rgb.point(lut) if isinstance(lut,tuple) else rgb.filter(lut)) as graded:
         result=(graded.copy() if mix==1 else Image.blend(rgb,graded,mix)).convert("RGBA")
         result.putalpha(image.getchannel("A"))
     return result
@@ -111,7 +129,7 @@ def validate_lut_node(node, *, asset_base=None):
     if type(mix) not in (int, float) or not isfinite(mix) or not 0 <= mix <= 1:
         raise ValueError("Invalid LUT mix")
     encoding = node.get("lut_encoding")
-    if encoding not in ("cube-3d-red-fastest", "tiled-64-row-major-rgb"):
+    if encoding not in LUT_ENCODINGS:
         raise ValueError("Unknown local LUT encoding")
     load_lut(ref, encoding)
     return {**node, "lut_asset": ref}
