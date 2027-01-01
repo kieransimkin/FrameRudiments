@@ -1100,3 +1100,11 @@ input, `lut_asset` (path + SHA-256), `lut_encoding` (either
 output opacity. Local pins are resolved from the project and registered in the
 input ledger. This uses the existing alpha-preserving CPU LUT implementation;
 strict GPU execution refuses this node rather than claiming GPU parity.
+
+A still clip can supply `source_matte` as a pinned same-sized static coverage
+asset (`png-luma` grayscale PNG or `filmora-ivos-v5` from the original WFP
+archive), decoded `alpha_sha256`, and explicit `expand`, `feather`, `invert`
+controls. The IVOS encoding also requires the exact `member` and
+`member_sha256`. The graph multiplies the source alpha rather than replacing
+it. `source_style` optionally maps native alpha-derived layer-style controls
+through a separate graph node; both appear in `source_effect_order`.

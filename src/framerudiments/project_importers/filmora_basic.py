@@ -275,15 +275,18 @@ def _disabled_ai(value, expected):
         raise ValueError("Unknown disabled AI effect identities")
 
 
-def disabled_cutout_candidate(clip,data,source_archive):
+def disabled_cutout_candidate(clip,data,source_archive,cutout_profile=None):
     fields={"intelligenceSegmentSerializeToJson","maskFileName"}
     if not (fields.intersection(clip) or 30316 in data):
         return None
     if not fields<=set(clip) or 30316 not in data or not isinstance(clip["intelligenceSegmentSerializeToJson"],str) or len(clip["intelligenceSegmentSerializeToJson"])>262144:
         raise ValueError("Unmapped segmentation metadata or missing original mask")
     state=parse_json(clip["intelligenceSegmentSerializeToJson"])
+    if isinstance(state,dict) and state.get("enable") is True:
+        from .filmora_cutout import active_cutout_candidate
+        return active_cutout_candidate(clip,data,source_archive,cutout_profile)
     if not isinstance(state,dict) or state.get("enable") is not False:
-        raise ValueError("Active source cutout requires native mask rendering")
+        raise ValueError("Unknown cutout enable state")
     expected={"version":"2.0","enable":False,"feather":0.0,"boarder":0.0,"invert_mask":False,
               "color_r":85,"color_g":229,"color_b":197,"color_a":127,"working_mode":2,"preview_mode":1,
               "fr.den":1,"fr.num":60,"fr.duration":166667}
@@ -312,7 +315,7 @@ def disabled_cutout_candidate(clip,data,source_archive):
             "applied":False,"output_parity":"unverified"}
 
 
-def visual_metadata_candidate(clip, timeline_id,source_archive=None):
+def visual_metadata_candidate(clip, timeline_id,source_archive=None,cutout_profile=None):
     # Values observed in the default-only real clips. Unknown keys or
     # non-default status remain explicit blockers even when names resemble metadata.
     expected = {"backgroundFillBluredness": 20, "placeholder": False, "placeholderStatus": 0,
@@ -350,12 +353,12 @@ def visual_metadata_candidate(clip, timeline_id,source_archive=None):
                 raise ValueError("Invalid clip display label") from exc
             _disabled_ai(data[73], ["video/effect/ai_image_stylizer"])
             _disabled_ai(data[74], ["video/effect/ai_image_video_stylizer", "video/effect/ai_template_generate"])
-    cutout=disabled_cutout_candidate(clip,data,source_archive)
+    cutout=disabled_cutout_candidate(clip,data,source_archive,cutout_profile)
     selected = {k: clip[k] for k in OBSERVED_VISUAL_METADATA_FIELDS if k in clip}
     auxiliary={str(k):data[k].hex() for k in (13003,13008,30315) if k in data}
     return {"profile": "observed-default-visual-metadata-candidate", "fields": sorted(selected),
             "payload_sha256": _digest(selected),**({"observed_auxiliary_flags":auxiliary} if auxiliary else {}),
-            **({"disabled_cutout":cutout} if cutout else {})}
+            **({("active_cutout" if "native_matte" in cutout else "disabled_cutout"):cutout} if cutout else {})}
 
 
 def observed_visual_profile(clip, timeline_id):

@@ -18,6 +18,8 @@ from .clip_optics import ClipOpticalStack, apply_clip_optics
 from .effects import transformed_bounds
 from .clip_canvas_fill import ClipCanvasFill
 from .clip_opacity import ClipOpacityEnvelope
+from .source_matte import SourceMatte
+from .effect_graph_layer_styles import STYLE_FIELDS, validate_style, validate_style_inputs
 from .transforms import MAX_TRANSFORM_PIXELS
 
 
@@ -48,7 +50,7 @@ class StillImageClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "geometry", "blend_mode", "chroma_key", "canvas_fill", "source_alpha", "retime",
-                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "opacity_envelope", "clip_optics", "source_effect_order"},
+                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "opacity_envelope", "clip_optics", "source_effect_order", "source_matte", "source_style"},
                "native image clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.clock = ClipClock.from_spec(cfg)
@@ -75,6 +77,13 @@ class StillImageClipLayer:
         self.clip_optics = self.optical_stack.config
         self._last_optics = None
         self.source_effect_order = source_effect_order(cfg)
+        self.source_matte = SourceMatte(project,cfg["source_matte"],self.size) if "source_matte" in cfg else None
+        self.source_style = cfg.get("source_style")
+        if self.source_style is not None:
+            if not isinstance(self.source_style,dict) or set(self.source_style)-STYLE_FIELDS:
+                raise ValueError("Invalid still source style fields")
+            validate_style(self.source_style)
+            validate_style_inputs(self.source_style,1)
         self.source_key = validate_source_key(cfg["chroma_key"], self.size) if "chroma_key" in cfg else None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -97,7 +106,7 @@ class StillImageClipLayer:
                                                       "source_in", "source_out")},
                          "output_frame_interval": [first, stop], "retime":cfg.get("retime"),"source_rate":str(self.clock.rate),"geometry": self.placement.document(),
                          "animation": self.animation.document() if self.animation else None,
-                         "blend_mode": self.blend_mode, "source_effect_order": list(self.source_effect_order), "source_chroma_key": self.source_key,
+                         "blend_mode": self.blend_mode, "source_effect_order": list(self.source_effect_order), "source_matte": self.source_matte.config if self.source_matte else None, "source_style": self.source_style, "source_chroma_key": self.source_key,
                          "source_color_correction": self.source_color,
                          "source_color_animation": self.color_animation.document() if self.color_animation else None,
                          "source_tone_curves": self.source_curves.config if self.source_curves else None,
@@ -111,6 +120,8 @@ class StillImageClipLayer:
     def _check(self):
         if _identity(self.asset["path"]) != self._identity:
             raise ValueError("Pinned image clip source changed")
+        if getattr(self,"source_matte",None) is not None:
+            self.source_matte.check()
 
     def _load(self):
         self._check()
@@ -127,7 +138,7 @@ class StillImageClipLayer:
             if self.color_animation is None and self.source_effect_order:
                 corrected = prepare_source_color(image,self.source_key,self.source_color,self.source_curves,
                     self.source_hue_curves,self.source_sharpen,self.source_wheels,self.source_zone_grade,
-                    order=self.source_effect_order)
+                    order=self.source_effect_order,matte=self.source_matte,style=self.source_style)
                 image.close()
                 image = corrected
         except BaseException:
@@ -174,7 +185,7 @@ class StillImageClipLayer:
         effects, effect_times = self.optical_stack.sample(self.clock,time,ctx)
         if placement != self._placement or color != self._last_color or effects != self._last_optics:
             if self.color_animation:
-                with prepare_source_color(self._source,self.source_key,color,self.source_curves,self.source_hue_curves,self.source_sharpen,self.source_wheels,self.source_zone_grade,order=self.source_effect_order) as corrected:
+                with prepare_source_color(self._source,self.source_key,color,self.source_curves,self.source_hue_curves,self.source_sharpen,self.source_wheels,self.source_zone_grade,order=self.source_effect_order,matte=self.source_matte,style=self.source_style) as corrected:
                     sampled = self._sample(placement, corrected)
             else:
                 sampled = self._sample(placement, self._source)
@@ -196,7 +207,7 @@ class StillImageClipLayer:
                              "animation_time": str(animation_time) if animation_time is not None else None,
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,
                              **({"opacity_envelope_value":str(opacity)} if opacity is not None else {}),
-                             "source_effect_order": list(self.source_effect_order), "source_chroma_key": self.source_key, "source_color_correction": color,
+                             "source_effect_order": list(self.source_effect_order), "source_matte": self.source_matte.config if self.source_matte else None, "source_style": self.source_style, "source_chroma_key": self.source_key, "source_color_correction": color,
                              "color_animation_time": str(color_time) if color_time is not None else None,
                              "source_tone_curves": self.source_curves.config if self.source_curves else None,
                          "source_sharpen": self.source_sharpen,
