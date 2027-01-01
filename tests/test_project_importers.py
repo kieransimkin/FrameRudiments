@@ -5338,3 +5338,140 @@ def test_filmora_centered_dissolve_exact_missing_source_variant():
     q["userData"]=transition_payload(tr.TRANSITION_ID,"Dissolve",3,b"{E7FC0AAA-D8DD-4ff2-B435-B0052E3B28F0}",resource,600000,1000000)["userData"]
     with pytest.raises(ValueError):
         tr.transition_candidate(clip,tr.OPTICAL_PROFILE,10_000_000)
+
+
+def zoom_family_effect(eid,display,params,resource,marker=None,label=None,settings=False,maps=None):
+    import base64
+    e=shine_flare_effect()
+    data={12:json.dumps(resource).encode()}
+    if marker is not None:
+        data.update({3:marker.ljust(64,b"\0"),7:b"\0",50:label or display.encode()})
+    if settings:
+        data[130]=b"{}"
+    e.update(id=eid,display=display,paramList=[{"name":n,"fxParam":{"paramType":k,"unValue":v}} for n,k,v in params],
+             paramMapList=maps or [],userData=[{"key":k,"size":len(v),"data":base64.b64encode(v).decode()} for k,v in data.items()])
+    return e
+
+
+def radial_token_effect(middle_handles=True,type_one=False):
+    from framerudiments.project_importers.filmora_effects import RADIAL_ID
+    info={"id":1300180,"infoType":7,"is_custom":0,"name":"4_RadialBlur","res_sub_type":0,"res_type":4,"resourceRate":-1,"sale_mode":0}
+    keys=[{"_time":0,"Interpolation":15,"_value":50,"_leftDerivative":.5,"_rightDerivative":.5},
+          {"_time":.4,"Interpolation":1,"_value":10},
+          {"_time":.52,"Interpolation":15,"_value":1,"_leftDerivative":.5,"_rightDerivative":.5}]
+    if middle_handles:
+        keys[1].update(_leftDerivative=-100,_rightDerivative=-75)
+    params=[("BlurIntension",5,10)]
+    if type_one:
+        params += [("FocusRadius",3,0),("Type",5,1)]
+        keys=[{"_time":0,"Interpolation":1,"_value":50,"_rightDerivative":-100},
+              {"_time":.4,"Interpolation":1,"_value":10,"_leftDerivative":-100}]
+    payload={"Version":3,"ParameterType":1,"_minVal":-100,"_maxVal":100,"_baseRatio":1,"keyframeSets":keys,"MD5":"a"*32}
+    return zoom_family_effect(RADIAL_ID,"RadialBlur",params,info,maps=[
+        {"key":5,"name":"BlurIntension","keyFrame":{"parameter":json.dumps(payload)}}])
+
+
+@pytest.mark.parametrize("middle_handles",[True,False])
+def test_dmitri_radial_endpoint_comparison_retains_exact_keys(middle_handles):
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE,REACTIVE_PROFILE
+    from framerudiments.clip_optics import ClipOpticalStack
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    e=radial_token_effect(middle_handles)
+    with pytest.raises(ValueError,match="interpolation"):
+        effect_candidate(e,(32,32),profile=ANIMATED_PROFILE)
+    result=effect_candidate(e,(32,32),profile=REACTIVE_PROFILE)
+    assert "token-15-unverified" in result["comparison"] and "BlurIntension" in result["curve_sha256"]
+    stack=ClipOpticalStack([result["native"]],(32,32))
+    clock=ClipClock(1000,0,1000,0,1000)
+    for t,v in [(0,.5),(Fraction(1,5),.3),(Fraction(2,5),.1),(Fraction(13,25),.01)]:
+        stage,times=stack.sample(clock,Fraction(t),SimpleNamespace())
+        assert stage[0]["optic_amount"]==pytest.approx(v) and times==[str(Fraction(t))]
+    raw=e["paramMapList"][0]["keyFrame"]
+    data=json.loads(raw["parameter"])
+    data["keyframeSets"][0]["_leftDerivative"]=.25
+    raw["parameter"]=json.dumps(data)
+    with pytest.raises(ValueError,match="endpoint handle"):
+        effect_candidate(e,(32,32),profile=REACTIVE_PROFILE)
+
+
+def test_dmitri_radial_type_one_zero_focus():
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE
+    e=radial_token_effect(type_one=True)
+    result=effect_candidate(e,(32,32),profile=ANIMATED_PROFILE)
+    assert result["native"]["optic"]=="zoom_blur" and "type-1" in result["comparison"]
+    e["paramList"][1]["fxParam"]["unValue"]=.1
+    with pytest.raises(ValueError,match="focus or type"):
+        effect_candidate(e,(32,32),profile=ANIMATED_PROFILE)
+
+
+def test_dmitri_mini_zoom_source_hour_and_pulse_phase():
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE,MINI_ZOOM_ID
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    info={"id":1861898,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":6,"sale_mode":1,
+          "source":0,"res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":"Mini_zoom","user_string":{}}
+    payload={"Version":3,"ParameterType":0,"MD5":"a"*32,"keyframeSets":[
+        {"_time":3600,"Interpolation":1,"_value":0,"_rightDerivative":100},
+        {"_time":3601,"Interpolation":1,"_value":100,"_leftDerivative":100}]}
+    e=zoom_family_effect(MINI_ZOOM_ID,"Mini zoom",[("Range",3,0),("Speed",3,50)],info,
+                         b"{E99969C9-DB3E-4d01-9A27-29B1C7CA1271}",b"Mini Zoom",True,
+                         [{"name":"Range","key":3,"keyFrame":{"parameter":json.dumps(payload)}}])
+    result=effect_candidate(e,(64,64),profile=ANIMATED_PROFILE)
+    assert result["native"]["phase_clock"]=="source" and result["native"]["optic_frequency"]==.5
+    stack=ClipOpticalStack([result["native"]],(64,64))
+    clock=ClipClock(1000,0,2000,3600000,3602000)
+    with Image.new("RGBA",(64,64),"black") as img:
+        img.paste("white",(8,8,22,22))
+        outputs=[]
+        for t,amount,phase in [(3600,0,0),(Fraction(7201,2),.5,.25),(3601,1,.5),(Fraction(7201,2),.5,.25)]:
+            sampled,times=stack.sample(clock,Fraction(t),SimpleNamespace())
+            assert sampled[0]["optic_amount"]==amount and sampled[0]["optic_phase"]==phase
+            assert times==[str(Fraction(t))]
+            with clip_optical_graph(sampled).render({"source":img}) as rendered:
+                outputs.append(rendered.tobytes())
+        assert outputs[0]==img.tobytes() and outputs[0]!=outputs[1] and outputs[1]!=outputs[2] and outputs[1]==outputs[3]
+
+
+def test_dmitri_parallax_zoom_out_strength_speed():
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE,PARALLAX_OUT_ID
+    from framerudiments.clip_optics import ClipOpticalStack
+    from framerudiments.video_clip import ClipClock
+    from types import SimpleNamespace
+    from fractions import Fraction
+    info={"id":1938562,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":6,"sale_mode":1,
+          "source":5,"res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"",
+          "name":"Parallax_Smooth_Zoom_Out_223386","user_string":{}}
+    e=zoom_family_effect(PARALLAX_OUT_ID,"Parallax Smooth Zoom Out",[("Strength",3,20),("Speed",3,2)],info,
+                         b"{2C445B21-9669-47a8-9992-1A623A6CE560}")
+    stack=ClipOpticalStack([effect_candidate(e,(32,32),profile=ANIMATED_PROFILE)["native"]],(32,32))
+    clock=ClipClock(1000,0,1000,0,1000)
+    for t,value in [(0,1.2),(Fraction(1,4),1.1),(Fraction(1,2),1),(1,1)]:
+        sampled,_=stack.sample(clock,Fraction(t),SimpleNamespace())
+        assert sampled[0]["optic_scale_x"]==pytest.approx(value)
+
+
+def test_dmitri_highlight_glow_and_psychedelic_rgb_only():
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE,HIGHLIGHT_GLOW_ID,PSYCHEDELIC_WAVES_ID
+    from framerudiments.clip_optics import clip_optical_graph
+    common={"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":-1,"sale_mode":1,"source":0,
+            "res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"","user_string":{}}
+    e=zoom_family_effect(HIGHLIGHT_GLOW_ID,"Highlight Glow",[("Glow",5,55),("Radius",5,33),("Color",5,-9192),("Intensity",5,81)],
+                         {**common,"id":59261666,"name":"Highlight_Glow"},b"{3719CEC2-3A8D-41d5-A572-A70BF288E2CD}",settings=True)
+    glow=effect_candidate(e,(64,64),profile=ANIMATED_PROFILE)["native"]
+    assert glow["optic"]=="tinted_halation" and glow["optic_radius_px"]==33 and glow["optic_amount"]==.81
+    e=zoom_family_effect(PSYCHEDELIC_WAVES_ID,"Psychedelic Waves",[("Range",5,0),("RGB",3,50),("Blur",3,0),("Distort",3,0),("Strength",3,0)],
+                         {**common,"id":15795370,"name":"Psychedelic_Waves"},b"{94F6A29D-2CB1-4042-BCF6-B4A620205E07}")
+    rgb=effect_candidate(e,(64,64),profile=ANIMATED_PROFILE)["native"]
+    assert rgb["optic"]=="rgb_split" and rgb["optic_spread"]==.5
+    with Image.new("RGBA",(64,64),"black") as img:
+        img.paste("white",(26,26,38,38))
+        for stage in (glow,rgb):
+            with clip_optical_graph([stage]).render({"source":img}) as out:
+                assert out.tobytes()!=img.tobytes()
+    e["paramList"][-1]["fxParam"]["unValue"]=1
+    with pytest.raises(ValueError,match="active controls"):
+        effect_candidate(e,(64,64),profile=ANIMATED_PROFILE)
