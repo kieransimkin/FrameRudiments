@@ -24,6 +24,8 @@ GLOW_ID="25E4478A-C617-4c60-B95A-F378D2923E17"
 HALATION_ID="7F4D5B7E-E11E-428E-BF51-2945B49C695E"
 SHINE_ID="18627CF6-C351-428C-9086-AED900E8B8AC"
 MOTION_BLUR_ID="6B22A29D-97F8-45FB-8CF2-BD15F4BB4582"
+TV_WALL_ID="562330DC-1334-4b02-A5B9-B140FC68B0E2"
+AUTO_ENHANCE_ID="45D9AD95-4F03-4B2F-A8C7-8F7817B73FA4"
 PHASE_BLUR_ID="98DA6C30-55AD-4164-9FF5-53D535E719B8"
 MINI_ZOOM_ID="62E232DB-69FE-4132-85BF-98641F844BC9"
 PARALLAX_OUT_ID="26A8B776-861B-4783-9F30-CE2B388A5CB7"
@@ -138,6 +140,8 @@ IDENTITIES={HUE_ID:("HueShift",38919,"Hue_Shift"),RGB_ID:("RGB Split",1872806,"R
             HALATION_ID:("Halation",34845674,"Halation"),
             SHINE_ID:("Shine Flare 01",59302070,"Shine_Flare_1"),
             MOTION_BLUR_ID:("Motion Blur",1849514,"Motion_Blur"),
+            TV_WALL_ID:("TVWall",111665,"TVwall"),
+            AUTO_ENHANCE_ID:("AutoEnhance",39004,"Auto_Enhance"),
             PHASE_BLUR_ID:("Blur",38876,"Blur"),
             MINI_ZOOM_ID:("Mini zoom",1861898,"Mini_zoom"),
             PARALLAX_OUT_ID:("Parallax Smooth Zoom Out",1938562,"Parallax_Smooth_Zoom_Out_223386"),
@@ -510,11 +514,34 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         value("zoom",3,0,10)
         value("downsampleRatio",5,1,16)
         return {**candidate,"native":None,"comparison":"explicit-zero-alpha-clone-comparison"}
+    elif eid in (TV_WALL_ID,AUTO_ENHANCE_ID) and profile in ANIMATED_PROFILES:
+        wall=eid==TV_WALL_ID
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":0,
+                  "source":0 if wall else 1,"res_sub_type":0,"res_type":3,"related_slug":"",
+                  "name":name,"resourceRate":-1,"user_string":{}}
+        if not wall:
+            expected["smart_res_relative_path"]=""
+        marker,label=(b"{269A67C7-69FF-4a54-9BE0-6F74D48C98DF}",b"TV Wall") if wall else (
+            b"{74F7DC04-32D1-48e7-909A-821FCBA38ABC}",b"Auto Enhance")
+        if (set(data)!={3,7,12,50} or _digest(info)!=_digest(expected)
+                or data[3]!=marker.ljust(64,b"\0") or data[50]!=label or values or maps):
+            raise ValueError("Unknown TV Wall/Auto Enhance resource defaults")
+        # Installed descriptors: TV Wall splite=3, alpha=100; Auto Enhance amount=50.
+        native=({"optic":"tile","optic_size":.25} if wall else
+                {"optic":"auto_levels","optic_amount":.5})
+        candidate["comparison"]=("native-3x3-repeat-not-vendor-kernel" if wall else
+                                 "native-half-strength-auto-levels-not-vendor-enhancement")
     elif eid==MINI_ZOOM_ID and profile in ANIMATED_PROFILES and set(values)=={"Range","Speed"}:
         expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":6,"sale_mode":1,
                   "source":0,"res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":name,"user_string":{}}
+        marker=b"{E99969C9-DB3E-4d01-9A27-29B1C7CA1271}"
+        if data[3]==b"{E516AB50-4A5A-49fd-B378-A3BE17043CA3}".ljust(64,b"\0"):
+            marker=b"{E516AB50-4A5A-49fd-B378-A3BE17043CA3}"
+            expected["resourceRate"]=-1
+            if set(data)!={3,7,12,50} or maps:
+                raise ValueError("Unknown Mini Zoom static resource")
         if (set(data) not in ({3,7,12,50},{3,7,12,50,130}) or _digest(info)!=_digest(expected)
-                or data[3]!=b"{E99969C9-DB3E-4d01-9A27-29B1C7CA1271}".ljust(64,b"\0") or data[50]!=b"Mini Zoom"):
+                or data[3]!=marker.ljust(64,b"\0") or data[50]!=b"Mini Zoom"):
             raise ValueError("Unknown Mini Zoom resource metadata")
         native={"optic":"pulse_zoom","optic_amount":value("Range",3,0,100)/100,
                 "optic_frequency":value("Speed",3,0,100)/100,"phase_clock":"source"}
@@ -552,6 +579,12 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
             b"{0481D1DA-0DE1-459b-A24F-03DBE1A6F71D}",b"Radial Blur")
         if not motion:
             expected["resourceState"]=0
+            if data[3]==b"{8EB857A4-BFFE-4bf9-B9C5-9E935194DAA3}".ljust(64,b"\0"):
+                marker=b"{8EB857A4-BFFE-4bf9-B9C5-9E935194DAA3}"
+            elif data[3]==b"{FBAC8881-C8E4-447d-854D-A09FE5121EE8}".ljust(64,b"\0"):
+                marker=b"{FBAC8881-C8E4-447d-854D-A09FE5121EE8}"
+                expected["source"]=1
+                expected.pop("resourceState")
         if (set(data)!={3,7,12,50} or _digest(info)!=_digest(expected) or data[3]!=marker.ljust(64,b"\0")
                 or data[50]!=label or maps):
             raise ValueError("Unknown motion/radial phase blur resource or animation")
@@ -561,10 +594,18 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
             native={"optic":"directional","optic_angle":0,"optic_amount":value("Blur",3,0,100)/100}
             candidate["comparison"]="native-horizontal-smear-speed-100-not-vendor-kernel"
         else:
-            if set(values)!={"ZoomRate","PhaseIncrement","alpha"}:
+            # The installed Blur descriptor supplies omitted PhaseIncrement=1,
+            # ZoomRate=4 and alpha=100 for these exact default-bearing variants.
+            if marker==b"{8EB857A4-BFFE-4bf9-B9C5-9E935194DAA3}" and not values:
+                zoom,phase,alpha=4,1,100
+            elif marker==b"{FBAC8881-C8E4-447d-854D-A09FE5121EE8}" and set(values)=={"ZoomRate","alpha"}:
+                zoom,phase,alpha=value("ZoomRate",5,0,100),1,value("alpha",5,0,100)
+            elif marker==b"{0481D1DA-0DE1-459b-A24F-03DBE1A6F71D}" and set(values)=={"ZoomRate","PhaseIncrement","alpha"}:
+                zoom,phase,alpha=value("ZoomRate",5,0,100),value("PhaseIncrement",5,-3600,3600),value("alpha",5,0,100)
+            else:
                 raise ValueError("Unknown radial phase blur controls")
-            native={"optic":"drawing_blur","optic_amount":value("ZoomRate",5,0,100)/100,
-                    "optic_angle":value("PhaseIncrement",5,-3600,3600),"optic_mix":value("alpha",5,0,100)/100}
+            native={"optic":"drawing_blur","optic_amount":zoom/100,
+                    "optic_angle":phase,"optic_mix":alpha/100}
             candidate["comparison"]="native-zoom-spin-mix-not-vendor-phase-kernel"
     elif eid==SHINE_ID and profile in ANIMATED_PROFILES and set(values)=={"Angle","Stretch","Number","Intensity"}:
         expected={"id":59302070,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":1,"source":5,
