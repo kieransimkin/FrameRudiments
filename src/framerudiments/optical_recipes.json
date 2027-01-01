@@ -1,4 +1,5 @@
 {
+  "structure_tensor": {"nodes":[{"id":"plate","type":"source"},{"id":"tensor","type":"raster_effect","inputs":["plate"],"raster_type":"structure_tensor","tensor_sigma":2}],"output":"tensor"},
   "history_shutter": {"nodes":[{"id":"plate","type":"source"},{"id":"next","type":"source"},{"id":"history","type":"optical","optic":"history_shutter","inputs":["plate","next"],"optic_amount":0.7}],"output":"history"},
   "stereo_anaglyph": {"nodes":[{"id":"plate","type":"source"},{"id":"next","type":"source"},{"id":"stereo","type":"optical","optic":"stereo_anaglyph","inputs":["plate","next"]}],"output":"stereo"},
   "stereo_side_by_side": {"nodes":[{"id":"plate","type":"source"},{"id":"next","type":"source"},{"id":"stereo","type":"optical","optic":"stereo_side_by_side","inputs":["plate","next"]}],"output":"stereo"},

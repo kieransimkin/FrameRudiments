@@ -23,6 +23,10 @@ def ink():
 def test_shape_mode_determinism_immutability(ink, kind, mix):
     cfg = {'raster_type': kind, 'raster_mix': mix}
     saved, data = deepcopy(cfg), ink.tobytes()
+    if kind in ('hdr_to_sdr_preview','sdr_to_hdr_preview') and mix not in (0,1):
+        with pytest.raises(ValueError,match='exact zero or full mix'):
+            r.render_raster(ink,cfg)
+        return
     out = r.render_raster(ink, cfg)
     assert out.mode == 'RGBA' and out.size == ink.size and out is not ink
     r.render_raster(ink, {**cfg, 'raster_seed': 194, 'raster_phase': 7.2})
@@ -40,6 +44,8 @@ def test_shape_mode_determinism_immutability(ink, kind, mix):
 def test_tiling_changes_neither_pixels_nor_lineage(ink, kind, rows):
     cfg = {'raster_type': kind, 'raster_mix': .37, 'raster_phase': -2.4,
            'glitch_density': 1, 'glitch_chromatic': 2.25, 'pixel_alpha': 'average'}
+    if kind in ('hdr_to_sdr_preview','sdr_to_hdr_preview'):
+        cfg['raster_mix']=1
     ref = ink.getchannel('A').point(lambda a: min(255, a * 2))
     expected, ea = r.render_raster_with_alpha(ink, cfg, original_alpha=ref, tile_rows=48)
     out, oa = r.render_raster_with_alpha(ink, cfg, original_alpha=ref, tile_rows=rows)

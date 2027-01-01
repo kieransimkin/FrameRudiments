@@ -9,6 +9,7 @@ from .filmora_nested_particles import IDENTITIES as PARTICLE_IDENTITIES
 from .filmora_nested_paths import IDENTITIES as PATH_EFFECT_IDENTITIES
 from .filmora_nested_3d import IDENTITIES as THREE_D_IDENTITIES
 from .filmora_nested_history import IDENTITIES as HISTORY_IDENTITIES
+from .filmora_nested_colour import IDENTITIES as COLOUR_EFFECT_IDENTITIES
 
 IDENTITIES = {
     "Bad_TVSignal": ("Data/BadTV.conf", "9B5EFE7A-C286-406e-A286-681142AC8B66"),
@@ -57,7 +58,7 @@ DEPTH_FILTER_IDENTITIES = {'Bilateral Filter': ('Data/Bilateral Filter.conf', '7
 
 def inspect_nested(folder,name):
     try:
-        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES | BEAM_IDENTITIES | COMPOSITE_IDENTITIES | PARTICLE_IDENTITIES | PATH_EFFECT_IDENTITIES | THREE_D_IDENTITIES | HISTORY_IDENTITIES)[name]
+        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES | BEAM_IDENTITIES | COMPOSITE_IDENTITIES | PARTICLE_IDENTITIES | PATH_EFFECT_IDENTITIES | THREE_D_IDENTITIES | HISTORY_IDENTITIES | COLOUR_EFFECT_IDENTITIES)[name]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -98,7 +99,10 @@ def inspect_nested(folder,name):
                    if name in THREE_D_IDENTITIES else {}),
                 **({"comparison_scope":"native-explicit-observed-history-reference",
                     "unverified_components":["vendor history interval, recurrence and random-colour semantics"]}
-                   if name in HISTORY_IDENTITIES else {})}
+                   if name in HISTORY_IDENTITIES else {}),
+                **({"comparison_scope":"native-explicit-colour-signal-tensor-or-lut-reference",
+                    "unverified_components":["vendor colour enums and tone mapping, EFG orientation encoding, LUT interpolation"]}
+                   if name in COLOUR_EFFECT_IDENTITIES else {})}
     except (KeyError,OSError,ValueError,TypeError,AttributeError):
         return None
 
@@ -116,6 +120,9 @@ def nested_graph(row,progress,*,install_root,canvas,source_matte=False,visual_co
     def optic(style,**controls):
         add("optical",optic=style,**{"optic_"+k:v for k,v in controls.items()})
     d=recipe["observed_defaults"]
+    if name in COLOUR_EFFECT_IDENTITIES:
+        from .filmora_nested_colour import colour_graph
+        return colour_graph(name,d,visual_controls)
     if name in HISTORY_IDENTITIES:
         from .filmora_nested_history import history_graph
         return history_graph(name,d,canvas,visual_controls)
