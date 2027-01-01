@@ -606,3 +606,13 @@ background, behind-subject and foreground plates. Edge expansion, feather,
 colour, strength and opacity use explicit native units. Remaining proprietary
 model outputs, landmark/pose tracking and unknown passes need references.
 This is graph-level compositing support, not model-output or pixel parity.
+
+### Aurora combined colour plugin
+
+The exact installed Aurora description contains 123 indexed parameter entries
+(including two distinct controls named amount). The fingerprinted catalogue
+comparison accepts explicitly ordered native colour correction, colour wheels,
+tone curves, sharpening, vignette, auto levels and pinned LUT stages. Ordering
+is expressed by actual EffectGraph edges; the proprietary colour-match
+coefficients, internal flags, custom hue boundaries and unknown stage order are
+not guessed. The comparison is not an exact Filmora output claim.
