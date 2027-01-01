@@ -1163,3 +1163,85 @@ def test_project_profile_never_silently_discards_active_settings(tmp_path, varia
     plan = importer_for(source).compile(source, media)
     assert plan.project is None
     assert reason.lower() in plan.blockers[0].lower()
+
+
+def audio_policy_fixture(tmp_path, *, offset=.075, reverse=False, muted=False, active=False, frames=3600):
+    original, media = observed_project_fixture(tmp_path)
+    with wave.open(str(media["sound"]), "wb") as out:
+        out.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+        out.writeframes((123).to_bytes(2, "little", signed=True) * frames)
+    source = tmp_path / "audio-policy.wfp"
+    with ZipFile(original) as src, ZipFile(source, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                tracks = doc["timelineInfos"][0]["trackInfos"]
+                audio = tracks[1]["clipList"][0]
+                audio["speed"] = {"offset": 0.0, "offsetEnd": offset, "reverse": reverse,
+                                  "speedParam": json.dumps({"Version": 3, "ParameterType": 0,
+                                      "keyframeSets": [{"_time": 0, "_value": 1, "Interpolation": 6}]})}
+                if muted:
+                    from copy import deepcopy
+                    extra = deepcopy(tracks[1])
+                    extra["mute"] = True
+                    extra["clipList"][0]["sourceUuid"] = "unavailable-muted-media"
+                    extra["clipList"][0].pop("speed")
+                    if active:
+                        extra["clipList"][0]["effectChainList"][1]["effectList"][3]["enable"] = True
+                    tracks.append(extra)
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    return source, media
+
+
+def test_verified_short_audio_tail_and_muted_missing_media(tmp_path, capsys):
+    import struct
+    from framerudiments.project_importers.__main__ import main
+
+    source, media = audio_policy_fixture(tmp_path, muted=True)
+    adapter = importer_for(source)
+    assert adapter.compile(source, media, omit_muted_audio=True).blockers
+    assert adapter.compile(source, media, audio_tail_silence=True).blockers
+    plan = adapter.compile(source, media, audio_tail_silence=True, omit_muted_audio=True)
+    assert not plan.blockers
+    evidence = plan.inventory["project_profile_candidate"]
+    assert evidence["audio_tail_silence"][0]["silence_samples"] == 240
+    assert evidence["audio_tail_silence"][0]["actual_source_samples"] == 3600
+    assert evidence["excluded_audio_clips"] == [{"track_index": 3, "clip_index": 0,
+        "source_uuid": "unavailable-muted-media", "reason": "explicit-muted-neutral-audio-track"}]
+    assert len(plan.audio_mix["clips"]) == 1
+    assert plan.audio_mix["clips"][0]["source_tail_silence"]
+    media_map = tmp_path / "media-map.json"
+    media_map.write_text(json.dumps({k: str(v) for k, v in media.items()}), encoding="utf-8")
+    output = tmp_path / "policy-output"
+    assert main(["convert", str(source), "--media-map", str(media_map), "--output", str(output),
+                 "--audio-tail-silence", "--omit-muted-audio"]) == 0
+    assert json.loads(capsys.readouterr().out)["output_parity"] == "unverified"
+    project = json.loads((output / "project.json").read_text(encoding="utf-8"))
+    with wave.open(str(output / project["audio"]["source"]["path"]), "rb") as stream:
+        assert stream.getnframes() == 3840
+        assert struct.unpack("<3840i", stream.readframes(3840)) == (123 << 16,) * 3600 + (0,) * 240
+
+
+@pytest.mark.parametrize("kwargs", [{"offset": .070}, {"reverse": True}, {"frames": 3840},
+                                    {"muted": True, "active": True}, {"frames": 0}])
+def test_audio_policy_rejects_unexplained_offsets_and_active_muted_effects(tmp_path, kwargs):
+    source, media = audio_policy_fixture(tmp_path, **kwargs)
+    plan = importer_for(source).compile(source, media, audio_tail_silence=True, omit_muted_audio=True)
+    assert plan.project is None and plan.blockers
+
+
+def test_verified_pcm_tail_does_not_relax_start_or_long_tail():
+    from fractions import Fraction
+    from framerudiments.project_importers.filmora_metadata import unit_clip_clock
+
+    clip = {"tlBegin": 0, "tlEnd": 2000000, "inPoint": 0, "outPoint": 2000000,
+            "speed": {"offset": 0.0, "offsetEnd": .05, "reverse": False,
+                      "speedParam": json.dumps({"Version": 3, "ParameterType": 0,
+                          "keyframeSets": [{"_time": 0, "_value": 1, "Interpolation": 6}]})}}
+    with pytest.raises(ValueError, match="offsets"):
+        unit_clip_clock(clip, 10000000, pcm_tail_end=Fraction(1, 20))
+    clip["speed"].update(offset=.001, offsetEnd=.15)
+    with pytest.raises(ValueError, match="offsets"):
+        unit_clip_clock(clip, 10000000, pcm_tail_end=Fraction(3, 20))

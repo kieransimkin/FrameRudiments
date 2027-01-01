@@ -139,18 +139,27 @@ def speed_kind(clip):
         return "unknown"
 
 
-def unit_clip_clock(clip, ticks_per_second):
+def unit_clip_clock(clip, ticks_per_second, *, pcm_tail_end=None):
     if speed_kind(clip) not in {"implicit_unit_candidate", "explicit_unit_candidate"}:
         raise ValueError("Clip speed is not an established forward unit-speed candidate")
     clock = ClipClock(ticks_per_second, *(clip[k] for k in ("tlBegin", "tlEnd", "inPoint", "outPoint")))
-    # The raw integer trim fields remain authoritative. A separate float offset
-    # that contradicts them is evidence of undocumented semantics, not a mapping.
+    # The raw integer trim fields remain authoritative. Only an explicitly
+    # source-verified short PCM tail can explain a conflicting end offset.
     speed = clip.get("speed")
     if speed:
         for key, exact in (("offset", clock.source_begin), ("offsetEnd", clock.source_end)):
             value = speed.get(key)
-            if type(value) not in (int, float) or abs(Fraction(str(value)) - exact) > Fraction(1, ticks_per_second):
+            if type(value) not in (int, float):
                 raise ValueError("Filmora speed offsets do not agree with the original integer source trim")
+            actual = Fraction(str(value))
+            if abs(actual - exact) <= Fraction(1, ticks_per_second):
+                continue
+            if (key == "offsetEnd" and pcm_tail_end is not None
+                    and clock.source_begin < pcm_tail_end < exact
+                    and exact - pcm_tail_end <= Fraction(1, 10)
+                    and abs(actual - pcm_tail_end) <= Fraction(1, 1000)):
+                continue
+            raise ValueError("Filmora speed offsets do not agree with the original integer source trim")
     return clock
 
 
