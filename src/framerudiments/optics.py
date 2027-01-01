@@ -34,6 +34,7 @@ DEFAULTS = dict(
     vibrance=0,
     white_level=0,
     black_level=0,
+    sharpness=0,
 )
 DEFAULTS.update(dict.fromkeys(BAND_CONTROLS, 0))
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))
@@ -60,6 +61,7 @@ BOUNDS.update(
     vibrance=(-1, 1),
     white_level=(-1, 1),
     black_level=(-1, 1),
+    sharpness=(-1, 1),
 )
 BOUNDS.update(BAND_CONTROLS)
 FIELDS = {"optic", "optic_keys", "optic_easing", "optic_curves", "optic_hue_curves", *("optic_" + k for k in DEFAULTS)}

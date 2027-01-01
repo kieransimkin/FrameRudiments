@@ -884,3 +884,16 @@ same original HSL/encoded Rec.709 luma properties; saturation and
 lightness gain products are clamped, hue-dependent changes taper out
 near grayscale and alpha is unchanged. The native clip order is key,
 global/selective correction, hue curves, RGBY tone curves, geometry.
+
+
+### Native signed source sharpening
+
+Still and video clips accept `"source_sharpen": {"strength": 0.35}`.
+The strength range is -1 (full alpha-weighted binomial blur) to +1
+(full high-pass residual), with exact identity at 0. The fixed 3x3 kernel
+replicates edges, normalizes by alpha, preserves the original alpha and
+hidden RGB, and processes bounded row blocks. It operates in source pixels
+after keying and global colour correction, before HSL/RGBY curves and
+placement. The same operator is available as `optic: "sharpen"` with
+`optic_sharpness` (-1..1), `optic_amount` and `optic_mix` (0..1);
+strength can be keyframed through the existing optical controls.

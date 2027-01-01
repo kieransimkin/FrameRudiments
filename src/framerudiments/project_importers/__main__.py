@@ -45,6 +45,9 @@ def main(argv=None):
             from .filmora_color import PROFILES as COLOR_PROFILES
             from .filmora_rgbcurve import PROFILE as RGB_PROFILE
             from .filmora_huecurve import PROFILE as HUE_PROFILE
+            from .filmora_sharpen import PROFILE as SHARP_PROFILE
+            cmd.add_argument("--sharpen-profile", choices=(SHARP_PROFILE,),
+                             help="Explicit signed source sharpen and inactive colour-chain candidate")
             cmd.add_argument("--hue-curve-profile", choices=(HUE_PROFILE,),
                              help="Explicit Filmora cross-property HSL Bezier candidate")
             cmd.add_argument("--tone-curve-profile", choices=(RGB_PROFILE,),
@@ -126,7 +129,7 @@ def main(argv=None):
                 if (args.visual_track_order is not None or args.still_fit is not None or args.numeric_zero_normal
                         or args.audio_tail_silence or args.omit_muted_audio or args.transform_profile is not None
                         or args.chroma_profile is not None or args.color_profile is not None
-                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None):
+                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None):
                     if adapter.name != "filmora":
                         raise ValueError("This adapter does not support explicit Filmora fit or track order")
                     if args.visual_track_order is not None:
@@ -138,6 +141,8 @@ def main(argv=None):
                         options["still_fit"] = args.still_fit
                     if args.numeric_zero_normal:
                         options["numeric_zero_normal"] = True
+                    if args.sharpen_profile is not None:
+                        options["sharpen_profile"] = args.sharpen_profile
                     if args.hue_curve_profile is not None:
                         options["hue_curve_profile"] = args.hue_curve_profile
                     if args.tone_curve_profile is not None:
