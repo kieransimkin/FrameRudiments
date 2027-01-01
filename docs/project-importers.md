@@ -463,6 +463,32 @@ interpretation. The geometry audit reports each crop effect's status
 and payload hash. No native source crop is inferred from an unrecognized
 Filmora payload; the native feature is available for future mappings.
 
+### Explicit chroma-key candidate
+
+`convert --chroma-profile rgb24-rms-edge` maps only the observed
+ChromeKeyV2 effect in a single BasicFollow chain. Source color is packed
+0xRRGGBB: ten actual source-frame samples compared the RGB/BGR hypotheses;
+the seven asymmetric video samples strongly favoured RGB, as did an
+asymmetric still. The native RGB RMS key uses normalized tolerance
+(tolerance / 100), no distance softness, positive foreground expansion
+in source pixels (thickness), Gaussian edge feather in source pixels
+(feather), and spill_suppression / 100. These slider semantics are
+explicit hypotheses, not Filmora export qualification. Omitted sliders
+are recorded with the candidate defaults (32 tolerance, zero pedestal,
+feather and thickness, 9 spill), based on an observed fully specified
+disabled payload; active default semantics remain unverified. Nonzero
+pedestal, unknown/animated settings and unsupported chains still block.
+Explicitly disabled validated key effects emit no native key.
+
+Real-project inspection found six active and one disabled key candidates
+in one project; 28 active and three disabled candidates in the other,
+with 37 nonzero-pedestal effects blocked. Seven of the latter project's
+keyed clips pass the full Basic-chain candidate; other effects and source
+constraints still apply. Geometry audit also inventories Color-chain
+effect IDs, parameter names/types, enabled flags and payload hashes.
+Colour adjustments, curves, wheels, and other effects are **not** silently
+discarded or claimed mapped. Original editor pixel parity remains pending.
+
 ## Sources and limits
 
 - Wondershare, [Create New Filmora Project](https://filmora.wondershare.com/guide/create-a-project.html):
