@@ -19,6 +19,14 @@ SHAPES = {
     "line",
 }
 MODES = {"mask_" + s: "amount size angle softness x y scale_x scale_y" for s in sorted(SHAPES)}
+PATH_SHAPES = {
+    "path_ellipse": "", "path_rectangle": "path_corner",
+    "path_polygon": "path_sides", "path_star": "path_sides path_inner_ratio",
+    "path_triangle": "path_top_offset", "path_arrow": "path_shaft path_head",
+    "path_slider": "path_progress path_corner",
+}
+MODES.update({key: "amount x y path_width path_height " + extra for key,extra in PATH_SHAPES.items()})
+
 MODES.update(
     {
         "shape_stroke": "amount size softness",
@@ -216,7 +224,12 @@ def render(im, c, t):
         y = (yy.astype("f") + 0.5 - h * (0.5 + val("y"))) / k
         u = x * co + y * si
         v = y * co - x * si
-        if m.startswith("mask_"):
+        if m in PATH_SHAPES:
+            from .path_mattes import path_coverage
+            weight=path_coverage(m,x*k,y*k,(w,h),val)
+            tile.putalpha(ImageChops.multiply(tile.getchannel("A"),
+                        Image.fromarray(np.uint8(np.rint(255*(1-a+a*weight))))))
+        elif m.startswith("mask_"):
             scale = 0.005 + 0.68 * s
             field = _mask_field(m[5:], u / (scale * val("scale_x")), v / (scale * val("scale_y")))
             weight = np.clip(0.5 - field / (soft * 0.65 + 1 / (scale * k)), 0, 1)

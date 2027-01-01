@@ -1,0 +1,53 @@
+"""Graphic service effect comparisons: generate alpha plates for existing styles."""
+from ..effect_graph import EffectGraph
+
+MODES={"path_graphic_arrow":"path_arrow","path_graphic_circle":"path_ellipse",
+       "path_graphic_line":"path_rectangle","path_graphic_polygon":"path_polygon",
+       "path_graphic_rect":"path_rectangle","path_graphic_star":"path_star",
+       "path_graphic_triangle":"path_triangle","path_slider":"path_slider"}
+RANGES={"start_x":(0,1),"start_y":(0,1),"width":(0,1),"height":(0,1),
+        "sides":(3,10),"points":(3,10),"rect_height":(0,100),"triangle_ratio":(0,100),
+        "inner_radius":(0,100),"inner_radius_ratio":(0,100),"corner_radius":(0,100),
+        "inner_corner_radius":(0,100),"outer_corner_radius":(0,100),"top_offset":(0,100),
+        "progress":(0,1),"corner_type":(0,1)}
+
+
+def path_graph(name,defaults,canvas,controls=None):
+    import math
+    if not isinstance(canvas,(list,tuple)) or len(canvas)!=2 or any(type(v) is not int or not 16<=v<=7680 for v in canvas):
+        raise ValueError("Path comparison needs bounded canvas")
+    controls={} if controls is None else controls
+    if not isinstance(controls,dict) or set(controls)-set(defaults):
+        raise ValueError("Unknown path control")
+    d={**defaults,**controls}
+    for k,v in d.items():
+        if k not in RANGES or type(v) not in (int,float) or not math.isfinite(v) or not RANGES[k][0]<=v<=RANGES[k][1]:
+            raise ValueError("Path control outside native bounds")
+    for key in ("sides","points"):
+        if key in d and d[key]!=int(d[key]):
+            raise ValueError("Path vertex count must be integral")
+    if any(d.get(k,0)!=0 for k in ("inner_radius","inner_corner_radius","outer_corner_radius","corner_type")):
+        raise ValueError("Vendor polygon rounding or corner enumeration is unverified")
+    x,y,w,h=(d[k] for k in ("start_x","start_y","width","height"))
+    if x+w>1 or y+h>1:
+        raise ValueError("Path bounds must fit normalized canvas")
+    optic=MODES[name]
+    node={"id":"shape","type":"optical","inputs":["plate"],"optic":optic,"optic_amount":1,
+          "optic_x":x+w/2-.5,"optic_y":y+h/2-.5,"optic_path_width":w,"optic_path_height":h}
+    if name in ("path_graphic_rect","path_slider"):
+        node["optic_path_corner"]=d["corner_radius"]/100
+    if name=="path_graphic_polygon":
+        node["optic_path_sides"]=d["sides"]
+    if name=="path_graphic_star":
+        node.update(optic_path_sides=d["points"],optic_path_inner_ratio=d["inner_radius_ratio"]/100)
+    if name=="path_graphic_triangle":
+        node["optic_path_top_offset"]=d["top_offset"]/100
+    if name=="path_graphic_arrow":
+        node.update(optic_path_shaft=d["rect_height"]/100,optic_path_head=d["triangle_ratio"]/100)
+    if name=="path_slider":
+        node["optic_path_progress"]=d["progress"]
+    nodes=[{"id":"a","type":"source"},{"id":"plate","type":"procedural_field","inputs":["a"],
+             "field_type":"constant","field_value":1},node]
+    graph={"nodes":nodes,"output":"shape"}
+    EffectGraph(graph)
+    return graph

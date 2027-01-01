@@ -9,7 +9,7 @@ The last two show a heart tunnel, violet shock, powder burst and spinning zoom. 
 
 ![The four transitions halfway through the final group](media/optical-library.png)
 
-Install the effect_graph extra. Version 1.9 ships [423 graph recipes](../src/framerudiments/optical_recipes.json).
+Install the effect_graph extra. Version 1.9 ships [430 graph recipes](../src/framerudiments/optical_recipes.json).
 Each call returns an independent dictionary. Change the individual nodes, add keyframes or bind them to motion.
 
 ```python
