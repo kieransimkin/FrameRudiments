@@ -7,7 +7,7 @@ from urllib.parse import urlsplit,unquote
 
 from .filmora_basic import _digest
 
-PROFILES=("token3-floor-comparison","token3-linear-blend-comparison")
+PROFILES=("token3-floor-comparison","token3-linear-blend-comparison","token3-optical-flow-comparison")
 FIELDS={"frameInterpType","proxyFilename"}
 
 
@@ -29,7 +29,7 @@ def interpolation_candidate(clip,profile):
         if (uri.scheme!="file" or uri.query or uri.fragment or uri.netloc
                 or not path.startswith("/") or ".." in path.replace("\\","/").split("/") or "\0" in path):
             raise ValueError("Unmapped Filmora proxy URI")
-    mode=("linear-blend" if profile==PROFILES[1] else "floor") if token is not None else None
+    mode=dict(zip(PROFILES,("floor","linear-blend","optical-flow")))[profile] if token is not None else None
     return {"profile":profile,"payload_sha256":_digest(selected),"frame_interpolation_token":token,
             "native":mode,"proxy_declared":"proxyFilename" in selected,"proxy_opened":False,
             "source_policy":"explicit-original-media-map","output_parity":"unverified"}

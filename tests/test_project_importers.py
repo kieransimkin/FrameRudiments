@@ -3702,10 +3702,10 @@ def test_filmora_frame_interpolation_and_proxy_comparison(tmp_path):
             dst.writestr(name,raw)
     adapter=importer_for(source)
     assert adapter.compile(source,media,retime_profile=PROFILE).blockers
-    for profile,expected in zip(PROFILES,(0,150),strict=True):
+    for profile,expected,mode in zip(PROFILES,(0,150,200),("floor","linear-blend","optical-flow"),strict=True):
         plan=adapter.compile(source,media,retime_profile=PROFILE,frame_interpolation_profile=profile)
         assert not plan.blockers,plan.blockers
-        assert plan.project["layers"][0]["frame_interpolation"]==("floor" if expected==0 else "linear-blend")
+        assert plan.project["layers"][0]["frame_interpolation"]==mode
         out=tmp_path/profile
         assert publish(plan,out)["output_parity"]=="unverified"
         comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
@@ -3714,7 +3714,10 @@ def test_filmora_frame_interpolation_and_proxy_comparison(tmp_path):
                 with comp.frame(frame)[0] as image:
                     assert image.getpixel((16,16))[:3]==(value,)*3
                     if expected and frame:
-                        assert comp.frame_reports()["filmora-clip-0"]["frame_interpolation"]["weight"]=="3/4"
+                        report=comp.frame_reports()["filmora-clip-0"]["frame_interpolation"]
+                        assert report["weight"]=="3/4"
+                        if mode=="optical-flow":
+                            assert report["correspondence"]["method"]=="scene-cut-nearest-source-frame"
         finally:
             comp.close()
         assert not proxy.exists()

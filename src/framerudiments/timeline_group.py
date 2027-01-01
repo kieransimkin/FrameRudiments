@@ -110,6 +110,7 @@ class TimelineGroupLayer:
         local.frame_count=ceil(duration*project.fps)
         local.explicit_output_grid=False
         local.fractional_timeline_sampling=True
+        local._compound_source_rate=getattr(project,"_compound_source_rate",Fraction(1))*self.clock.rate
         self.children=[]
         seen=set()
         try:
