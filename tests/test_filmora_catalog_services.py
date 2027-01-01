@@ -108,3 +108,13 @@ def test_explicit_static_crop_and_transform_controls(tmp_path):
                 assert out.getpixel((10,10))==(255,0,0,255)
         with pytest.raises(ValueError,match="Unknown service"):
             catalog_preview_graph(report,row["key"],install_root=tmp_path,visual_controls={"invented":1})
+
+
+def test_unrecognized_duplicate_service_metadata_is_not_accepted(tmp_path):
+    from framerudiments.project_importers.filmora_catalog_services import inspect_service
+    kind,name="service-effect","complex_mask"
+    rel,identity=IDENTITIES[(kind,name)]
+    path=tmp_path/rel
+    path.write_text('{"unique_name":"'+identity+'","params":[{"name":"test","default_value":0,'
+                    '"ui_type": "Caption","ui_type":"NoShow"}]}')
+    assert inspect_service(tmp_path,kind,name) is None

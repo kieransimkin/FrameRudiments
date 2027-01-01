@@ -58,7 +58,15 @@ def inspect_service(folder,kind,name):
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
             return None
         raw=path.read_bytes()
-        doc=parse_json(raw.decode("utf-8-sig"))
+        descriptor=raw.decode("utf-8-sig")
+        # This exact installed ComplexMask metadata repeats ui_type for the
+        # CaptionJson parameter. Neither UI label contributes a render control.
+        # Keep the original hash, discard only the witnessed redundant label,
+        # and leave every other JSON duplicate subject to the strict parser.
+        if (kind,name)==("service-effect","complex_mask") and sha256(raw).hexdigest()==(
+                "70c941a3e094a4910ac5049bb2b4d5388361996d75b34225e2b99bd90c9167b5"):
+            descriptor=descriptor.replace('"ui_type": "Caption",',"",1)
+        doc=parse_json(descriptor)
         if (doc.get("GUID") or doc.get("unique_name"))!=identity:
             return None
         defaults={}
