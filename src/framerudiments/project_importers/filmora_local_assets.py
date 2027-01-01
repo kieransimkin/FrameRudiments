@@ -89,6 +89,10 @@ def bind_installed_assets(timelines, media, *, root, effects_profile=None, trans
         node = pending.pop()
         if isinstance(node, dict):
             eid = node.get("id")
+            if transition_profile == OPTICAL_PROFILE and "timeline_json_" in node:
+                from .filmora_energy_burst import is_energy_burst
+                if is_energy_burst(node):
+                    referenced.add(ENERGY_OVERLAY_ID)
             if isinstance(eid, str) and eid in eligible and node.get("enable", True) is True:
                 referenced.add(eid)
             pending.extend(node.values())

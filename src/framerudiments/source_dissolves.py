@@ -10,7 +10,7 @@ from .effect_graph_transition_geometry import GEOMETRIC_STYLES
 
 SOURCE_TRANSITION_STYLES={"dissolve","rgb_spin","spin_zoom","phantom_in","colour_distance","cross_zoom",
     "soft_dissolve","rise_dissolve","blur_dissolve","dispersion","shockwave",
-    "glass_pan","exposure_zoom","petal","star_iris","dip_black","push_pull","fast_blur_zoom","signal_crack","pinned_mask","coverage_morph","structure_morph","structure_handoff","scene_morph_step","edge_mesh_morph","edge_mesh_strong_morph","sfx_rgb_glitch","wipe","radial"} | JOINS | GEOMETRIC_STYLES
+    "glass_pan","exposure_zoom","petal","star_iris","dip_black","push_pull","fast_blur_zoom","signal_crack","pinned_mask","compound_graph","coverage_morph","structure_morph","structure_handoff","scene_morph_step","edge_mesh_morph","edge_mesh_strong_morph","sfx_rgb_glitch","wipe","radial"} | JOINS | GEOMETRIC_STYLES
 
 
 class SourceDissolves:
@@ -22,7 +22,7 @@ class SourceDissolves:
         order={child.id:i for i,child in enumerate(children)}
         for row in rows:
             if (not isinstance(row,dict) or not {"from","to","begin_ticks","end_ticks","outside_trim"}<=set(row)
-                    or set(row)-{"from","to","begin_ticks","end_ticks","outside_trim","style","mask_asset","mask_channel"}):
+                    or set(row)-{"from","to","begin_ticks","end_ticks","outside_trim","style","mask_asset","mask_channel","compound_recipe"}):
                 raise ValueError("Invalid source transition declaration")
             style=row.get("style","dissolve")
             if not isinstance(style,str) or style not in SOURCE_TRANSITION_STYLES:
@@ -37,6 +37,8 @@ class SourceDissolves:
                 mask=(ref,row["mask_channel"],source)
             elif {"mask_asset","mask_channel"}.intersection(row):
                 raise ValueError("Mask asset requires pinned_mask style")
+            if style!="compound_graph" and "compound_recipe" in row:
+                raise ValueError("Compound recipe requires compound_graph style")
             if any(v is not None and (not isinstance(v,str) or v not in ids) for v in (row["from"],row["to"])):
                 raise ValueError("Unknown source transition child")
             a,b=ids.get(row["from"]),ids.get(row["to"])
@@ -47,6 +49,13 @@ class SourceDissolves:
                 raise ValueError("Source transition needs normal source-backed clips")
             if style!="dissolve" and any(child.project.width*child.project.height>8_294_400 for child in children_in_pair):
                 raise ValueError("Spatial source transition exceeds bounded 4K working canvas")
+            if style=="compound_graph":
+                from .compound_transition import CompoundTransition
+                if "compound_recipe" not in row:
+                    raise ValueError("Compound transition requires a native effect recipe")
+                canvas=(children_in_pair[0].project.width,children_in_pair[0].project.height)
+                mask=CompoundTransition(row["compound_recipe"],canvas,project)
+
             if type(row["begin_ticks"]) is not int or type(row["end_ticks"]) is not int:
                 raise ValueError("Source transition bounds need exact integer ticks")
             begin,end=Fraction(row["begin_ticks"],ticks),Fraction(row["end_ticks"],ticks)
@@ -82,6 +91,11 @@ class SourceDissolves:
             return a.copy()
         if progress>=1:
             return b.copy()
+        if style=="compound_graph":
+            from .compound_transition import CompoundTransition
+            if not isinstance(mask,CompoundTransition):
+                raise ValueError("Compound transition requires a validated effect recipe")
+            return mask.render(a,b,progress)
         if style=="pinned_mask":
             if mask is None:
                 raise ValueError("Pinned mask transition has no validated asset")
