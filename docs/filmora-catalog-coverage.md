@@ -370,3 +370,21 @@ require their own calibrated recording. Unresolved subject-contour
 visualizers and ambiguous non-geometric descriptors remain separate.
 The installed gradient stop palette, alpha, intensity and frequency
 ranges inform native comparisons, not exact vendor-rendered parity.
+
+### Explicit moving bubble masks and texture animation
+
+The two installed VertMovingBubbleMask descriptors are identified by
+their exact local names and GUIDs. Both expose native explicit circular
+mattes with authored centers, pixel radii, signed vertical travel and
+inversion. Existing path ellipse nodes form the circles; the existing
+ordered matte max-union preserves overlapping coverage and source alpha.
+Offscreen circles are omitted, and an empty moving mask is transparent.
+No vendor geometry, path timing or variant defaults are inferred.
+
+TextureAnimation has no selected texture, cell sequence or timing in
+its installed descriptor. The native comparison returns a sprite-layer
+plan with an explicit digest-pinned local sheet, grid dimensions, width,
+center and beat-clock cycle. The existing SpriteSheet and BeatSpriteLoop
+validate and render the sequence. The caller chooses a source or
+continuous beat clock; there is no second animation engine or invented
+frame rate. Vendor UV rules and pixel parity are not claimed.
