@@ -4,6 +4,7 @@ The layer never infers source fitting, color grading, alpha, display rotation,
 speed curves or audio. Explicit authored native geometry is optional. It uses the native VideoInput decoded
 PTS index and one owned RGB frame rather than preparing PNG frame directories.
 """
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import ceil, isfinite
@@ -131,17 +132,30 @@ class VideoPlacement:
     offset: tuple[float, float]
     rotation: float
     opacity: float
+    anchor: tuple[float, float] = (.5, .5)
+    source_crop: tuple[int, int, int, int] | None = None
 
     @classmethod
     def from_spec(cls, spec, source, canvas):
-        fields(spec, {"fit", "scale", "offset", "rotation", "opacity", "expected_source_size", "animation"}, "video geometry")
+        fields(spec, {"fit", "scale", "offset", "rotation", "opacity", "expected_source_size", "animation",
+                      "anchor", "source_crop"}, "video geometry")
         expected = spec.get("expected_source_size")
         if expected is not None and (not isinstance(expected, (list, tuple)) or len(expected) != 2
                                      or any(type(v) is not int for v in expected)
                                      or tuple(expected) != tuple(source)):
             raise ValueError("Video source geometry differs from declared import evidence")
+        crop = spec.get("source_crop")
+        fit_source = source
+        if "source_crop" in spec:
+            if (not isinstance(crop, (list, tuple)) or len(crop) != 4
+                    or any(type(v) is not int for v in crop)
+                    or not (0 <= crop[0] < crop[2] <= source[0] and 0 <= crop[1] < crop[3] <= source[1])):
+                raise ValueError("Video source crop must be a nonempty integer rectangle within coded pixels")
+            crop = tuple(crop)
+            fit_source = (crop[2] - crop[0], crop[3] - crop[1])
+        anchor = _bounded_pair(spec.get("anchor", [.5, .5]), "normalized source anchor", 0, 1)
         fit = spec.get("fit", "exact")
-        base = fit_scales(source, canvas, fit)
+        base = fit_scales(fit_source, canvas, fit)
         scale = _bounded_pair(spec.get("scale", [1, 1]), "scale", 1/1024, 1024)
         offset = _bounded_pair(spec.get("offset", [0, 0]), "offset", -65536, 65536)
         rotation, opacity = spec.get("rotation", 0), spec.get("opacity", 1)
@@ -149,17 +163,20 @@ class VideoPlacement:
                 or abs(rotation) > 36000 or type(opacity) not in (int, float)
                 or not isfinite(opacity) or not 0 <= opacity <= 1):
             raise ValueError("Invalid bounded video rotation or opacity")
-        return cls(fit, base, scale, offset, float(rotation), float(opacity))
+        return cls(fit, base, scale, offset, float(rotation), float(opacity), anchor, crop)
 
     @property
     def identity(self):
         return (self.fit_scale == (1, 1) and self.scale == (1, 1) and self.offset == (0, 0)
-                and self.rotation % 360 == 0 and self.opacity == 1)
+                and self.rotation % 360 == 0 and self.opacity == 1 and self.anchor == (.5, .5)
+                and self.source_crop is None)
 
     def document(self):
         return {"fit": self.fit, "fit_scale": [str(v) for v in self.fit_scale],
                 "scale": list(self.scale), "offset": list(self.offset), "rotation": self.rotation,
-                "opacity": self.opacity, "sampling": "native-associated-alpha-affine"}
+                "opacity": self.opacity, "anchor": list(self.anchor),
+                "source_crop": list(self.source_crop) if self.source_crop is not None else None,
+                "sampling": "native-associated-alpha-affine"}
 
     def sample(self, image, canvas):
         """Return only the visible tile, never an unbounded scaled canvas."""
@@ -167,16 +184,15 @@ class VideoPlacement:
             return image.copy(), (0, 0)
         if not self.opacity:
             return None
-        if self.opacity != 1:
-            image = alpha_scaled(image, self.opacity)
-        try:
+        with ExitStack() as stack:
+            if self.source_crop is not None:
+                image = stack.enter_context(image.crop(self.source_crop))
+            if self.opacity != 1:
+                image = stack.enter_context(alpha_scaled(image, self.opacity))
             return sample_rgba_tile(image, (canvas[0]/2 + self.offset[0], canvas[1]/2 + self.offset[1]),
                                     scale=tuple(float(a)*b for a, b in zip(self.fit_scale, self.scale, strict=True)),
-                                    anchor=(image.width/2, image.height/2), rotation=self.rotation,
-                                    clip=(0, 0, *canvas))
-        finally:
-            if self.opacity != 1:
-                image.close()
+                                    anchor=(image.width*self.anchor[0], image.height*self.anchor[1]),
+                                    rotation=self.rotation, clip=(0, 0, *canvas))
 
 
 @dataclass(frozen=True)

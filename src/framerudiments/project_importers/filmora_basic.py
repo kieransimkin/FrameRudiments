@@ -94,6 +94,20 @@ def _default_effect(effect, eid):
         raise ValueError("Transform has unknown userdata settings")
 
 
+def crop_profile(effect):
+    """Report the exact crop payload identity without guessing opaque settings."""
+    try:
+        _default_effect(effect, CROP_ID)
+        status = "observed-neutral-crop-candidate"
+    except ValueError as exc:
+        status = str(exc)
+    def names(field):
+        raw = effect.get(field, [])
+        return [row.get("name") for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
+    return {"status": status, "payload_sha256": _digest(effect),
+            "parameter_names": names("paramList"), "curve_names": names("paramMapList")}
+
+
 def default_basic_candidate(clip, *, transform_profile=None, canvas=None):
     chains = clip.get("effectChainList", [])
     if chains == []:

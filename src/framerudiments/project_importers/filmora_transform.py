@@ -16,6 +16,7 @@ from ..video_clip import VideoGeometryAnimation, VideoPlacement
 PROFILE = "canvas-clip-hermite"
 CHANNELS = {"Scale_x": "scale_x", "Scale_y": "scale_y",
             "Position_x": "offset_x", "Position_y": "offset_y", "Rotation": "rotation"}
+STATIC_ANCHORS = {"_Anchor_x", "_Anchor_y"}
 
 
 def _coordinates(name, canvas):
@@ -79,21 +80,21 @@ def affine_candidate(effect, canvas):
             or any(type(v) is not int or not 16 <= v <= 7680 for v in canvas)):
         raise ValueError("Invalid Filmora transform canvas")
     params = effect.get("paramList")
-    if not isinstance(params, list) or not 2 <= len(params) <= 7:
+    if not isinstance(params, list) or not 2 <= len(params) <= 9:
         raise ValueError("Unknown Filmora affine parameter count")
     static = {}
     for item in params:
         if not isinstance(item, dict) or set(item) != {"name", "fxParam"}:
             raise ValueError("Unknown Filmora affine parameter")
         name, data = item["name"], item["fxParam"]
-        if (not isinstance(name, str) or name in static or name not in CHANNELS.keys() | {"dwValue", "EnableTransform"}
+        if (not isinstance(name, str) or name in static or name not in CHANNELS.keys() | STATIC_ANCHORS | {"dwValue", "EnableTransform"}
                 or not isinstance(data, dict) or set(data) != {"paramType", "unValue"}
                 or type(data["paramType"]) is not int):
             raise ValueError("Unknown or duplicate Filmora affine parameter")
-        if name in CHANNELS:
+        if name in CHANNELS or name in STATIC_ANCHORS:
             if data["paramType"] != 3:
                 raise ValueError("Unknown Filmora affine scalar type")
-            factor, shift = _coordinates(name, canvas)
+            factor, shift = (Fraction(1), Fraction(0)) if name in STATIC_ANCHORS else _coordinates(name, canvas)
             static[name] = _number(data["unValue"], name) * factor + shift
         else:
             expected = {"dwValue": 1186339, "EnableTransform": 1}[name]
@@ -105,6 +106,9 @@ def affine_candidate(effect, canvas):
     geometry = {"scale": [float(static.get("Scale_x", 1)), float(static.get("Scale_y", 1))],
                 "offset": [float(static.get("Position_x", 0)), float(static.get("Position_y", 0))],
                 "rotation": float(static.get("Rotation", 0))}
+    if STATIC_ANCHORS & static.keys():
+        geometry["anchor"] = [float(static.get("_Anchor_x", Fraction(1, 2))),
+                              float(static.get("_Anchor_y", Fraction(1, 2)))]
     raw_curves = effect.get("paramMapList", [])
     if not isinstance(raw_curves, list) or len(raw_curves) > len(CHANNELS):
         raise ValueError("Invalid Filmora affine curves")

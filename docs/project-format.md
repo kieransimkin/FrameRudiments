@@ -76,7 +76,14 @@ video adapter. The layer supports opaque RGB decode, with optional explicit
   (centered clipping), or `stretch` (independent X/Y ratios).
 - `scale`: positive [X,Y] multipliers applied after fitting.
 - `offset`: fractional output pixels [X,Y] from the canvas center.
-- `rotation`: authored degrees counterclockwise about the centered source.
+- `rotation`: authored degrees counterclockwise about the source anchor.
+- `anchor`: normalized source edge coordinates [X,Y] (each 0-1), default
+  [0.5,0.5]. The chosen source point maps to canvas center plus offset;
+  fit, scaling and rotation apply around that point.
+- `source_crop`: optional nonempty integer rectangle [left,top,right,bottom]
+  within the full decoded raster. Source chroma key (if any) precedes
+  cropping; fit and normalized anchor use cropped dimensions. The expected
+  coded source size remains the full, uncropped dimensions.
 - `opacity`: 0–1 layer opacity, not an encoded source alpha channel.
 - `expected_source_size`: optional exact coded dimensions verified on load.
 - `animation`: per-channel exact rational keyframes with an explicit

@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 from ..io import parse_json
 from ..video_clip import ClipClock, fit_scales
-from .filmora_basic import observed_visual_profile
+from .filmora_basic import CROP_ID, crop_profile, observed_visual_profile
 
 
 _GUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
@@ -540,9 +540,12 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
         except ValueError as exc:
             pip_candidate = {"candidate": None, "status": str(exc)}
     transforms = []
+    crops = []
     chroma = []
     for chain in clip.get("effectChainList", []):
         for effect in chain.get("effectList", []):
+            if effect.get("id") == CROP_ID:
+                crops.append(crop_profile(effect))
             if effect.get("id") == "A7B7429B-0DDA-46C0-8574-6FD16233F896":
                 chroma.append({"id": effect["id"], "parameters": [
                     {"name": row.get("name"), "raw_value": row.get("fxParam", {}).get("unValue")}
@@ -589,6 +592,6 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
                                  if "rotation" in side],
             "native_fit_candidates": {mode: [str(v) for v in fit_scales(source_size, project_canvas, mode)]
                                       for mode in ("contain", "cover", "stretch")},
-            "pip": pip, "pip_candidate": pip_candidate, "transforms": transforms, "chroma_key": chroma,
+            "pip": pip, "pip_candidate": pip_candidate, "transforms": transforms, "crop_pan_zoom": crops, "chroma_key": chroma,
             "frame_interpolation_type": clip.get("frameInterpType"),
             "status": "raw-observation-not-qualified-editor-render-mapping"}
