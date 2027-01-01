@@ -1,7 +1,7 @@
 """Checksum-pinned, sample-clock PCM mix preparation for native projects.
 
-No resampling, normalization, lossy clipping or implicit padding/channel
-conversion. Explicit mono duplication, source-tail silence and float32-to-PCM32
+No implicit resampling, normalization, clipping or padding/channel
+conversion. Explicit affine PCM varispeed, mono duplication, source-tail silence and float32-to-PCM32
 quantization with bounded internal headroom are supported. A deterministic
 integer PCM32 WAV and editable source manifest are materialized once, in bounded chunks, and reused by the ordinary renderer.
 """
@@ -21,6 +21,7 @@ except ImportError:  # core installation has no optional numerical dependency
 
 from .io import file_ref, fields, sha256, read_json
 from .wav_float_audit import FloatWav
+from .video_clip import media_offset_rational
 
 SCHEMA = "framerudiments.audio-mix.v1"
 RECEIPT_SCHEMA = "framerudiments.audio-mix-receipt.v1"
@@ -129,7 +130,7 @@ def validate_mix(document, base):
     for clip in clips:
         fields(clip, {"id", "source", "timeline_start_sample", "source_start_sample", "sample_count",
                       "gain", "mute", "fade_in_samples", "fade_out_samples",
-                      "channel_mapping", "source_tail_silence", "float_quantization"}, "audio clip")
+                      "channel_mapping", "source_tail_silence", "float_quantization", "retime"}, "audio clip")
         uid = clip.get("id")
         if not isinstance(uid, str) or not uid or uid in ids:
             raise ValueError("Missing or duplicate audio clip identifier")
@@ -159,7 +160,21 @@ def validate_mix(document, base):
         start = _int(clip["timeline_start_sample"], "timeline start sample")
         source = _int(clip["source_start_sample"], "source start sample")
         length = _int(clip["sample_count"], "clip sample count", minimum=1)
-        if start + length > count or source >= frames or (source + length > frames and not tail):
+        retime=clip.get("retime")
+        if retime is not None:
+            if (not isinstance(retime,dict) or set(retime)!={"mode","direction","source_start","source_end"}
+                    or retime["mode"]!="varispeed" or retime["direction"] not in ("forward","reverse") or tail):
+                raise ValueError("PCM retime requires explicit varispeed direction and no source-tail padding")
+            lo,hi=(media_offset_rational(retime[k],k) for k in ("source_start","source_end"))
+            if not 0<=lo<hi<=frames or source!=math.floor(lo):
+                raise ValueError("Retimed PCM source interval exceeds actual samples or disagrees with source start")
+            speed=(hi-lo)/length
+            if not Fraction(1,128)<=speed<=128 or hi-lo<1:
+                raise ValueError("Retimed PCM rate/extent outside bounded range")
+            if (speed!=1 or lo.denominator!=1) and np is None:
+                raise ValueError("Fractional PCM varispeed requires NumPy; exact unit reverse does not")
+            retime={"mode":"varispeed","direction":retime["direction"],"source_start":str(lo),"source_end":str(hi)}
+        if start + length > count or source >= frames or (retime is None and source + length > frames and not tail):
             raise ValueError("Audio trim exceeds programme or actual source samples; no implicit padding")
         gain = _gain(clip.get("gain", 1))
         mute = clip.get("mute", False)
@@ -173,7 +188,8 @@ def validate_mix(document, base):
                        "timeline_start_sample": start, "source_start_sample": source, "sample_count": length,
                        "gain": [gain.numerator, gain.denominator], "mute": mute,
                        "fade_in_samples": fi, "fade_out_samples": fo, "channel_mapping": mapping,
-                       "source_tail_silence": tail, "float_quantization": quantization})
+                       "source_tail_silence": tail, "float_quantization": quantization,
+                       **({"retime":retime} if retime is not None else {})})
     return {"schema": SCHEMA, "sample_rate": rate, "channels": channels, "sample_count": count,
             "clips": result}, sources
 
@@ -220,6 +236,8 @@ def _scale_python(value, numerator, denominator):
 
 
 def _available_stop(clip, wav, b):
+    if clip.get("retime") is not None:
+        return b
     frames = wav.frames if isinstance(wav, FloatWav) else wav.getnframes()
     return min(b, clip["timeline_start_sample"] + frames - clip["source_start_sample"])
 
@@ -231,6 +249,61 @@ def _samples_python(wav, start, count, mapping):
     if mapping == "mono_duplicate":
         values = [v for value in values for v in (value, value)]
     return values
+
+
+def _retime_parameters(clip):
+    r=clip["retime"]
+    lo,hi=Fraction(r["source_start"]),Fraction(r["source_end"])
+    return lo,hi,(hi-lo)/clip["sample_count"],r["direction"]=="reverse"
+
+
+def _unit_retime_window(clip,offset,count):
+    lo,hi,rate,reverse=_retime_parameters(clip)
+    if rate!=1 or lo.denominator!=1:
+        return None
+    return (int(hi)-offset-count if reverse else int(lo)+offset,reverse)
+
+
+def _retimed_samples_numpy(wav,clip,offset,count):
+    """Band-limited source-center mapping with bounded per-block working set.
+
+    Only the exact selected trim is read, using edge extension of the
+    intersecting source sample cells at the trim boundary. No implicit
+    silence or pitch-preserving stretch. Integer unit-rate is lossless.
+    """
+    channels=wav.channels if isinstance(wav,FloatWav) else wav.getnchannels()
+    def read(start,n):
+        raw,width,ch,fmt=_source_block(wav,start,n)
+        return (np.asarray(_float_to_pcm32(raw,n*ch),dtype=np.int64).reshape(n,ch)
+                if fmt=="float32" else _pcm32(raw,width,n,ch))
+    unit=_unit_retime_window(clip,offset,count)
+    if unit is not None:
+        start,reverse=unit
+        values=read(start,count)
+        return values[::-1] if reverse else values
+    lo,hi,rate,reverse=_retime_parameters(clip)
+    ratio=float(rate)
+    cutoff=min(1.0,1.0/ratio)
+    radius=math.ceil(16/cutoff)
+    low,high=math.floor(lo),math.ceil(hi)-1
+    out=np.empty((count,channels),dtype=np.int64)
+    taps=np.arange(-radius+1,radius+1,dtype=np.int64)
+    # 64 outputs x at most 4096 taps bounds memory even at 128x.
+    for first in range(0,count,64):
+        stop=min(first+64,count)
+        ordinal=np.arange(offset+first,offset+stop,dtype=np.float64)+.5
+        position=(float(hi)-ordinal*ratio if reverse else float(lo)+ordinal*ratio)-.5
+        index=np.floor(position).astype(np.int64)[:,None]+taps[None,:]
+        delta=position[:,None]-index
+        window=np.where(np.abs(delta)<radius,.5+.5*np.cos(np.pi*delta/radius),0.0)
+        weights=cutoff*np.sinc(cutoff*delta)*window
+        weights/=weights.sum(axis=1,keepdims=True)
+        bounded=np.clip(index,low,high)
+        start,end=int(bounded.min()),int(bounded.max())+1
+        data=read(start,end-start)
+        values=np.einsum("ij,ijc->ic",weights,data[bounded-start],optimize=False)
+        out[first:stop]=np.sign(values)*np.floor(np.abs(values)+.5)
+    return out
 
 
 def _mix_block_python(plan, opened, first, stop):
@@ -246,7 +319,16 @@ def _mix_block_python(plan, opened, first, stop):
         b = _available_stop(clip, wav, b)
         if a >= b:
             continue
-        values = _samples_python(wav, clip["source_start_sample"] + offset, b - a, clip["channel_mapping"])
+        if clip.get("retime") is not None:
+            unit=_unit_retime_window(clip,offset,b-a)
+            if unit is None:
+                raise ValueError("Fractional PCM varispeed requires NumPy")
+            start,reverse=unit
+            values=_samples_python(wav,start,b-a,clip["channel_mapping"])
+            if reverse:
+                values=[v for i in range(b-a-1,-1,-1) for v in values[i*channels:(i+1)*channels]]
+        else:
+            values = _samples_python(wav, clip["source_start_sample"] + offset, b - a, clip["channel_mapping"])
         numerator, denominator = clip["gain"]
         fi, fo = clip["fade_in_samples"], clip["fade_out_samples"]
         dest = (a - first) * channels
@@ -277,11 +359,14 @@ def _mix_block(plan, opened, first, stop):
         b = _available_stop(clip, wav, b)
         if a >= b:
             continue
-        raw, width, channels, fmt = _source_block(wav, clip["source_start_sample"] + offset, b - a)
-        if fmt == "float32":
-            values = np.asarray(_float_to_pcm32(raw, (b - a) * channels), dtype=np.int64).reshape(-1, channels)
+        if clip.get("retime") is not None:
+            values=_retimed_samples_numpy(wav,clip,offset,b-a)
         else:
-            values = _pcm32(raw, width, b - a, channels)
+            raw, width, channels, fmt = _source_block(wav, clip["source_start_sample"] + offset, b - a)
+            if fmt == "float32":
+                values = np.asarray(_float_to_pcm32(raw, (b - a) * channels), dtype=np.int64).reshape(-1, channels)
+            else:
+                values = _pcm32(raw, width, b - a, channels)
         if clip["channel_mapping"] == "mono_duplicate":
             values = np.repeat(values, 2, axis=1)
         numerator, denominator = clip["gain"]
@@ -331,7 +416,8 @@ def render_mix(document, output, *, base):
         receipt = {"schema": RECEIPT_SCHEMA, "plan": plan,
                    "output": {"sha256": sha256(output), "sample_rate": plan["sample_rate"],
                               "channels": plan["channels"], "sample_count": plan["sample_count"], "sample_width": 4},
-                   "policy": "pcm32-exact-grid-nearest-away-from-zero-no-clipping-explicit-source-policies", "output_parity": "unverified"}
+                   "policy": "pcm32-exact-grid-nearest-away-from-zero-no-clipping-explicit-source-policies", "output_parity": "unverified",
+                   **({"retime_policy":"sample-center-windowed-sinc-varispeed-edge-extension-v1"} if any(c.get("retime") for c in plan["clips"]) else {})}
         with receipt_path.open("x", encoding="utf-8") as handle:
             created.append(receipt_path)
             json.dump(receipt, handle, indent=2, allow_nan=False)

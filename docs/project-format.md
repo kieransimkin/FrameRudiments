@@ -1063,3 +1063,20 @@ use (start,end] when sampled from the left; reversal twice restores
 [start,end). Held keyframes likewise use the approached side, while
 continuous curves retain exact boundary values. No epsilon or tick
 rounding is introduced. Audio time-stretch remains separately authored.
+
+
+### Explicit PCM varispeed
+
+Native audio-mix clips may declare `retime: {"mode":"varispeed",
+"direction":"reverse","source_start":"1/2","source_end":"100"}`
+with exact rational source **sample positions**, ordered lower and upper
+bounds. The existing output sample_count and timeline_start_sample
+determine the exact output span. Source_start_sample equals the floor
+of the lower bound. Integer unit-rate reverse/forward copies complete
+PCM sample frames losslessly; fractional or nonunit rates use a bounded
+sample-center windowed-sinc reconstruction with cutoff adjusted for
+speed, explicit extension at the selected trim edges, and nearest-away
+PCM32 quantization. This changes pitch with speed; no pitch-preserving
+stretch or implicit source-tail padding is inferred. Source pins,
+channel layout, fades, clipping rejection and prepared output sample
+count remain part of the original mix contract.

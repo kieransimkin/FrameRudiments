@@ -896,3 +896,24 @@ shape. Reverse uses ordered exact media bounds with inward PTS
 selection, not an approximate timestamp subtraction. All 13 reverse
 visual records in Lost Girls and 28 in Dmitri have clock candidates.
 Vendor visual parity and animated property clocks still need comparison.
+
+
+### Explicit retimed audio and sample grid
+
+`--audio-retime-profile affine-pcm-varispeed` independently admits
+retimed PCM leaves whose Filmora offset/initial-rate and direction
+records match the existing affine candidate. The existing audio mix
+uses exact rational source endpoints, explicit forward/reverse direction,
+and output sample count. A separately selected
+`--audio-grid-profile nearest-sample-boundaries` places output
+boundaries at nearest samples and records signed error for every
+mapped boundary; a unit source endpoint may differ by at most one
+sample from its independently rounded end to preserve the exact output
+length. Default audio grid remains strict. Non-neutral audio effects,
+source formats/rates, unavailable source samples, and retimed compound
+audio parents remain blocked. Unit compound parents can trim retimed
+leaf intervals exactly before mixing. Filmora pitch-preserving behaviour
+has not been validated; this is explicitly varispeed, not silent
+pitch-preserving inference. Real metadata gives 3 Lost Girls and 74
+Dmitri ordinary retimed audio clock candidates plus one Dmitri compound
+audio clock candidate (the latter's composition is not yet mapped).

@@ -2570,7 +2570,7 @@ def test_explicit_grid_temporal_supersampling_preserves_video_domain(tmp_path):
 
 
 
-def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=None,parent_fill=None,parent_speed=None):
+def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=None,parent_fill=None,parent_speed=None,nested_audio_speed=None):
     original,media=fixture(tmp_path)
     import struct
     for name,color in (("red","red"),("blue","blue")):
@@ -2616,6 +2616,8 @@ def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=No
                 child={"timelineId":3,"type":0,"trackInfos":[
                     {"trackType":1,"clipList":[media_clip(1,"red",0,400000),media_clip(1,"blue",400000,1200000)]},
                     {"trackType":2,"clipList":[media_clip(2,"nested-audio",0,1200000)]}]}
+                if nested_audio_speed is not None:
+                    child["trackInfos"][1]["clipList"][0]["speed"]=nested_audio_speed
                 d["timelineInfos"]=[root,middle,child]
                 d.update(currentTimelineId=1,productName="Filmora",projectName="synthetic compound",
                          projectVersion="6, 11, 101, 21",serializationVersion="28",serialNumber=1)
@@ -3204,3 +3206,88 @@ def test_filmora_reverse_video_explicit_profile(tmp_path):
                 assert comp.frame_reports()["filmora-clip-0"]["source_side"]=="left"
     finally:
         comp.close()
+
+def test_filmora_explicit_audio_varispeed_native_mix(tmp_path,capsys):
+    import struct
+    from framerudiments.project_importers.filmora_audio_retime import PROFILE
+    from framerudiments.project_importers.__main__ import main
+    from framerudiments.project import Project
+    pytest.importorskip("numpy")
+    original,media=fixture(tmp_path)
+    with wave.open(str(media["sound"]),"wb") as stream:
+        stream.setparams((1,2,48000,0,"NONE","not compressed"))
+        stream.writeframes(struct.pack("<h",1000)*9600)
+    source=tmp_path/"audio-speed.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                d=json.loads(raw)
+                d["timelineInfos"][0]["trackInfos"][1]["clipList"][0]["speed"]=forward_speed(
+                    initial=2,total=.2,offset=0,offset_end=.16)
+                raw=json.dumps(d)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media).blockers
+    plan=adapter.compile(source,media,audio_retime_profile=PROFILE)
+    assert not plan.blockers,plan.blockers
+    clip=plan.audio_mix["clips"][0]
+    assert clip["sample_count"]==3840
+    assert clip["retime"]=={"mode":"varispeed","direction":"forward","source_start":"0","source_end":"7680"}
+    media_map=tmp_path/"media.json"
+    media_map.write_text(json.dumps({k:str(v) for k,v in media.items()}),encoding="utf-8")
+    out=tmp_path/"native-audio-speed"
+    assert main(["convert",str(source),"--media-map",str(media_map),"--output",str(out),"--audio-retime-profile",PROFILE])==0
+    assert json.loads(capsys.readouterr().out)["output_parity"]=="unverified"
+    project=Project.load(out/"project.json")
+    assert project.end_sample==3840
+    with wave.open(str(out/"audio-mix.wav"),"rb") as stream:
+        assert stream.getnframes()==3840
+        assert stream.readframes(3840)==struct.pack("<i",1000<<16)*3840
+
+
+def test_filmora_nearest_audio_grid_explicit_no_silent_snap(tmp_path):
+    from framerudiments.project_importers.filmora_audio_retime import GRID_PROFILE
+    original,media=fixture(tmp_path)
+    source=tmp_path/"off-grid-audio.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                d=json.loads(raw)
+                clip=d["timelineInfos"][0]["trackInfos"][1]["clipList"][0]
+                clip.update(tlBegin=1,tlEnd=799999,inPoint=0,outPoint=799998)
+                raw=json.dumps(d)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media).blockers
+    plan=adapter.compile(source,media,audio_grid_profile=GRID_PROFILE)
+    assert not plan.blockers,plan.blockers
+    assert plan.audio_mix["clips"][0]["timeline_start_sample"]==0
+    assert plan.audio_mix["clips"][0]["sample_count"]==3840
+    evidence=plan.inventory["project_profile_candidate"]["audio_sample_grid"]
+    assert evidence["clips"][0]["start"]["error_samples"]=="-3/625"
+    assert evidence["clips"][0]["end"]["error_samples"]=="3/625"
+
+def test_filmora_retimed_audio_leaf_through_unit_compound(tmp_path):
+    from framerudiments.project_importers.filmora_compound import PROFILE as NESTED
+    from framerudiments.project_importers.filmora_audio_retime import PROFILE
+    import struct
+    pytest.importorskip("numpy")
+    source,media=compound_fixture(tmp_path,nested_audio_speed=forward_speed(initial=2,total=.3,offset=0,offset_end=.24))
+    with wave.open(str(media["nested-audio"]),"wb") as stream:
+        stream.setparams((1,2,48000,0,"NONE","not compressed"))
+        stream.writeframes(struct.pack("<h",1000)*14400)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,nested_profile=NESTED).blockers
+    plan=adapter.compile(source,media,nested_profile=NESTED,audio_retime_profile=PROFILE)
+    assert not plan.blockers,plan.blockers
+    leaf=next(c for c in plan.audio_mix["clips"] if c["timeline_start_sample"]==960)
+    assert leaf["sample_count"]==2880 and leaf["source_start_sample"]==1920
+    assert leaf["retime"]=={"mode":"varispeed","direction":"forward","source_start":"1920","source_end":"7680"}
+    out=tmp_path/"native-retimed-leaf"
+    publish(plan,out)
+    with wave.open(str(out/"audio-mix.wav"),"rb") as stream:
+        assert stream.getnframes()==3840
+        samples=struct.unpack("<3840i",stream.readframes(3840))
+        assert samples==tuple([0]*960+[1000<<16]*2880)
