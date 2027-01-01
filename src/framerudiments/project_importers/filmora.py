@@ -13,7 +13,7 @@ from PIL import Image
 from ..io import parse_json
 from ..audio_mix import SCHEMA as AUDIO_MIX_SCHEMA, sample_grid_candidate, sample_position, validate_mix
 from . import ImportPlan, digest, pin
-from .filmora_metadata import inventory_details, safe_timeline_member, speed_kind, unit_clip_clock
+from .filmora_metadata import geometry_evidence, inventory_details, safe_timeline_member, speed_kind, unit_clip_clock
 
 TICKS = 10_000_000
 MAX_METADATA = 16 * 1024 * 1024
@@ -155,7 +155,10 @@ class FilmoraImporter:
             raise ValueError("Selected media does not match declared Filmora nominal rate")
         if type(stream.get("totalFrames")) is int and stream["totalFrames"] > 0 and stream["totalFrames"] != video.frame_count:
             raise ValueError("Selected media does not match declared Filmora frame count")
-        end, exclusive = display_end(video, probe(video.path, ffprobe, timeout=30)["streams"])
+        streams = probe(video.path, ffprobe, timeout=30)["streams"]
+        end, exclusive = display_end(video, streams)
+        selected_stream = next(row for row in streams if row["index"] == video.stream_index)
+        geometry = geometry_evidence(clip, (video.width, video.height), inv["resolution"], selected_stream)
         if exclusive and clock.source_end > end:
             raise ValueError("Source trim exceeds verified display extent")
         first, stop = clock.frame_interval(fps)
@@ -178,7 +181,7 @@ class FilmoraImporter:
                 "declared_stream_metadata_matches": True, "timeline_id": timeline_id, "track_index": track_index,
                 "clip_index": clip_index, "video": video.document(), "fps": str(fps),
                 "clock_ticks": [clock.timeline_start, clock.timeline_end, clock.source_in, clock.source_out],
-                "output_frame_interval": [first, stop], "samples": samples,
+                "output_frame_interval": [first, stop], "samples": samples, "geometry": geometry,
                 "effects_unmapped": bool(clip.get("effectChainList")),
                 "transition_unmapped": bool(clip.get("preTransition") or clip.get("postTransition"))}
 
@@ -332,6 +335,19 @@ class FilmoraImporter:
                         layer = {"type": "video-clip", "asset": ref, "ticks_per_second": TICKS,
                                  "timeline_start": begin, "timeline_end": end,
                                  "source_in": trim, "source_out": out, "stream": 0}
+                        # With matching coded and project aspect ratios the three
+                        # native fit modes have identical geometry. Restrict this
+                        # candidate to explicit resource dimensions, validated at
+                        # native load; do not guess how the editor fits other shapes.
+                        resource = inv["resources"].get(source_id, {})
+                        declared = [v for v in resource.get("vidStreamInfo", [])
+                                    if v.get("vidStreamId") == clip.get("streamId")]
+                        if len(declared) == 1:
+                            sw, sh = declared[0].get("width"), declared[0].get("height")
+                            if all(type(v) is int and v > 0 for v in (sw, sh)):
+                                if sw * height != sh * width:
+                                    return blocked("Different source aspect ratio requires qualified editor fit mapping")
+                                layer["geometry"] = {"fit": "contain", "expected_source_size": [sw, sh]}
                         video.append((begin, end, layer))
                         continue
                     if any((Fraction(t, TICKS) * fps).denominator != 1 for t in (begin, end)):

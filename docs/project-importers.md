@@ -120,6 +120,21 @@ locally: each indexed a genuine 97-frame 24fps source; all six sampled frames
 were independently decoded. Their 720p source sizes differ from the authored
 4K canvas, so this is timing/source evidence, not finished layer pixel parity.
 
+The native explicit fitting profile now supports contain, cover, stretch,
+fractional offsets, scale, center rotation and opacity through the existing
+bounded affine renderer. A neutral same-aspect ratio candidate can use its
+declared coded size, verified against the actual source on load; different
+aspect-ratio editor fitting is not guessed. Both private 720p sources were
+rendered once at 3840x2160 using a declared 3x native contain fit and matched
+an independent RGB affine reference pixel for pixel. They were not compared
+as finished Filmora layers. Actual geometry audits retain the editor's
+Bilinear algorithm token, blend/opacity fields, initial transform parameters
+and raw keyframe values, derivatives, timestamps and interpolation identifiers
+without equating them to native coordinates or easing. One source has a
+Darken blend and color adjustment; the other has animated 72.51–125 percent
+scale, a fractional vertical-position token, chroma key and other effects.
+Those editor effects and animation semantics remain unqualified.
+
 The audio audit preserves exact rational source and project sample positions,
 explicit track mute state, declared-versus-actual source format/extent and
 speed offset agreement, and hashes up to three small raw PCM blocks from the
@@ -199,7 +214,7 @@ not exact decoded parity.
    payloads through controlled one-change-at-a-time experiments.
 2. Extend the native full-canvas `video-clip` candidate and explicit PTS audit
    beyond neutral forward 1x clips. The bounded sequential reader is implemented;
-   further work covers native source fitting and color/alpha interpretation, exact
+   explicit static native fitting is implemented; further work covers color/alpha interpretation, exact
    speed curves, layer ordering, source trims and audio sample identity. Extend native clock/mix support
    rather than silently approximate.
 3. Map opacity, transforms, crop, easing, transitions, text/fonts, color,

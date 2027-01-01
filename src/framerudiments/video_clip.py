@@ -1,16 +1,18 @@
-"""Exact-clock, full-canvas local video clips for the native compositor.
+"""Exact-clock local video clips with explicit native geometry.
 
-This first neutral layer deliberately does not infer scaling, color grading,
-alpha, rotation, speed curves or audio. It uses the native VideoInput decoded
+The layer never infers source fitting, color grading, alpha, display rotation,
+speed curves or audio. Explicit authored native geometry is optional. It uses the native VideoInput decoded
 PTS index and one owned RGB frame rather than preparing PNG frame directories.
 """
 from dataclasses import dataclass
 from fractions import Fraction
-from math import ceil
+from math import ceil, isfinite
 
 from .io import fields
 from .video_adapters import VideoInput, _rate
 from .encoding import binaries, probe
+from .transforms import sample_rgba_tile
+from .effects import alpha_scaled, transformed_bounds
 
 
 @dataclass(frozen=True)
@@ -93,10 +95,91 @@ def source_frame(video, time, end, *, end_exclusive):
     return video.frame_at(time, policy="floor", boundary="clamp")
 
 
+def fit_scales(source, canvas, fit):
+    """Exact dimension ratios; authored fit must be explicit for nonidentity."""
+    if any(len(size) != 2 or any(type(v) is not int or v <= 0 for v in size) for size in (source, canvas)):
+        raise ValueError("Video fitting needs positive integer dimensions")
+    x, y = Fraction(canvas[0], source[0]), Fraction(canvas[1], source[1])
+    if fit == "exact":
+        if (x, y) != (1, 1):
+            raise ValueError("Neutral video clip needs exact full-canvas coded dimensions")
+        return x, y
+    if fit == "contain":
+        return min(x, y), min(x, y)
+    if fit == "cover":
+        return max(x, y), max(x, y)
+    if fit == "stretch":
+        return x, y
+    raise ValueError("Unknown video fit; choose exact, contain, cover or stretch")
+
+
+def _bounded_pair(value, label, low, high):
+    if (not isinstance(value, (list, tuple)) or len(value) != 2
+            or any(type(v) not in (int, float) or not isfinite(v) or not low <= v <= high for v in value)):
+        raise ValueError(f"Invalid bounded video {label}")
+    return tuple(float(v) for v in value)
+
+
+@dataclass(frozen=True)
+class VideoPlacement:
+    fit: str
+    fit_scale: tuple[Fraction, Fraction]
+    scale: tuple[float, float]
+    offset: tuple[float, float]
+    rotation: float
+    opacity: float
+
+    @classmethod
+    def from_spec(cls, spec, source, canvas):
+        fields(spec, {"fit", "scale", "offset", "rotation", "opacity", "expected_source_size"}, "video geometry")
+        expected = spec.get("expected_source_size")
+        if expected is not None and (not isinstance(expected, (list, tuple)) or len(expected) != 2
+                                     or any(type(v) is not int for v in expected)
+                                     or tuple(expected) != tuple(source)):
+            raise ValueError("Video source geometry differs from declared import evidence")
+        fit = spec.get("fit", "exact")
+        base = fit_scales(source, canvas, fit)
+        scale = _bounded_pair(spec.get("scale", [1, 1]), "scale", 1/1024, 1024)
+        offset = _bounded_pair(spec.get("offset", [0, 0]), "offset", -65536, 65536)
+        rotation, opacity = spec.get("rotation", 0), spec.get("opacity", 1)
+        if (type(rotation) not in (int, float) or not isfinite(rotation)
+                or abs(rotation) > 36000 or type(opacity) not in (int, float)
+                or not isfinite(opacity) or not 0 <= opacity <= 1):
+            raise ValueError("Invalid bounded video rotation or opacity")
+        return cls(fit, base, scale, offset, float(rotation), float(opacity))
+
+    @property
+    def identity(self):
+        return (self.fit_scale == (1, 1) and self.scale == (1, 1) and self.offset == (0, 0)
+                and self.rotation % 360 == 0 and self.opacity == 1)
+
+    def document(self):
+        return {"fit": self.fit, "fit_scale": [str(v) for v in self.fit_scale],
+                "scale": list(self.scale), "offset": list(self.offset), "rotation": self.rotation,
+                "opacity": self.opacity, "sampling": "native-associated-alpha-affine"}
+
+    def sample(self, image, canvas):
+        """Return only the visible tile, never an unbounded scaled canvas."""
+        if self.identity and image.size == canvas:
+            return image.copy(), (0, 0)
+        if not self.opacity:
+            return None
+        if self.opacity != 1:
+            image = alpha_scaled(image, self.opacity)
+        try:
+            return sample_rgba_tile(image, (canvas[0]/2 + self.offset[0], canvas[1]/2 + self.offset[1]),
+                                    scale=tuple(float(a)*b for a, b in zip(self.fit_scale, self.scale, strict=True)),
+                                    anchor=(image.width/2, image.height/2), rotation=self.rotation,
+                                    clip=(0, 0, *canvas))
+        finally:
+            if self.opacity != 1:
+                image.close()
+
+
 class VideoClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
-                     "source_in", "source_out", "stream"}, "native video clip")
+                     "source_in", "source_out", "stream", "geometry"}, "native video clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.clock = ClipClock(*(cfg[k] for k in ("ticks_per_second", "timeline_start", "timeline_end",
                                                  "source_in", "source_out")))
@@ -105,12 +188,14 @@ class VideoClipLayer:
         self.ffmpeg = ffmpeg
         self.video = VideoInput.open(self.asset["path"], sha256=self.asset["sha256"],
                                      ffprobe=ffprobe, stream=cfg.get("stream", 0))
-        if (self.video.width, self.video.height) != (project.width, project.height):
-            raise ValueError("Neutral video clip needs exact full-canvas coded dimensions")
+        self.placement = VideoPlacement.from_spec(cfg.get("geometry", {}), (self.video.width, self.video.height),
+                                                  (project.width, project.height))
         streams = probe(self.video.path, ffprobe, timeout=30)["streams"]
         row = next(s for s in streams if s["index"] == self.video.stream_index)
         if any(float(side.get("rotation", 0)) != 0 for side in row.get("side_data_list", [])):
             raise ValueError("Neutral video clip does not map display rotation")
+        if row.get("sample_aspect_ratio") not in (None, "N/A", "0:1", "1:1"):
+            raise ValueError("Native video clip does not map non-square source pixels")
         self.end, self.exclusive = display_end(self.video, streams)
         first, stop = self.clock.frame_interval(project.fps)
         if first >= stop or stop > project.frame_count:
@@ -120,16 +205,18 @@ class VideoClipLayer:
         for n in (first, stop - 1):
             source_frame(self.video, self.clock.source_time(n, project.fps), self.end,
                          end_exclusive=self.exclusive)
-        self.bounds = (0, 0, project.width, project.height)
         self.reader = self.video.sequential_reader(ffmpeg=self.ffmpeg)
         self._last_index = None
         self._image = None
+        self._origin = None
+        self.bounds = None
         self.frame_report = None
         self.evidence = {"source": self.video.document(), "selection": "floor-presentation",
                          "clock": {k: cfg[k] for k in ("ticks_per_second", "timeline_start", "timeline_end",
                                                         "source_in", "source_out")},
                          "output_frame_interval": [first, stop], "display_end": str(self.end),
-                         "display_end_exclusive": self.exclusive}
+                         "display_end_exclusive": self.exclusive,
+                         "geometry": self.placement.document()}
 
     def before_draw(self, frame):
         """Release inactive decoders even if native layer pixels are cache hits."""
@@ -138,8 +225,11 @@ class VideoClipLayer:
                 try:
                     self.reader.reset()
                 finally:
-                    self._image.close()
+                    if self._image is not None:
+                        self._image.close()
                     self._image = None
+                    self._origin = None
+                    self.bounds = None
                     self._last_index = None
             self.frame_report = None
         else:
@@ -152,16 +242,20 @@ class VideoClipLayer:
         if index is None:
             return None
         if index != self._last_index:
-            with self.reader.read(index) as raw:
-                converted = raw.convert("RGBA")
+            with self.reader.read(index) as raw, raw.convert("RGBA") as converted:
+                sampled = self.placement.sample(converted, (self.project.width, self.project.height))
             if self._image is not None:
                 self._image.close()
-            self._image, self._last_index = converted, index
+            self._image, self._origin = sampled if sampled is not None else (None, None)
+            self.bounds = transformed_bounds(self._image, *self._origin) if self._image is not None else None
+            self._last_index = index
         else:
             self.reader.check_unchanged()
-        image.alpha_composite(self._image, (0, 0))
+        if self._image is not None:
+            image.alpha_composite(self._image, self._origin)
         self.frame_report = {"source_time": str(time), "source_frame": index,
-                             "source_pts": self.video.pts[index]}
+                             "source_pts": self.video.pts[index], "geometry": self.placement.document(),
+                             "visible_bounds": self.bounds}
         return self.bounds
 
     def close(self):
