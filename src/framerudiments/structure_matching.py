@@ -92,3 +92,52 @@ def structure_transport(cv2, first, second):
     fb=_smooth_field(cv2,reverse,size,width,height)
     return fa,fb,{"grid":list(size),"marginal_error":error,
                   "mean_transport_distance_analysis_px":float(np.sum(transport*np.sqrt(spatial))*max(width,height))}
+
+
+def structure_handoff(cv2, first, second, forward, reverse):
+    """Build one fixed, coarse-registered content-driven transition clock.
+
+    An unmatched contour should not be half-transparent for the entire morph.
+    Transform both geometries as before, but time the replacement locally around
+    their relative structural prominence in a shared midpoint coordinate system.
+    Coarse smoothing and a continuous moving front avoid independent tile fades.
+    """
+    height,width=first.shape
+    yy,xx=np.indices((height,width),dtype=np.float32)
+
+    def prominence(gray,field):
+        img=gray.astype(np.float32)/255
+        # Register into the shared intermediate geometry; no per-frame noise.
+        aligned=cv2.remap(img,xx-field[...,0]*.5,yy-field[...,1]*.5,
+                          cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
+        radius=max(1.,min(width,height)/48)
+        local=cv2.GaussianBlur(aligned,(0,0),radius)
+        broad=cv2.GaussianBlur(aligned,(0,0),radius*6)
+        contrast=np.abs(local-broad)
+        gx=cv2.Sobel(local,cv2.CV_32F,1,0)
+        gy=cv2.Sobel(local,cv2.CV_32F,0,1)
+        salience=cv2.GaussianBlur(contrast+.25*np.hypot(gx,gy),(0,0),radius*3)
+        return salience/max(float(np.percentile(salience,90)),1e-5)
+
+    a,b=prominence(first,forward),prominence(second,reverse)
+    # Advance the destination's distinctive structures first, delaying the loss
+    # of prominent source-only regions. The broad distance component connects
+    # the transition rather than revealing many independent small islands.
+    total=float(b.sum())
+    cx=float((b*xx).sum()/max(total,1e-6))
+    cy=float((b*yy).sum()/max(total,1e-6))
+    distance=np.hypot((xx-cx)/width,(yy-cy)/height)
+    score=distance+.22*(a-b)/(a+b+.15)
+    score=cv2.GaussianBlur(score,(0,0),max(1.,min(width,height)/18))
+    # A continuous normalization, not a per-pixel ranking, so adjacent clock
+    # samples remain smooth even in large near-uniform regions.
+    low,high=np.percentile(score,[3,97])
+    if high-low<1e-6:
+        return np.full_like(score,.5)
+    return (.16+.68*np.clip((score-low)/(high-low),0,1)).astype(np.float32)
+
+
+def handoff_weight(clocks, progress):
+    """Monotone C1 temporal weight, exact endpoints, narrow local blend band."""
+    p=np.clip((progress-clocks+.115)/.23,0,1)
+    return p*p*(3-2*p)

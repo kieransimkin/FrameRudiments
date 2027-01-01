@@ -28,12 +28,15 @@ matches saliency mass on a bounded 12-by-12 (aspect-adjusted) grid using
 spatially regularised entropic transport, and derives both warp fields from the
 same transport. Edge-anchored displacement and a bounded spatial derivative
 keep the motion continuous and prevent foldovers. Original endpoint images
-are preserved exactly; the warped full-resolution textures blend with a
-uniform temporal weight instead of patch-shaped local fades.
+are preserved exactly; the warped full-resolution textures follow a
+coarse, content-driven handoff clock. Prominent destination contours enter
+earlier and source-only structure remains intact longer; a narrow, smooth
+local temporal band replaces the full-frame simultaneous fade. The fixed
+midpoint-registered clock is monotone and independent of render order.
 
 The receipt distinguishes `coarse-structure-transport` from verified dense
 local flow, preserves the genuine local-flow confidence, and records transport
-grid, marginal error and mean correspondence distance. A structureless image
+grid, marginal error, mean correspondence distance, and midpoint blended fraction. A structureless image
 cannot supply landmarks, so it does not receive an invented transport. The
 unrelated-structures CI gallery demonstrates this automatically selected path.
 This is **visual structure matching**, not recognition of semantic objects or

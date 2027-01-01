@@ -171,7 +171,7 @@ def test_compound_retime_propagates_optical_flow_default(tmp_path):
 
 
 def test_unrelated_opaque_structures_use_bounded_transport():
-    from framerudiments.structure_matching import structure_transport
+    from framerudiments.structure_matching import structure_transport,handoff_weight
     import cv2
     a=Image.new("RGBA",(240,180),"#061526")
     b=Image.new("RGBA",(240,180),"#363014")
@@ -192,6 +192,16 @@ def test_unrelated_opaque_structures_use_bounded_transport():
         assert report["local_flow_valid_fraction"]<.20
         assert report["structure_matching"]["grid"]==[12,9]
         assert report["structure_matching"]["marginal_error"]<1e-4
+        assert report["structure_matching"]["handoff"]=="coarse-registered-structure-clock"
+        assert report["structure_matching"]["midpoint_blended_fraction"]<.55
+        clocks=plan.handoff_clock
+        before=handoff_weight(clocks,0)
+        assert not before.any()
+        for progress in np.linspace(.01,1,100):
+            current=handoff_weight(clocks,progress)
+            assert np.all(current>=before)
+            before=current
+        assert np.all(before==1)
         for field in (plan.field_a,plan.field_b):
             assert np.linalg.norm(field,axis=2).max()>4
             assert not field[[0,-1]].any() and not field[:,[0,-1]].any()

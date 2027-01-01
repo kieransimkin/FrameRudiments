@@ -135,7 +135,7 @@ def render_gallery(output,ffmpeg="ffmpeg",ffprobe="ffprobe",*,unrelated=False):
               "bpm":BPM,"transition_beats":4,"fps":FPS,"frame_count":FRAMES,"flow":info,"midpoint":middle,
               "edge_continuity":continuity,"video_sha256":hashlib.sha256(video.read_bytes()).hexdigest(),"audio":False}
     if unrelated:
-        if info["method"]!="coarse-structure-transport" or middle["mean_absolute_difference_from_crossfade"]<=2:
+        if info["method"]!="coarse-structure-transport" or middle["mean_absolute_difference_from_crossfade"]<=2 or info["structure_matching"]["midpoint_blended_fraction"]>=.55:
             raise ValueError("Unrelated structures must invoke a nontrivial coarse transport")
     else:
         for label in ("yellow","cyan"):
@@ -151,7 +151,7 @@ def render_gallery(output,ffmpeg="ffmpeg",ffprobe="ffprobe",*,unrelated=False):
         page=output/"index.html"
         page.write_text(page.read_text(encoding="utf-8").replace(
             "Two independent geometric landmarks move in different directions. Compare a conventional crossfade to bidirectional checked optical flow.",
-            "Unrelated line and rounded structures are registered by coarse saliency transport. Textures with no geometric correspondence still blend."
+            "Unrelated line and rounded structures are registered by coarse saliency transport and replaced through a continuous content-driven handoff. Unmatched details only blend within the moving front."
         ).replace("Measured midpoint landmarks","Measured difference from crossfade").replace('<a href="unrelated/">Unrelated structures demo</a> · ',''),encoding="utf-8")
     return evidence
 

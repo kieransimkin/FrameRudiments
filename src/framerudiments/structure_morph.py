@@ -74,6 +74,7 @@ class StructureMorph:
         self.scene_cut=False
         self.insufficient_grid=False
         self.structure_match=None
+        self.handoff_clock=None
         self.local_flow_fraction=None
         if self.ba is None or self.bb is None:
             # A transparent counterpart has no legitimate visual correspondence.
@@ -119,13 +120,18 @@ class StructureMorph:
                 # Explicit morphs can use artistic coarse structure correspondence
                 # when dense same-surface matching fails. Never apply it to video
                 # retiming or transparent silhouettes, where genuine motion matters.
-                from .structure_matching import MIN_LOCAL_FLOW_FRACTION,structure_transport
+                from .structure_matching import MIN_LOCAL_FLOW_FRACTION,structure_transport,structure_handoff
                 if (not scene_cut_guard and self.local_flow_fraction<MIN_LOCAL_FLOW_FRACTION
                         and aa.getchannel("A").getextrema()==(255,255)
                         and bb.getchannel("A").getextrema()==(255,255)):
                     coarse=structure_transport(cv2,first,second)
                     if coarse is not None:
                         self.field_a,self.field_b,self.structure_match=coarse
+                        self.handoff_clock=structure_handoff(cv2,first,second,self.field_a,self.field_b)
+                        from .structure_matching import handoff_weight
+                        middle=handoff_weight(self.handoff_clock,.5)
+                        self.structure_match["handoff"]="coarse-registered-structure-clock"
+                        self.structure_match["midpoint_blended_fraction"]=float(((middle>.05)&(middle<.95)).mean())
                         # Keep the original local confidence diagnostic.
                         # The soft transport itself is not verified pixel flow.
                 # Video interpolation (not explicit morph transitions) must
@@ -200,10 +206,14 @@ class StructureMorph:
             # Suppress unreliable correspondences but retain a bounded
             # fallback blend if both endpoints are disoccluded/unmatched.
             if self.structure_match is not None:
-                # Spatially uniform alpha avoids patches double-fading when
-                # coarse structures lack verified fine correspondence.
-                wa=np.full_like(ac,1-p)
-                wb=np.full_like(bc,p)
+                from .structure_matching import handoff_weight
+                sw,sh=self.analysis_size
+                mx=np.broadcast_to((xx+.5)*sw/w-.5,(end-y,w)).copy()
+                my=np.broadcast_to((yy+.5)*sh/h-.5,(end-y,w)).copy()
+                clocks=self.cv2.remap(self.handoff_clock,mx,my,self.cv2.INTER_LINEAR,
+                                     borderMode=self.cv2.BORDER_REPLICATE)
+                wb=handoff_weight(clocks,p)
+                wa=1-wb
             else:
                 wa=(1-p)*(.25+.75*ac)
                 wb=p*(.25+.75*bc)
