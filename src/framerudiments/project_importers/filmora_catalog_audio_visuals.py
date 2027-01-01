@@ -49,11 +49,17 @@ IDENTITIES={
 }
 
 
+EXPLICIT_GEOMETRY_IDENTITIES={
+    "Audio Visualization 26":("Data/Audio Visualization 26.conf","1F394AF9-7E87-4A84-B200-BFB04EB8FFBE"),
+    "Audio Visualization 29":("Data/Audio Visualization 29.conf","388D5958-5F28-40FD-B6F3-2A71F13FA79C"),
+    "Audio Visualizer Color3":("Data/Audio Visualizer Color3.conf","E8AF9819-E4EA-4A36-8C44-1D82EF0FD94C"),
+}
+
 SUBJECT_IDENTITIES = {'Audio Visualization Human Segment Curve 3d': ('Data/Audio Visualization Human Segment Curve 3d.conf', 'DF473B1F-DF93-4629-85A2-834F968266FE'), 'Audio Visualization Human Segment Halo 2d': ('Data/Audio Visualization Human Segment Halo 2d.conf', '2275DC1A-064F-4243-87A6-104F9334AE7A'), 'Audio Visualization Human Segment Halo 3d': ('Data/Audio Visualization Human Segment Halo 3d.conf', '4A9F80AF-14BA-4361-B435-D801CBA6BA45'), 'Audio Visualization Human Segment Pub Style': ('Data/Audio Visualization Human Segment Pub Style.conf', 'F740C183-1F8E-4EAC-AFFF-D96D284593B8'), 'Audio Visualization Human Segment Spectrum 3d': ('Data/Audio Visualization Human Segment Spectrum 3d.conf', '9B9C573E-3838-4171-8AC4-27CDD5895352'), 'Audio Visualization Mask Spectrum': ('Data/Audio Visualization Mask Spectrum.conf', '423CF875-9C59-4FBD-8BA2-83A305AF0228')}
 
 def inspect_audio_visual(folder,name):
     try:
-        rel,guid=(IDENTITIES | SUBJECT_IDENTITIES)[name]
+        rel,guid=(IDENTITIES | SUBJECT_IDENTITIES | EXPLICIT_GEOMETRY_IDENTITIES)[name]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -65,7 +71,9 @@ def inspect_audio_visual(folder,name):
         d={p["NAME"]:p["DEFAULT"] for p in doc["PARAMS"] if isinstance(p,dict) and "DEFAULT" in p}
         # The installed geometry count fields distinguish the native comparison
         # families. Unknown enum meanings are not evidence of exact output.
-        if name in SUBJECT_IDENTITIES:
+        if name in EXPLICIT_GEOMETRY_IDENTITIES:
+            layout,count="explicit-geometry",None
+        elif name in SUBJECT_IDENTITIES:
             layout,count="subject-contour",d.get("step_num",8)
         elif "step_num" in d:
             layout,count="radial",d["step_num"]
@@ -78,10 +86,12 @@ def inspect_audio_visual(folder,name):
                      3:("line","pulse_count"),4:("dots","circle_column_count"),5:("bars","rectangle_column_count")}
             layout,key=choices[d["geometry_type"]]
             count=d[key]
-        if type(count) is not int or not 1<=count<=1024:
+        if layout!="explicit-geometry" and (type(count) is not int or not 1<=count<=1024):
             return None
         return {"kind":"audio-visual-band-comparison","guid":guid,"descriptor_sha256":sha256(raw).hexdigest(),
                 "layout":layout,"requested_band_count":count,
+                **({"comparison_scope":"explicit-native-geometry", "source_requirement":"explicit layout and display count"}
+                   if name in EXPLICIT_GEOMETRY_IDENTITIES else {}),
                 **({"comparison_scope":"2d-matte-contour-bands",
                     "authored_count": "step_num" in d, "source_requirement":"explicit foreground matte"}
                    if name in SUBJECT_IDENTITIES else {}),"defaults":{k:d[k] for k in (
@@ -89,12 +99,12 @@ def inspect_audio_visual(folder,name):
                     "alpha","intensity","single_color","color","use_gradient_color","gradient_color",
                     "position_x","position_y","scale_x","scale_y","rotate_z","stroke_width","width","radius",
                     "direction","audio_mirror","scale","offset_x","offset_y","gap_degree","inclination_degree_x",
-                    "inclination_degree_z","compress_ratio","audio_type","dark_enabled") if k in d}}
+                    "inclination_degree_z","compress_ratio","audio_type","dark_enabled","color1","color2") if k in d}}
     except (KeyError,OSError,ValueError,TypeError,AttributeError):
         return None
 
 
-def visual_plan(row,*,install_root,rate,channels,canvas,source_matte=False):
+def visual_plan(row,*,install_root,rate,channels,canvas,source_matte=False,visual_controls=None):
     recipe=row["audio_visual_recipe"]
     if inspect_audio_visual(_within(install_root,row["location"]),row["name"])!=recipe:
         raise ValueError("Installed audio visual descriptor changed since catalogue audit")
@@ -102,6 +112,21 @@ def visual_plan(row,*,install_root,rate,channels,canvas,source_matte=False):
         raise ValueError("Band comparison requires bounded rate and mono/stereo channels")
     if not isinstance(canvas,(tuple,list)) or len(canvas)!=2 or any(type(x) is not int or not 32<=x<=7680 for x in canvas):
         raise ValueError("Band comparison requires bounded canvas")
+    if recipe["layout"]=="explicit-geometry":
+        controls={} if visual_controls is None else visual_controls
+        if not isinstance(controls,dict) or set(controls)-{"layout","display_count","line_width_px"}:
+            raise ValueError("Unknown explicit audio geometry control")
+        layout,count=controls.get("layout"),controls.get("display_count")
+        if layout not in ("bars","dots","line","radial","ring","radial-dots") or type(count) is not int or not 2<=count<=256:
+            raise ValueError("Explicit layout and display_count required for this installed audio descriptor")
+        # Geometry/count are supplied by the author; never silently infer them
+        # from a missing or undocumented vendor selector.
+        recipe={**recipe,"layout":layout,"requested_band_count":count}
+        explicit=True
+    else:
+        if visual_controls is not None:
+            raise ValueError("Existing audio reference uses observed descriptor controls")
+        explicit=False
     subject=recipe["layout"]=="subject-contour"
     if subject and not source_matte:
         raise ValueError("Explicit source matte required for subject contour audio visual")
@@ -172,13 +197,22 @@ def visual_plan(row,*,install_root,rate,channels,canvas,source_matte=False):
     cx,cy=w*float(d.get("position_x",50))/100,h*float(d.get("position_y",50))/100
     left=max(0,min(w-bw,round(cx-bw/2)))
     top=max(0,min(h-bh,round(cy-bh/2)))
+    width=d.get("stroke_width",2)
+    if explicit:
+        # Width <1 is an explicitly labeled native fraction of minimum
+        # canvas dimension; the author can choose exact native pixels.
+        width=d.get("width",2)
+        width=controls.get("line_width_px",max(1,round(width*min(canvas))) if 0<width<1 else round(width))
+        if type(width) is not int or not 1<=width<=24:
+            raise ValueError("Explicit native line width must be 1..24 pixels")
     layer={"id":"filmora-audio-visual","type":"rudiment","renderer":"graph-band-display",
            "bounds":[left,top,left+bw,top+bh],"motion":{"kind":"audio-graph-bands","ports":ports},
            "opacity":float(d.get("alpha",100))/100,
            "style":{"layout":recipe["layout"],"colours":colours,"padding":2,
                     "intensity":float(d.get("intensity",1)),"display_count":display_count,"minimum":float(d["audio_min"]),
-                    "maximum":float(d["audio_max"]),"line_width":min(24,max(1,round(d.get("stroke_width",2))))}}
+                    "maximum":float(d["audio_max"]),"line_width":min(24,max(1,round(width)))}}
     return {"kind":"native-audio-graph-band-visual","audio_effect_graph":audio,"rudiment_layer":layer,
             "band_layout":bands,"requested_band_count":recipe["requested_band_count"],
             "rendered_band_count":count,"display_element_count":display_count,"analysis":"causal approximate Biquad filter bands; not FFT",
-            "output_parity":"unverified"}
+            "output_parity":"unverified",
+            **({"comparison_scope":"explicit native geometry; vendor projection, compression and dark mode unverified"} if explicit else {})}
