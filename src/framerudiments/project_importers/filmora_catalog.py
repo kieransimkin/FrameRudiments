@@ -18,6 +18,7 @@ import uuid
 BUILTIN_GROUPS = {
     "video-transition": "resources/wfx_effect/Transition",
     "video-effect": "resources/wfx_effect/nle_default",
+    "nested-video-effect": "resources/wfx_effect/nle_default/BaseFilter",
     "core-effect": "resources/wfx_effect/desc_core",
     "service-effect": "resources/wfx_effect/desc_service",
     "effect-plugin": "resources/wfx_effect/plugin",
@@ -211,7 +212,7 @@ def _builtin_groups(app_root):
                 continue
             if kind in ("clip-motion","pan-zoom") and (not item.is_file() or item.suffix.lower()!=".conf"):
                 continue
-            if kind in ("animation-new","animation-keyframe") and not item.is_dir():
+            if kind in ("animation-new","animation-keyframe","nested-video-effect") and not item.is_dir():
                 continue
             key=f"builtin:{kind}:{item.stem if item.is_file() else item.name}"
             record={"key":key,"kind":kind,"name":item.stem if item.is_file() else item.name,
@@ -255,6 +256,29 @@ def _builtin_groups(app_root):
                     record["descriptors"].append(safe)
                 except (OSError,ValueError,TypeError):
                     record["descriptors"].append({"name":config.name,"unparsed":True})
+            if kind=="nested-video-effect" and item.is_dir():
+                configs=sorted([*item.glob("*.conf"),*(item/"Data").glob("*.conf")])
+                record["nested_descriptors"]=[]
+                for config in configs:
+                    try:
+                        if config.is_symlink() or not 0<config.stat().st_size<=MAX_METADATA:
+                            continue
+                        obj=_json_file(config)
+                        guid=obj.get("GUID")
+                        record["nested_descriptors"].append({"name":config.relative_to(item).as_posix(),
+                            "sha256":sha256(config.read_bytes()).hexdigest(),"guid":str(uuid.UUID(guid))})
+                    except (OSError,ValueError,TypeError,AttributeError):
+                        pass
+                from .filmora_catalog_nested import inspect_nested
+                recipe=inspect_nested(item,record["name"])
+                if recipe is not None:
+                    record["nested_recipe"]=recipe
+            if kind in ("default-transition","mask-preset"):
+                from .filmora_catalog_presets import inspect_default_transition,inspect_mask_preset
+                inspect=inspect_default_transition if kind=="default-transition" else inspect_mask_preset
+                recipe=inspect(item,record["name"])
+                if recipe is not None:
+                    record["preset_recipe"]=recipe
             if kind=="video-effect" and item.is_dir():
                 from .filmora_catalog_lut import inspect_builtin_lut
                 recipe=inspect_builtin_lut(item,record["name"])
@@ -426,6 +450,14 @@ def annotate_native_comparisons(report):
               and identity in SHADER_MOTION_COMPARISONS):
             row.update(native_status="native-comparison",native_kind="shader-motion-optical",
                        native_style=SHADER_MOTION_COMPARISONS[identity],wfp_binding="not-observed",output_parity="unverified")
+        elif row.get("nested_recipe"):
+            row.update(native_status="requires-local-nested-descriptor",native_kind="nested-graph-recipe",
+                       wfp_binding="not-observed",output_parity="unverified")
+        elif row.get("preset_recipe"):
+            row.update(native_status="requires-local-preset-descriptor",native_kind="preset-graph-recipe",
+                       wfp_binding="not-observed",output_parity="unverified")
+        elif row["kind"]=="video-effect" and row["name"]=="BaseFilter" and row["availability"]=="installed-builtin":
+            row.update(native_status="inventory-container",native_kind="nested-effect-container",wfp_binding="not-observed")
         elif row.get("control_recipe"):
             row.update(native_status="requires-local-control-descriptor",native_kind="control-graph-recipe",
                        wfp_binding="not-observed",output_parity="unverified")
@@ -449,6 +481,9 @@ def annotate_native_comparisons(report):
             else:
                 row.update(native_status="native-comparison",native_kind="optical-chain",native_chain=list(modes))
             row.update(wfp_binding="not-observed",output_parity="unverified")
+        elif row["kind"]=="video-merge" and row["name"]=="MaskBlend" and row["availability"]=="installed-builtin":
+            if any(d.get("guid")=="9ae1a39b-cf3c-4f62-8eb7-e1b5925a2be7" for d in row["descriptors"]):
+                row.update(native_status="requires-mask-input",native_kind="matte",wfp_binding="not-observed")
         elif row["kind"]=="video-transition" and row["availability"]=="installed-builtin":
             # Confirm exact descriptor GUID where registered. Missing GUID
             # remains a separately labelled name-based direct preview.
@@ -490,11 +525,26 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
                           duration_seconds=None,start_beat=0,canvas=(1920,1080),audio_channels=2,bpm=None,visual_controls=None):
     """Generate a native EffectGraph, not a separate execution system."""
     candidates=[row for row in report.get("entries",[]) if row.get("key")==key]
-    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference","requires-local-visual-descriptor","requires-local-control-descriptor"):
+    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference","requires-local-visual-descriptor","requires-local-control-descriptor","requires-local-preset-descriptor","requires-mask-input","requires-local-nested-descriptor"):
         raise ValueError("No asset-independent native catalogue comparison is registered")
     row=candidates[0]
     if type(progress) not in (int,float) or not 0<=progress<=1:
         raise ValueError("Native catalogue preview progress must be in [0,1]")
+    if row.get("native_status")=="requires-local-nested-descriptor":
+        from .filmora_catalog_nested import nested_graph
+        return nested_graph(row,progress,install_root=install_root,canvas=canvas)
+    if row.get("native_status")=="requires-local-preset-descriptor":
+        if visual_controls is not None:
+            raise ValueError("Selected preset uses its observed native defaults")
+        from .filmora_catalog_presets import preset_graph
+        return preset_graph(row,progress,install_root=install_root,source_matte=source_matte)
+    if row.get("native_status")=="requires-mask-input":
+        if not source_matte:
+            raise ValueError("Explicit source matte required for mask transition")
+        return {"nodes":[{"id":"a","type":"source"},{"id":"b","type":"source"},
+                         {"id":"source-matte","type":"source"},
+                         {"id":"result","type":"transition","inputs":["a","b","source-matte"],
+                          "transition_style":"matte","matte_channel":"luminance","progress":progress}],"output":"result"}
     if row.get("native_status")=="requires-local-control-descriptor":
         from .filmora_catalog_controls import control_graph
         return control_graph(row,install_root=install_root,source_matte=source_matte,canvas=canvas,controls=visual_controls)

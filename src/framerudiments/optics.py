@@ -147,7 +147,7 @@ MODES = {
     "clone_fan": "amount size",
 }
 JOINS = optical_studio.JOINS | set(
-    "dip_black soft_dissolve rise_dissolve blur_dissolve signal_crack sfx_rgb_glitch dispersion shockwave glass_pan petal star_iris exposure_zoom colour_burn colour_cool warp_mix parallax_left energy_burst".split()
+    "dip_black dip_white soft_dissolve rise_dissolve blur_dissolve signal_crack sfx_rgb_glitch dispersion shockwave glass_pan petal star_iris exposure_zoom colour_burn colour_cool warp_mix parallax_left energy_burst".split()
 )
 
 
@@ -592,10 +592,11 @@ def join(left, right, style, p):
 
     if style in optical_studio.JOINS:
         return optical_studio.join(left, right, style, p)
-    if style == "dip_black":
+    if style in ("dip_black", "dip_white"):
+        shade = 255 if style == "dip_white" else 0
         return Image.blend(
             (left if p < 0.5 else right).convert("RGBa"),
-            Image.new("RGBa", left.size, (0, 0, 0, 255)),
+            Image.new("RGBa", left.size, (shade, shade, shade, 255)),
             1 - abs(2 * p - 1),
         ).convert("RGBA")
     if style == "soft_dissolve":
