@@ -4,6 +4,7 @@ import math
 from PIL import Image, ImageFilter, ImageChops
 from .io import number
 from . import optical_studio
+from .color_correction import BAND_CONTROLS
 
 DEFAULTS = dict(
     amount=0.5,
@@ -34,6 +35,7 @@ DEFAULTS = dict(
     white_level=0,
     black_level=0,
 )
+DEFAULTS.update(dict.fromkeys(BAND_CONTROLS, 0))
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))
 BOUNDS.update(
     angle=(-3600, 3600),
@@ -59,6 +61,7 @@ BOUNDS.update(
     white_level=(-1, 1),
     black_level=(-1, 1),
 )
+BOUNDS.update(BAND_CONTROLS)
 FIELDS = {"optic", "optic_keys", "optic_easing", *("optic_" + k for k in DEFAULTS)}
 MODES = {
     **optical_studio.MODES,

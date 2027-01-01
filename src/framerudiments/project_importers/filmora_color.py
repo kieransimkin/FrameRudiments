@@ -3,10 +3,12 @@ import math
 import re
 
 from .filmora_basic import GUID, _digest, _guid, _userdata
-from ..color_correction import validate_color_correction
+from ..color_correction import HUE_BANDS, validate_color_correction
 
 ADJUST_ID = "662E16ED-4524-4D13-AAE9-11DBA0C63E17"
 PROFILE = "global-sdr-controls"
+SELECTIVE_PROFILE = "selective-hsl-sdr-controls"
+PROFILES = (PROFILE, SELECTIVE_PROFILE)
 FLAGS = {"bEnableNewHSL": 2, "bEnableNewColor": 1, "bEnableNewLight": 1,
          "bEnableColor": 1, "bEnableWB": 1, "bEnableLight": 1, "bEnableLUT": 1,
          "bEnableHSL": 1, "bEnableVignette": 1, "bEnableAutoColor": 1}
@@ -18,7 +20,15 @@ SLIDERS = {"u_contrast":"contrast", "u_saturation":"saturation", "u_exposure":"e
            "u_whiteLevel":"white_level", "u_blackLevel":"black_level"}
 
 
-def color_candidate(effect):
+SELECTIVE_SLIDERS = {f"{band.capitalize()}_{suffix}": f"{band}_{control}"
+                     for band in HUE_BANDS
+                     for suffix,control in (("hueVal","hue"),("satVal","saturation"),("brightnessVal","lightness"))}
+
+
+def color_candidate(effect, *, profile=PROFILE):
+    if profile not in PROFILES:
+        raise ValueError("Unknown Filmora color candidate profile")
+    slider_map = SLIDERS if profile == PROFILE else {**SLIDERS, **SELECTIVE_SLIDERS}
     allowed = {"display", "id", "type", "thisUId", "placeholder", "placeholderStatus",
                "paramList", "paramMapList", "userData"}
     if (not isinstance(effect, dict) or set(effect) - allowed or effect.get("id") != ADJUST_ID
@@ -33,7 +43,7 @@ def color_candidate(effect):
             or data.get(36878,b"0\0") != b"0\0" or (36878 in data and 130 not in data)):
         raise ValueError("Unknown Filmora color userdata")
     rows = effect.get("paramList")
-    if not isinstance(rows, list) or not 1 <= len(rows) <= len(FLAGS)+len(SLIDERS):
+    if not isinstance(rows, list) or not 1 <= len(rows) <= len(FLAGS)+len(slider_map):
         raise ValueError("Unknown or selective Filmora color parameters")
     flags, sliders = {}, {}
     for row in rows:
@@ -49,7 +59,7 @@ def color_candidate(effect):
             if data["paramType"] != 5 or type(value) is not int or value != FLAGS[name]:
                 raise ValueError("Unknown Filmora color feature flag")
             flags[name] = value
-        elif name in SLIDERS:
+        elif name in slider_map:
             if (data["paramType"] != 3 or type(value) not in (int,float)
                     or not math.isfinite(value) or not -100 <= value <= 100):
                 raise ValueError("Filmora color slider outside observed range")
@@ -58,6 +68,6 @@ def color_candidate(effect):
             raise ValueError("Unmapped selective or unknown Filmora color parameter")
     if not REQUIRED_FLAGS <= flags.keys():
         raise ValueError("Missing observed Filmora color flags")
-    native = validate_color_correction({SLIDERS[name]:value/100 for name,value in sliders.items()})
-    return {"profile":PROFILE, "payload_sha256":_digest(effect), "raw_flags":flags,
+    native = validate_color_correction({slider_map[name]:value/100 for name,value in sliders.items()})
+    return {"profile":profile, "payload_sha256":_digest(effect), "raw_flags":flags,
             "raw_sliders":sliders, "native":native, "status":"explicit-sdr-color-candidate-editor-parity-unverified"}

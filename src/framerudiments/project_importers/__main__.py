@@ -42,8 +42,8 @@ def main(argv=None):
             cmd.add_argument("--frame", type=int, required=True)
         if name == "convert":
             from .filmora_chroma import PROFILES as CHROMA_PROFILES
-            from .filmora_color import PROFILE as COLOR_PROFILE
-            cmd.add_argument("--color-profile", choices=(COLOR_PROFILE,),
+            from .filmora_color import PROFILES as COLOR_PROFILES
+            cmd.add_argument("--color-profile", choices=COLOR_PROFILES,
                              help="Explicit Filmora global SDR correction candidate")
             from .filmora_transform import PROFILE
             cmd.add_argument("--chroma-profile", choices=CHROMA_PROFILES,

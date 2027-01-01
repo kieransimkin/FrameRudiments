@@ -838,3 +838,14 @@ bounded SDR correction is available as an `optical` graph node with
 `optic: color_correction` and prefixed controls (e.g. `optic_brightness`).
 Native graph amount/mix modulate correction strength and graph timing
 can animate the controls. Legacy optical grade remains unchanged.
+
+Selective HSL controls use the same native `color_correction` operator:
+red, orange, yellow, green, aqua, blue, purple and magenta each have
+`_hue`, `_saturation` and `_lightness` suffixes, signed -1..1.
+The hue centres are 0,30,60,120,180,240,270,300 degrees and interpolation
+is circular smoothstep between neighbours. Hue shifts by up to 60 degrees;
+saturation/lightness interpolate toward 0 or 1. The first 5% of HSL
+saturation fades the correction to protect grayscale/noisy near-neutrals.
+Selective correction follows global correction and preserves source alpha.
+Use `optic_red_hue` etc. in the same native optical graph mode for
+animated or static authoring, or `red_hue` in clip source correction.

@@ -528,6 +528,21 @@ the global candidate, with eight and four complete Basic-chain
 candidates, respectively. Other effects, source and timing constraints
 may still block full conversion. No original-editor parity is asserted.
 
+### Selective HSL colour bands
+
+The distinct `--color-profile selective-hsl-sdr-controls` extends the
+global profile with all eight observed static colour bands. Each hue,
+saturation and brightness slider is normalized by 100 into the native
+hue, saturation and lightness control. Native hue selection is smooth
+circular interpolation and hue shifts at most 60 degrees; these are
+explicit hypotheses rather than Filmora shader equivalence. Original raw
+values and payload identity are recorded. All 30 and 55/56 actual
+AdjustColor payloads now pass a static colour candidate, including
+22 selective payloads; one animated colour payload is still blocked.
+Other effects and nested timelines remain unmapped. Neutral grays and
+source alpha are protected, and the existing graph clock can animate
+the native controls independently.
+
 ## Sources and limits
 
 - Wondershare, [Create New Filmora Project](https://filmora.wondershare.com/guide/create-a-project.html):

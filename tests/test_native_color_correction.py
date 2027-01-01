@@ -30,3 +30,42 @@ def test_native_optical_color_correction_reuses_exact_source_operator():
 def test_native_color_boundaries(config):
     with pytest.raises(ValueError):
         validate_color_correction(config)
+
+
+def test_selective_hsl_native_primaries_and_neutrals():
+    with Image.new("RGBA",(5,1)) as image:
+        image.putdata([(255,0,0,200),(0,255,0,190),(0,0,255,170),(128,128,128,127),(0,0,0,0)])
+        with color_correction(image,{"red_hue":1,"blue_saturation":-1,"green_lightness":-1}) as result:
+            assert [result.getpixel((i,0)) for i in range(5)] == [(255,255,0,200),(0,0,0,190),(128,128,128,170),
+                                              (128,128,128,127),(0,0,0,0)]
+        with color_correction(image,{"red_hue":1},mix=.5) as mixed:
+            assert mixed.getpixel((0,0)) == (255,128,0,200)
+
+
+def test_hue_band_wrap_and_smooth_interpolation():
+    import colorsys
+    import numpy as np
+    from framerudiments.color_correction import selective_hsl
+
+    hues = (359.99, 0.01, 15, 30, 45, 60)
+    rgb = np.array([[colorsys.hls_to_rgb(h/360,.5,1) for h in hues]],dtype=np.float32)
+    adjusted = selective_hsl(rgb,{"red_hue":1})
+    actual = [colorsys.rgb_to_hls(*px)[0]*360 for px in adjusted[0]]
+    assert abs(actual[0]-actual[1]) < .03
+    assert actual[2] == pytest.approx(45,abs=.001)
+    assert actual[3] == pytest.approx(30,abs=.001)
+    assert actual[4] == pytest.approx(45,abs=.001)
+    assert actual[5] == pytest.approx(60,abs=.001)
+
+
+def test_native_graph_exposes_and_applies_selective_hsl():
+    graph = EffectGraph({"nodes":[{"id":"s","type":"source"},{"id":"c","type":"optical","inputs":["s"],
+                                     "optic":"color_correction","optic_amount":1,
+                                     "optic_magenta_hue":-.5}],"output":"c"})
+    rows=graph.control_descriptors("c")
+    assert rows["optic_magenta_hue"]["range"] == [-1,1]
+    assert rows["optic_aqua_lightness"]["default"] == 0
+    with Image.new("RGBA",(32,32),(255,0,255,127)) as image:
+        with graph.render({"s":image}) as result, color_correction(image,{"magenta_hue":-.5}) as native:
+            assert result.tobytes() == native.tobytes()
+            assert native.getpixel((0,0)) == (128,0,255,127)

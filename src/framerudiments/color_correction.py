@@ -9,6 +9,11 @@ CONTROLS = {name: (-1, 1) for name in (
     "brightness", "contrast", "saturation", "warmth", "tint", "vibrance",
     "highlights", "shadows", "white_level", "black_level")}
 CONTROLS["exposure"] = (-3, 3)
+HUE_BANDS = {"red": 0, "orange": 30, "yellow": 60, "green": 120,
+             "aqua": 180, "blue": 240, "purple": 270, "magenta": 300}
+BAND_CONTROLS = {f"{band}_{control}": (-1, 1) for band in HUE_BANDS
+                 for control in ("hue", "saturation", "lightness")}
+CONTROLS.update(BAND_CONTROLS)
 ROWS = 128
 
 
@@ -20,6 +25,51 @@ def validate_color_correction(config):
         if type(value) not in (int, float) or not isfinite(value) or not lo <= value <= hi:
             raise ValueError(f"Invalid native color correction {name}")
     return config.copy()
+
+
+def selective_hsl(rgb, config):
+    """Smooth circular band interpolation in straight sRGB HSL coordinates."""
+    import numpy as np
+
+    high, low = np.max(rgb, axis=-1), np.min(rgb, axis=-1)
+    delta = high-low
+    lightness = (high+low)*.5
+    sat_den = 1-np.abs(2*lightness-1)
+    sat = np.divide(delta, sat_den, out=np.zeros_like(delta), where=sat_den>1e-7)
+    sat = np.clip(sat, 0, 1)
+    r,g,b = np.moveaxis(rgb,-1,0)
+    safe = np.where(delta>1e-7, delta, 1)
+    hue = np.where(high == r, (g-b)/safe, np.where(high == g, (b-r)/safe+2, (r-g)/safe+4))
+    hue = np.mod(hue*60,360)
+    centers = np.array([*HUE_BANDS.values(),360], dtype=np.float32)
+    index = np.clip(np.searchsorted(centers, hue, side="right")-1, 0, len(HUE_BANDS)-1)
+    u = (hue-centers[index])/(centers[index+1]-centers[index])
+    u = u*u*(3-2*u)
+    # Desaturated pixels have no stable hue. Fade corrections in over the
+    # first five percent of HSL saturation; exact neutrals stay unchanged.
+    gate = np.clip(sat/.05,0,1)
+
+    def adjustment(control):
+        vals = [config.get(f"{band}_{control}",0) for band in HUE_BANDS]
+        table = np.asarray([*vals, vals[0]], dtype=np.float32)
+        return (table[index]*(1-u)+table[index+1]*u)*gate
+
+    shift = adjustment("hue")
+    sat_adj = adjustment("saturation")
+    light_adj = adjustment("lightness")
+    changed = (shift != 0) | (sat_adj != 0) | (light_adj != 0)
+    hue = np.mod(hue+60*shift,360)
+    sat = np.clip(sat*(1-np.abs(sat_adj))+np.maximum(0,sat_adj),0,1)
+    lightness = np.clip(lightness*(1-np.abs(light_adj))+np.maximum(0,light_adj),0,1)
+    c = (1-np.abs(2*lightness-1))*sat
+    x = c*(1-np.abs(np.mod(hue/60,2)-1))
+    m = lightness-c*.5
+    z = np.zeros_like(c)
+    sector = np.floor(hue/60).astype(np.int8)
+    channels = [np.select([sector==k for k in range(6)], options, default=0)+m
+                for options in ((c,x,z,z,x,c),(x,c,c,x,z,z),(z,z,x,c,c,x))]
+    out = np.stack(channels,axis=-1)
+    return np.where(changed[...,None], np.clip(out,0,1), rgb)
 
 
 def color_correction(image, config, *, mix=1):
@@ -41,6 +91,7 @@ def color_correction(image, config, *, mix=1):
     def val(name):
         return config.get(name, 0)
 
+    selective = any(config.get(k,0) for k in BAND_CONTROLS)
     result = Image.new("RGBA", image.size)
     try:
         for y in range(0, image.height, ROWS):
@@ -67,6 +118,8 @@ def color_correction(image, config, *, mix=1):
             saturation = np.maximum(0, 1+val("saturation")+val("vibrance")*(1-chroma))
             rgb = luma + (rgb-luma)*saturation
             rgb = np.clip(rgb, 0, 1)
+            if selective:
+                rgb = selective_hsl(rgb, config)
             raw[..., :3] = np.rint((original*(1-mix)+rgb*mix)*255).astype(np.uint8)
             with Image.fromarray(raw) as corrected:
                 result.paste(corrected, (0,y))
