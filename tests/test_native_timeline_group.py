@@ -74,13 +74,27 @@ def test_nested_group_opacity_after_child_composition(tmp_path):
         comp.close()
 
 
-@pytest.mark.parametrize("change",[{"source_out":90},{"source_size":[9999,32]},{"blend_mode":"multiply"},
+@pytest.mark.parametrize("change",[{"source_out":90},{"source_size":[9999,32]},{"blend_mode":"unknown"},
                                   {"source_duration_ticks":40}])
 def test_invalid_group_contract(tmp_path,change):
     doc=native_document(tmp_path)
     doc["layers"]=[group([still(tmp_path,"r","red",0,80)],**change)]
     with pytest.raises(ValueError):
         Compositor(Project(doc,tmp_path),layer_cache=False)
+
+
+@pytest.mark.parametrize("layer_cache",[False,None])
+def test_native_group_shared_backdrop_blend(tmp_path,layer_cache):
+    doc=native_document(tmp_path)
+    doc["background"]={"colour":"#808080"}
+    doc["layers"]=[group([still(tmp_path,"r","red",0,80)],blend_mode="multiply")]
+    comp=Compositor(Project(doc,tmp_path),layer_cache=layer_cache)
+    try:
+        for frame,expected in ((1,(128,0,0)),(0,(128,128,128)),(1,(128,0,0))):
+            with comp.frame(frame)[0] as image:
+                assert image.getpixel((16,16))[:3]==expected
+    finally:
+        comp.close()
 
 
 

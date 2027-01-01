@@ -6,6 +6,7 @@ import uuid
 from fractions import Fraction
 
 from .filmora_basic import _digest
+from ..effect_graph_blend import BLEND_MODES
 
 PROFILE="standard-edge-dissolve-comparison"
 CENTERED_PROFILE="standard-dissolve-hold-trim-comparison"
@@ -167,6 +168,13 @@ def transition_candidate(clip,profile,ticks_per_second):
 
 def group_centered_dissolves(rows,candidates,canvas,ticks):
     """Collapse each connected same-track dissolve chain into one native group."""
+    def source_mode(row):
+        source=row[4]
+        mode=source.get("blend_mode","normal")
+        if source.get("type") not in ("image-clip","video-clip") or not isinstance(mode,str) or mode not in BLEND_MODES:
+            raise ValueError("Source transition needs a source-backed clip with supported blend")
+        return mode
+
     groups=[]
     receipts=[]
     for track in sorted({row[2] for row in rows}):
@@ -187,8 +195,8 @@ def group_centered_dissolves(rows,candidates,canvas,ticks):
                 second=track_rows[j]
                 if not (first[1]==second[0]==q["cut_ticks"] and first[0]<=q["begin_ticks"]<first[1]<q["end_ticks"]<=second[1]):
                     raise ValueError("Centered dissolve bounds do not match the adjacent clip pair")
-                if any(r[4].get("type") not in ("image-clip","video-clip") or r[4].get("blend_mode","normal")!="normal" for r in (first,second)):
-                    raise ValueError("Centered dissolve needs two normal source-backed clips")
+                if source_mode(first)!=source_mode(second):
+                    raise ValueError("Centered dissolve requires a shared source blend mode")
                 incoming=candidates.get((track,second[3])) or {}
                 if incoming.get("native") is not None:
                     raise ValueError("Incoming clip has another authored edge effect; composition unverified")
@@ -201,8 +209,7 @@ def group_centered_dissolves(rows,candidates,canvas,ticks):
             for row in chain:
                 candidate=candidates.get((track,row[3])) or {}
                 for q in candidate.get("optical_edges",[]):
-                    if row[4].get("type") not in ("image-clip","video-clip") or row[4].get("blend_mode","normal")!="normal":
-                        raise ValueError("Optical edge transition needs a normal source-backed clip")
+                    source_mode(row)
                     label=f"source-{row[3]}"
                     pre=q["field"]=="preTransition"
                     declarations.append({"from":None if pre else label,"to":label if pre else None,
@@ -214,11 +221,17 @@ def group_centered_dissolves(rows,candidates,canvas,ticks):
                 groups.append(chain[0])
             else:
                 begin,end=chain[0][0],chain[-1][1]
+                mode=source_mode(chain[0])
+                # Transition the isolated, straight-RGBA source surfaces first;
+                # the same authored blend applies once to the containing backdrop.
+                # Do not blend either source against a transparent intermediate.
+                children=[{"id":f"source-{r[3]}",**r[4],**({"blend_mode":"normal"} if mode!="normal" else {})} for r in chain]
                 layer={"type":"timeline-group","ticks_per_second":ticks,"timeline_start":begin,"timeline_end":end,
                     "source_in":begin,"source_out":end,"source_duration_ticks":end,"source_size":list(canvas),
-                    "geometry":{"fit":"exact"},"layers":[{"id":f"source-{r[3]}",**r[4]} for r in chain],
-                    "source_dissolves":declarations}
+                    "geometry":{"fit":"exact"},"layers":children,
+                    "source_dissolves":declarations,**({"blend_mode":mode} if mode!="normal" else {})}
                 groups.append((begin,end,track,chain[0][3],layer))
-                receipts.append({"track_index":track,"clip_indices":[r[3] for r in chain],"source_dissolves":declarations})
+                receipts.append({"track_index":track,"clip_indices":[r[3] for r in chain],"source_dissolves":declarations,
+                    **({"blend_mode":mode,"blend_policy":"isolated-transition-then-shared-backdrop-comparison"} if mode!="normal" else {})})
             i+=len(chain)
     return groups,receipts

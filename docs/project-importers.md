@@ -1176,3 +1176,13 @@ angle or distance-unit conversion. The original signed ARGB and shadow
 controls are preserved in evidence. Unknown settings, active inner shadows,
 and unbound `dropShadow` selectors remain blocked. All four Lost Girls
 root occurrences (tracks 21, 23, 25, 27) use this observed payload family.
+
+
+Centered and optical-edge transition groups retain a common supported clip
+blend mode on the isolated group. The source clips are rendered normally
+inside the group, transitioned on transparent RGBA, and blended **once**
+against the real containing backdrop. This preserves the authored shared
+Darken/Linear Dodge mode on the nine centered Lost Girls source pairs. A
+mixed-mode pair remains explicitly blocked; the vendor's order of operations
+has not been pixel-qualified. Native timeline groups support the same
+validated blend modes as ordinary native clips.

@@ -27,7 +27,7 @@ from .clip_optics import ClipOpticalStack, apply_clip_optics
 from .clip_canvas_fill import ClipCanvasFill
 from .effects import transformed_bounds
 from .transforms import MAX_TRANSFORM_PIXELS
-from .effect_graph_blend import composite_blend
+from .effect_graph_blend import BLEND_MODES,composite_blend
 from .source_dissolves import SourceDissolves
 
 MAX_DEPTH=4
@@ -46,8 +46,8 @@ class TimelineGroupLayer:
             raise ValueError("Timeline group nesting exceeds bound")
         self.project,self.cfg,self.id,self.motion=project,cfg,cfg["id"],None
         self.blend_mode=cfg.get("blend_mode","normal")
-        if self.blend_mode!="normal":
-            raise ValueError("Timeline group parent currently requires normal blend")
+        if not isinstance(self.blend_mode,str) or self.blend_mode not in BLEND_MODES:
+            raise ValueError("Unknown native timeline group blend mode")
         self.clock=ClipClock.from_spec(cfg)
         first,stop=self.clock.frame_interval(project.fps,output_limit=project.frame_count
             if getattr(project,"explicit_output_grid",False) else None,
