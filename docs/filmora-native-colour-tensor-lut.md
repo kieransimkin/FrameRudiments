@@ -28,3 +28,15 @@ Bezier knots/handles with the observed knot count, rather than inventing
 the missing points. It uses the existing 1D tone-curve LUT generator and
 consumer. Vendor color enum conventions, exact EFG representation, tone
 map formula, table interpolation, and HDR mastering parity are unverified.
+
+## Installed HDR table presets
+
+The six BaseFilter HDR table folders (HLG, HLG D65, HLG DCI, PQ,
+PQ D65 and PQ DCI) now resolve the exact local filter.xml GUID, name and
+selected cube filename. The raw table SHA-256 is pinned at catalogue time
+and rechecked at preview time. An adjacent, unselected table cannot be
+substituted. The existing native normalized 3D LUT graph node validates
+the full cube and applies the table with preserved alpha. No installed
+vendor table or executable is copied into the repository. This produces
+an 8-bit code-value comparison only, not a claim about Filmora's colour
+management, HDR mastering metadata, or exact interpolation.

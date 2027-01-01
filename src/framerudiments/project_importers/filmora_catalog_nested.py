@@ -2,7 +2,9 @@
 from pathlib import Path
 from hashlib import sha256
 from ..io import parse_json
-from .filmora_catalog_assets import _within,_relative_file,MAX_DESCRIPTOR
+from .filmora_catalog_assets import _within,_relative_file,_descriptor,inspect_asset_recipe,MAX_DESCRIPTOR
+from ..cube_lut import MAX_LUT_BYTES,validate_lut_node
+import xml.etree.ElementTree as ET
 from .filmora_nested_beams import IDENTITIES as BEAM_IDENTITIES
 from .filmora_nested_compositing import IDENTITIES as COMPOSITE_IDENTITIES
 from .filmora_nested_particles import IDENTITIES as PARTICLE_IDENTITIES
@@ -56,7 +58,47 @@ FIELD_IDENTITIES = {'Beam Shape Noise': ('Data/Beam Shape Noise.conf', '2626CC6E
 
 DEPTH_FILTER_IDENTITIES = {'Bilateral Filter': ('Data/Bilateral Filter.conf', '79202789-16FF-4579-8CE1-7FAA22FF32E8'), 'CinematicFocus': ('Data/CinematicFocus.conf', '93D927AC-4787-47EF-A23E-830E0348EFE4'), 'Compare Depth': ('Data/Compare Depth.conf', '602B6F19-AE6B-481D-936A-38308F0A1940'), 'Human Segmentation GL Effect': ('Data/Human Segmentation GL Effect.conf', '39B3A7F0-55E2-464B-9895-D322AA5522FC'), 'HumanSegmentationHairEffect': ('Data/HumanSegmentationHairEffect.conf', 'B4CF1D0F-D10A-1613-6EF4-A4F0D0364978'), 'Orientation Aligned Bilateral': ('Data/Orientation Aligned Bilateral.conf', 'F5FAD96D-470F-4720-8099-82900399047F'), 'SegmentPostProcess': ('Data/SegmentPostProcess.conf', '7F80903A-9A2C-1481-96E0-07EBF554A6A9')}
 
+# The six installed HDR tables share two GUIDs, so folder and exact
+# descriptor-selected filename are also part of the identity.
+HDR_CUBES = {
+    folder: (label, guid)
+    for prefix, guid in (("HLG", "C287E4B6-B604-41FD-8913-5DE549FCA87B"),
+                         ("PQ", "CBDB8EA2-8726-4077-8594-7F76369364A8"))
+    for suffix in ("", "D65", "DCI")
+    for folder, label in [(prefix+suffix+"Cube", "HDR_"+prefix+suffix)]
+}
+
+
+def inspect_hdr_cube(folder,name):
+    try:
+        label,guid=HDR_CUBES[name]
+        directory=_within(folder,"Data")
+        recipe=inspect_asset_recipe(directory)
+        if (not recipe or recipe["kind"]!="cube-lut"
+                or recipe["guid"].casefold()!=guid.casefold()
+                or recipe["cube"]!=label+".cube"):
+            return None
+        descriptor,digest=_descriptor(_relative_file(directory,"filter.xml",{".xml"}))
+        if descriptor.findtext("Name")!=label or digest!=recipe["filter_sha256"]:
+            return None
+        path=_relative_file(directory,recipe["cube"],{".cube"})
+        if not 0<path.stat().st_size<=MAX_LUT_BYTES:
+            return None
+        raw=path.read_bytes()
+        # Pin the actual asset, without storing or transferring its samples.
+        # Full normalized-domain and row-count validation is done by the
+        # existing native LUT node when a comparison is selected.
+        return {**recipe,"kind":"nested-hdr-cube","observed_defaults":{},
+                "cube_sha256":sha256(raw).hexdigest(),
+                "comparison_scope":"descriptor-selected-hdr-table-signal-preview",
+                "unverified_components":["vendor colour-space pipeline","HDR mastering metadata","vendor interpolation"]}
+    except (KeyError,OSError,ValueError,TypeError,AttributeError,ET.ParseError):
+        return None
+
+
 def inspect_nested(folder,name):
+    if name in HDR_CUBES:
+        return inspect_hdr_cube(folder,name)
     try:
         rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES | BEAM_IDENTITIES | COMPOSITE_IDENTITIES | PARTICLE_IDENTITIES | PATH_EFFECT_IDENTITIES | THREE_D_IDENTITIES | HISTORY_IDENTITIES | COLOUR_EFFECT_IDENTITIES)[name]
         rel=Path(rel)
@@ -119,6 +161,14 @@ def nested_graph(row,progress,*,install_root,canvas,source_matte=False,visual_co
         nodes.append({"id":"result","type":kind,"inputs":["a"],**controls})
     def optic(style,**controls):
         add("optical",optic=style,**{"optic_"+k:v for k,v in controls.items()})
+    if name in HDR_CUBES:
+        if visual_controls:
+            raise ValueError("HDR table comparison uses the exact installed table")
+        path=_relative_file(_within(_within(install_root,row["location"]),"Data"),recipe["cube"],{".cube"})
+        add("pinned_lut",lut_asset={"path":str(path),"sha256":recipe["cube_sha256"]},
+            lut_encoding=recipe["encoding"])
+        nodes[-1]=validate_lut_node(nodes[-1])
+        return {"nodes":nodes,"output":"result"}
     d=recipe["observed_defaults"]
     if name in COLOUR_EFFECT_IDENTITIES:
         from .filmora_nested_colour import colour_graph
