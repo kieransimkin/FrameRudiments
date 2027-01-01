@@ -371,7 +371,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -407,6 +407,10 @@ class FilmoraImporter:
         from .filmora_wheels import PROFILE as WHEEL_PROFILE
         if wheel_profile not in (None, WHEEL_PROFILE):
             return blocked("Unknown Filmora color wheel candidate profile")
+        from .filmora_hdr import PROFILE as HDR_PROFILE
+        if hdr_profile not in (None, HDR_PROFILE):
+            return blocked("Unknown Filmora HDR zone candidate profile")
+        inv["hdr_profile_candidate"] = hdr_profile
         inv["wheel_profile_candidate"] = wheel_profile
         inv["sharpen_profile_candidate"] = sharpen_profile
         inv["hue_curve_profile_candidate"] = hue_curve_profile
@@ -479,7 +483,7 @@ class FilmoraImporter:
                             "basic_effects": default_basic_candidate(
                                     clip, transform_profile=transform_profile, canvas=(width, height),
                                     chroma_profile=chroma_profile, color_profile=color_profile,
-                                    tone_curve_profile=tone_curve_profile, hue_curve_profile=hue_curve_profile, sharpen_profile=sharpen_profile, wheel_profile=wheel_profile),
+                                    tone_curve_profile=tone_curve_profile, hue_curve_profile=hue_curve_profile, sharpen_profile=sharpen_profile, wheel_profile=wheel_profile, hdr_profile=hdr_profile),
                             "metadata": visual_metadata_candidate(clip, timelines[0]["timelineId"])}
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         return blocked(f"Visual clip profile blocked: {exc}")
@@ -515,6 +519,7 @@ class FilmoraImporter:
                     hue_curves = basic.get("hue_curves", {}).get("native")
                     sharpen = basic.get("sharpen", {}).get("native")
                     wheels = basic.get("color_wheels", {}).get("native")
+                    hdr = basic.get("zone_grade", {}).get("native")
                     if Path(ref["path"]).suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}:
                         # Native exact-clock full-canvas layer makes the candidate;
                         # its actual decoder/geometry/trim are verified by publish.
@@ -557,6 +562,8 @@ class FilmoraImporter:
                             layer["source_sharpen"] = sharpen
                         if wheels is not None:
                             layer["color_wheels"] = wheels
+                        if hdr is not None:
+                            layer["zone_grade"] = hdr
                         video.append((begin, end, track_index, clip_index, layer))
                         continue
                     try:
@@ -595,6 +602,8 @@ class FilmoraImporter:
                         layer["source_sharpen"] = sharpen
                     if wheels is not None:
                         layer["color_wheels"] = wheels
+                    if hdr is not None:
+                        layer["zone_grade"] = hdr
                     video.append((begin, end, track_index, clip_index, layer))
                 else:
                     if Path(ref["path"]).suffix.lower() != ".wav":

@@ -22,6 +22,7 @@ from .tone_curves import ToneCurves
 from .hue_curves import HueCurves
 from .sharpen import validate_sharpen, sharpen
 from .color_wheels import validate_color_wheels, color_wheels
+from .zone_grade import validate_zone_grade, zone_grade
 
 
 @dataclass(frozen=True)
@@ -253,7 +254,7 @@ def validate_source_key(config, source_size):
     return config.copy()
 
 
-def prepare_source_color(image, key, color, curves, hue_curves=None, source_sharpen=None, wheels=None):
+def prepare_source_color(image, key, color, curves, hue_curves=None, source_sharpen=None, wheels=None, grade=None):
     """Apply ordered key, native correction, signed sharpening, then curves; own only current result."""
     current = image
     try:
@@ -274,6 +275,11 @@ def prepare_source_color(image, key, color, curves, hue_curves=None, source_shar
             if current is not image:
                 current.close()
             current = new
+        if grade is not None:
+            new = zone_grade(current, grade)
+            if current is not image:
+                current.close()
+            current = new
         return current if current is not image else image.copy()
     except BaseException:
         if current is not image:
@@ -285,7 +291,7 @@ class VideoClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "stream", "geometry", "blend_mode", "chroma_key",
-                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels"}, "native video clip")
+                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade"}, "native video clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -305,6 +311,7 @@ class VideoClipLayer:
         self.source_hue_curves = HueCurves(cfg["hue_curves"]) if "hue_curves" in cfg else None
         self.source_sharpen = validate_sharpen(cfg["source_sharpen"]) if "source_sharpen" in cfg else None
         self.source_wheels = validate_color_wheels(cfg["color_wheels"]) if "color_wheels" in cfg else None
+        self.source_zone_grade = validate_zone_grade(cfg["zone_grade"]) if "zone_grade" in cfg else None
         self.placement = VideoPlacement.from_spec(cfg.get("geometry", {}), (self.video.width, self.video.height),
                                                   (project.width, project.height))
         animation = cfg.get("geometry", {}).get("animation")
@@ -348,6 +355,7 @@ class VideoClipLayer:
                          "source_tone_curves": self.source_curves.config if self.source_curves else None,
                          "source_sharpen": self.source_sharpen,
                          "source_color_wheels": self.source_wheels,
+                         "source_zone_grade": self.source_zone_grade,
                          "source_hue_curves": self.source_hue_curves.config if self.source_hue_curves else None}
 
     def before_draw(self, frame):
@@ -391,10 +399,10 @@ class VideoClipLayer:
             color = self.color_animation.sample(color, color_time)
         if index != self._last_index or placement != self._last_placement or color != self._last_color:
             if (self.source_key is not None or color is not None or self.source_curves is not None
-                    or self.source_hue_curves is not None or self.source_sharpen is not None or self.source_wheels is not None):
+                    or self.source_hue_curves is not None or self.source_sharpen is not None or self.source_wheels is not None or self.source_zone_grade is not None):
                 if index != self._keyed_index or self._keyed_image is None or color != self._keyed_color:
                     with self.reader.read(index) as raw, raw.convert("RGBA") as converted:
-                        prepared = prepare_source_color(converted,self.source_key,color,self.source_curves,self.source_hue_curves,self.source_sharpen,self.source_wheels)
+                        prepared = prepare_source_color(converted,self.source_key,color,self.source_curves,self.source_hue_curves,self.source_sharpen,self.source_wheels,self.source_zone_grade)
                     if self._keyed_image is not None:
                         self._keyed_image.close()
                     self._keyed_image = prepared
@@ -424,6 +432,7 @@ class VideoClipLayer:
                              "source_tone_curves": self.source_curves.config if self.source_curves else None,
                          "source_sharpen": self.source_sharpen,
                          "source_color_wheels": self.source_wheels,
+                         "source_zone_grade": self.source_zone_grade,
                          "source_hue_curves": self.source_hue_curves.config if self.source_hue_curves else None}
         return self.bounds
 

@@ -2135,3 +2135,96 @@ def test_wheel_candidate_strict():
     effect["paramList"].pop()
     with pytest.raises(ValueError,match="wheel parameters"):
         wheel_candidate(effect)
+
+
+
+def hdr_fields():
+    from copy import deepcopy
+    from framerudiments.project_importers.filmora_hdr import HDR_ID, PRIMARY, DEFAULT_THRESHOLDS, DEFAULT_DIRECTIONS
+    fields=sharpen_fields(0)
+    tail=deepcopy(fields["effectChainList"][1]["effectList"][0])
+    tail.pop("paramList")
+    glob={"exposure":0,"saturation":1,"colorAngle":0,"colorStrength":0}
+    zones=[]
+    lows=(-6,-2.5,-1,-6,-1,1.5)
+    highs=(-1.5,1,6,1.5,4,6)
+    for i,(lo,hi,threshold,direction) in enumerate(zip(lows,highs,DEFAULT_THRESHOLDS,DEFAULT_DIRECTIONS)):
+        zones.append({"zoneId":i,"defaultLumUpperLimit":threshold,"defaultCurveDirection":direction,
+                      "doShow":False,"lumLow":lo,"lumHigh":hi,"lumUpperLimit":threshold,"falloff":.2,
+                      "curveDirection":direction,**glob})
+    zones[3].update(exposure=1,colorAngle=105,colorStrength=.5,saturation=1.4)
+    tail.update(id=HDR_ID,display="HDRColor",hdr_color=json.dumps({"primaryColorAdjust":PRIMARY,
+                "globalColorWheel":glob,"zoneGraph":zones})+"\0")
+    fields["effectChainList"][1]["effectList"].append(tail)
+    return fields
+
+
+@pytest.mark.parametrize("kind",["image","video"])
+def test_filmora_hdr_through_native_clip(tmp_path,kind):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.zone_grade import zone_grade
+    from framerudiments.project_importers.filmora_hdr import hdr_candidate, PROFILE
+    original,media=fixture(tmp_path)
+    fields=hdr_fields()
+    grade=hdr_candidate(fields["effectChainList"][1]["effectList"][-1])
+    assert len(grade["native"]["zones"])==6
+    with Image.new("RGB",(32,32),(120,145,170)) as image:
+        with image.convert("RGBA") as rgba, zone_grade(rgba,grade["native"]) as graded:
+            expect=graded.getpixel((15,15))[:3]
+        assert expect!=image.getpixel((15,15))
+        if kind=="image":
+            image.save(media["image"])
+        else:
+            try:
+                ffmpeg,_=binaries()
+            except ValueError:
+                pytest.skip("FFmpeg and FFprobe required")
+            media["image"]=tmp_path/"hdr.mkv"
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24",
+                            "-s","32x32","-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",str(media["image"])],
+                           input=image.tobytes()*3,check=True,timeout=30)
+    source=tmp_path/"hdr.wfp"
+    with ZipFile(original) as src, ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,sharpen_profile="signed-binomial-sharpen").blockers
+    plan=adapter.compile(source,media,sharpen_profile="signed-binomial-sharpen",hdr_profile=PROFILE)
+    assert not plan.blockers
+    out=tmp_path/"native-hdr"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((15,15))[:3]==expect
+                assert comp.frame_reports()["filmora-clip-0"]["source_zone_grade"]==grade["native"]
+    finally:
+        comp.close()
+
+
+def test_hdr_schema_strict():
+    from framerudiments.project_importers.filmora_hdr import hdr_candidate
+    effect=hdr_fields()["effectChainList"][1]["effectList"][-1]
+    original=effect["hdr_color"]
+    effect["hdr_color"]=original[:-1]
+    with pytest.raises(ValueError,match="NUL"):
+        hdr_candidate(effect)
+    decoded=json.loads(original[:-1])
+    decoded["primaryColorAdjust"]["hue"]=1
+    effect["hdr_color"]=json.dumps(decoded)+"\0"
+    with pytest.raises(ValueError,match="primary"):
+        hdr_candidate(effect)
+    decoded["primaryColorAdjust"]["hue"]=0
+    decoded["zoneGraph"][0]["doShow"]=True
+    effect["hdr_color"]=json.dumps(decoded)+"\0"
+    with pytest.raises(ValueError,match="zone schema"):
+        hdr_candidate(effect)

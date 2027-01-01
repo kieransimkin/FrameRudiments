@@ -108,7 +108,7 @@ def crop_profile(effect):
             "parameter_names": names("paramList"), "curve_names": names("paramMapList")}
 
 
-def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None):
+def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None):
     chains = clip.get("effectChainList", [])
     if chains == []:
         return {"profile": "no-effect-chain", "payload_sha256": _digest(chains)}
@@ -123,6 +123,7 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
     sharpen = None
     inactive_color = []
     wheels = None
+    hdr = None
     for index, chain in enumerate(chains):
         if not isinstance(chain, dict) or set(chain) != {"name", "effectList"}:
             raise ValueError("Unknown effect-chain metadata")
@@ -159,13 +160,14 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
                 raise ValueError("Unknown Filmora chroma candidate or BasicFollow effect ordering")
             chroma = chroma_candidate(chain["effectList"][0], profile=chroma_profile)
         elif index > 0 and name == "Color" and (color_profile is not None or tone_curve_profile is not None
-                       or hue_curve_profile is not None or sharpen_profile is not None or wheel_profile is not None) and chain["effectList"] != []:
+                       or hue_curve_profile is not None or sharpen_profile is not None or wheel_profile is not None or hdr_profile is not None) and chain["effectList"] != []:
             from .filmora_color import ADJUST_ID, PROFILES, color_candidate
             from .filmora_rgbcurve import PROFILE as RGB_PROFILE, RGB_ID, rgb_curve_candidate
             from .filmora_huecurve import PROFILE as HUE_PROFILE, HUE_ID, hue_curve_candidate
             from .filmora_sharpen import PROFILE as SHARP_PROFILE, SHARPEN_ID, WHEEL_ID, MATCH_ID, sharpen_candidate
             from .filmora_wheels import PROFILE as WHEEL_PROFILE, wheel_candidate
-            order = (ADJUST_ID, SHARPEN_ID, HUE_ID, RGB_ID, WHEEL_ID, MATCH_ID)
+            from .filmora_hdr import PROFILE as HDR_PROFILE, HDR_ID, hdr_candidate
+            order = (ADJUST_ID, SHARPEN_ID, HUE_ID, RGB_ID, WHEEL_ID, MATCH_ID, HDR_ID)
             last = -1
             effects = chain["effectList"]
             if not isinstance(effects,list) or not 1<=len(effects)<=len(order):
@@ -181,6 +183,8 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
                     color = color_candidate(effect,profile=color_profile)
                 elif eid == SHARPEN_ID and sharpen_profile == SHARP_PROFILE:
                     sharpen = sharpen_candidate(effect)
+                elif eid == HDR_ID and hdr_profile == HDR_PROFILE:
+                    hdr = hdr_candidate(effect)
                 elif eid == WHEEL_ID and wheel_profile == WHEEL_PROFILE:
                     wheels = wheel_candidate(effect)
                 elif eid in (WHEEL_ID, MATCH_ID) and sharpen_profile == SHARP_PROFILE:
@@ -207,7 +211,8 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
             **({"hue_curves": hue_curves} if hue_curves is not None else {}),
             **({"sharpen": sharpen} if sharpen is not None else {}),
             **({"inactive_color": inactive_color} if inactive_color else {}),
-            **({"color_wheels": wheels} if wheels is not None else {})}
+            **({"color_wheels": wheels} if wheels is not None else {}),
+            **({"zone_grade": hdr} if hdr is not None else {})}
 
 
 def _disabled_ai(value, expected):
