@@ -268,7 +268,7 @@ def render(im, c, seconds=0):
     x, y = v("x"), v("y")
     angle = math.radians(v("angle"))
     src = im.convert("RGBa")
-    if not v("mix") or (m=="tinted_halation" and (not a or not v("glow"))) or (m=="shine_flare" and not a):
+    if not v("mix") or (m=="tinted_halation" and (not a or not v("glow"))) or (m=="shine_flare" and not a) or (m=="light_beam" and (not a or not v("sensitivity"))):
         return im.copy()
 
     def affine(z=1, r=0, dx=0, dy=0, sy=None):

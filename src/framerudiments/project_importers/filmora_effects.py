@@ -23,6 +23,8 @@ CHROMA_ID="50D37319-8F37-4593-BBAF-9FF0A6307C01"
 GLOW_ID="25E4478A-C617-4c60-B95A-F378D2923E17"
 HALATION_ID="7F4D5B7E-E11E-428E-BF51-2945B49C695E"
 SHINE_ID="18627CF6-C351-428C-9086-AED900E8B8AC"
+MOTION_BLUR_ID="6B22A29D-97F8-45FB-8CF2-BD15F4BB4582"
+PHASE_BLUR_ID="98DA6C30-55AD-4164-9FF5-53D535E719B8"
 PARALLAX_LEFT_ID="05395B0B-A566-4017-AE2B-CEEAE846E5F2"
 PARALLAX_IN_ID="A225427F-4665-474A-91C3-8F121CA73962"
 COMPACT_PARALLAX={
@@ -36,7 +38,9 @@ IDENTITIES={HUE_ID:("HueShift",38919,"Hue_Shift"),RGB_ID:("RGB Split",1872806,"R
             DRAWING_ID:("Drawing Blur",15706170,"Drawing_Blur_225291"),
             DIRECTION_ID:("Direction_blur",766760,"Direction_blur"),
             HALATION_ID:("Halation",34845674,"Halation"),
-            SHINE_ID:("Shine Flare 01",59302070,"Shine_Flare_1")}
+            SHINE_ID:("Shine Flare 01",59302070,"Shine_Flare_1"),
+            MOTION_BLUR_ID:("Motion Blur",1849514,"Motion_Blur"),
+            PHASE_BLUR_ID:("Blur",38876,"Blur")}
 RESOURCE_FIELDS={"id","infoType","is_custom","smart_resource","resourceRate","sale_mode","source",
                  "res_sub_type","res_type","smart_res_relative_path","related_slug","name","user_string"}
 
@@ -128,7 +132,7 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
     elif (profile in ASSET_PROFILES and effect["id"] in ASSET_EFFECTS) or (profile==REACTIVE_PROFILE and effect["id"] in REACTIVE_EFFECTS):
         if not isinstance(info,dict):
             raise ValueError("Unknown pinned asset resource metadata")
-    elif (not isinstance(info,dict) or set(info)-RESOURCE_FIELDS
+    elif (not isinstance(info,dict) or set(info)-RESOURCE_FIELDS-({"resourceState"} if effect["id"]==PHASE_BLUR_ID and profile in ANIMATED_PROFILES else set())
             or not {"id","infoType","is_custom","smart_resource","res_type","name","user_string"}<=set(info)
             or type(info["id"]) is not int or info["infoType"]!=7 or info["is_custom"]!=0
             or info["smart_resource"]!=0 or type(info["res_type"]) is not int
@@ -216,6 +220,29 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                                            for color in ("red","green","blue")}}
         bindings={color.capitalize()+"_Offset":(f"optic_{color}_offset",3,Fraction(1,100))
                   for color in ("red","green","blue")}
+    elif eid in (MOTION_BLUR_ID,PHASE_BLUR_ID) and profile in ANIMATED_PROFILES:
+        motion=eid==MOTION_BLUR_ID
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":1 if motion else 0,
+                  "source":0,"res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"",
+                  "name":name,"resourceRate":-1,"user_string":{}}
+        marker,label=(b"{F0E988BA-A0C7-452e-95E2-77DC9D51C3C0}",b"Motion Blur") if motion else (
+            b"{0481D1DA-0DE1-459b-A24F-03DBE1A6F71D}",b"Radial Blur")
+        if not motion:
+            expected["resourceState"]=0
+        if (set(data)!={3,7,12,50} or _digest(info)!=_digest(expected) or data[3]!=marker.ljust(64,b"\0")
+                or data[50]!=label or maps):
+            raise ValueError("Unknown motion/radial phase blur resource or animation")
+        if motion:
+            if set(values)!={"Blur","Speed"} or value("Speed",3,0,100)!=100:
+                raise ValueError("Unknown motion blur speed or controls")
+            native={"optic":"directional","optic_angle":0,"optic_amount":value("Blur",3,0,100)/100}
+            candidate["comparison"]="native-horizontal-smear-speed-100-not-vendor-kernel"
+        else:
+            if set(values)!={"ZoomRate","PhaseIncrement","alpha"}:
+                raise ValueError("Unknown radial phase blur controls")
+            native={"optic":"drawing_blur","optic_amount":value("ZoomRate",5,0,100)/100,
+                    "optic_angle":value("PhaseIncrement",5,-3600,3600),"optic_mix":value("alpha",5,0,100)/100}
+            candidate["comparison"]="native-zoom-spin-mix-not-vendor-phase-kernel"
     elif eid==SHINE_ID and profile in ANIMATED_PROFILES and set(values)=={"Angle","Stretch","Number","Intensity"}:
         expected={"id":59302070,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":1,"source":5,
                   "res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"",

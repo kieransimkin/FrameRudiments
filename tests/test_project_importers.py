@@ -5127,3 +5127,116 @@ def test_filmora_parallax_materializes_native_graph(tmp_path):
             assert report["clip_optics_times"][0]==report["clip_optics_times"][1]
     finally:
         comp.close()
+
+
+def beam_effect(animated=False,flat=False):
+    import base64
+    from framerudiments.project_importers.filmora_reactive_effects import BEAM_ID
+    e=_reactive_filmora_fixture(BEAM_ID,[("Sensitivity",3,0 if flat else .42)])
+    def put(key,data):
+        row={"key":key,"size":len(data),"data":base64.b64encode(data).decode()}
+        e["userData"]=[q for q in e["userData"] if q["key"]!=key]+[row]
+    info=json.loads(base64.b64decode(next(q["data"] for q in e["userData"] if q["key"]==12)))
+    info["resourceRate"]=6
+    put(12,json.dumps(info).encode())
+    put(2002,json.dumps([{"name":"Shock_Beam","id":15887414,"res_type":3,"res_sub_type":0,
+                         "is_custom":0,"infoType":7,"sale_mode":1,"resourceRate":-1}]).encode())
+    if animated or flat:
+        keys=([{"_time":.4833333,"_value":0,"Interpolation":1}] if flat else
+              [{"_time":0,"_value":0,"Interpolation":1,"_rightDerivative":2},
+               {"_time":1,"_value":2,"Interpolation":1,"_leftDerivative":2}])
+        payload={"Version":3,"ParameterType":0,"keyframeSets":keys,"MD5":"a"*32}
+        e["paramMapList"]=[{"key":3,"name":"Sensitivity","keyFrame":{"parameter":json.dumps(payload)}}]
+        if animated:
+            put(130,b"{}")
+    return e
+
+
+@pytest.mark.parametrize("animated,flat",[(False,False),(True,False),(False,True)])
+def test_dmitri_audio_light_beam_exact_phase_and_rms(animated,flat):
+    from framerudiments.project_importers.filmora_reactive_effects import PROFILE,PROGRAMME_PORT
+    from framerudiments.project_importers.filmora_effects import effect_candidate
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    stage=effect_candidate(beam_effect(animated,flat),(32,32),profile=PROFILE)["native"]
+    assert stage["phase_clock"]=="source" and stage["audio_drive"]["motion"]["node"]==PROGRAMME_PORT
+    bins=[0,int(.8*2**31),int(.8*2**31)]
+    project=SimpleNamespace(audio_graph_visual_outputs={("master",None,PROGRAMME_PORT):{"rms":bins,"peak":bins}},
+                            audio_mix_ref=None)
+    stack=ClipOpticalStack([stage],(32,32),project)
+    clock=ClipClock(1000,0,1000,0,1000)
+    def at(source,index):
+        sampled,times=stack.sample(clock,source,SimpleNamespace(programme_audio_time=str(Fraction(index,120)),
+                                                               output_seconds=index/120))
+        assert times==[str(source)]
+        return sampled[0]
+    a,b,c=at(Fraction(1,4),1),at(Fraction(1,4),2),at(Fraction(1,2),2)
+    assert b["optic_amount"]>a["optic_amount"] and b["optic_phase"]==.25 and c["optic_phase"]==.5
+    assert b["optic_sensitivity"]==pytest.approx(0 if flat else .5 if animated else .42)
+    assert c["optic_sensitivity"]==pytest.approx(0 if flat else 1 if animated else .42)
+    with Image.new("RGBA",(32,32),(0,0,0,128)) as img:
+        with clip_optical_graph([b]).render({"source":img}) as first,clip_optical_graph([c]).render({"source":img}) as second:
+            assert first.getchannel("A").tobytes()==img.getchannel("A").tobytes()
+            assert (first.tobytes()==second.tobytes())==flat
+            if flat:
+                assert first.tobytes()==img.tobytes()
+
+
+def test_dmitri_audio_light_beam_phase_and_auxiliary_validation():
+    import base64
+    from framerudiments.project_importers.filmora_reactive_effects import PROFILE
+    from framerudiments.project_importers.filmora_effects import effect_candidate
+    from framerudiments.clip_optics import ClipOpticalStack
+    e=beam_effect()
+    stage=effect_candidate(e,(32,32),profile=PROFILE)["native"]
+    bad=dict(stage)
+    bad.pop("phase_clock")
+    with pytest.raises(ValueError,match="phase clock"):
+        ClipOpticalStack([bad],(32,32))
+    bad={**stage,"animation":{"clock":"source","channels":{"optic_phase":{"keys":[{"time":0,"value":0}]}}}}
+    with pytest.raises(ValueError,match="conflicts"):
+        ClipOpticalStack([bad],(32,32))
+    row=next(q for q in e["userData"] if q["key"]==2002)
+    row.update(data=base64.b64encode(b"[]").decode(),size=2)
+    with pytest.raises(ValueError,match="resource chain"):
+        effect_candidate(e,(32,32),profile=PROFILE)
+
+
+@pytest.mark.parametrize("motion",[True,False])
+def test_dmitri_motion_phase_blur(motion):
+    import base64
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE,MOTION_BLUR_ID,PHASE_BLUR_ID
+    from framerudiments.clip_optics import clip_optical_graph
+    e=shine_flare_effect()
+    display,rid,name,marker,label=(("Motion Blur",1849514,"Motion_Blur",b"{F0E988BA-A0C7-452e-95E2-77DC9D51C3C0}",b"Motion Blur") if motion else
+        ("Blur",38876,"Blur",b"{0481D1DA-0DE1-459b-A24F-03DBE1A6F71D}",b"Radial Blur"))
+    info={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":1 if motion else 0,
+          "source":0,"res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"",
+          "name":name,"resourceRate":-1,"user_string":{}}
+    if not motion:
+        info["resourceState"]=0
+    values=[("Blur",3,2.67),("Speed",3,100)] if motion else [("ZoomRate",5,7),("PhaseIncrement",5,56),("alpha",5,27)]
+    data={3:marker.ljust(64,b"\0"),7:b"\0",12:json.dumps(info).encode(),50:label}
+    e.update(id=MOTION_BLUR_ID if motion else PHASE_BLUR_ID,display=display,paramMapList=[],
+             paramList=[{"name":k,"fxParam":{"paramType":typ,"unValue":v}} for k,typ,v in values],
+             userData=[{"key":k,"size":len(v),"data":base64.b64encode(v).decode()} for k,v in data.items()])
+    stage=effect_candidate(e,(128,128),profile=ANIMATED_PROFILE)["native"]
+    assert stage["optic"]==("directional" if motion else "drawing_blur")
+    assert stage["optic_amount"]==pytest.approx(.0267 if motion else .07)
+    if not motion:
+        assert stage["optic_mix"]==.27 and stage["optic_angle"]==56
+    with Image.new("RGBA",(128,128),"black") as img:
+        img.paste("white",(10,15,23,29))
+        with clip_optical_graph([stage]).render({"source":img}) as out:
+            assert out.tobytes()!=img.tobytes()
+    if motion:
+        e["paramList"][-1]["fxParam"]["unValue"]=90
+    else:
+        info["resourceState"]=1
+        raw=json.dumps(info).encode()
+        row=next(q for q in e["userData"] if q["key"]==12)
+        row.update(size=len(raw),data=base64.b64encode(raw).decode())
+    with pytest.raises(ValueError):
+        effect_candidate(e,(128,128),profile=ANIMATED_PROFILE)

@@ -1254,3 +1254,20 @@ The reusable clip-optics clock `clip_fraction` samples an exact rational
 fraction of the effective timeline duration, including retimed or reverse
 source playback, and rejects keys outside [0,1]. Other speed values and
 unknown resources remain unmapped.
+
+
+### Programme light beam and motion blur comparisons
+
+Audio Light Beam uses a programme audio DAG visual RMS port to drive native
+light-beam amount, while authored Sensitivity remains static or uses the exact
+source Hermite curve. The optical stage requires an explicit phase clock
+(source, clip or timeline); the Filmora candidate selects source time and samples
+phase before graph rendering, with no phase reset on random seeks. The native
+periodic beam is a comparison and does not reproduce the proprietary Shock Beam
+script. Zero RMS or sensitivity yields no visible light beam.
+
+Observed Motion Blur with Speed=100 uses a native horizontal smear with
+normalized Blur. The distinct Blur/Radial Blur resource maps its ZoomRate,
+PhaseIncrement and alpha into a native zoom-spin comparison with explicit
+mix. Vendor blur units, directions and phase equations are not established;
+other speed settings, resource states or animation remain unmapped.
