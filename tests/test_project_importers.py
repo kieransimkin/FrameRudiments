@@ -2405,3 +2405,165 @@ def test_optical_curve_missing_nonflat_tangent_rejected():
     row["parameter"]=json.dumps(payload)
     with pytest.raises(ValueError,match="interpolation"):
         effect_candidate(effect,(32,32),profile=ANIMATED_PROFILE)
+
+
+
+def grid_probe(count=2,fps=25,width=32,height=32):
+    return {"streams":[{"codec_type":"video","width":width,"height":height,
+        "r_frame_rate":f"{fps}/1","avg_frame_rate":f"{fps}/1","start_pts":0,
+        "time_base":f"1/{fps*1000}","duration_ts":count*1000,"nb_frames":str(count)}]}
+
+
+@pytest.mark.parametrize("ticks,count",[(2836400000,17018),(2599833334,15600)])
+def test_observed_reference_frame_grid_counts(ticks,count):
+    from framerudiments.project_importers.reference import frame_grid_candidate
+    inventory={"duration_ticks":ticks,"ticks_per_second":10000000,"fps":[60,1],"resolution":[3840,2160]}
+    grid=frame_grid_candidate(inventory,grid_probe(count,60,3840,2160))
+    assert grid["reference_frame_count"]==count
+    assert grid["authored_duration_ticks"]==ticks
+    assert grid["status"]=="metadata-only-output-parity-unverified"
+
+
+@pytest.mark.parametrize("changes",[{"nb_frames":"4"},{"nb_frames":True},{"nb_frames":2.5},
+    {"duration_ts":1999},{"start_pts":1},{"avg_frame_rate":"24/1"},{"r_frame_rate":"50/1"},{"width":64}])
+def test_reference_grid_rejects_unrelated_or_inexact_video(changes):
+    from framerudiments.project_importers.reference import frame_grid_candidate
+    inv={"duration_ticks":1000000,"ticks_per_second":10000000,"fps":[25,1],"resolution":[32,32]}
+    probe=grid_probe()
+    probe["streams"][0].update(changes)
+    with pytest.raises(ValueError,match="Reference"):
+        frame_grid_candidate(inv,probe)
+
+
+@pytest.mark.parametrize("kind",["image","video"])
+def test_reference_floor_grid_preserves_authored_clock(tmp_path,monkeypatch,kind):
+    import subprocess
+    from fractions import Fraction
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers import reference as refmod
+    # Programme is 2.5 frames, reference is exactly 2. Audio stays 4800 samples.
+    original,media=fixture(tmp_path)
+    with wave.open(str(media["sound"]),"wb") as stream:
+        stream.setparams((1,2,48000,0,"NONE","not compressed"))
+        stream.writeframes(bytes(2*4800))
+    if kind=="video":
+        try:
+            ffmpeg,_=binaries()
+        except ValueError:
+            pytest.skip("FFmpeg and FFprobe required")
+        media["image"]=tmp_path/"grid.mkv"
+        with Image.new("RGB",(32,32),"red") as image:
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24",
+                            "-s","32x32","-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",str(media["image"])],
+                           input=image.tobytes()*4,check=True,timeout=30)
+    source=tmp_path/"grid.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("project_info.json"):
+                d=json.loads(raw)
+                d["project_timeline_duration"]=1000000
+                raw=json.dumps(d)
+            if name.endswith("timeline.wesproj"):
+                d=json.loads(raw)
+                for track in d["timelineInfos"][0]["trackInfos"]:
+                    track["clipList"][0].update(tlEnd=1000000,outPoint=1000000)
+                raw=json.dumps(d)
+            dst.writestr(name,raw)
+    reference=tmp_path/"reference.mp4"
+    reference.write_bytes(b"synthetic-metadata-fixture")
+    monkeypatch.setattr(refmod,"reference_metadata",lambda p,ffprobe:grid_probe())
+    adapter=importer_for(source)
+    assert adapter.compile(source,media).blockers
+    plan=adapter.compile(source,media,frame_grid_reference=reference)
+    assert not plan.blockers
+    assert plan.project["output_frame_count"]==2
+    assert plan.project["audio"]["end_sample"]==4800
+    assert plan.project["layers"][0]["timeline_end"]==1000000
+    out=tmp_path/"native-grid"
+    receipt=publish(plan,out)
+    assert receipt["inventory"]["frame_grid_candidate"]["reference_frame_count"]==2
+    project=Project.load(out/"project.json")
+    assert project.frame_count==2 and project.duration==Fraction(1,10)
+    comp=Compositor(project,layer_cache=False)
+    try:
+        for frame in (0,1):
+            with comp.frame(frame)[0] as image:
+                assert image.getpixel((15,15))[:3]==(255,0,0)
+                assert comp.frame_reports()["filmora-clip-0"]["source_time"]==str(Fraction(frame,25))
+        with pytest.raises(ValueError):
+            comp.frame(2)
+    finally:
+        comp.close()
+
+
+def test_native_explicit_output_frame_count_is_bounded(tmp_path):
+    from framerudiments.project import Project
+    source,media=fixture(tmp_path)
+    plan=importer_for(source).compile(source,media)
+    assert not plan.blockers
+    document=plan.project
+    assert Project(document,tmp_path).frame_count==2
+    for count,reason in [(4,"test"),(1,""),(True,"test")]:
+        with pytest.raises(ValueError):
+            Project({**document,"output_frame_count":count,"output_frame_count_reason":reason},tmp_path)
+    project=Project({**document,"output_frame_count":3,"output_frame_count_reason":"reference"},tmp_path)
+    assert project.frame_count==3
+    assert project.end_sample==3840
+
+
+
+@pytest.mark.parametrize("count",[1,3])
+def test_native_explicit_grid_encoding_preserves_audio(tmp_path,count):
+    import subprocess
+    from fractions import Fraction
+    from framerudiments.encoding import binaries,command,verify
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    try:
+        ffmpeg,ffprobe=binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe required")
+    source,media=fixture(tmp_path)
+    plan=importer_for(source).compile(source,media)
+    assert not plan.blockers
+    project=Project({**plan.project,"output_frame_count":count,
+                     "output_frame_count_reason":"synthetic reference frame grid"},tmp_path)
+    assert project.duration==Fraction(2,25)
+    comp=Compositor(project,layer_cache=False)
+    frames=[]
+    try:
+        for frame in range(count):
+            with comp.frame(frame)[0] as image,image.convert("RGB") as rgb:
+                frames.append(rgb.tobytes())
+    finally:
+        comp.close()
+    target=tmp_path/"encoded-grid.mp4"
+    subprocess.run(command(project,target,ffmpeg,preset="ultrafast"),input=b"".join(frames),
+                   check=True,timeout=30,capture_output=True)
+    receipt=verify(target,project,ffmpeg,ffprobe)
+    assert receipt["full_decode"]=="passed"
+    audio=next(x for x in receipt["probe"]["streams"] if x["codec_type"]=="audio")
+    assert int(audio["duration_ts"])*Fraction(audio["time_base"])==project.duration
+
+
+
+def test_explicit_grid_temporal_supersampling_preserves_video_domain(tmp_path):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.super_sampling import output_sample_count
+    source,media=fixture(tmp_path)
+    plan=importer_for(source).compile(source,media)
+    assert not plan.blockers
+    for count in (1,3):
+        project=Project({**plan.project,"output_frame_count":count,"output_frame_count_reason":"synthetic",
+                         "render_quality":{"enabled":True,"spatial_scale":1,"temporal_samples":2,"antialias":0}},tmp_path)
+        assert output_sample_count(project,2)==2*count
+        comp=Compositor(project,layer_cache=False)
+        try:
+            with comp.frame(count-1)[0] as image:
+                assert image.getpixel((15,15))[:3]==((255,0,0) if count==1 else (0,0,0))
+        finally:
+            comp.close()

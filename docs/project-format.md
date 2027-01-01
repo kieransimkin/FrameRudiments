@@ -955,3 +955,20 @@ Intrinsic time-dependent operators still require an explicit implementation.
 and blue offsets as fractions of canvas width (-1..1), with premultiplied
 bilinear resampling, transparent border and maximum shifted alpha.
 Other supported modes reuse the native optical implementations.
+
+
+### Explicit output frame count
+
+Projects normally derive the output frame count by taking the ceiling of
+the exact audio programme duration times FPS. An explicitly authored
+`output_frame_count` and nonempty `output_frame_count_reason` can instead
+select a positive integer grid within one frame of the exact audio duration.
+Audio start/end samples, programme duration, source clocks and beat timing
+are unchanged. Native image/video clips may clamp the exclusive output
+sample interval only to that explicit limit (at most one otherwise
+sampled frame). The final video frame count and audio sample count are
+verified independently; no source retiming or implicit audio padding is applied.
+Temporal supersampling uses the explicit video frame count times the exact
+subframe factor, while audio remains on its original sample clock. An
+explicit longer grid can expose the existing background beyond authored
+clip coverage, not an invented final-frame hold.

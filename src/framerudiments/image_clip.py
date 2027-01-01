@@ -86,7 +86,8 @@ class StillImageClipLayer:
                 raise ValueError("Image clip canvas fill must be an opaque RGB color")
             if project.width * project.height > MAX_TRANSFORM_PIXELS:
                 raise ValueError("Image clip fill exceeds bounded canvas size")
-        first, stop = self.clock.frame_interval(project.fps)
+        first, stop = self.clock.frame_interval(project.fps, output_limit=project.frame_count if getattr(project,"explicit_output_grid",False) else None,
+            output_limit_slack=getattr(project,"_time_sampling_factor",1))
         if first >= stop or stop > project.frame_count:
             raise ValueError("Image clip must cover output frames within the native programme")
         self._source = None

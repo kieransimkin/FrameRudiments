@@ -1,5 +1,7 @@
 """Read-only container metadata audit; never a decoded parity claim."""
 from fractions import Fraction
+from hashlib import sha256
+from math import ceil, floor
 import json
 from pathlib import Path
 import subprocess
@@ -67,3 +69,43 @@ def audit_reference(inventory, probe):
         project_rate = inventory.get("sample_rate")
         findings["audio_sample_rate_matches"] = rate == project_rate if rate and project_rate else None
     return findings
+
+
+
+def frame_grid_candidate(inventory,probe):
+    """Metadata-backed floor/ceil output grid, without claiming decoded parity."""
+    fps=Fraction(*inventory["fps"])
+    authored=Fraction(inventory["duration_ticks"],inventory["ticks_per_second"])
+    if authored<=0 or fps.denominator!=1 or not 1<=fps<=120:
+        raise ValueError("Reference grid requires positive duration and native integer FPS")
+    streams=probe.get("streams",[])
+    if not isinstance(streams,list):
+        raise ValueError("Invalid reference stream inventory")
+    visual=[s for s in streams if s.get("codec_type")=="video"]
+    if len(visual)!=1:
+        raise ValueError("Reference grid requires exactly one video stream")
+    row=visual[0]
+    def exact_int(raw):
+        if type(raw) is int or isinstance(raw,str) and raw.isascii() and raw.isdecimal():
+            return int(raw)
+        return None
+    count=exact_int(row.get("nb_frames"))
+    duration_ts=exact_int(row.get("duration_ts"))
+    tb=_ratio(row.get("time_base"))
+    if ([row.get("width"),row.get("height")]!=inventory["resolution"]
+            or _ratio(row.get("avg_frame_rate"))!=fps or _ratio(row.get("r_frame_rate"))!=fps
+            or exact_int(row.get("start_pts"))!=0 or count is None or not 1<=count<=10_000_000
+            or duration_ts is None or tb is None or tb<=0 or tb*duration_ts!=Fraction(count)/fps):
+        raise ValueError("Reference video metadata does not establish the original integer frame grid")
+    expected=authored*fps
+    if count not in (floor(expected),ceil(expected)):
+        raise ValueError("Reference frame count differs from authored floor/ceil grid")
+    evidence={"fps":int(fps),"resolution":inventory["resolution"],"frame_count":count,
+              "video_time_base":str(tb),"start_pts":0,"duration_ts":duration_ts}
+    digest=sha256(json.dumps(evidence,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    return {"policy":"reference-metadata-floor-or-ceil","status":"metadata-only-output-parity-unverified",
+            "authored_duration_ticks":inventory["duration_ticks"],"ticks_per_second":inventory["ticks_per_second"],
+            "authored_frame_position":str(expected),"reference_frame_count":count,
+            "reference_frame_duration_seconds":str(Fraction(count)/fps),
+            "delta_frames":str(Fraction(count)-expected),"reference_video_metadata":evidence,
+            "reference_grid_sha256":digest}

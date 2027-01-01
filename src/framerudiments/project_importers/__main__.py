@@ -49,6 +49,9 @@ def main(argv=None):
             from .filmora_wheels import PROFILE as WHEEL_PROFILE
             from .filmora_hdr import PROFILE as HDR_PROFILE
             from .filmora_effects import PROFILES as EFFECTS_PROFILES
+            cmd.add_argument("--frame-grid-reference",type=Path,
+                             help="Existing editor render used only for explicit metadata-backed output frame count")
+            cmd.add_argument("--reference-ffprobe",default="ffprobe")
             cmd.add_argument("--effects-profile", choices=EFFECTS_PROFILES,
                              help="Explicit ordered post-placement static optical effect candidate")
             cmd.add_argument("--hdr-profile", choices=(HDR_PROFILE,),
@@ -138,9 +141,12 @@ def main(argv=None):
                 if (args.visual_track_order is not None or args.still_fit is not None or args.numeric_zero_normal
                         or args.audio_tail_silence or args.omit_muted_audio or args.transform_profile is not None
                         or args.chroma_profile is not None or args.color_profile is not None
-                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None):
+                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None or args.frame_grid_reference is not None):
                     if adapter.name != "filmora":
                         raise ValueError("This adapter does not support explicit Filmora fit or track order")
+                    if args.frame_grid_reference is not None:
+                        options["frame_grid_reference"]=args.frame_grid_reference
+                        options["reference_ffprobe"]=args.reference_ffprobe
                     if args.visual_track_order is not None:
                         order = args.visual_track_order
                         options["visual_track_order"] = (order[0] if len(order) == 1 and

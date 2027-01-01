@@ -34,6 +34,8 @@ class Project:
                 "height",
                 "fps",
                 "fps_reason",
+                "output_frame_count",
+                "output_frame_count_reason",
                 "audio",
                 "clock",
                 "font",
@@ -154,6 +156,17 @@ class Project:
         self.slice_duration = Fraction(self.end_sample - self.start_sample, self.sample_rate)
         self.duration = self.slice_duration * self.repeats
         self.frame_count = math.ceil(self.duration * self.fps)
+        self.explicit_output_grid = "output_frame_count" in data
+        if self.explicit_output_grid:
+            count=integer(data["output_frame_count"],"output frame count",minimum=1,maximum=10_000_000)
+            reason=data.get("output_frame_count_reason")
+            if not isinstance(reason,str) or not reason.strip() or len(reason)>1024:
+                raise ValueError("Explicit output frame count needs a documented reason")
+            if abs(Fraction(count)-self.duration*self.fps)>1:
+                raise ValueError("Explicit output frame count differs from audio duration by more than one frame")
+            self.frame_count=count
+        elif "output_frame_count_reason" in data:
+            raise ValueError("Output frame count reason requires an explicit frame count")
         if self.frame_count > 10_000_000:
             raise ValueError("Render exceeds ten million frames")
         fade = self.audio.get("fade_seconds", 0.12 if self.purpose == "short" else 0)
@@ -364,6 +377,7 @@ class Project:
             repeats=self.repeats,
             duration_seconds=float(self.duration),
             video_duration_seconds=self.frame_count / self.fps,
+            **({"output_frame_count_reason": self.data["output_frame_count_reason"]} if self.explicit_output_grid else {}),
             frame_rounding="nearest, ties toward positive infinity; stable source ordering",
             clock={
                 **self.data["clock"],
