@@ -1,6 +1,7 @@
 """Bounded direct compound-sequence dependency and occurrence audit."""
 
 from collections import Counter, defaultdict
+from .filmora_metadata import speed_kind
 
 MAX_NODES=256
 MAX_EDGES=4096
@@ -55,14 +56,15 @@ def nested_timeline_graph(document,timelines):
                     continue
                 a,b,x,y=times
                 if a>=b or x>=y or b-a!=y-x or y>nodes[target]["observed_extent_ticks"]:
-                    errors.append("Compound source interval exceeds observed extent or is not unit speed")
+                    errors.append("Compound source interval exceeds observed extent or has unequal raw spans")
                     continue
                 if len(edges)>=MAX_EDGES:
                     errors.append("Compound reference count exceeds bound")
                     break
                 role="visual" if kind==6 else "audio"
                 edge={"parent":parent,"child":target,"track_index":i,"clip_index":j,"role":role,
-                      "timeline_ticks":[a,b],"source_ticks":[x,y],"offset_ticks":a-x}
+                      "timeline_ticks":[a,b],"source_ticks":[x,y],"offset_ticks":a-x,
+                      "speed_class":speed_kind(c)}
                 edges.append(edge)
                 pairs[(parent,target,a,b,x,y,role)]+=1
                 graph[parent].add(target)

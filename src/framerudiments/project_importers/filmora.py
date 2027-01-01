@@ -146,6 +146,47 @@ def still_fit_candidate(size, canvas, requested):
     return result
 
 
+def visual_media_candidate(clip,ref,basic,canvas,resource,*,still_fit=None,numeric_zero_normal=False):
+    """Shared typed candidate for a normal source-backed visual clip."""
+    width,height=canvas
+    clock={"ticks_per_second":TICKS,"timeline_start":clip["tlBegin"],"timeline_end":clip["tlEnd"],
+           "source_in":clip["inPoint"],"source_out":clip["outPoint"]}
+    declared=[v for v in resource.get("vidStreamInfo",[]) if v.get("vidStreamId")==clip.get("streamId")]
+    if Path(ref["path"]).suffix.lower() in {".mp4",".mov",".mkv",".webm"}:
+        layer={"type":"video-clip","asset":ref,**clock,"stream":0}
+        if len(declared)==1:
+            sw,sh=declared[0].get("width"),declared[0].get("height")
+            if all(type(v) is int and v>0 for v in (sw,sh)):
+                if sw*height!=sh*width:
+                    raise ValueError("Different source aspect ratio requires qualified editor fit mapping")
+                layer["geometry"]={"fit":"contain","expected_source_size":[sw,sh]}
+    else:
+        size,_=still_header(ref["path"])
+        if clip["inPoint"]!=0 and not still_resource(resource,clip["streamId"],size):
+            raise ValueError("Nonzero still trim requires declared constant-still resource evidence")
+        if declared and (len(declared)!=1 or (declared[0].get("width"),declared[0].get("height"))!=size):
+            raise ValueError("Still source differs from declared resource geometry")
+        layer={"type":"image-clip","asset":ref,**clock,**still_fit_candidate(size,canvas,still_fit)}
+    if "pipBuf" in clip or "pipBufSize" in clip:
+        pip=native_pip_candidate(clip,numeric_zero_normal=numeric_zero_normal)
+        layer["blend_mode"]=pip["blend_mode"]
+        layer.setdefault("geometry",{})["opacity"]=pip["opacity"]
+    if basic.get("transform"):
+        layer.setdefault("geometry",{}).update(basic["transform"]["geometry"])
+    for record,field in (("chroma","chroma_key"),("color","color_correction"),("tone_curves","tone_curves"),
+                         ("hue_curves","hue_curves"),("sharpen","source_sharpen"),
+                         ("color_wheels","color_wheels"),("zone_grade","zone_grade")):
+        native=basic.get(record,{}).get("native")
+        if native is not None:
+            layer[field]=native
+    if basic.get("color",{}).get("animation") is not None:
+        layer["color_animation"]=basic["color"]["animation"]
+    effects=[e["native"] for e in basic.get("clip_effects",[]) if e["native"] is not None]
+    if effects:
+        layer["clip_optics"]=effects
+    return layer
+
+
 class FilmoraImporter:
     name = "filmora"
     extensions = (".wfp",)
@@ -374,7 +415,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -443,11 +484,22 @@ class FilmoraImporter:
             except (ValueError,OSError,TypeError,KeyError,TimeoutExpired) as exc:
                 return blocked(f"Reference frame grid blocked: {exc}")
             inv["frame_grid_candidate"]=grid
-        if len(timelines) != 1:
+        from .filmora_compound import PROFILE as COMPOUND_PROFILE, CompoundCompiler
+        if nested_profile not in (None,COMPOUND_PROFILE) or nested_track_order not in (None,"file-forward","file-reverse"):
+            return blocked("Unknown compound profile or nested track order")
+        if nested_profile is None and (len(timelines)!=1 or nested_track_order is not None):
             return blocked("Nested or multiple timelines need a qualified mapping")
+        compound=None
+        root_timeline=timelines[0]
+        if nested_profile is not None:
+            graph=inv["nested_timeline_graph"]
+            if graph["errors"]:
+                return blocked("Compound dependency graph blocked: "+", ".join(graph["errors"]))
+            root_timeline=next(t for t in timelines if t["timelineId"]==graph["root"])
+            inv["nested_profile_candidate"]=nested_profile
         try:
             root_profile = root_candidate(document, [t.get("timelineId") for t in timelines])
-            timeline_profile = timeline_candidate(timelines[0], inv, is_current=True)
+            timeline_profile = timeline_candidate(root_timeline, inv, is_current=True)
         except ValueError as exc:
             return blocked(f"Project/timeline profile blocked: {exc}")
         inv["project_profile_candidate"] = {"root": root_profile, "timeline": timeline_profile}
@@ -472,7 +524,14 @@ class FilmoraImporter:
         excluded_audio = []
         excluded_frame_grid = []
         audio_tails = []
-        tracks = timelines[0]["trackInfos"]
+        if nested_profile is not None:
+            profiles={"transform_profile":transform_profile,"chroma_profile":chroma_profile,"color_profile":color_profile,
+                      "tone_curve_profile":tone_curve_profile,"hue_curve_profile":hue_curve_profile,
+                      "sharpen_profile":sharpen_profile,"wheel_profile":wheel_profile,"hdr_profile":hdr_profile,
+                      "effects_profile":effects_profile}
+            compound=CompoundCompiler(timelines,inv,media,pinned_media,profiles=profiles,still_fit=still_fit,
+                numeric_zero_normal=numeric_zero_normal,track_order=nested_track_order,omit_muted_audio=omit_muted_audio)
+        tracks = root_timeline["trackInfos"]
         for track_index, track in enumerate(tracks):
             kind = track.get("trackType")
             paired = track_index + 1 < len(tracks) and tracks[track_index + 1].get("trackType") == 1
@@ -488,6 +547,24 @@ class FilmoraImporter:
                 continue
             for clip_index, clip in enumerate(track["clipList"]):
                 kind = track["trackType"]
+                if compound is not None and clip.get("type") in (6,16):
+                    try:
+                        if clip["tlEnd"]>inv["duration_ticks"]:
+                            raise ValueError("Compound clip exceeds root programme")
+                        layer,entries,evidence=compound.occurrence(clip,root_timeline["timelineId"],kind,(width,height),
+                            muted,(root_timeline["timelineId"],))
+                        compound.receipts.append({"parent":root_timeline["timelineId"],"track_index":track_index,
+                                                 "clip_index":clip_index,**evidence})
+                        if layer is not None:
+                            begin,end=clip["tlBegin"],clip["tlEnd"]
+                            if output_limit is not None and ClipClock(TICKS,begin,end,clip["inPoint"],clip["outPoint"]).frame_interval(fps,output_limit=output_limit)[0]>=output_limit:
+                                raise ValueError("Compound occurrence has no output samples on selected grid")
+                            video.append((begin,end,track_index,clip_index,layer))
+                            visual_profiles[(track_index,clip_index)]={"compound":evidence}
+                        audio.extend(entries)
+                    except (ValueError,KeyError,TypeError,OverflowError,OSError) as exc:
+                        return blocked(f"Compound sequence blocked: {exc}")
+                    continue
                 allowed_clip = CLIP_FIELDS | (({"pipBuf", "pipBufSize", "speed", "picSequence"} | OBSERVED_VISUAL_METADATA_FIELDS)
                                               if kind == 1 else AUDIO_METADATA_FIELDS)
                 if (set(clip) - allowed_clip or clip.get("type") != kind
@@ -507,12 +584,12 @@ class FilmoraImporter:
                                     clip, transform_profile=transform_profile, canvas=(width, height),
                                     chroma_profile=chroma_profile, color_profile=color_profile,
                                     tone_curve_profile=tone_curve_profile, hue_curve_profile=hue_curve_profile, sharpen_profile=sharpen_profile, wheel_profile=wheel_profile, hdr_profile=hdr_profile, effects_profile=effects_profile),
-                            "metadata": visual_metadata_candidate(clip, timelines[0]["timelineId"])}
+                            "metadata": visual_metadata_candidate(clip, root_timeline["timelineId"])}
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         return blocked(f"Visual clip profile blocked: {exc}")
                 else:
                     try:
-                        audio_profile = audio_defaults_candidate(clip, timelines[0]["timelineId"])
+                        audio_profile = audio_defaults_candidate(clip, root_timeline["timelineId"])
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         return blocked(f"Audio clip profile blocked: {exc}")
                     audio_profiles.append({"track_index": track_index, "clip_index": clip_index, **audio_profile})
@@ -544,106 +621,13 @@ class FilmoraImporter:
                     pinned_media[source_id] = pin(media[source_id])
                 ref = pinned_media[source_id]
                 if kind == 1:
-                    basic = visual_profiles[(track_index, clip_index)]["basic_effects"]
-                    affine = basic.get("transform", {})
-                    chroma = basic.get("chroma", {}).get("native")
-                    color = basic.get("color", {}).get("native")
-                    color_animation = basic.get("color", {}).get("animation")
-                    tone_curves = basic.get("tone_curves", {}).get("native")
-                    hue_curves = basic.get("hue_curves", {}).get("native")
-                    sharpen = basic.get("sharpen", {}).get("native")
-                    wheels = basic.get("color_wheels", {}).get("native")
-                    hdr = basic.get("zone_grade", {}).get("native")
-                    clip_optics = [e["native"] for e in basic.get("clip_effects", []) if e["native"] is not None]
-                    if Path(ref["path"]).suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}:
-                        # Native exact-clock full-canvas layer makes the candidate;
-                        # its actual decoder/geometry/trim are verified by publish.
-                        layer = {"type": "video-clip", "asset": ref, "ticks_per_second": TICKS,
-                                 "timeline_start": begin, "timeline_end": end,
-                                 "source_in": trim, "source_out": out, "stream": 0}
-                        # With matching coded and project aspect ratios the three
-                        # native fit modes have identical geometry. Restrict this
-                        # candidate to explicit resource dimensions, validated at
-                        # native load; do not guess how the editor fits other shapes.
-                        resource = inv["resources"].get(source_id, {})
-                        declared = [v for v in resource.get("vidStreamInfo", [])
-                                    if v.get("vidStreamId") == clip.get("streamId")]
-                        if len(declared) == 1:
-                            sw, sh = declared[0].get("width"), declared[0].get("height")
-                            if all(type(v) is int and v > 0 for v in (sw, sh)):
-                                if sw * height != sh * width:
-                                    return blocked("Different source aspect ratio requires qualified editor fit mapping")
-                                layer["geometry"] = {"fit": "contain", "expected_source_size": [sw, sh]}
-                        if "pipBuf" in clip or "pipBufSize" in clip:
-                            try:
-                                pip = native_pip_candidate(clip, numeric_zero_normal=numeric_zero_normal)
-                            except ValueError as exc:
-                                return blocked(f"Static PIP candidate blocked: {exc}")
-                            layer["blend_mode"] = pip["blend_mode"]
-                            layer.setdefault("geometry", {})["opacity"] = pip["opacity"]
-                        if affine:
-                            layer.setdefault("geometry", {}).update(affine["geometry"])
-                        if chroma is not None:
-                            layer["chroma_key"] = chroma
-                        if color is not None:
-                            layer["color_correction"] = color
-                        if color_animation is not None:
-                            layer["color_animation"] = color_animation
-                        if tone_curves is not None:
-                            layer["tone_curves"] = tone_curves
-                        if hue_curves is not None:
-                            layer["hue_curves"] = hue_curves
-                        if sharpen is not None:
-                            layer["source_sharpen"] = sharpen
-                        if wheels is not None:
-                            layer["color_wheels"] = wheels
-                        if hdr is not None:
-                            layer["zone_grade"] = hdr
-                        if clip_optics:
-                            layer["clip_optics"] = clip_optics
-                        video.append((begin, end, track_index, clip_index, layer))
-                        continue
+                    basic=visual_profiles[(track_index,clip_index)]["basic_effects"]
                     try:
-                        size, _ = still_header(ref["path"])
-                        resource = inv["resources"].get(source_id, {})
-                        if trim != 0 and not still_resource(resource, clip["streamId"], size):
-                            return blocked("Nonzero still trim requires declared constant-still resource evidence")
-                        declared = [v for v in resource.get("vidStreamInfo", [])
-                                    if v.get("vidStreamId") == clip.get("streamId")]
-                        if declared and (len(declared) != 1 or
-                                         (declared[0].get("width"), declared[0].get("height")) != size):
-                            return blocked("Still source differs from declared resource geometry")
-                        fit = still_fit_candidate(size, (width, height), still_fit)
-                        layer = {"type": "image-clip", "asset": ref, "ticks_per_second": TICKS,
-                                 "timeline_start": begin, "timeline_end": end,
-                                 "source_in": trim, "source_out": out, **fit}
-                        if "pipBuf" in clip or "pipBufSize" in clip:
-                            pip = native_pip_candidate(clip, numeric_zero_normal=numeric_zero_normal)
-                            layer["blend_mode"] = pip["blend_mode"]
-                            layer["geometry"]["opacity"] = pip["opacity"]
-                    except (ValueError, OSError) as exc:
-                        return blocked(f"Still candidate blocked: {exc}")
-                    if affine:
-                        layer["geometry"].update(affine["geometry"])
-                    if chroma is not None:
-                        layer["chroma_key"] = chroma
-                    if color is not None:
-                        layer["color_correction"] = color
-                    if color_animation is not None:
-                        layer["color_animation"] = color_animation
-                    if tone_curves is not None:
-                        layer["tone_curves"] = tone_curves
-                    if hue_curves is not None:
-                        layer["hue_curves"] = hue_curves
-                    if sharpen is not None:
-                        layer["source_sharpen"] = sharpen
-                    if wheels is not None:
-                        layer["color_wheels"] = wheels
-                    if hdr is not None:
-                        layer["zone_grade"] = hdr
-                    if clip_optics:
-                        layer["clip_optics"] = clip_optics
-                    video.append((begin, end, track_index, clip_index, layer))
+                        layer=visual_media_candidate(clip,ref,basic,(width,height),inv["resources"].get(source_id,{}),
+                            still_fit=still_fit,numeric_zero_normal=numeric_zero_normal)
+                    except (ValueError,OSError) as exc:
+                        return blocked(f"Visual media candidate blocked: {exc}")
+                    video.append((begin,end,track_index,clip_index,layer))
                 else:
                     if Path(ref["path"]).suffix.lower() != ".wav":
                         return blocked("Neutral audio mix requires checksum-pinned PCM WAV sources")
@@ -670,6 +654,8 @@ class FilmoraImporter:
                     except (ValueError, KeyError, TypeError, OverflowError, wave.Error, OSError, EOFError) as exc:
                         return blocked(f"Audio clip clock blocked: {exc}")
                     audio.append((begin, end, trim, out, ref, muted, tail is not None))
+        if compound is not None:
+            inv["project_profile_candidate"]["compound_occurrences"]=compound.receipts
         inv["project_profile_candidate"]["tracks"] = track_profiles
         inv["project_profile_candidate"]["excluded_tracks"] = excluded_tracks
         inv["project_profile_candidate"]["audio_clips"] = audio_profiles

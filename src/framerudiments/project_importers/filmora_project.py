@@ -84,10 +84,10 @@ def _timeline_userdata(raw):
         raise ValueError("Timeline active tab metadata disagrees")
 
 
-def timeline_candidate(timeline, inventory, *, is_current):
+def timeline_candidate(timeline, inventory, *, is_current, allow_compound=False):
     if set(timeline) <= TIMELINE_BASE:
         return {"profile": "minimal-timeline", "bus_uid": None}
-    if set(timeline) != TIMELINE_PROFILE or not is_current:
+    if set(timeline) != TIMELINE_PROFILE or (not is_current and not allow_compound):
         raise ValueError("Unmapped timeline metadata or nested timeline")
     width, height = inventory["resolution"]
     rate = timeline["frameRate"]
@@ -110,8 +110,16 @@ def timeline_candidate(timeline, inventory, *, is_current):
             or type(buses[0]["gain"]) not in (int, float) or buses[0]["gain"] != 0
             or type(buses[0]["balance"]) not in (int, float) or buses[0]["balance"] != .5):
         raise ValueError("Non-neutral or unknown audio bus mapping")
-    _timeline_userdata(timeline["userData"])
-    return {"profile": "observed-single-sdr-timeline-candidate", "sample_rate": sr, "channels": channels,
+    if is_current:
+        _timeline_userdata(timeline["userData"])
+    else:
+        data=_userdata(timeline["userData"])
+        required={3,50,11000,30309}
+        if (not required<=set(data)<=required|{11003} or not _guid(data[3],True) or not _guid(data[11000],True)
+                or not _guid(data[30309],False) or not _label(data[50],terminated=True)
+                or data.get(11003,b"\x01\0\0\0")!=b"\x01\0\0\0"):
+            raise ValueError("Unknown compound timeline userdata")
+    return {"profile": "observed-single-sdr-timeline-candidate" if is_current else "observed-compound-sdr-timeline-candidate", "sample_rate": sr, "channels": channels,
             "bus_uid": buses[0]["busUid"], "payload_sha256": _digest({k: v for k, v in timeline.items() if k != "trackInfos"})}
 
 

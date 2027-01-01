@@ -35,3 +35,13 @@ def test_invalid_compound_reference(target,end):
 def test_duplicate_timeline_identity():
     t=timeline(1,[(1,[clip(1,0,100,0,100)])])
     assert nested_timeline_graph({"currentTimelineId":1},[t,t])["status"]=="blocked"
+
+
+
+def test_compound_graph_does_not_assert_unit_speed_from_equal_spans():
+    parent=clip(6,0,100,0,100,2)
+    parent["speed"]={"offset":0,"offsetEnd":.001,"reverse":True,"speedParam":"{}"}
+    graph=nested_timeline_graph({"currentTimelineId":1},[
+        timeline(1,[(1,[parent])]),timeline(2,[(1,[clip(1,0,200,0,200)])])])
+    assert not graph["errors"]
+    assert graph["edges"][0]["speed_class"]=="reverse"
