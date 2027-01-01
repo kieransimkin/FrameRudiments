@@ -219,3 +219,54 @@ def clip_animation_side(clock,clip_clock,ctx):
     if clock in ("clip","timeline"):
         return side
     return "right"  # Programme beat remains forward through nested scenes.
+
+
+@dataclass(frozen=True)
+class CubicBezierEnvelope:
+    """Piecewise monotone cubic time easing with rational authored controls."""
+    segments: tuple
+    times: tuple[Fraction,...]
+
+    @classmethod
+    def from_spec(cls,spec,*,minimum,maximum):
+        if not isinstance(spec,dict) or set(spec)!={"segments"} or not isinstance(spec["segments"],list) or not 1<=len(spec["segments"])<=128:
+            raise ValueError("Bezier envelope needs bounded segments")
+        segments=[]
+        for row in spec["segments"]:
+            if not isinstance(row,dict) or set(row)!={"start","end","from","to","control"}:
+                raise ValueError("Invalid Bezier envelope segment")
+            a,b,v0,v1=(exact_rational(row[k],k) for k in ("start","end","from","to"))
+            controls=row["control"]
+            if not isinstance(controls,list) or len(controls)!=4:
+                raise ValueError("Bezier envelope requires four controls")
+            x1,y1,x2,y2=(exact_rational(v,"Bezier control") for v in controls)
+            if not 0<=a<b<=86400 or not minimum<=v0<=maximum or not minimum<=v1<=maximum or not 0<=x1<=x2<=1 or not 0<=y1<=1 or not 0<=y2<=1:
+                raise ValueError("Bezier time, value or controls outside bounds")
+            if segments and (segments[-1][1]!=a or segments[-1][3]!=v0):
+                raise ValueError("Bezier segments must be contiguous in time and value")
+            segments.append((a,b,v0,v1,x1,y1,x2,y2))
+        return cls(tuple(segments),(segments[0][0],*(seg[1] for seg in segments)))
+
+    def sample(self,time,*,side="right"):
+        if not isinstance(time,Fraction) or side not in ("left","right"):
+            raise ValueError("Bezier sampling requires rational time and valid side")
+        if time<=self.times[0]:
+            return self.segments[0][2]
+        if time>=self.times[-1]:
+            return self.segments[-1][3]
+        i=bisect.bisect_right(self.times,time)-1
+        a,b,v0,v1,x1,y1,x2,y2=self.segments[i]
+        if time==a:
+            return v0
+        u=(time-a)/(b-a)
+        def cubic(t,p,q):
+            return 3*(1-t)**2*t*p+3*(1-t)*t*t*q+t**3
+        low,high=Fraction(0),Fraction(1)
+        # Monotone x inversion with fixed precision independent of seek order.
+        for _ in range(48):
+            mid=(low+high)/2
+            if cubic(mid,x1,x2)<u:
+                low=mid
+            else:
+                high=mid
+        return v0+(v1-v0)*cubic((low+high)/2,y1,y2)

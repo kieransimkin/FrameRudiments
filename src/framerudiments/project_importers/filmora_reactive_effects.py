@@ -16,6 +16,7 @@ GLITCH_ID = "18532725-D806-4262-9094-59759D4EBB8B"
 AUDIO_BLUR_ID="9009E84E-EDB6-49B0-81D4-2349960A4D3D"
 PULSE_ID="AED217D0-344B-47E7-B799-E508437165E4"
 BEAM_ID="36CEF0E1-A453-4736-B955-706642BDEE87"
+TURBULENCE_ID="0C47E50E-0460-4B23-8E10-71315085921E"
 GLITCH5_ID="EEF9264E-930A-4C35-868C-4DFEF093DE28"
 GLITCH6_ID="2E315066-EA28-467D-BEAA-57273B26D073"
 # Exact resource metadata observed in the real projects. No shader code copied.
@@ -28,6 +29,7 @@ RESOURCES = {
     AUDIO_BLUR_ID:("Audio_Visualizer_Blur",1607866,"Audio_Visualizer_Blur",0,0,0,34,b"{585F97FD-F190-4b3d-BE8E-48DB720BCA98}",b"Audio-Driven Blur"),
     PULSE_ID:("Audio-Driven Pulse Blur",1925870,"Audio_Driven_Pulse_Blur",1,0,0,34,b"{E3BA8E20-1FE2-40a9-B427-C011CF8C318F}",b"Audio Pulse Blur"),
     BEAM_ID:("Audio Light Beam",31004018,"Audio_Light_Beam_Script",1,5,302,3,b"{1CA28089-36BD-4f3a-976B-7D6590DB01AD}",b"Audio Light Beam"),
+    TURBULENCE_ID:("Audio_Visualizer_Turbulence",1696334,"Audio_Visualizer_Turbulence",1,5,0,34,b"{583FFBFA-C73F-4652-A894-6CB0C789010B}",b"Audio Visualizer Turbulence"),
     GLITCH5_ID:("Audio_Visualizer_Glitch5",1593514,"Audio_Visualizer_Glitch2",1,5,0,34,b"{0B81515C-FFF4-4598-85B6-141266C2E6D9}",b"Audio-Driven Glitch 02"),
     GLITCH6_ID:("Audio_Visualizer_Glitch6",1544934,"Audio_Visualizer_Glitch3",0,5,0,34,b"{BCC6145E-0189-43e9-A4A2-3B174FF77701}",b"Audio-Driven Glitch 03"),
     GLITCH_ID: ("Glitch_Scan_Line",1300036,"4_Glitch_Scan_Line",0,1,0,4,b"{89DCD737-2296-42d6-9F3F-7B54FFB68752}",b"Weak Signal 1"),
@@ -113,7 +115,17 @@ def reactive_candidate(effect,info,data,values,maps,canvas,assets):
         return number(p["unValue"],k,minimum=lo,maximum=hi)
     defaults={}
     curve_hashes={}
-    if eid==BEAM_ID:
+    if eid==TURBULENCE_ID:
+        if values or maps:
+            raise ValueError("Unknown Audio Visualizer Turbulence controls")
+        # Observed installed declarative defaults; waveform and compressor
+        # response are native comparison choices rather than vendor shader.
+        defaults={"audio_min":0,"audio_max":.32,"frequency_min":0,"frequency_max":5000,
+                  "compress_ratio":.33,"audio_type":0,"sensitivity":.85,"intensity":.5}
+        drive={**_audio_drive(assets,{"optic_amount":[0,.85*.5]}),"input_range":[0,.32],"input_power":.33}
+        native={"optic":"waves","optic_amount":0,"phase_clock":"source","audio_drive":drive}
+        comparison="native-source-phase-wave-compressed-programme-rms-not-vendor-shader"
+    elif eid==BEAM_ID:
         auxiliary=[{"name":"Shock_Beam","id":15887414,"res_type":3,"res_sub_type":0,
                     "is_custom":0,"infoType":7,"sale_mode":1,"resourceRate":-1}]
         if parse_json(data[2002].decode("utf-8").rstrip("\0"))!=auxiliary or set(values)!={"Sensitivity"} or len(maps)>1:

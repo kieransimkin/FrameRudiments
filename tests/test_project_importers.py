@@ -5664,3 +5664,90 @@ def test_filmora_pinned_overlay_materialized_input_ledger(tmp_path):
             assert comp.frame_reports()["filmora-clip-0"]["sampled_clip_optics"][0]["frame"]>=0
     finally:
         comp.close()
+
+
+def test_cubic_bezier_envelope_continuous_nonlinear_time():
+    from framerudiments.keyframes import CubicBezierEnvelope
+    from fractions import Fraction
+    spec={"segments":[{"start":"0","end":"2.5","from":"1","to":"1.15","control":[.4,.1,.6,.8]},
+                      {"start":"2.5","end":"5","from":"1.15","to":"1","control":[.4,.1,.6,.8]}]}
+    curve=CubicBezierEnvelope.from_spec(spec,minimum=.01,maximum=10)
+    assert curve.sample(Fraction(0))==1 and curve.sample(Fraction(5,2))==Fraction(23,20)
+    mid=curve.sample(Fraction(5,4))
+    assert float(mid)==pytest.approx(1.069375)
+    assert curve.sample(Fraction(5))==1 and curve.sample(Fraction(5,4))==mid
+    spec["segments"][1]["from"]="1.14"
+    with pytest.raises(ValueError,match="contiguous"):
+        CubicBezierEnvelope.from_spec(spec,minimum=.01,maximum=10)
+
+
+def test_filmora_kuai_suo_installed_graph_fingerprint(tmp_path,monkeypatch):
+    import base64
+    from framerudiments.project_importers import filmora_effects as fx,pin
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    info={"id":58980414,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":4,"sale_mode":0,
+          "source":1,"res_sub_type":302,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":"Kuai_Suo","user_string":{}}
+    e=zoom_family_effect(fx.KUAI_SUO_ID,"Kuai Suo",[],info,b"{9C9B67C9-4D3A-4276-BF14-ECE490DFB35D}",b"Zoom Effect")
+    aux=[{"id":34544702,"infoType":7,"is_custom":0,"sale_mode":0,"res_sub_type":0,"res_type":3,
+          "related_slug":"","name":"Allpurpose_BlendMode","resourceRate":-1},
+         {"name":"Allpurpose_Position","id":1866698,"res_type":3,"res_sub_type":0,"is_custom":0,"infoType":7,"sale_mode":0,"resourceRate":-1}]
+    raw=json.dumps(aux).encode()
+    e["userData"].append({"key":2002,"size":len(raw),"data":base64.b64encode(raw).decode()})
+    with pytest.raises(ValueError,match="pinned declarative"):
+        fx.effect_candidate(e,(64,64),profile=fx.ASSET_PROFILE)
+    # Synthetic metadata fingerprint; actual installed graph separately audited.
+    path=tmp_path/"graph.json"
+    path.write_text(json.dumps({"nodes":[{"type":"Bezier_Curve_Node","atime_start_pos":str(i*2.5),
+        "atime_end_pos":str((i+1)*2.5),"param_start_value":"1" if i%2==0 else "1.15",
+        "param_end_value":"1.15" if i%2==0 else "1","control_point0_x":.4,"control_point0_y":.1,
+        "control_point1_x":.6,"control_point1_y":.8} for i in range(4)]}),encoding="utf-8")
+    monkeypatch.setattr(fx,"KUAI_GRAPH_SHA",pin(path)["sha256"])
+    assets={f"effect-graph:{fx.KUAI_SUO_ID}":path}
+    candidate=fx.effect_candidate(e,(64,64),profile=fx.ASSET_PROFILE,assets=assets)
+    assert candidate["source_graph_sha256"]==pin(path)["sha256"]
+    stack=ClipOpticalStack([candidate["native"]],(64,64))
+    clock=ClipClock(1000,0,10000,1000,11000)
+    with Image.new("RGBA",(64,64),"black") as source:
+        source.paste("white",(10,10,20,20))
+        results=[]
+        for t,scale in [(1,1),(Fraction(7,2),1.15),(6,1),(Fraction(7,2),1.15)]:
+            sampled,_=stack.sample(clock,Fraction(t),SimpleNamespace())
+            assert sampled[0]["optic_scale_x"]==scale
+            with clip_optical_graph(sampled).render({"source":source}) as out:
+                results.append(out.tobytes())
+        assert results[0]==results[2] and results[1]==results[3] and results[0]!=results[1]
+    path.write_bytes(path.read_bytes()+b" ")
+    with pytest.raises(ValueError,match="graph version"):
+        fx.effect_candidate(e,(64,64),profile=fx.ASSET_PROFILE,assets=assets)
+
+
+def test_dmitri_turbulence_actual_defaults_and_audio_phase():
+    from framerudiments.project_importers.filmora_effects import effect_candidate
+    from framerudiments.project_importers.filmora_reactive_effects import PROFILE,TURBULENCE_ID,PROGRAMME_PORT
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    from fractions import Fraction
+    from types import SimpleNamespace
+    result=effect_candidate(_reactive_filmora_fixture(TURBULENCE_ID), (64,64),profile=PROFILE)
+    native=result["native"]
+    assert native["audio_drive"]["input_range"]==[0,.32] and native["audio_drive"]["input_power"]==.33
+    assert native["audio_drive"]["motion"]["node"]==PROGRAMME_PORT
+    assert result["comparison_defaults"]["frequency_max"]==5000
+    bins=[0,int(.16*2**31),int(.32*2**31)]
+    project=SimpleNamespace(audio_graph_visual_outputs={("master",None,PROGRAMME_PORT):{"rms":bins,"peak":bins}},
+                            audio_mix_ref=None)
+    stack=ClipOpticalStack([native],(64,64),project)
+    clock=ClipClock(1000,0,1000,0,1000)
+    def sample(t,i):
+        return stack.sample(clock,t,SimpleNamespace(programme_audio_time=str(Fraction(i,120)),output_seconds=i/120))[0]
+    quiet,mid,loud=sample(Fraction(1,4),1),sample(Fraction(1,4),2),sample(Fraction(1,4),3)
+    assert quiet[0]["optic_amount"]==0 and 0<mid[0]["optic_amount"]<loud[0]["optic_amount"]
+    assert loud[0]["optic_amount"]==pytest.approx(.425)
+    assert mid[0]["optic_phase"]==pytest.approx(.25)
+    with Image.new("RGBA",(64,64),"black") as img:
+        img.paste("white",(10,10,20,20))
+        with clip_optical_graph(quiet).render({"source":img}) as a,clip_optical_graph(loud).render({"source":img}) as b:
+            assert a.tobytes()==img.tobytes() and b.tobytes()!=img.tobytes()

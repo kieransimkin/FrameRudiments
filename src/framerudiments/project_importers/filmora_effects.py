@@ -30,6 +30,8 @@ PARALLAX_OUT_ID="26A8B776-861B-4783-9F30-CE2B388A5CB7"
 HIGHLIGHT_GLOW_ID="57AA3F05-D0BF-4664-8EA8-DC50AF202C36"
 PSYCHEDELIC_WAVES_ID="0F96F961-28F2-4433-A429-7B4621E3B77A"
 ENERGY_OVERLAY_ID="d3d7a0b1-b8ed-ee11-9d96-d8bbc1e12cbf"
+KUAI_SUO_ID="463536D2-5215-41EE-9883-0C014C6FAEF0"
+KUAI_GRAPH_SHA="82354931d5da35adf91c329a538629a71c95bf58ebe044c015f193c3136e9201"
 EXTREME_ID="B8345B57-861A-4931-815D-4B52E1C5CA23"
 FAST_ZOOM_ID="A414A437-227A-462F-9C22-6389016B192B"
 ROTATE_BLUR_ID="B493FF22-5211-4BEA-80E6-FC359AACE06F"
@@ -208,6 +210,36 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                "effect_id":effect["id"],"status":"explicit-candidate-editor-parity-unverified"}
     if not candidate["enabled"]:
         return {**candidate,"native":None,"status":"explicit-disabled-effect-candidate"}
+    if effect["id"]==KUAI_SUO_ID and profile in ASSET_PROFILES:
+        from . import pin
+        from pathlib import Path
+        expected={"id":58980414,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":4,"sale_mode":0,
+                  "source":1,"res_sub_type":302,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":"Kuai_Suo","user_string":{}}
+        auxiliary=[{"id":34544702,"infoType":7,"is_custom":0,"sale_mode":0,"res_sub_type":0,
+                    "res_type":3,"related_slug":"","name":"Allpurpose_BlendMode","resourceRate":-1},
+                   {"name":"Allpurpose_Position","id":1866698,"res_type":3,"res_sub_type":0,"is_custom":0,"infoType":7,"sale_mode":0,"resourceRate":-1}]
+        if (effect["display"]!="Kuai Suo" or _digest(info)!=_digest(expected) or set(data)!={3,7,12,50,2002}
+                or data[3]!=b"{9C9B67C9-4D3A-4276-BF14-ECE490DFB35D}".ljust(64,b"\0") or data[50]!=b"Zoom Effect"
+                or parse_json(data[2002].decode("utf-8").rstrip("\0"))!=auxiliary or values or maps):
+            raise ValueError("Unknown Kuai Suo resource metadata")
+        key=f"effect-graph:{KUAI_SUO_ID}"
+        if not isinstance(assets,dict) or key not in assets:
+            raise ValueError("Kuai Suo requires the installed pinned declarative resource graph")
+        ref=pin(assets[key])
+        path=Path(ref["path"])
+        if ref["sha256"]!=KUAI_GRAPH_SHA or path.stat().st_size>65536:
+            raise ValueError("Unknown Kuai Suo graph version")
+        graph=parse_json(path.read_text(encoding="utf-8-sig"))
+        nodes=sorted((n for n in graph["nodes"] if n["type"]=="Bezier_Curve_Node"),key=lambda n:float(n["atime_start_pos"]))
+        if len(nodes)!=4:
+            raise ValueError("Unknown Kuai Suo curve chain")
+        segments=[{"start":n["atime_start_pos"],"end":n["atime_end_pos"],"from":n["param_start_value"],"to":n["param_end_value"],
+                   "control":[str(n[f"control_point{j}_{axis}"]) for j in (0,1) for axis in ("x","y")]} for n in nodes]
+        native={"optic":"transform","optic_scale_x":1,"optic_scale_y":1,"optic_x":0,"optic_y":0,
+                "animation":{"clock":"clip","channels":{"optic_scale_x":{"segments":segments},"optic_scale_y":{"segments":segments}}}}
+        validate_clip_optics([native],canvas)
+        return {**candidate,"native":native,"comparison":"native-clip-seconds-cubic-bezier-scale-from-installed-resource",
+                "source_graph_sha256":ref["sha256"]}
     if overlay:
         from . import pin
         bindings=[f"effect-overlay:{ENERGY_OVERLAY_ID}:{kind}" for kind in ("color","alpha")]

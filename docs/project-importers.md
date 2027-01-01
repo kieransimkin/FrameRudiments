@@ -1345,3 +1345,22 @@ through its exact normalized clip clock, a documented native comparison timing
 rather than a claim of proprietary playback parity. Missing, changed or
 misaligned assets fail instead of substituting procedural visuals. No audio
 is decoded or included by this visual operator.
+
+
+### Installed Kuai Suo curve graph and audio turbulence defaults
+
+An explicit `effect-graph:463536D2-5215-41EE-9883-0C014C6FAEF0` local binding
+may point to the installed resource's declarative project.json. The importer
+validates the exact observed graph fingerprint and resource auxiliary chain,
+then extracts its four connected cubic Bezier scale segments, without executing
+vendor shaders. The native clip-time comparison preserves the segment start/end
+times, values and four easing controls (1 to 1.15 to 1 to 1.15 to 1, across the
+observed 0–10 second intervals), with deterministic monotone time inversion.
+Different graph versions remain blocked. No original template is redistributed.
+
+Audio Visualizer Turbulence now recognizes the exact resource and its observed
+installed defaults: RMS band 0–5000 Hz, threshold 0–0.32, sensitivity .85,
+intensity .5, compressor-ratio default .33 and audio type 0. A native periodic
+wave warp uses the programme audio graph RMS with an explicit power response
+of .33 and source-time phase; this is a native comparison, not reproduction
+of the vendor audio compressor or shader.
