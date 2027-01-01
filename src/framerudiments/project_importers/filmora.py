@@ -434,7 +434,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None, audio_retime_profile=None, audio_grid_profile=None, audio_effects_profile=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None, audio_retime_profile=None, audio_grid_profile=None, audio_effects_profile=None, audio_layout_profile=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -549,6 +549,11 @@ class FilmoraImporter:
         if audio_effects_profile not in (None,AUDIO_EFFECTS_PROFILE):
             return blocked("Unknown explicit audio effects profile")
         inv["audio_effects_profile_candidate"]=audio_effects_profile
+        from .filmora_audio_layout import PROFILE as AUDIO_LAYOUT_PROFILE, source_layout
+        from ..audio_mix import _source_header
+        if audio_layout_profile not in (None,AUDIO_LAYOUT_PROFILE):
+            return blocked("Unknown explicit audio layout profile")
+        inv["audio_layout_profile_candidate"]=audio_layout_profile
         from .filmora_adjustment import PROFILE as ADJUSTMENT_PROFILE
         if adjustment_profile not in (None,ADJUSTMENT_PROFILE) or (adjustment_profile is not None and effects_profile is None):
             return blocked("Adjustment candidate requires explicit supported optical effect profile")
@@ -718,22 +723,25 @@ class FilmoraImporter:
                             audio_retime=audio_clock_candidate(clip,audio_retime_profile)
                             audio_profiles[-1]["retime"]=audio_retime
                         if audio_tail_silence and audio_retime is None:
-                            with wave.open(ref["path"], "rb") as stream:
-                                rate = stream.getframerate()
-                                start_sample,_ = grid_position(trim,rate,audio_grid_profile)
-                                end_sample,_ = grid_position(out,rate,audio_grid_profile)
-                                available = stream.getnframes()
-                                if end_sample > available:
-                                    if (stream.getcomptype() != "NONE" or stream.getsampwidth() not in (2, 3, 4)
-                                            or start_sample >= available or end_sample - available > rate // 10):
-                                        return blocked("PCM source tail exceeds bounded verified silence policy")
-                                    tail = Fraction(available, rate)
-                                    audio_tails.append({"track_index": track_index, "clip_index": clip_index,
-                                                        "source_uuid": source_id, "source_sha256": ref["sha256"],
-                                                        "actual_source_samples": available, "sample_rate": rate,
-                                                        "requested_end_sample": end_sample,
-                                                        "silence_samples": end_sample - available,
-                                                        "policy": "explicit-short-source-tail-silence-candidate"})
+                            if audio_layout_profile is not None:
+                                rate,_,_,available,_ = _source_header(ref["path"])
+                            else:
+                                with wave.open(ref["path"], "rb") as stream:
+                                    if stream.getcomptype() != "NONE" or stream.getsampwidth() not in (2,3,4):
+                                        return blocked("PCM source tail requires validated PCM")
+                                    rate,available=stream.getframerate(),stream.getnframes()
+                            start_sample,_ = grid_position(trim,rate,audio_grid_profile)
+                            end_sample,_ = grid_position(out,rate,audio_grid_profile)
+                            if end_sample > available:
+                                if start_sample >= available or end_sample - available > rate // 10:
+                                    return blocked("PCM source tail exceeds bounded verified silence policy")
+                                tail = Fraction(available, rate)
+                                audio_tails.append({"track_index": track_index, "clip_index": clip_index,
+                                                    "source_uuid": source_id, "source_sha256": ref["sha256"],
+                                                    "actual_source_samples": available, "sample_rate": rate,
+                                                    "requested_end_sample": end_sample,
+                                                    "silence_samples": end_sample - available,
+                                                    "policy": "explicit-short-source-tail-silence-candidate"})
                         if audio_retime is None:
                             audio_clock_candidate(clip,audio_retime_profile,pcm_tail_end=tail)
                     except (ValueError, KeyError, TypeError, OverflowError, wave.Error, OSError, EOFError) as exc:
@@ -774,14 +782,30 @@ class FilmoraImporter:
         if not audio:
             return blocked("Native programme needs at least one pinned PCM audio clip")
         try:
-            with wave.open(audio[0][4]["path"], "rb") as stream:
-                sample_rate = inv.get("sample_rate") or stream.getframerate()
-                sample_count,programme_grid = grid_position(inv["duration_ticks"],sample_rate,audio_grid_profile)
-                channels = stream.getnchannels()
-                if timeline_profile.get("channels") not in (None, channels):
-                    return blocked("Audio source channels differ from declared timeline channels")
-                whole_source = (stream.getcomptype() == "NONE" and stream.getframerate() == sample_rate
-                                and stream.getnframes() == sample_count)
+            layout_by_path={}
+            if audio_layout_profile is not None:
+                first_rate,first_channels,_,first_frames,first_fmt=_source_header(audio[0][4]["path"])
+                sample_rate=timeline_profile.get("sample_rate") or inv.get("sample_rate") or first_rate
+                channels=timeline_profile.get("channels") or first_channels
+                sample_count,programme_grid=grid_position(inv["duration_ticks"],sample_rate,audio_grid_profile)
+                for entry in audio:
+                    ref=entry[4]
+                    key=(ref["path"],ref["sha256"])
+                    if key not in layout_by_path:
+                        layout_by_path[key]=source_layout(ref["path"],sample_rate,channels)
+                whole_source=(first_fmt=="integer" and first_rate==sample_rate and first_channels==channels
+                              and first_frames==sample_count)
+                inv["project_profile_candidate"]["audio_source_layouts"]=[
+                    {"source_sha256":key[1],**evidence} for key,(_,evidence) in layout_by_path.items()]
+            else:
+                with wave.open(audio[0][4]["path"], "rb") as stream:
+                    sample_rate = inv.get("sample_rate") or stream.getframerate()
+                    sample_count,programme_grid = grid_position(inv["duration_ticks"],sample_rate,audio_grid_profile)
+                    channels = stream.getnchannels()
+                    if timeline_profile.get("channels") not in (None, channels):
+                        return blocked("Audio source channels differ from declared timeline channels")
+                    whole_source = (stream.getcomptype() == "NONE" and stream.getframerate() == sample_rate
+                                    and stream.getnframes() == sample_count)
             # Preserve the original single-source workflow without a needless copy.
             audio_doc = {"sample_rate": sample_rate, "start_sample": 0, "end_sample": sample_count,
                          "fade_seconds": 0}
@@ -812,7 +836,8 @@ class FilmoraImporter:
                     effect_graph,controls=native_effect_graph(stages,sample_rate,stop-start)
                     if controls:
                         effect_evidence.append({"id":f"filmora-audio-{i}","controls":controls,"output_parity":"unverified"})
-                    clips.append({"id":f"filmora-audio-{i}","source":ref,
+                    layout=layout_by_path.get((ref["path"],ref["sha256"]),({},None))[0]
+                    clips.append({"id":f"filmora-audio-{i}","source":ref,**layout,
                                   "timeline_start_sample":start,"source_start_sample":source_start,
                                   "sample_count":stop-start,"mute":muted,"source_tail_silence":tail_silence,
                                   **({"retime":native_retime} if native_retime is not None else {}),

@@ -939,3 +939,25 @@ volume/fade candidates in the other. These are metadata mapping results,
 not proof of vendor PCM parity. Exact media layout, timing and source
 availability are separate requirements; compound audio effects still
 require a separate mapping that preserves clipped automation origins.
+
+### Observed mono/float PCM source layouts
+
+`--audio-layout-profile observed-pcm-mono-float-v1` permits pinned,
+same-rate integer WAV and float32 WAV on an explicitly declared mono or
+stereo Filmora timeline. The native PCM mixer performs mono-to-stereo
+duplication (not inferred pan law), and nearest-away float-to-PCM32
+quantization with the existing internal headroom and final clipping
+checks. Stereo-to-mono, unknown multichannel layouts, float64, encoded
+sources, and sample rate conversion still require a separate explicit
+candidate. Each pinned source has its exact format, width, sample rate,
+sample count, channels and selected mapping in the conversion evidence.
+The single whole integer PCM identity source remains zero-copy; float
+or mono-to-stereo requires the prepared mix. Short source-tail silence
+remains separately explicit and bounded to 100ms.
+
+Header-only audit of the three available actual WAV sources recognizes two
+44.1 kHz stereo PCM16 masters and one 44.1 kHz mono float32 sound element.
+The latter is eligible for native mono duplication and explicit float
+quantization; authored dB attenuation is separately mapped by the volume
+profile. The native PCM output tests use synthetic source samples and do
+not establish Filmora channel-law or complete export parity.

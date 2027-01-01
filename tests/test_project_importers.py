@@ -1087,9 +1087,10 @@ def observed_project_fixture(tmp_path, variant=None):
         effects.append(e)
     if variant == "neutral-subset":
         effects.pop()  # Observed audio default chain without an equalizer.
-    if variant in ("authored-audio","unknown-audio-param"):
+    if variant in ("authored-audio","unknown-audio-param","mixed-layout"):
         effects[2]["paramList"]=[{"name":"VolumeGain","fxParam":{"paramType":2,"unValue":-20.0}}]
-        effects[4]["paramList"]=[{"name":"FadeOutTime","fxParam":{"paramType":2,"unValue":0.01}}]
+        if variant!="mixed-layout":
+            effects[4]["paramList"]=[{"name":"FadeOutTime","fxParam":{"paramType":2,"unValue":0.01}}]
         if variant=="unknown-audio-param":
             effects[2]["paramList"][0]["name"]="UnknownGain"
     audio_fields = {"effectChainList": [{"name": "Basic", "effectList": []},
@@ -1119,6 +1120,13 @@ def observed_project_fixture(tmp_path, variant=None):
                 visual.update(uuid=guid, userData=[n(21,1),n(12000,32)])
                 audio.update(uuid=guid, userData=[n(12000,32)], busUuids=[guid])
                 audio["clipList"][0].update(audio_fields)
+                if variant=="mixed-layout":
+                    from copy import deepcopy
+                    t["channels"]=2
+                    other=deepcopy(audio["clipList"][0])
+                    other.update(thisUId="stereo",sourceUuid="stereo")
+                    other["effectChainList"][1]["effectList"][2].pop("paramList")
+                    audio["clipList"].append(other)
                 hidden = {"trackType": 1, "uuid": guid, "visible": False, "userData": [n(21,1), n(12000,32)],
                           "clipList": [dict(visual["clipList"][0], thisUId="hidden", sourceUuid="not-mapped")]}
                 t["trackInfos"].append(hidden)
@@ -1176,6 +1184,46 @@ def test_audio_userdata_and_unknown_controls_are_bounded(tmp_path,variant,accept
     source,media=observed_project_fixture(tmp_path,variant)
     plan=importer_for(source).compile(source,media,audio_effects_profile=PROFILE)
     assert (not plan.blockers)==accepted
+
+
+def test_filmora_native_float_mono_and_stereo_pcm_layout(tmp_path,capsys):
+    import struct
+    from test_audio_mix import float32_wav
+    from framerudiments.project_importers.__main__ import main
+    from framerudiments.project_importers.filmora_audio_layout import PROFILE as LAYOUT
+    from framerudiments.project_importers.filmora_audio_effects import PROFILE as EFFECTS
+    source,media=observed_project_fixture(tmp_path,"mixed-layout")
+    float32_wav(media["sound"],[1.25,-.25]*1920,rate=48000)
+    stereo=tmp_path/"stereo.wav"
+    with wave.open(str(stereo),"wb") as stream:
+        stream.setparams((2,2,48000,0,"NONE","not compressed"))
+        stream.writeframes(struct.pack("<hh",100,-100)*3840)
+    media["stereo"]=stereo
+    strict=importer_for(source).compile(source,media,audio_effects_profile=EFFECTS)
+    assert strict.blockers and strict.project is None
+    plan=importer_for(source).compile(source,media,audio_effects_profile=EFFECTS,audio_layout_profile=LAYOUT)
+    assert not plan.blockers
+    assert plan.audio_mix["channels"]==2
+    first,second=plan.audio_mix["clips"]
+    assert first["channel_mapping"]=="mono_duplicate" and first["float_quantization"]=="pcm32_nearest_away"
+    assert second["channel_mapping"]=="identity" and second["float_quantization"]=="none"
+    assert len(plan.inventory["project_profile_candidate"]["audio_source_layouts"])==2
+    mapping=tmp_path/"map.json"
+    mapping.write_text(json.dumps({k:str(v) for k,v in media.items()}),encoding="utf-8")
+    out=tmp_path/"mixed"
+    assert main(["convert",str(source),"--media-map",str(mapping),"--output",str(out),
+                 "--audio-effects-profile",EFFECTS,"--audio-layout-profile",LAYOUT])==0
+    capsys.readouterr()
+    with wave.open(str(out/"audio-mix.wav"),"rb") as stream:
+        assert stream.getparams()[:4]==(2,4,48000,3840)
+        pcm=struct.unpack("<4i",stream.readframes(2))
+    positive=2**28
+    negative=-53687091
+    assert pcm==(positive+(100<<16),positive-(100<<16),negative+(100<<16),negative-(100<<16))
+    # Same explicit source, wrong rate must never be silently resampled.
+    float32_wav(media["sound"],[.125]*3840,rate=44100)
+    bad=importer_for(source).compile(source,media,audio_effects_profile=EFFECTS,audio_layout_profile=LAYOUT)
+    assert bad.blockers and "sample rate" in bad.blockers[0]
 
 
 def test_observed_project_audio_defaults_and_hidden_tracks(tmp_path):
