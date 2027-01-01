@@ -1245,3 +1245,116 @@ def test_verified_pcm_tail_does_not_relax_start_or_long_tail():
     clip["speed"].update(offset=.001, offsetEnd=.15)
     with pytest.raises(ValueError, match="offsets"):
         unit_clip_clock(clip, 10000000, pcm_tail_end=Fraction(3, 20))
+
+
+def affine_transform_fields():
+    fields = default_basic_clip_fields()
+    transform = fields["effectChainList"][0]["effectList"][1]
+    for name, value in (("Scale_x", 50.0), ("Scale_y", 50.0), ("Position_x", .625),
+                        ("Position_y", .5), ("Rotation", 0.0)):
+        transform["paramList"].append({"name": name, "fxParam": {"paramType": 3, "unValue": value}})
+    raw = '{"Version":3,"ParameterType":0,"keyframeSets":[{"_time":0.0,"Interpolation":1,'           '"_value":50.0,"_rightDerivative":1250.0},{"_time":0.04000000,"Interpolation":1,'           '"_value":100.0,"_leftDerivative":1250.0}],"MD5":"0123456789abcdef0123456789abcdef"}'
+    transform["paramMapList"] = [{"key":3,"name":name,"keyFrame":{"parameter":raw}}
+                                for name in ("Scale_x", "Scale_y")]
+    return fields
+
+
+def test_filmora_affine_transform_cli_and_native_frames(tmp_path, capsys):
+    from framerudiments.project_importers.__main__ import main
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.video_clip import VideoGeometryAnimation
+    from fractions import Fraction
+
+    original, media = fixture(tmp_path)
+    source = tmp_path / "affine.wfp"
+    with ZipFile(original) as src, ZipFile(source, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(affine_transform_fields())
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    adapter = importer_for(source)
+    assert adapter.compile(source, media).blockers
+    plan = adapter.compile(source, media, transform_profile="canvas-clip-hermite")
+    assert not plan.blockers
+    geometry = plan.project["layers"][0]["geometry"]
+    assert geometry["offset"] == [4, 0]
+    animation = VideoGeometryAnimation.from_spec(geometry["animation"])
+    assert dict(animation.curves)["scale_x"].sample(Fraction(1,50)) == Fraction(3,4)
+    mapping = tmp_path / "map.json"
+    mapping.write_text(json.dumps({k:str(v) for k,v in media.items()}), encoding="utf-8")
+    output = tmp_path / "affine-native"
+    assert main(["convert", str(source), "--media-map", str(mapping), "--output", str(output),
+                 "--transform-profile", "canvas-clip-hermite"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["output_parity"] == "unverified"
+    comp = Compositor(Project.load(output / "project.json"))
+    try:
+        with comp.frame(0)[0] as image:
+            assert image.getpixel((5,16))[:3] == (0,0,0)
+            assert image.getpixel((20,16))[:3] == (255,0,0)
+            assert comp.frame_reports()["filmora-clip-0"]["geometry"]["scale"] == [.5,.5]
+        with comp.frame(1)[0] as image:
+            assert image.getpixel((5,16))[:3] == (255,0,0)
+            assert comp.frame_reports()["filmora-clip-0"]["geometry"]["scale"] == [1,1]
+    finally:
+        comp.close()
+
+
+@pytest.mark.parametrize("variant", ["anchor", "flag", "duplicate", "interpolation", "missing-tangent",
+                                     "unknown-key", "overshoot", "active-effect", "userdata"])
+def test_affine_candidate_rejects_unmapped_settings(variant):
+    from framerudiments.project_importers.filmora_basic import default_basic_candidate
+    clip = affine_transform_fields()
+    effect = clip["effectChainList"][0]["effectList"][1]
+    if variant == "anchor":
+        effect["paramList"][-1]["name"] = "_Anchor_y"
+    elif variant == "flag":
+        effect["paramList"][0]["fxParam"]["unValue"] = 1186340
+    elif variant == "duplicate":
+        effect["paramMapList"].append(effect["paramMapList"][0])
+    elif variant == "active-effect":
+        clip["effectChainList"][1]["effectList"].append({"id":"unmapped"})
+    elif variant == "userdata":
+        effect["userData"][1]["data"] = "Ag=="
+    else:
+        row = effect["paramMapList"][0]["keyFrame"]
+        data = json.loads(row["parameter"])
+        first = data["keyframeSets"][0]
+        if variant == "interpolation":
+            first["Interpolation"] = 7
+        elif variant == "missing-tangent":
+            first.pop("_rightDerivative")
+        elif variant == "unknown-key":
+            first["_hidden"] = 1
+        else:
+            first["_rightDerivative"] = -100000000
+        row["parameter"] = json.dumps(data)
+    with pytest.raises(ValueError):
+        default_basic_candidate(clip, transform_profile="canvas-clip-hermite", canvas=(32,32))
+
+
+def test_affine_position_and_rotation_curve_conversion():
+    from fractions import Fraction
+    from framerudiments.project_importers.filmora_transform import affine_candidate
+    from framerudiments.video_clip import VideoGeometryAnimation
+
+    effect = affine_transform_fields()["effectChainList"][0]["effectList"][1]
+    rows = []
+    for name, start, end, tangent in (("Position_x", .5, .75, .25),
+                                       ("Position_y", .5, .25, -.25), ("Rotation", 0, 90, 90)):
+        raw = json.dumps({"Version":3,"ParameterType":0,"MD5":"0123456789abcdef0123456789abcdef",
+                          "keyframeSets":[{"_time":0,"Interpolation":1,"_value":start,
+                                           "_rightDerivative":tangent},
+                                          {"_time":1,"Interpolation":1,"_value":end,
+                                           "_leftDerivative":tangent}]})
+        rows.append({"key":3,"name":name,"keyFrame":{"parameter":raw}})
+    effect["paramMapList"] = rows
+    candidate = affine_candidate(effect, (320,180))
+    animation = dict(VideoGeometryAnimation.from_spec(candidate["geometry"]["animation"]).curves)
+    assert animation["offset_x"].sample(Fraction(1,2)) == 40
+    assert animation["offset_y"].sample(Fraction(1,2)) == Fraction(-45,2)
+    assert animation["rotation"].sample(Fraction(1,2)) == -45

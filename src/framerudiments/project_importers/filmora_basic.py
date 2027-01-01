@@ -94,13 +94,14 @@ def _default_effect(effect, eid):
         raise ValueError("Transform has unknown userdata settings")
 
 
-def default_basic_candidate(clip):
+def default_basic_candidate(clip, *, transform_profile=None, canvas=None):
     chains = clip.get("effectChainList", [])
     if chains == []:
         return {"profile": "no-effect-chain", "payload_sha256": _digest(chains)}
     if not isinstance(chains, list) or len(chains) > 8:
         raise ValueError("Unexpected visual effect chain count")
     seen = set()
+    transform = None
     for index, chain in enumerate(chains):
         if not isinstance(chain, dict) or set(chain) != {"name", "effectList"}:
             raise ValueError("Unknown effect-chain metadata")
@@ -113,7 +114,24 @@ def default_basic_candidate(clip):
             if not isinstance(effects, list) or len(effects) != 2:
                 raise ValueError("Unknown Basic effect ordering")
             _default_effect(effects[0], CROP_ID)
-            _default_effect(effects[1], TRANSFORM_ID)
+            if transform_profile is None:
+                _default_effect(effects[1], TRANSFORM_ID)
+            else:
+                from .filmora_transform import PROFILE, affine_candidate
+                if transform_profile != PROFILE:
+                    raise ValueError("Unknown Filmora transform candidate profile")
+                # Validate all non-affine payload and userdata with the existing
+                # strict validator. The original complete affine payload is
+                # separately validated by the named candidate.
+                original = effects[1]
+                if not isinstance(original, dict):
+                    raise ValueError("Invalid Filmora transform effect")
+                neutral = dict(original, paramList=[
+                    {"name": "dwValue", "fxParam": {"paramType": 5, "unValue": 1186339}},
+                    {"name": "EnableTransform", "fxParam": {"paramType": 5, "unValue": 1}}],
+                    paramMapList=[])
+                _default_effect(neutral, TRANSFORM_ID)
+                transform = affine_candidate(original, canvas)
         elif index > 0 and name in {"Effect", "Color", "BasicFollow", "Mask", "_wes_hold_effectchain_"}:
             if chain["effectList"] != []:
                 raise ValueError("Nonempty other effect chain requires mapping")
@@ -122,7 +140,8 @@ def default_basic_candidate(clip):
     if "Basic" not in seen:
         raise ValueError("Missing Basic effect chain")
     return {"profile": "observed-explicit-basic-default-candidate", "payload_sha256": _digest(chains),
-            "effect_ids": [CROP_ID, TRANSFORM_ID]}
+            "effect_ids": [CROP_ID, TRANSFORM_ID],
+            **({"profile": "observed-affine-transform-candidate", "transform": transform} if transform else {})}
 
 
 def _disabled_ai(value, expected):

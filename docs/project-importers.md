@@ -416,6 +416,31 @@ retained and excluded clip coordinates and UUIDs are recorded. Active or
 unknown settings still block conversion. Neither option certifies full
 editor parity, enables sample rounding, or changes the strict default.
 
+### Explicit affine transform and keyframe candidate
+
+`convert --transform-profile canvas-clip-hermite` maps the observed
+transform flag pair and named scale, position and rotation parameters
+to native affine geometry on both video and still layers. This named
+candidate assumes percent scale relative to native fit, normalized
+canvas-centred positions (positive X right and Y down), clockwise editor
+rotation converted to native counterclockwise degrees, and clip-local
+seconds. These coordinate conventions still need independent editor
+export qualification. Raw decimal key times/values and derivatives are
+preserved as exact rationals; the observed interpolation-1 curve shape
+with explicit derivatives is mapped to Hermite, and single-key curves
+are constant. Native endpoint and control-hull checks apply. Curve
+payload SHA-256 is recorded. Unknown flags, anchors, shadows, crop
+parameters, other effects and unrecognized interpolation remain
+blockers. The strict import default is unchanged.
+
+Real-project inspection found 2 of 9 and 60 of 72 authored transform
+payloads eligible for this affine candidate in two private projects.
+Five of seven animated payloads pass the affine candidate; only a
+subset pass complete Basic-chain validation. These are capability
+counts, not completed layer or project parity. The observed
+two-key scale curve has exact decimal times and equal derivatives;
+native interpolation can be sampled at the original output grid.
+
 ## Sources and limits
 
 - Wondershare, [Create New Filmora Project](https://filmora.wondershare.com/guide/create-a-project.html):
