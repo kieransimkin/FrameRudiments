@@ -8,7 +8,7 @@ from .io import file_ref, number
 from .video_adapters import VideoInput
 from .effect_graph_blend import BLEND_MODES,composite_blend
 
-OVERLAY_NODE_FIELDS={"overlay_asset","overlay_alpha_asset","overlay_frame","overlay_layout","overlay_blend"}
+OVERLAY_NODE_FIELDS={"overlay_asset","overlay_alpha_asset","overlay_frame","overlay_layout","overlay_blend","overlay_pose"}
 
 
 @lru_cache(maxsize=8)
@@ -39,6 +39,14 @@ def validated_single(asset,layout,base=None):
     return {k:ref[k] for k in ("path","sha256")},source
 
 
+def validated_image(asset,base=None):
+    ref=file_ref(asset,base or Path.cwd())
+    with Image.open(ref["path"]) as source:
+        if source.format!="PNG" or source.mode!="RGBA" or source.width*source.height>8_294_400 or getattr(source,"n_frames",1)!=1:
+            raise ValueError("Pinned image overlay requires a bounded single RGBA PNG")
+    return {k:ref[k] for k in ("path","sha256")}
+
+
 def validate_overlay_node(node,asset_base=None):
     if not {"overlay_asset","overlay_frame"}<=set(node) or type(node["overlay_frame"]) is not int:
         raise ValueError("Pinned overlay requires exact video pins and a frame ordinal")
@@ -46,6 +54,18 @@ def validate_overlay_node(node,asset_base=None):
     blend=node.get("overlay_blend","normal")
     if blend not in BLEND_MODES:
         raise ValueError("Unknown pinned overlay blend")
+    if layout=="rgba_image":
+        if "overlay_alpha_asset" in node or node["overlay_frame"]!=0:
+            raise ValueError("Single pinned PNG needs frame zero and embedded alpha")
+        pose=node.get("overlay_pose",{})
+        if not isinstance(pose,dict) or set(pose)-{"scale","x","y","rotation"}:
+            raise ValueError("Unknown pinned image pose")
+        for key,low,high,default in (("scale",0,2,1),("x",-1,2,.5),("y",-1,2,.5),("rotation",0,360,0)):
+            number(pose.get(key,default),key,minimum=low,maximum=high)
+        number(node.get("mix",1),"overlay mix",minimum=0,maximum=1)
+        return {**node,"overlay_asset":validated_image(node["overlay_asset"],asset_base)}
+    if "overlay_pose" in node:
+        raise ValueError("Overlay pose requires a pinned RGBA image")
     if layout=="paired":
         if "overlay_alpha_asset" not in node:
             raise ValueError("Paired overlay needs its separate alpha video")
@@ -121,6 +141,21 @@ def render_overlay(image,node):
     mix=node.get("mix",1)
     layout=node.get("overlay_layout","paired")
     mode=node.get("overlay_blend","normal")
+    if layout=="rgba_image":
+        from .transforms import transform_rgba
+        ref=validated_image(node["overlay_asset"])
+        d=node.get("overlay_pose",{})
+        scale=d.get("scale",1)
+        if mix==0 or scale==0:
+            return image.copy()
+        with Image.open(ref["path"]) as plate:
+            # Native aspect-preserving fit, then apply the explicitly authored
+            # fractional canvas pose. Never stretch or flatten source alpha.
+            factor=min(image.width/plate.width,image.height/plate.height)*scale
+            with transform_rgba(plate,scale=factor,rotation=d.get("rotation",0),
+                    offset=((d.get("x",.5)-.5)*image.width,(d.get("y",.5)-.5)*image.height),size=image.size) as placed:
+                with placed.getchannel("A") as alpha:
+                    return _blend_overlay(image,placed,alpha,mix,mode)
     if layout=="paired":
         _,pair=validated_pair(node["overlay_asset"],node["overlay_alpha_asset"])
         if mix==0:
