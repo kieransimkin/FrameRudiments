@@ -23,7 +23,7 @@ def test_dmitri_final_project_default_variants(kind):
           "res_sub_type":0,"res_type":3,"related_slug":"","name":name,"resourceRate":-1,"user_string":{}}
     if kind!="wall":
         info["smart_res_relative_path"]=""
-    if kind=="blur_default":
+    if kind in ("blur_default","blur_partial"):
         info["resourceState"]=0
     e=zoom_family_effect(eid,display,params,info,marker,label)
     stage=fx.effect_candidate(e,(96,96),profile=fx.REACTIVE_PROFILE)["native"]

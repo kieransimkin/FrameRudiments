@@ -24,6 +24,9 @@ GLOW_ID="25E4478A-C617-4c60-B95A-F378D2923E17"
 HALATION_ID="7F4D5B7E-E11E-428E-BF51-2945B49C695E"
 SHINE_ID="18627CF6-C351-428C-9086-AED900E8B8AC"
 MOTION_BLUR_ID="6B22A29D-97F8-45FB-8CF2-BD15F4BB4582"
+MILD_SHAKE_ID="B84A6B57-861A-4931-815D-4B52E1C5CA23"
+CHAOS_SHAKE_ID="B84A6B57-861A-4931-815D-4B52E1C5DC47"
+RAINBOW_ID="B8418684-23EF-4e0d-94C4-6F5F3FA62666"
 TV_WALL_ID="562330DC-1334-4b02-A5B9-B140FC68B0E2"
 AUTO_ENHANCE_ID="45D9AD95-4F03-4B2F-A8C7-8F7817B73FA4"
 PHASE_BLUR_ID="98DA6C30-55AD-4164-9FF5-53D535E719B8"
@@ -442,6 +445,62 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         return {**candidate,**pinned_asset_effect(effect,info,data,values,maps,canvas,assets)}
     if profile==REACTIVE_PROFILE and effect["id"] in REACTIVE_EFFECTS:
         return {**candidate,**reactive_candidate(effect,info,data,values,maps,canvas,assets)}
+    if effect["id"] in (MILD_SHAKE_ID,CHAOS_SHAKE_ID,RAINBOW_ID) and profile in ANIMATED_PROFILES:
+        eid=effect["id"]
+        rainbow=eid==RAINBOW_ID
+        mild=eid==MILD_SHAKE_ID
+        if rainbow:
+            variants={
+                38945:("Rainbow_1",b"{C6FC8F1E-B344-45a4-8102-1A7C04967237}",b"Rainbow 1"),
+                111581:("Rainbow_2",b"{347E6339-4154-41b8-BFB3-40564A6227C5}",b"Rainbow 2"),
+            }
+            if info["id"] not in variants or effect["display"]!="Rainbow1":
+                raise ValueError("Unknown Rainbow resource identity")
+            name,marker,label=variants[info["id"]]
+            rid=info["id"]
+        elif mild:
+            rid,name,marker,label=111574,"Mild",b"{20421A03-4128-4384-991E-BECCFA076806}",b"Mild"
+        else:
+            rid,name,marker,label=111553,"Chaos_2",b"{1647BC71-9880-4410-AA9C-7E0B8267A517}",b"Chaos 02"
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":0,
+                  "source":1 if rainbow else 0,"res_sub_type":0,"res_type":3,
+                  "smart_res_relative_path":"","related_slug":"","name":name,"resourceRate":-1,"user_string":{}}
+        if (set(data)!={3,7,12,50} or _digest(info)!=_digest(expected)
+                or data[3]!=marker.ljust(64,b"\0") or data[50]!=label
+                or (not rainbow and effect["display"]!=("Mild" if mild else "Chaos 2"))):
+            raise ValueError("Unknown installed shake/Rainbow resource")
+        if rainbow:
+            if set(values)!={"alpha"} or values["alpha"]["paramType"]!=5 or type(values["alpha"]["unValue"]) is not int:
+                raise ValueError("Unknown Rainbow alpha controls")
+            native={"optic":"rainbow","optic_amount":number(values["alpha"]["unValue"],"alpha",minimum=0,maximum=100)/100}
+            hashes={}
+            if maps:
+                if len(maps)!=1:
+                    raise ValueError("Unknown Rainbow animation controls")
+                curve,digest=optical_parameter_curve(maps[0],"alpha",factor=Fraction(1,100),kind=5)
+                native["animation"]={"clock":"source","channels":{"optic_amount":curve}}
+                hashes={"alpha":digest}
+            validate_clip_optics([native],canvas)
+            return {**candidate,"native":native,"curve_sha256":hashes,
+                    "comparison":"native-rainbow-light-pattern-alpha-not-vendor-kernel"}
+        if maps or values:
+            raise ValueError("Unknown authored shake controls")
+        # Descriptor defaults in installed Filmora 15.7.20; native frequency
+        # interpretation and RGB/blur strengths are explicit comparison choices.
+        defaults={"Frequency":1.0 if mild else 166.0,"Pos_X":.08 if mild else .15,
+                  "Pos_Y":.04 if mild else .15,"Rot_Z":10.0 if mild else 12.0,"RGB_Separate":1}
+        if mild:
+            defaults["Motion_Blur"]=1
+        stages=[{"optic":"phase_shake","phase_clock":"source",
+                 "optic_frequency":1.0 if mild else 1.66,"optic_x":defaults["Pos_X"],
+                 "optic_y":defaults["Pos_Y"],"optic_angle":defaults["Rot_Z"]},
+                {"optic":"rgb_split","optic_spread":.2}]
+        if mild:
+            stages.append({"optic":"directional","optic_amount":.25,"optic_angle":0})
+        native={"optic":"sequence","stages":stages}
+        validate_clip_optics([native],canvas)
+        return {**candidate,"native":native,"comparison_defaults":defaults,
+                "comparison":"native-source-clock-shake-rgb-with-optional-smear-not-vendor-frequency-or-shutter"}
     if (maps and profile not in ANIMATED_PROFILES) or 2002 in data or effect["id"] not in IDENTITIES:
         raise ValueError("Active animated or proprietary visual effect requires mapping")
     display,rid,name=IDENTITIES[effect["id"]]
@@ -584,7 +643,7 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
             elif data[3]==b"{FBAC8881-C8E4-447d-854D-A09FE5121EE8}".ljust(64,b"\0"):
                 marker=b"{FBAC8881-C8E4-447d-854D-A09FE5121EE8}"
                 expected["source"]=1
-                expected.pop("resourceState")
+                # The actual authored partial variant includes resourceState=0.
         if (set(data)!={3,7,12,50} or _digest(info)!=_digest(expected) or data[3]!=marker.ljust(64,b"\0")
                 or data[50]!=label or maps):
             raise ValueError("Unknown motion/radial phase blur resource or animation")
