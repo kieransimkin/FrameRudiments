@@ -692,3 +692,29 @@ remain blockers. No vendor plugin or external resource is loaded.
 Actual two-project audit: 22 static native candidates and 46 explicitly
 disabled effect records. Full Basic-chain candidate counts now 15/37 and
 172/392 visual clips, compared with 15/37 and 153/392 before this profile.
+
+
+### Source-clock optical animation candidate
+
+`--effects-profile post-placement-source-hermite-optics` extends the
+static effect profile with explicit source-time (not clip-relative)
+Hermite envelopes for HueShift, Drawing Blur, Direction_blur, and
+RadialBlur's observed basic BlurIntension schema. In trimmed project
+examples, key times begin at or span the recorded source trim (including
+3600 s and 1760 s); the selected hypothesis uses authored seconds without
+rebasing or guessing scale. Integer V3 key-5/ParameterType-1
+bounds -100..100 and float key-3/ParameterType-0 are recognized; both
+tangents are required except genuinely equal-value segments with both
+tangents absent. Unsupported interpolation 15, unknown parameters,
+out-of-range Hermite hulls and unfamiliar metadata are still blockers.
+Hue is signed turns /100, blur amount /100, Drawing Rotary maps to
+degrees x3.6, Direction direction to degrees. RadialBlur maps to the
+native zoom blur candidate. Proprietary exact equations and editor output
+parity remain unverified. Actual audit: 22 HueShift, 18 RadialBlur,
+7 Drawing Blur and 7 Direction_blur animated records map (54 total);
+one additional static Drawing Blur record maps, while the remaining
+18 RadialBlur type-15 and 2 additional parameter variants remain unqualified.
+Across all explicit profiles, complete Basic-chain candidates increase from
+172 to 185 of 392 visual clips in the larger project; the other project
+remains at 15/37 due to additional unrecognized chain effects. These
+counts are parser-level, not measured output parity.

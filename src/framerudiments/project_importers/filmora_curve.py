@@ -50,3 +50,53 @@ def parameter_curve(row, name, *, factor, shift):
             item["in_tangent"] = str(number_token(key["_leftDerivative"], "in tangent") * factor)
         result.append(item)
     return {"keys": result}, sha256(raw.encode("utf-8")).hexdigest()
+
+
+
+def optical_parameter_curve(row,name,*,factor,kind):
+    """Observed V3 optical float/int Hermite; omitted paired flat tangents only."""
+    if (not isinstance(row,dict) or set(row)!={"key","name","keyFrame"} or row["name"]!=name
+            or type(row["key"]) is not int or row["key"]!=kind or kind not in (3,5)
+            or not isinstance(row["keyFrame"],dict) or set(row["keyFrame"])!={"parameter"}):
+        raise ValueError("Unknown optical curve binding")
+    raw=row["keyFrame"]["parameter"]
+    if not isinstance(raw,str) or not 1<=len(raw)<=65536:
+        raise ValueError("Invalid optical curve payload")
+    parse_json(raw)
+    d=json.loads(raw,parse_float=Decimal)
+    fields={"Version","ParameterType","keyframeSets","MD5"}
+    if kind==5:
+        fields|={"_minVal","_maxVal","_baseRatio"}
+    if (not isinstance(d,dict) or set(d)!=fields or type(d["Version"]) is not int or d["Version"]!=3
+            or type(d["ParameterType"]) is not int or d["ParameterType"]!=(1 if kind==5 else 0)
+            or not isinstance(d["MD5"],str) or not re.fullmatch(r"[0-9A-Fa-f]{32}",d["MD5"])):
+        raise ValueError("Unknown optical curve schema")
+    if kind==5 and any(number_token(d[k],k)!=v for k,v in (("_minVal",-100),("_maxVal",100),("_baseRatio",1))):
+        raise ValueError("Unknown optical integer curve bounds")
+    keys=d["keyframeSets"]
+    if not isinstance(keys,list) or not 1<=len(keys)<=128:
+        raise ValueError("Optical curve key count exceeds native bounds")
+    result=[]
+    for i,key in enumerate(keys):
+        required={"_time","_value","Interpolation"}
+        optional=({"_leftDerivative"} if i else set())|({"_rightDerivative"} if i+1<len(keys) else set())
+        if (not isinstance(key,dict) or not required<=set(key)<=required|optional
+                or type(key["Interpolation"]) is not int or key["Interpolation"]!=1
+                or (kind==5 and type(key["_value"]) is not int)):
+            raise ValueError("Unknown optical curve interpolation or endpoint tangent")
+        item={"time":str(number_token(key["_time"],"key time")),
+              "value":str(number_token(key["_value"],"key value")*factor)}
+        if i+1<len(keys):
+            following=keys[i+1]
+            if not isinstance(following,dict):
+                raise ValueError("Invalid optical key")
+            outgoing="_rightDerivative" in key
+            incoming="_leftDerivative" in following
+            if outgoing and incoming:
+                item.update(ease="hermite",out_tangent=str(number_token(key["_rightDerivative"],"out tangent")*factor))
+            elif outgoing or incoming or key["_value"]!=following.get("_value"):
+                raise ValueError("Missing optical tangent on non-flat segment")
+        if "_leftDerivative" in key:
+            item["in_tangent"]=str(number_token(key["_leftDerivative"],"in tangent")*factor)
+        result.append(item)
+    return {"keys":result},sha256(raw.encode("utf-8")).hexdigest()

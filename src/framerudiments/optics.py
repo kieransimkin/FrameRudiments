@@ -35,6 +35,7 @@ DEFAULTS = dict(
     white_level=0,
     black_level=0,
     sharpness=0,
+    hue_turns=0,
     red_offset=0,
     green_offset=0,
     blue_offset=0,
@@ -65,6 +66,7 @@ BOUNDS.update(
     white_level=(-1, 1),
     black_level=(-1, 1),
     sharpness=(-1, 1),
+    hue_turns=(-1, 1),
     red_offset=(-1, 1),
     green_offset=(-1, 1),
     blue_offset=(-1, 1),
@@ -80,6 +82,7 @@ MODES = {
     "directional": "amount angle",
     "drawing_blur": "amount angle",
     "hue": "amount",
+    "hue_shift": "hue_turns",
     "chromatic_zoom": "amount spread",
     "rgb_split": "spread",
     "channel_offset": "red_offset green_offset blue_offset",
@@ -370,9 +373,12 @@ def render(im, c, seconds=0):
         )
         if m == "prism":
             out = blur(out, v("softness") * a * w * 0.01)
-    elif m == "hue":
+    elif m in ("hue","hue_shift"):
+        turns = v("hue_turns") if m=="hue_shift" else a
+        if not turns or turns in (-1,1):
+            return im.copy()
         hue, s, b = im.convert("HSV").split()
-        rgb = Image.merge("HSV", (hue.point([(i + round(a * 256)) % 256 for i in range(256)]), s, b)).convert(
+        rgb = Image.merge("HSV", (hue.point([(i + round(turns * 256)) % 256 for i in range(256)]), s, b)).convert(
             "RGB"
         )
         rgb.putalpha(im.getchannel("A"))

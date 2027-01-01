@@ -410,8 +410,8 @@ class FilmoraImporter:
         from .filmora_hdr import PROFILE as HDR_PROFILE
         if hdr_profile not in (None, HDR_PROFILE):
             return blocked("Unknown Filmora HDR zone candidate profile")
-        from .filmora_effects import PROFILE as EFFECTS_PROFILE
-        if effects_profile not in (None, EFFECTS_PROFILE):
+        from .filmora_effects import PROFILES as EFFECTS_PROFILES
+        if effects_profile not in (None, *EFFECTS_PROFILES):
             return blocked("Unknown Filmora visual effect candidate profile")
         inv["effects_profile_candidate"] = effects_profile
         inv["hdr_profile_candidate"] = hdr_profile

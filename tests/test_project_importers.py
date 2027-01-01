@@ -2324,3 +2324,84 @@ def test_effect_unknown_active_or_animation_remains_blocked():
     hue["paramMapList"]=[{"key":5,"name":"Hue","keyFrame":{"parameter":"{}"}}]
     with pytest.raises(ValueError,match="animated"):
         effect_candidate(hue,(32,32))
+
+
+
+def animated_optics_fields():
+    fields=clip_optics_fields()
+    hue=fields["effectChainList"][-1]["effectList"][-1]
+    hue["paramList"]=[{"name":"Hue","fxParam":{"paramType":5,"unValue":0}}]
+    payload={"Version":3,"ParameterType":1,"_minVal":-100,"_maxVal":100,"_baseRatio":1,
+        "keyframeSets":[{"_time":0,"_value":0,"Interpolation":1,"_rightDerivative":1250},
+                           {"_time":.04,"_value":50,"Interpolation":1,"_leftDerivative":1250},
+                           {"_time":.08,"_value":50,"Interpolation":1}],"MD5":"a"*32}
+    hue["paramMapList"]=[{"key":5,"name":"Hue","keyFrame":{"parameter":json.dumps(payload)}}]
+    # Only the hue effect here: exact frame differences must not be caused
+    # by a second static operator.
+    fields["effectChainList"][-1]["effectList"]=[hue]
+    return fields
+
+
+@pytest.mark.parametrize("kind",["image","video"])
+def test_filmora_animated_optics_seek_and_cache(tmp_path,kind):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_effects import ANIMATED_PROFILE,PROFILE
+    original,media=fixture(tmp_path)
+    fields=animated_optics_fields()
+    if kind=="video":
+        try:
+            ffmpeg,_=binaries()
+        except ValueError:
+            pytest.skip("FFmpeg and FFprobe required")
+        media["image"]=tmp_path/"animated-optics.mkv"
+        # One decoded frame spans both output samples, so the source-frame
+        # cache cannot accidentally stand in for the changed optical state.
+        with Image.new("RGB",(32,32),"red") as image:
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24",
+                            "-s","32x32","-r","10","-i","pipe:0","-c:v","ffv1","-threads","1",
+                            str(media["image"])],input=image.tobytes()*2,check=True,timeout=30)
+    source=tmp_path/"animated-optics.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,effects_profile=PROFILE).blockers
+    plan=adapter.compile(source,media,effects_profile=ANIMATED_PROFILE)
+    assert not plan.blockers
+    out=tmp_path/"native-animated-optics"
+    publish(plan,out)
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n,expected in [(0,(255,0,0)),(1,(0,252,255)),(0,(255,0,0))]:
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((15,15))[:3]==expected
+                report=comp.frame_reports()["filmora-clip-0"]
+                assert report["source_frame"]==0
+                assert report["sampled_clip_optics"][0]["optic_hue_turns"]==n*.5
+                assert report["clip_optics_times"]==["0" if n==0 else "1/25"]
+    finally:
+        comp.close()
+
+
+def test_optical_curve_missing_nonflat_tangent_rejected():
+    from framerudiments.project_importers.filmora_effects import effect_candidate,ANIMATED_PROFILE
+    effect=animated_optics_fields()["effectChainList"][-1]["effectList"][0]
+    row=effect["paramMapList"][0]["keyFrame"]
+    payload=json.loads(row["parameter"])
+    payload["keyframeSets"][2]["_value"]=25
+    row["parameter"]=json.dumps(payload)
+    with pytest.raises(ValueError,match="Missing optical tangent"):
+        effect_candidate(effect,(32,32),profile=ANIMATED_PROFILE)
+    payload["keyframeSets"][2]["_value"]=50
+    payload["keyframeSets"][2]["Interpolation"]=15
+    row["parameter"]=json.dumps(payload)
+    with pytest.raises(ValueError,match="interpolation"):
+        effect_candidate(effect,(32,32),profile=ANIMATED_PROFILE)
