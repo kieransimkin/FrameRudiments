@@ -1063,3 +1063,103 @@ def test_visual_metadata_does_not_ignore_active_or_unknown_payloads():
             clip["userData"][0]["size"] = 7
         with pytest.raises(ValueError):
             visual_metadata_candidate(clip, timeline_id)
+
+
+def observed_project_fixture(tmp_path, variant=None):
+    import base64
+    original, media = fixture(tmp_path)
+    guid = "12345678-1234-1234-1234-123456789abc"
+    brace = ("{" + guid + "}").encode()
+    pad = brace + b"\0" * 26
+    def u(key, data):
+        return {"key": key, "size": len(data), "data": base64.b64encode(data).decode()}
+    def n(key, value):
+        return u(key, value.to_bytes(4, "little"))
+    tab = json.dumps([{"index": 0, "isActive": True, "pageIndex": 1, "timelineId": brace.decode()}]).encode()
+    envelope = {"parameter": json.dumps({"Version": 3, "ParameterType": 0, "keyframeSets": [],
+                                         "MD5": "d41d8cd98f00b204e9800998ecf8427e"})}
+    effects = []
+    for name in ("clip_volume", "change_channel", "volume", "ducking", "fade", "equalizer"):
+        e = {"id": "audio/effect/"+name, "display": name, "type": 3, "thisUId": guid,
+             "placeholder": False, "placeholderStatus": 0, "userData": [u(3, pad), u(7, b"\x01")]}
+        if name == "ducking":
+            e["enable"] = variant == "ducking"
+        effects.append(e)
+    audio_fields = {"effectChainList": [{"name": "Basic", "effectList": []},
+                    {"name": "BasicFollow", "effectList": effects}, {"name": "Effect", "effectList": []},
+                    {"name": "_wes_hold_effectchain_", "effectList": []}],
+                    "placeholder": False, "placeholderStatus": 0, "denoiseV3Strength": 50.0,
+                    "volumeKeyframe": envelope, "audioDuckingframe": envelope,
+                    "audio_cloud_algorithm": {"info": [{"type": "audio"}], "version": 1},
+                    "userData": [n(1, 2), n(2, 0), u(3, brace), n(6, 1), u(10, brace), n(102, 0), n(103, 4)]}
+    source = tmp_path / f"observed-{variant}.wfp"
+    with ZipFile(original) as src, ZipFile(source, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                doc.update(currentTimelineId=1, productName="Filmora", projectName="Synthetic",
+                           projectVersion="6, 11, 101, 21", serialNumber=1, serializationVersion="28")
+                t = doc["timelineInfos"][0]
+                t.update(aspectRatioX=1, aspectRatioY=1, resolutionWidth=32, resolutionHeight=32,
+                         frameRate={"num":25,"den":1}, sampleRate=48000, channels=1, format="f32",
+                         hdrMode=0, hdrMode_force_16bit=0, audioBusInfos=[{"busUid":guid,"gain":0.0,"balance":.5}],
+                         userData=[u(3,pad), u(50,b"Timeline\0"),u(140,b"a"*32),u(11000,pad),
+                                   n(11003,1),u(30306,tab),u(30309,brace)])
+                visual, audio = t["trackInfos"]
+                visual.update(uuid=guid, userData=[n(21,1),n(12000,32)])
+                audio.update(uuid=guid, userData=[n(12000,32)], busUuids=[guid])
+                audio["clipList"][0].update(audio_fields)
+                hidden = {"trackType": 1, "uuid": guid, "visible": False, "userData": [n(21,1), n(12000,32)],
+                          "clipList": [dict(visual["clipList"][0], thisUId="hidden", sourceUuid="not-mapped")]}
+                t["trackInfos"].append(hidden)
+                if variant == "hdr":
+                    t["hdrMode"] = 1
+                if variant == "bus":
+                    t["audioBusInfos"][0]["gain"] = .5
+                if variant == "route":
+                    audio["busUuids"] = []
+                if variant == "unknown-track":
+                    audio["userData"].append(u(19,b"12345678"))
+                if variant == "unknown-root":
+                    doc["serializationVersion"] = "999"
+                if variant == "active-envelope":
+                    audio["clipList"][0]["volumeKeyframe"] = {"parameter": '{"Version":3,"keyframeSets":[1]}'}
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    return source, media
+
+
+def test_observed_project_audio_defaults_and_hidden_tracks(tmp_path):
+    source, media = observed_project_fixture(tmp_path)
+    adapter = importer_for(source)
+    plan = adapter.compile(source, media)
+    assert not plan.blockers
+    evidence = plan.inventory["project_profile_candidate"]
+    assert evidence["root"]["profile"] == "observed-root-identification-candidate"
+    assert evidence["timeline"]["profile"] == "observed-single-sdr-timeline-candidate"
+    assert evidence["excluded_tracks"] == [{"track_index": 2, "reason": "explicit-hidden-visual-track", "clip_count": 1}]
+    assert evidence["audio_clips"][0]["profile"] == "observed-neutral-audio-default-candidate"
+    assert len(plan.project["layers"]) == 1
+    assert plan.audio_mix is None  # Full original PCM extent needs no duplicate.
+    out = tmp_path / "project-profile"
+    receipt = publish(plan, out)
+    assert receipt["output_parity"] == "unverified"
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    comp = Compositor(Project.load(out / "project.json"))
+    try:
+        with comp.frame(0)[0] as image:
+            assert image.getpixel((16,16))[:3] == (255,0,0)
+    finally:
+        comp.close()
+
+
+@pytest.mark.parametrize("variant,reason", [("hdr","Timeline geometry"),("bus","Non-neutral"),
+    ("route","audio bus route"),("unknown-track","Unmapped track userdata"),("unknown-root","root version"),
+    ("active-envelope","audio envelope"),("ducking","Audio effect has an active")])
+def test_project_profile_never_silently_discards_active_settings(tmp_path, variant, reason):
+    source, media = observed_project_fixture(tmp_path, variant)
+    plan = importer_for(source).compile(source, media)
+    assert plan.project is None
+    assert reason.lower() in plan.blockers[0].lower()

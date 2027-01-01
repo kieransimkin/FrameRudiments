@@ -10,6 +10,8 @@ from zipfile import ZipFile
 
 from ..io import parse_json
 from ..image_clip import still_header
+from .filmora_project import (AUDIO_METADATA_FIELDS, audio_defaults_candidate, observed_project_profiles,
+                              root_candidate, timeline_candidate, track_candidate)
 from .filmora_basic import (OBSERVED_VISUAL_METADATA_FIELDS, default_basic_candidate,
                             observed_visual_profile, visual_metadata_candidate)
 from ..video_clip import fit_scales
@@ -98,6 +100,7 @@ def _read(source):
                  "resolution": resolution, "fps": rate, "duration_ticks": duration,
                  "ticks_per_second": TICKS, "timeline_count": len(timelines), "tracks": tracks}
     inventory.update(inventory_details(info, document, timelines, tracks, TICKS, MAX_CLIPS))
+    inventory["observed_project_profiles"] = observed_project_profiles(document, timelines, inventory)
     return before, inventory, document, timelines
 
 
@@ -105,9 +108,6 @@ def _read(source):
 # Additional fields, even when they look innocuous, need a documented mapping.
 CLIP_FIELDS = {"thisUId", "type", "sourceUuid", "filename", "streamId",
                "tlBegin", "tlEnd", "inPoint", "outPoint", "effectChainList"}
-TRACK_FIELDS = {"trackType", "trackTag", "clipList"}
-TIMELINE_FIELDS = {"timelineId", "type", "trackInfos"}
-ROOT_FIELDS = {"timelineInfos", "resources"}
 
 
 STILL_FITS = ("exact", "contain-transparent", "contain-black", "cover", "stretch")
@@ -297,7 +297,12 @@ class FilmoraImporter:
             offset_agrees = True
         except (ValueError, KeyError, TypeError, OverflowError):
             offset_agrees = False
+        try:
+            default_profile = {"candidate": audio_defaults_candidate(clip, timeline_id), "status": "candidate"}
+        except ValueError as exc:
+            default_profile = {"candidate": None, "status": str(exc)}
         return {"status": "source-audio-audit", "output_parity": "unverified", "project_sha256": sha,
+                "audio_default_profile": default_profile,
                 "source_uuid": clip.get("sourceUuid"), "source_sha256": ref["sha256"],
                 "media_identity": "explicit-current-file-sha256-not-historical-proof",
                 "timeline_id": timeline_id, "track_index": track_index, "clip_index": clip_index,
@@ -382,8 +387,14 @@ class FilmoraImporter:
         inv["still_fit_candidate"] = still_fit
         if len(timelines) != 1:
             return blocked("Nested or multiple timelines need a qualified mapping")
-        if set(document) - ROOT_FIELDS or set(timelines[0]) - TIMELINE_FIELDS:
-            return blocked("Unknown root/timeline settings; native conformance not established")
+        try:
+            root_profile = root_candidate(document, [t.get("timelineId") for t in timelines])
+            timeline_profile = timeline_candidate(timelines[0], inv, is_current=True)
+        except ValueError as exc:
+            return blocked(f"Project/timeline profile blocked: {exc}")
+        inv["project_profile_candidate"] = {"root": root_profile, "timeline": timeline_profile}
+        if timeline_profile.get("sample_rate") is not None:
+            inv["sample_rate"] = timeline_profile["sample_rate"]
         fps = Fraction(*inv["fps"])
         width, height = inv["resolution"]
         duration = Fraction(inv["duration_ticks"], TICKS)
@@ -396,20 +407,28 @@ class FilmoraImporter:
         video, audio = [], []
         pinned_media = {}
         visual_profiles = {}
-        for track_index, track in enumerate(timelines[0]["trackInfos"]):
+        audio_profiles = []
+        track_profiles = []
+        excluded_tracks = []
+        tracks = timelines[0]["trackInfos"]
+        for track_index, track in enumerate(tracks):
             kind = track.get("trackType")
-            allowed_track = TRACK_FIELDS | ({"mute"} if kind == 2 else set())
-            if set(track) - allowed_track or kind not in (1, 2):
-                return blocked("Unknown track settings or track type")
-            muted = track.get("mute", False)
-            if type(muted) is not bool:
-                return blocked("Unknown audio track mute state")
+            paired = track_index + 1 < len(tracks) and tracks[track_index + 1].get("trackType") == 1
+            try:
+                profile = track_candidate(track, track_index, timeline_profile["bus_uid"], paired_visual=paired)
+            except ValueError as exc:
+                return blocked(f"Track {track_index} profile blocked: {exc}")
+            track_profiles.append({"track_index": track_index, **profile})
+            muted = profile["mute"]
+            if kind == 1 and not profile["visible"]:
+                excluded_tracks.append({"track_index": track_index, "reason": "explicit-hidden-visual-track",
+                                        "clip_count": len(track["clipList"])})
+                continue
             for clip_index, clip in enumerate(track["clipList"]):
                 kind = track["trackType"]
                 allowed_clip = CLIP_FIELDS | (({"pipBuf", "pipBufSize", "speed", "picSequence"} | OBSERVED_VISUAL_METADATA_FIELDS)
-                                              if kind == 1 else set())
+                                              if kind == 1 else AUDIO_METADATA_FIELDS)
                 if (set(clip) - allowed_clip or clip.get("type") != kind
-                        or (kind == 2 and clip.get("effectChainList"))
                         or clip.get("streamId") not in ((0,) if kind == 1 else (0, 1))):
                     return blocked("Unknown clip settings, effect chain, type or stream selection")
                 begin, end, trim, out = (_int(clip.get(k), k) for k in
@@ -426,6 +445,13 @@ class FilmoraImporter:
                             "metadata": visual_metadata_candidate(clip, timelines[0]["timelineId"])}
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         return blocked(f"Visual clip profile blocked: {exc}")
+                else:
+                    try:
+                        unit_clip_clock(clip, TICKS)
+                        audio_profile = audio_defaults_candidate(clip, timelines[0]["timelineId"])
+                    except (ValueError, KeyError, TypeError, OverflowError) as exc:
+                        return blocked(f"Audio clip profile blocked: {exc}")
+                    audio_profiles.append({"track_index": track_index, "clip_index": clip_index, **audio_profile})
                 source_id = clip.get("sourceUuid")
                 if not isinstance(source_id, str) or source_id not in media:
                     return blocked("Explicit local media mapping required for every used source UUID")
@@ -486,6 +512,9 @@ class FilmoraImporter:
                     if Path(ref["path"]).suffix.lower() != ".wav":
                         return blocked("Neutral audio mix requires checksum-pinned PCM WAV sources")
                     audio.append((begin, end, trim, out, ref, muted))
+        inv["project_profile_candidate"]["tracks"] = track_profiles
+        inv["project_profile_candidate"]["excluded_tracks"] = excluded_tracks
+        inv["project_profile_candidate"]["audio_clips"] = audio_profiles
         if not video:
             return blocked("Native programme needs visual clips")
         overlaps = visual_overlap_counts([(begin, track, end) for begin, end, track, _, _ in video])
@@ -517,6 +546,8 @@ class FilmoraImporter:
                 sample_rate = inv.get("sample_rate") or stream.getframerate()
                 sample_count = sample_position(inv["duration_ticks"], TICKS, sample_rate)
                 channels = stream.getnchannels()
+                if timeline_profile.get("channels") not in (None, channels):
+                    return blocked("Audio source channels differ from declared timeline channels")
                 whole_source = (stream.getcomptype() == "NONE" and stream.getframerate() == sample_rate
                                 and stream.getnframes() == sample_count)
             # Preserve the original single-source workflow without a needless copy.
