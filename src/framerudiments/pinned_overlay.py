@@ -6,6 +6,7 @@ from pathlib import Path
 from PIL import Image, ImageChops
 from .io import file_ref, number
 from .video_adapters import VideoInput
+from .effect_graph_blend import BLEND_MODES,composite_blend
 
 OVERLAY_NODE_FIELDS={"overlay_asset","overlay_alpha_asset","overlay_frame","overlay_layout","overlay_blend"}
 
@@ -43,7 +44,7 @@ def validate_overlay_node(node,asset_base=None):
         raise ValueError("Pinned overlay requires exact video pins and a frame ordinal")
     layout=node.get("overlay_layout","paired")
     blend=node.get("overlay_blend","normal")
-    if blend not in ("normal","screen","multiply"):
+    if blend not in BLEND_MODES:
         raise ValueError("Unknown pinned overlay blend")
     if layout=="paired":
         if "overlay_alpha_asset" not in node:
@@ -86,8 +87,17 @@ def _blend_overlay(image,color,alpha,mix,mode):
     with color.resize(image.size,Image.Resampling.LANCZOS) as resized,alpha.convert("L") as luma:
         with luma.resize(image.size,Image.Resampling.LANCZOS) as mask:
             with mask.point(lambda n:round(n*mix)) as weighted,image.convert("RGB") as rgb:
-                blended=(ImageChops.screen(rgb,resized) if mode=="screen" else
-                         ImageChops.multiply(rgb,resized) if mode=="multiply" else resized.copy())
+                if mode=="screen":
+                    blended=ImageChops.screen(rgb,resized)
+                elif mode=="multiply":
+                    blended=ImageChops.multiply(rgb,resized)
+                elif mode=="normal":
+                    blended=resized.copy()
+                else:
+                    # Reuse native SDR blend maths on opaque colour plates;
+                    # the separate video mask and base coverage remain authoritative.
+                    with rgb.convert("RGBA") as a,resized.convert("RGBA") as b,composite_blend(a,b,mode) as c:
+                        blended=c.convert("RGB")
                 with blended,Image.composite(blended,rgb,weighted) as mixed:
                     result=mixed.convert("RGBA")
                     result.putalpha(image.getchannel("A"))

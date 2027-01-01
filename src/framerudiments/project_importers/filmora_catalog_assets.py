@@ -11,6 +11,16 @@ import xml.etree.ElementTree as ET
 
 MAX_DESCRIPTOR=256*1024
 
+# Only these observed non-default descriptor identity/code pairs are
+# recognised. Numeric codes are retained, never mapped to guessed modes.
+EXPLICIT_BLEND_PAIRS={
+    "57cad1aa-d558-6d3e-581c-2dae60dcc88e":("0","6"),
+    "6080abc0-7466-ea22-2d46-bcb6b23c5b04":("0","6"),
+    "610a3d5a-a6fc-b93a-347e-4e92f712ca4c":("0","6"),
+    "c2bde377-0c7d-4ef8-8616-29b941b1fabe":("8","0"),
+}
+
+
 
 def _relative_file(directory,name,extensions):
     # Descriptors use filenames, not nested or absolute paths. Do not follow
@@ -35,7 +45,7 @@ def _descriptor(path):
 
 
 def inspect_asset_recipe(directory):
-    """Identify only explicitly declared normal colour/alpha pairs and cube LUTs."""
+    """Identify declared colour/alpha pairs, explicit-blend pairs and cube LUTs."""
     directory=Path(directory)
     if not directory.is_dir() or directory.is_symlink():
         return None
@@ -50,7 +60,7 @@ def inspect_asset_recipe(directory):
                 return None
             overlay=descriptor.find("VideoOverlay")
             if (len(overlay)!=3 or {child.tag for child in overlay}!={"VideoFile","BlendType","MultiLayer"}
-                    or overlay.findtext("BlendType")!="0"):
+                    or overlay.findtext("BlendType") not in ("0","8")):
                 return None
             color=_relative_file(directory,overlay.findtext("VideoFile"),{".mp4",".mov",".mkv",".webm"})
             layers=_relative_file(directory,overlay.findtext("MultiLayer"),{".ml"})
@@ -58,15 +68,19 @@ def inspect_asset_recipe(directory):
             if markup.tag!="Layers" or len(markup)!=1:
                 return None
             layer=markup[0]
-            if layer.tag!="Layer" or set(layer.attrib)!={"File","AlphaLayer","BlendType"} or (
-                    layer.attrib["AlphaLayer"],layer.attrib["BlendType"])!=("1","0"):
+            if layer.tag!="Layer" or set(layer.attrib)!={"File","AlphaLayer","BlendType"} or layer.attrib["AlphaLayer"]!="1":
+                return None
+            codes=(overlay.findtext("BlendType"),layer.attrib["BlendType"])
+            explicit=codes!=("0","0")
+            if explicit and EXPLICIT_BLEND_PAIRS.get(guid)!=codes:
                 return None
             matte=_relative_file(directory,layer.attrib["File"],{".mp4",".mov",".mkv",".webm"})
             if matte==color:
                 return None
             return {"kind":"paired-overlay","guid":guid,"color":color.name,"alpha":matte.name,
                     "filter_sha256":digest,"layers_file":layers.name,"layers_sha256":layer_digest,
-                    "blend":"normal"}
+                    **({"blend":"explicit","vendor_blend_codes":list(codes),
+                        "comparison_scope":"explicit-native-visual-blend"} if explicit else {"blend":"normal"})}
         lut=descriptor.find("LUT")
         if (lut is not None and len(lut)==1 and lut[0].tag=="LutFile" and len(descriptor)==4
                 and {child.tag for child in descriptor}=={"GUID","Name","Transition","LUT"}):
@@ -98,7 +112,7 @@ def _within(base,relative):
     return resolved
 
 
-def native_asset_node(row,progress,*,profile_root=None,install_root=None):
+def native_asset_node(row,progress,*,profile_root=None,install_root=None,visual_controls=None):
     from . import pin
     recipe=row["asset_recipe"]
     if recipe["kind"]=="builtin-cube-lut":
@@ -120,6 +134,15 @@ def native_asset_node(row,progress,*,profile_root=None,install_root=None):
                                   "lut_asset":asset,"lut_encoding":recipe["encoding"]})
     if recipe["kind"]=="paired-overlay":
         from ..pinned_overlay import validate_overlay_node,select_overlay_frame
+        from ..effect_graph_blend import BLEND_MODES
+        if recipe["blend"]=="explicit":
+            if not isinstance(visual_controls,dict) or set(visual_controls)!={"blend_mode"} or visual_controls["blend_mode"] not in BLEND_MODES:
+                raise ValueError("Explicit native blend_mode required; vendor blend codes are unverified")
+            blend=visual_controls["blend_mode"]
+        else:
+            if visual_controls is not None:
+                raise ValueError("Normal paired overlay uses its observed normal blend")
+            blend=recipe["blend"]
         color=pin(_relative_file(directory,recipe["color"],{".mp4",".mov",".mkv",".webm"}))
         matte=pin(_relative_file(directory,recipe["alpha"],{".mp4",".mov",".mkv",".webm"}))
         # The native video index checks actual complete CFR PTS equality, not
@@ -127,5 +150,5 @@ def native_asset_node(row,progress,*,profile_root=None,install_root=None):
         frame=select_overlay_frame(color,matte,Fraction(str(progress)))
         return validate_overlay_node({"id":"result","type":"pinned_overlay","inputs":["a"],
                                       "overlay_asset":color,"overlay_alpha_asset":matte,
-                                      "overlay_frame":frame,"overlay_blend":recipe["blend"]})
+                                      "overlay_frame":frame,"overlay_blend":blend})
     raise ValueError("Unsupported catalogue pinned asset recipe")
