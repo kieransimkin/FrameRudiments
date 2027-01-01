@@ -817,3 +817,124 @@ def test_track_order_convert_cli_and_stable_media_pin(tmp_path, capsys, monkeypa
     receipt = json.loads(capsys.readouterr().out)
     assert receipt["inventory"]["composition_candidate"]["track_order_bottom_to_top"] == [2, 0]
     assert len(pins) == len(media) == 3
+
+
+def still_fixture(tmp_path, *, declared=True):
+    original, media = fixture(tmp_path)
+    Image.new("RGBA", (16, 8), (255, 0, 0, 128)).save(media["image"])
+    source = tmp_path / "virtual-still.wfp"
+    with ZipFile(original) as src, ZipFile(source, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                clip = doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0]
+                clip.update(tlBegin=200000, tlEnd=600000, inPoint=36000000000, outPoint=36000400000,
+                            picSequence=False)
+                if declared:
+                    doc["resources"] = [{"sourceUuid": "image", "streamType": 5, "mediaLength": 0,
+                                         "videoStreamCount": 1, "audioStreamCount": 0,
+                                         "vidStreamInfo": [{"vidStreamId": 0, "width": 16, "height": 8,
+                                                            "totalFrames": 0, "streamLength": 0, "rotation": 0}]}]
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    return source, media
+
+
+@pytest.mark.parametrize("fit,edge,center", [
+    ("contain-transparent", (0, 255, 0), (64, 191, 0)),
+    ("contain-black", (0, 127, 0), (64, 127, 0)),
+])
+def test_exact_clock_native_still_alpha_letterbox_and_virtual_trim(tmp_path, fit, edge, center):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+
+    source, media = still_fixture(tmp_path)
+    adapter = importer_for(source)
+    assert adapter.compile(source, media).project is None
+    plan = adapter.compile(source, media, still_fit=fit)
+    assert not plan.blockers
+    assert plan.project["layers"][0]["type"] == "image-clip"
+    assert plan.project["layers"][0]["source_in"] == 36000000000
+    plan.project["background"] = {"colour": "#00ff00"}
+    plan.project["layers"][0]["geometry"]["opacity"] = .5
+    output = tmp_path / "native-still"
+    publish(plan, output)
+    for cache in (False, None):
+        comp = Compositor(Project.load(output / "project.json"), layer_cache=cache)
+        layer = comp.layers[0]
+        assert layer._source is None
+        try:
+            with comp.frame(0)[0] as image:
+                assert image.getpixel((16, 16))[:3] == (0, 255, 0)
+            with comp.frame(1)[0] as image:
+                assert image.getpixel((0, 0))[:3] == edge
+                assert image.getpixel((16, 16))[:3] == center
+            report = comp.frame_reports()["filmora-clip-0"]
+            assert report["source_time"] == "180001/50" and report["source_frame"] == 0
+            with comp.frame(0)[0] as image:
+                assert image.getpixel((16, 16))[:3] == (0, 255, 0)
+            assert layer._source is None and layer._tile is None
+        finally:
+            comp.close()
+
+
+def test_still_audit_and_undeclared_virtual_trim(tmp_path, capsys):
+    from framerudiments.project_importers.__main__ import main
+
+    source, media = still_fixture(tmp_path)
+    assert main(["audit-still", str(source), "--timeline-id", "1", "--track-index", "0",
+                 "--clip-index", "0", "--media", str(media["image"])]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["virtual_still_clock"] and report["source_mode"] == "RGBA"
+    assert report["output_frame_interval"] == [1, 2]
+    assert report["clock_ticks"] == [200000, 600000, 36000000000, 36000400000]
+    source, media = still_fixture(tmp_path, declared=False)
+    plan = importer_for(source).compile(source, media, still_fit="contain-black")
+    assert plan.project is None and "declared constant-still" in plan.blockers[0]
+
+
+def test_still_cli_explicit_fit_and_named_static_pip(tmp_path, capsys):
+    from framerudiments.project_importers.__main__ import main
+
+    original, media = still_fixture(tmp_path)
+    source = tmp_path / "still-pip.wfp"
+    pip = json.dumps({"Algorithm": "Bilinear", "BlendMode": "Darken", "BlenderName": "video/blender/simple-pip",
+                      "Enable": True, "Opacity": 75})
+    with ZipFile(original) as src, ZipFile(source, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(pipBuf=pip, pipBufSize=len(pip)+1)
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    media_map = tmp_path / "map.json"
+    media_map.write_text(json.dumps({k: str(v) for k, v in media.items()}), encoding="utf-8")
+    output = tmp_path / "cli-still"
+    assert main(["convert", str(source), "--media-map", str(media_map), "--output", str(output),
+                 "--still-fit", "contain-black"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["inventory"]["still_fit_candidate"] == "contain-black"
+    layer = json.loads((output / "project.json").read_text())["layers"][0]
+    assert layer["canvas_fill"] == "#000000" and layer["blend_mode"] == "darken"
+    assert layer["geometry"]["opacity"] == .75
+
+
+def test_explicit_still_source_alpha_interpretation(tmp_path):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+
+    source, media = still_fixture(tmp_path)
+    plan = importer_for(source).compile(source, media, still_fit="contain-black")
+    plan.project["layers"][0]["source_alpha"] = "opaque_rgb"
+    out = tmp_path / "opaque"
+    publish(plan, out)
+    comp = Compositor(Project.load(out / "project.json"))
+    try:
+        with comp.frame(1)[0] as image:
+            assert image.getpixel((16, 16))[:3] == (255, 0, 0)
+            assert image.getpixel((0, 0))[:3] == (0, 0, 0)
+        assert comp.frame_reports()["filmora-clip-0"]["source_alpha"] == "opaque_rgb"
+    finally:
+        comp.close()

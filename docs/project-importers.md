@@ -192,6 +192,33 @@ plain video, composite/effect and specialized clip kinds; their ordering
 and effects remain in need of reference evidence. The compiler still requires
 an explicit paint order when cross-track overlap exists.
 
+The converter now emits native exact-clock PNG still clips, retaining the
+original integer source and timeline boundaries. A nonzero virtual still
+trim is allowed only when the selected PNG agrees with the observed
+constant-still resource profile (stream type 5, zero duration/video frame
+count, one visual stream, no audio and declared coded dimensions). A
+nonunit speed or image sequence is blocked. Native source alpha is retained.
+For a differently shaped source the explicit `--still-fit` profiles are
+`contain-black`, `contain-transparent`, `cover`, `stretch` or `exact`;
+the exact or same-aspect default needs no arbitrary fit assumption.
+Named static PIP candidates now work for stills as well as videos.
+
+```sh
+framerudiments-import audit-still project.wfp --timeline-id 105 --track-index 3 --clip-index 0 --media cover.png
+framerudiments-import convert project.wfp --media-map media.json --output native --still-fit contain-black --visual-track-order file-reverse
+```
+The actual private square 2048x2048 RGBA cover has source alpha samples
+from 131 through 255 and is a verified constant-still resource. Its
+3600–3605s virtual source trim covers exactly 300 output frames at 60fps.
+An explicit native contain-black candidate preserving source alpha was
+rendered in memory at 320x180 and compared with the actual 1s reference
+frame (mean absolute RGB error 2.953; entire canvas opaque). Source and
+transformed tile were released on leaving the interval. The residual
+difference, numeric PIP enum and basic effect defaults still require
+reference mapping; it is not a lossless parity result. Native stills
+permit explicit opaque-RGB interpretation for controlled comparisons,
+but default to preserving source alpha, not assuming an editor override.
+
 Native video clips now support source chroma key before animation and
 alpha-aware backdrop blending by reusing the existing effect-graph
 implementations. Tiny synthetic stacked layers verify actual pixels,

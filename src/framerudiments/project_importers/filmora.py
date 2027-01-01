@@ -8,9 +8,9 @@ from pathlib import Path
 import wave
 from zipfile import ZipFile
 
-from PIL import Image
-
 from ..io import parse_json
+from ..image_clip import still_header
+from ..video_clip import fit_scales
 from ..audio_mix import SCHEMA as AUDIO_MIX_SCHEMA, sample_grid_candidate, sample_position, validate_mix
 from . import ImportPlan, digest, pin
 from .filmora_metadata import (geometry_evidence, inventory_details, native_pip_candidate,
@@ -106,6 +106,39 @@ CLIP_FIELDS = {"thisUId", "type", "sourceUuid", "filename", "streamId",
 TRACK_FIELDS = {"trackType", "trackTag", "clipList"}
 TIMELINE_FIELDS = {"timelineId", "type", "trackInfos"}
 ROOT_FIELDS = {"timelineInfos", "resources"}
+
+
+STILL_FITS = ("exact", "contain-transparent", "contain-black", "cover", "stretch")
+
+
+def still_resource(resource, stream_id, size):
+    """Observed Filmora still-media metadata with no temporal source frames."""
+    rows = [v for v in resource.get("vidStreamInfo", []) if v.get("vidStreamId") == stream_id]
+    if len(rows) != 1:
+        return False
+    row = rows[0]
+    return (resource.get("streamType") == 5 and resource.get("mediaLength") == 0
+            and resource.get("audioStreamCount") == 0 and resource.get("videoStreamCount") == 1
+            and (row.get("width"), row.get("height")) == tuple(size)
+            and row.get("totalFrames") == 0 and row.get("streamLength") == 0 and row.get("rotation") == 0)
+
+
+def still_fit_candidate(size, canvas, requested):
+    if requested is not None and requested not in STILL_FITS:
+        raise ValueError("Unknown explicit still fit profile")
+    if requested is None:
+        if tuple(size) == tuple(canvas):
+            requested = "exact"
+        elif size[0] * canvas[1] == size[1] * canvas[0]:
+            requested = "contain-transparent"
+        else:
+            raise ValueError("Different still aspect ratio requires an explicit fit/letterbox candidate")
+    mode = "contain" if requested.startswith("contain-") else requested
+    fit_scales(size, canvas, mode)
+    result = {"geometry": {"fit": mode, "expected_source_size": list(size)}}
+    if requested == "contain-black":
+        result["canvas_fill"] = "#000000"
+    return result
 
 
 class FilmoraImporter:
@@ -286,6 +319,39 @@ class FilmoraImporter:
                 },
                 "source_pcm_blocks": blocks}
 
+    def audit_still(self, source, timeline_id, track_index, clip_index, media_path):
+        sha, inv, _, timelines = _read(source)
+        matches = [t for t in timelines if t.get("timelineId") == timeline_id]
+        rows = [t for t in inv["timelines"] if t["id"] == timeline_id]
+        if len(matches) != 1 or len(rows) != 1 or track_index < 0 or clip_index < 0:
+            raise ValueError("Choose an unambiguous still clip")
+        tracks = matches[0]["trackInfos"]
+        if track_index >= len(tracks) or clip_index >= len(tracks[track_index]["clipList"]):
+            raise ValueError("Filmora still clip index out of range")
+        track = tracks[track_index]
+        clip = track["clipList"][clip_index]
+        if track.get("trackType") != 1 or clip.get("type") != 1 or clip.get("streamId") != 0:
+            raise ValueError("Select an explicit still media clip with stream zero")
+        if clip.get("picSequence", False) is not False:
+            raise ValueError("Image sequence is not a constant still")
+        ref = pin(media_path)
+        size, mode = still_header(ref["path"])
+        if not still_resource(inv["resources"].get(clip.get("sourceUuid"), {}), clip["streamId"], size):
+            raise ValueError("Selected PNG does not match declared constant-still resource")
+        clock = unit_clip_clock(clip, TICKS)
+        fps = Fraction(*rows[0]["fps"])
+        if digest(source) != sha or digest(ref["path"]) != ref["sha256"]:
+            raise ValueError("Source project or still changed during audit")
+        return {"status": "constant-still-source-candidate", "output_parity": "unverified",
+                "project_sha256": sha, "source_uuid": clip["sourceUuid"], "source_sha256": ref["sha256"],
+                "timeline_id": timeline_id, "track_index": track_index, "clip_index": clip_index,
+                "source_size": list(size), "source_mode": mode, "virtual_still_clock": True,
+                "clock_ticks": [clock.timeline_start, clock.timeline_end, clock.source_in, clock.source_out],
+                "output_frame_interval": list(clock.frame_interval(fps)), "fps": str(fps),
+                "geometry": geometry_evidence(clip, size, inv["resolution"], {}),
+                "effects_unmapped": bool(clip.get("effectChainList")),
+                "transition_unmapped": bool(clip.get("preTransition") or clip.get("postTransition"))}
+
     def audit_stack(self, source, timeline_id, frame):
         sha, inv, _, timelines = _read(source)
         matches = [t for t in timelines if t.get("timelineId") == timeline_id]
@@ -295,7 +361,7 @@ class FilmoraImporter:
         result = stack_evidence(matches[0], Fraction(*rows[0]["fps"]), frame, TICKS)
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
-    def compile(self, source, media, *, visual_track_order=None):
+    def compile(self, source, media, *, visual_track_order=None, still_fit=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -304,6 +370,9 @@ class FilmoraImporter:
             blockers.extend(gap for gap in inv["conversion_gaps"] if gap not in blockers)
             return ImportPlan(self.name, sha, inv, None, tuple(blockers))
 
+        if still_fit is not None and still_fit not in STILL_FITS:
+            return blocked("Unknown explicit still fit profile")
+        inv["still_fit_candidate"] = still_fit
         if len(timelines) != 1:
             return blocked("Nested or multiple timelines need a qualified mapping")
         if set(document) - ROOT_FIELDS or set(timelines[0]) - TIMELINE_FIELDS:
@@ -329,7 +398,7 @@ class FilmoraImporter:
                 return blocked("Unknown audio track mute state")
             for clip_index, clip in enumerate(track["clipList"]):
                 kind = track["trackType"]
-                allowed_clip = CLIP_FIELDS | ({"pipBuf", "pipBufSize"} if kind == 1 else set())
+                allowed_clip = CLIP_FIELDS | ({"pipBuf", "pipBufSize", "speed", "picSequence"} if kind == 1 else set())
                 if (set(clip) - allowed_clip or clip.get("type") != kind
                         or clip.get("effectChainList") or clip.get("streamId") not in ((0,) if kind == 1 else (0, 1))):
                     return blocked("Unknown clip settings, effect chain, type or stream selection")
@@ -337,6 +406,13 @@ class FilmoraImporter:
                                          ("tlBegin", "tlEnd", "inPoint", "outPoint"))
                 if not 0 <= begin < end <= inv["duration_ticks"] or out - trim != end - begin:
                     return blocked("Trim, speed or timeline range outside neutral candidate profile")
+                if kind == 1:
+                    if clip.get("picSequence", False) is not False:
+                        return blocked("Image sequence needs a qualified native mapping")
+                    try:
+                        unit_clip_clock(clip, TICKS)
+                    except (ValueError, KeyError, TypeError, OverflowError) as exc:
+                        return blocked(f"Visual clip clock blocked: {exc}")
                 source_id = clip.get("sourceUuid")
                 if not isinstance(source_id, str) or source_id not in media:
                     return blocked("Explicit local media mapping required for every used source UUID")
@@ -372,21 +448,27 @@ class FilmoraImporter:
                             layer.setdefault("geometry", {})["opacity"] = pip["opacity"]
                         video.append((begin, end, track_index, clip_index, layer))
                         continue
-                    if "pipBuf" in clip or "pipBufSize" in clip:
-                        return blocked("Still-image PIP mapping not yet qualified")
-                    if any((Fraction(t, TICKS) * fps).denominator != 1 for t in (begin, end)):
-                        return blocked("Still clip boundary is not exactly on the native frame grid")
-                    if trim != 0:
-                        return blocked("Still-image trim outside neutral candidate profile")
-                    with Image.open(ref["path"]) as image:
-                        if (image.format != "PNG" or image.size != (width, height)
-                                or image.mode != "RGB" or getattr(image, "n_frames", 1) != 1
-                                or any(k in image.info for k in ("icc_profile", "gamma", "transparency"))):
-                            return blocked("Only neutral, full-canvas opaque RGB PNG clips are mapped")
-                        image.load()
-                    video.append((begin, end, track_index, clip_index, {"type": "sprite", "asset": ref,
-                                              "center": [width / 2, height / 2], "width": width,
-                                              "start_seconds": begin / TICKS, "end_seconds": end / TICKS}))
+                    try:
+                        size, _ = still_header(ref["path"])
+                        resource = inv["resources"].get(source_id, {})
+                        if trim != 0 and not still_resource(resource, clip["streamId"], size):
+                            return blocked("Nonzero still trim requires declared constant-still resource evidence")
+                        declared = [v for v in resource.get("vidStreamInfo", [])
+                                    if v.get("vidStreamId") == clip.get("streamId")]
+                        if declared and (len(declared) != 1 or
+                                         (declared[0].get("width"), declared[0].get("height")) != size):
+                            return blocked("Still source differs from declared resource geometry")
+                        fit = still_fit_candidate(size, (width, height), still_fit)
+                        layer = {"type": "image-clip", "asset": ref, "ticks_per_second": TICKS,
+                                 "timeline_start": begin, "timeline_end": end,
+                                 "source_in": trim, "source_out": out, **fit}
+                        if "pipBuf" in clip or "pipBufSize" in clip:
+                            pip = native_pip_candidate(clip)
+                            layer["blend_mode"] = pip["blend_mode"]
+                            layer["geometry"]["opacity"] = pip["opacity"]
+                    except (ValueError, OSError) as exc:
+                        return blocked(f"Still candidate blocked: {exc}")
+                    video.append((begin, end, track_index, clip_index, layer))
                 else:
                     if Path(ref["path"]).suffix.lower() != ".wav":
                         return blocked("Neutral audio mix requires checksum-pinned PCM WAV sources")
