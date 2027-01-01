@@ -152,6 +152,30 @@ def unit_clip_clock(clip, ticks_per_second):
                 raise ValueError("Filmora speed offsets do not agree with the original integer source trim")
     return clock
 
+
+def visual_overlap_counts(intervals):
+    """Count raw half-open visual overlaps, without assuming paint order."""
+    from heapq import heappush, heappop
+
+    active, tracks = [], Counter()
+    counts = Counter({"clips": 0, "any_overlap": 0, "same_track": 0, "different_track": 0})
+    for begin, track, end in sorted(intervals):
+        if end <= begin:
+            continue
+        counts["clips"] += 1
+        while active and active[0][0] <= begin:
+            _, earlier = heappop(active)
+            tracks[earlier] -= 1
+        if active:
+            counts["any_overlap"] += 1
+        if tracks[track]:
+            counts["same_track"] += 1
+        if len(active) > tracks[track]:
+            counts["different_track"] += 1
+        heappush(active, (end, track))
+        tracks[track] += 1
+    return dict(counts)
+
 def inventory_details(info, document, timelines, summaries, ticks_per_second, limit):
     """Keep the ordered timeline graph, exact clocks, source IDs and feature gaps."""
     fps = Fraction(*info["project_timeline_framerate"])
@@ -172,11 +196,13 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
     track_timings = Counter()
     speed_counts = Counter()
     audio_mute_counts = Counter()
+    pip_counts, blend_tokens, visual_overlaps = Counter(), Counter(), Counter()
     nested, timeline_rows, track_index = [], [], 0
     for t in timelines:
         tid = t.get("timelineId")
         rate = _rate(t, fps)
         rows = []
+        visual_intervals = []
         for idx, tr in enumerate(t["trackInfos"]):
             summary = summaries[track_index]
             track_index += 1
@@ -189,6 +215,33 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
                 audio_mute_counts[state] += len(tr["clipList"])
             for c, row in zip(tr["clipList"], summary["clips"], strict=True):
                 types[str(c.get("type"))] += 1
+                if tr.get("trackType") == 1 and c.get("type") == 1:
+                    if type(c.get("tlBegin")) is int and type(c.get("tlEnd")) is int:
+                        visual_intervals.append((c["tlBegin"], idx, c["tlEnd"]))
+                    if "pipBuf" in c:
+                        try:
+                            raw = c["pipBuf"]
+                            if not isinstance(raw, str) or len(raw) > 65536:
+                                raise ValueError("Invalid PIP buffer")
+                            value = parse_json(raw)
+                            token = value.get("BlendMode") if isinstance(value, dict) else None
+                            if type(token) is int:
+                                token = f"integer:{token}"
+                            elif not isinstance(token, str) or len(token) > 128:
+                                token = "unknown"
+                            blend_tokens[token] += 1
+                        except (ValueError, OverflowError):
+                            blend_tokens["malformed"] += 1
+                        try:
+                            pip = native_pip_candidate(c)
+                        except ValueError:
+                            pip_counts["unmapped"] += 1
+                            row["static_pip_candidate"] = None
+                        else:
+                            pip_counts["named_static_candidate"] += 1
+                            row["static_pip_candidate"] = pip
+                    else:
+                        pip_counts["absent"] += 1
                 row["clock"] = {key: _clock(c[key], rate, ticks_per_second) for key in
                                 ("tlBegin", "tlEnd", "inPoint", "outPoint") if key in c}
                 timings.update(f"{k}:{v['grid']}" for k, v in row["clock"].items())
@@ -229,7 +282,10 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
                 except (ValueError, KeyError, TypeError, OverflowError):
                     row["unit_timing_candidate"] = None
             rows.append(idx)
+        overlaps = visual_overlap_counts(visual_intervals)
+        visual_overlaps.update(overlaps)
         timeline_rows.append({"id": tid, "type": t.get("type"), "current": tid == current,
+                              "visual_overlap_counts": overlaps,
                               "fps": [rate.numerator, rate.denominator], "track_count": len(rows),
                               "clip_count": sum(len(tr["clipList"]) for tr in t["trackInfos"]),
                               "fields": sorted(t), "audio_buses": [
@@ -253,6 +309,8 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
             "clip_type_counts": dict(types), "clock_grid_counts": dict(timings),
             "clock_grid_counts_by_track_type": dict(track_timings), "speed_kind_counts": dict(speed_counts),
             "audio_clip_mute_counts": dict(audio_mute_counts),
+            "visual_overlap_counts": dict(visual_overlaps), "pip_candidate_counts": dict(pip_counts),
+            "pip_blend_token_counts": dict(blend_tokens),
             "effect_id_counts": dict(effects), "transition_id_counts": dict(transitions),
             "nested_references": nested, "unresolved_nested_references": [r for r in nested if r["child"] not in timeline_ids],
             "resources": resources, "referenced_source_ids": sorted(references),
@@ -322,6 +380,47 @@ def media_candidates(inventory, roots, relocations=()):
     return result
 
 
+# Names with direct native colour-blend counterparts. Numeric editor enums
+# and unknown tokens are deliberately not inferred.
+NAMED_PIP_BLEND_CANDIDATES = {
+    "Normal": "normal", "Multiply": "multiply", "Screen": "screen", "Overlay": "overlay",
+    "Darken": "darken", "Lighten": "lighten", "Linear Dodge": "linear_dodge",
+    "Vivid Light": "vivid_light", "Color Dodge": "color_dodge", "Color Burn": "color_burn",
+    "Hard Light": "hard_light", "Soft Light": "soft_light", "Difference": "difference",
+    "Exclusion": "exclusion", "Hue": "hue", "Saturation": "saturation",
+    "Color": "color", "Luminosity": "luminosity",
+}
+
+
+def native_pip_candidate(clip):
+    """Narrow, named static PIP payload; candidate, not editor pixel parity."""
+    from math import isfinite
+
+    raw = clip.get("pipBuf")
+    if not isinstance(raw, str) or not 1 <= len(raw) <= 65536:
+        raise ValueError("PIP buffer must be bounded JSON")
+    # Both private real WFPs consistently store UTF-8 byte length plus
+    # one (the serialized buffer size, consistent with a NUL terminator).
+    # Also accept exact-length synthetic/older metadata, not other deltas.
+    size = len(raw.encode("utf-8"))
+    if "pipBufSize" in clip and (type(clip["pipBufSize"]) is not int
+                                 or clip["pipBufSize"] not in (size, size + 1)):
+        raise ValueError("PIP buffer size differs from serialized bytes")
+    data = parse_json(raw)
+    if (not isinstance(data, dict)
+            or set(data) - {"Algorithm", "BlendMode", "BlenderName", "Enable", "Opacity", "OpacityKeyFrame"}
+            or data.get("Algorithm") != "Bilinear" or data.get("BlenderName") != "video/blender/simple-pip"
+            or data.get("Enable") is not True or data.get("OpacityKeyFrame", "") != ""):
+        raise ValueError("Unmapped PIP settings, algorithm or opacity animation")
+    blend = data.get("BlendMode")
+    if not isinstance(blend, str) or blend not in NAMED_PIP_BLEND_CANDIDATES:
+        raise ValueError("Unqualified numeric or unknown PIP blend token")
+    opacity = data.get("Opacity")
+    if type(opacity) not in (int, float) or not isfinite(opacity) or not 0 <= opacity <= 100:
+        raise ValueError("Invalid static PIP opacity")
+    return {"blend_mode": NAMED_PIP_BLEND_CANDIDATES[blend], "opacity": opacity / 100}
+
+
 def geometry_evidence(clip, source_size, project_canvas, stream):
     # Report observed geometry tokens and possible fit ratios, not a mapping.
     import math
@@ -349,9 +448,23 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
         pip = {k: v for k, v in source.items() if k in known and scalar(v)}
         pip["other_fields"] = sorted(set(source) - known)
         pip["opacity_keyframes_present"] = bool(source.get("OpacityKeyFrame"))
+    pip_candidate = None
+    if "pipBuf" in clip:
+        try:
+            pip_candidate = {"candidate": native_pip_candidate(clip), "status": "named-static-native-candidate"}
+        except ValueError as exc:
+            pip_candidate = {"candidate": None, "status": str(exc)}
     transforms = []
+    chroma = []
     for chain in clip.get("effectChainList", []):
         for effect in chain.get("effectList", []):
+            if effect.get("id") == "A7B7429B-0DDA-46C0-8574-6FD16233F896":
+                chroma.append({"id": effect["id"], "parameters": [
+                    {"name": row.get("name"), "raw_value": row.get("fxParam", {}).get("unValue")}
+                    for row in effect.get("paramList", [])
+                    if scalar(row.get("name")) and scalar(row.get("fxParam", {}).get("unValue"))],
+                    "animated_parameters": [row.get("name") for row in effect.get("paramMapList", [])],
+                    "status": "packed-color-and-editor-key-distance-unmapped"})
             if effect.get("id") != "video/effect/transform":
                 continue
             static = []
@@ -391,5 +504,6 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
                                  if "rotation" in side],
             "native_fit_candidates": {mode: [str(v) for v in fit_scales(source_size, project_canvas, mode)]
                                       for mode in ("contain", "cover", "stretch")},
-            "pip": pip, "transforms": transforms, "frame_interpolation_type": clip.get("frameInterpType"),
+            "pip": pip, "pip_candidate": pip_candidate, "transforms": transforms, "chroma_key": chroma,
+            "frame_interpolation_type": clip.get("frameInterpType"),
             "status": "raw-observation-not-qualified-editor-render-mapping"}

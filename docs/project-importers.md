@@ -148,6 +148,30 @@ the same decoded picture. This does not prove Filmora's interpolation code,
 time basis or transform origin semantics; no automatic effect mapping is
 claimed. Newly authored music-synced animation can use the native beat clock.
 
+A narrow **named static video PIP candidate** accepts the observed Bilinear
+simple-PIP payload, explicit enabled status, a recognized named blend and
+static percent opacity, with no unknown fields or opacity keyframes. The
+native blend catalogue is reused (including Darken, Linear Dodge, Color
+Dodge, Lighten, Multiply, Soft Light and others); numeric blend enums are
+not mapped without evidence. All 339 plain visual clips in the two private
+projects had a stored PIP buffer length exactly one byte beyond the UTF-8
+JSON length, consistent with a terminator convention. The reader accepts
+that observed plus-one convention or exact byte length, never other deltas.
+80 of those clips (22 of 37 and 58 of 302) have supported static named PIP
+payloads; this is component coverage, not complete clip qualification.
+Raw half-open overlap diagnostics show 36 and 253 clips overlapping another
+visual track, respectively, with zero same-track overlaps among plain
+visual clips. This motivates qualified track stacking next.
+
+Native video clips now support source chroma key before animation and
+alpha-aware backdrop blending by reusing the existing effect-graph
+implementations. Tiny synthetic stacked layers verify actual pixels,
+chroma-transparency, opacity, animated placement on a repeated decoded
+picture and one retained keyed source picture. Actual ChromeKeyV2 parameter
+tokens are reported without assuming the packed color byte order, threshold,
+softness or despill defaults. Both full private projects still need editor
+effect, track-order and transition mapping and reference comparisons.
+
 The audio audit preserves exact rational source and project sample positions,
 explicit track mute state, declared-versus-actual source format/extent and
 speed offset agreement, and hashes up to three small raw PCM blocks from the

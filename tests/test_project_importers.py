@@ -589,3 +589,121 @@ def test_audit_retains_decimal_keyframe_tokens():
     curve = audit["transforms"][0]["curves"][0]
     assert curve["exact_numeric_keys"] == [
         {"_time": "0.01666670", "_value": "72.51000214", "_rightDerivative": "44.35774592"}]
+
+
+@pytest.mark.parametrize("blend,expected", [
+    ("Darken", "darken"), ("Linear Dodge", "linear_dodge"), ("Normal", "normal"),
+    ("Color Burn", "color_burn"), (0, None), ("Not A Blend", None)])
+def test_named_static_filmora_pip_candidate(tmp_path, blend, expected):
+    original, media = fixture(tmp_path)
+    media["image"] = tmp_path / "placeholder.mp4"
+    media["image"].write_bytes(b"placeholder; native publish will verify")
+    new = tmp_path / "blend.wfp"
+    pip = json.dumps({"Algorithm": "Bilinear", "BlendMode": blend, "BlenderName": "video/blender/simple-pip",
+                      "Enable": True, "Opacity": 50, "OpacityKeyFrame": ""})
+    with ZipFile(original) as src, ZipFile(new, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(pipBuf=pip, pipBufSize=len(pip))
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    plan = importer_for(new).compile(new, media)
+    if expected is None:
+        assert plan.project is None and "PIP candidate blocked" in plan.blockers[0]
+    else:
+        assert not plan.blockers
+        assert plan.project["layers"][0]["blend_mode"] == expected
+        assert plan.project["layers"][0]["geometry"]["opacity"] == .5
+
+
+def test_pip_animated_unknown_and_malformed_payloads_block():
+    from framerudiments.project_importers.filmora_metadata import native_pip_candidate
+
+    base = {"Algorithm": "Bilinear", "BlendMode": "Darken", "BlenderName": "video/blender/simple-pip",
+            "Enable": True, "Opacity": 100}
+    for data in (dict(base, OpacityKeyFrame="keys"), dict(base, Mystery=True),
+                 dict(base, Algorithm="Unknown"), dict(base, Enable=False)):
+        with pytest.raises(ValueError, match="Unmapped PIP"):
+            native_pip_candidate({"pipBuf": json.dumps(data)})
+    payload = json.dumps(base)
+    assert native_pip_candidate({"pipBuf": payload, "pipBufSize": len(payload) + 1}) == {
+        "blend_mode": "darken", "opacity": 1}
+    with pytest.raises(ValueError, match="buffer size"):
+        native_pip_candidate({"pipBuf": payload, "pipBufSize": len(payload) + 2})
+
+
+def test_native_video_source_key_blend_and_animation(tmp_path, monkeypatch):
+    import subprocess
+    import framerudiments.video_clip as module
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers import pin
+
+    try:
+        ffmpeg, _ = binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe are required for native clip decoding")
+    video = tmp_path / "key.mkv"
+    image = Image.new("RGB", (32, 32), (0, 255, 0))
+    image.paste((255, 0, 0), (16, 0, 32, 32))
+    rgb = image.tobytes() * 3
+    subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "32x32", "-r", "5", "-i", "pipe:0", "-c:v", "ffv1",
+                    "-threads", "1", str(video)], input=rgb, check=True, timeout=30)
+    original, media = fixture(tmp_path)
+    Image.new("RGB", (32, 32), (100, 200, 150)).save(media["image"])
+    plan = importer_for(original).compile(original, media)
+    plan.project["layers"].append({"id": "keyed", "type": "video-clip", "asset": pin(video),
+        "ticks_per_second": 10_000_000, "timeline_start": 0, "timeline_end": 800000,
+        "source_in": 0, "source_out": 800000, "blend_mode": "darken",
+        "chroma_key": {"key_color": "#00ff00", "tolerance": 0, "softness": 0},
+        "geometry": {"fit": "exact", "opacity": .5, "animation": {"clock": "clip", "channels": {
+            "offset_x": {"keys": [{"time": 0, "value": 0}, {"time": "1/25", "value": 2}]}}}}})
+    out = tmp_path / "blend-native"
+    publish(plan, out)
+    original_key = module.chroma_key
+    calls = []
+    def counted(image, config):
+        calls.append(image.size)
+        return original_key(image, config)
+    monkeypatch.setattr(module, "chroma_key", counted)
+    for cache in (False, None):
+        calls.clear()
+        comp = Compositor(Project.load(out / "project.json"), layer_cache=cache)
+        try:
+            for n in (0, 1, 0):
+                with comp.frame(n)[0] as actual:
+                    assert actual.getpixel((4, 16))[:3] == (100, 200, 150)
+                    assert actual.getpixel((24, 16))[:3] == (100, 100, 75)
+                    assert actual.getpixel((17, 16))[:3] == ((100, 200, 150) if n else (100, 100, 75))
+                report = comp.frame_reports()["keyed"]
+                assert report["source_frame"] == 0 and report["blend_mode"] == "darken"
+            assert comp.layers[1].reader.stats["launches"] == 1
+            assert calls == [(32, 32)]
+        finally:
+            layer = comp.layers[1]
+            comp.close()
+            assert layer._keyed_image is None
+
+
+def test_source_key_rejects_unknown_and_nonopaque_keys():
+    from framerudiments.video_clip import validate_source_key
+
+    for spec in ({"key_colors": None, "tolerance": 0, "softness": 0},
+                 {"key_color": "#00ff0080", "tolerance": 0, "softness": 0},
+                 {"key_color": "#00ff00", "tolerance": 0},
+                 {"key_color": "#00ff00", "tolerance": 0, "softness": 0, "magic": True}):
+        with pytest.raises(ValueError):
+            validate_source_key(spec, (32, 32))
+    with pytest.raises(ValueError, match="bounded source raster"):
+        validate_source_key({"key_color": "#00ff00", "tolerance": 0, "softness": 0}, (8192, 8192))
+
+
+def test_visual_overlap_diagnostics_do_not_assume_layer_order():
+    from framerudiments.project_importers.filmora_metadata import visual_overlap_counts
+
+    assert visual_overlap_counts([(0, 0, 4), (1, 1, 3), (2, 1, 4), (4, 0, 5)]) == {
+        "clips": 4, "any_overlap": 2, "same_track": 1, "different_track": 2}
