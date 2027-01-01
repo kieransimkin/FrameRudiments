@@ -240,6 +240,8 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
             if any(ch["name"] in ("Color","BasicFollow") and ch["effectList"] for ch in chains[index+1:]):
                 raise ValueError("Unsupported post-placement effect ordering")
             clip_effects.extend(effect_candidate(effect,canvas,profile=effects_profile,assets=effect_assets) for effect in effects)
+            if any(e.get("requires_source_matte") for e in clip_effects) and not (chroma and chroma.get("native")):
+                raise ValueError("Subject outline needs a validated active source chroma matte")
             validate_clip_optics([e["native"] for e in clip_effects if e["native"] is not None],canvas)
         elif index > 0 and name in {"Effect", "Color", "BasicFollow", "Mask", "_wes_hold_effectchain_"}:
             if chain["effectList"] != []:

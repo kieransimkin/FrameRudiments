@@ -38,6 +38,11 @@ class ClipOpticalStack:
         if len(expanded)>32:
             raise ValueError("Clip optics expanded sequence exceeds 32 stages")
         for stage in expanded:
+            if isinstance(stage,dict) and stage.get("optic")=="alpha_contour":
+                from .clip_contour import validate_contour
+                validate_contour(stage)
+                self.stages.append((stage,None,{},None,None))
+                continue
             if isinstance(stage,dict) and stage.get("optic")=="layer_style":
                 from .effect_graph_layer_styles import STYLE_FIELDS, validate_style, validate_style_inputs
                 if set(stage)!={"optic","style"} or not isinstance(stage["style"],dict) or set(stage["style"])-STYLE_FIELDS:
@@ -156,6 +161,12 @@ class ClipOpticalStack:
     def sample(self,clip_clock,source_time,ctx):
         result,times=[],[]
         for base,clock,curves,driver,phase_clock in self.stages:
+            if base["optic"]=="alpha_contour":
+                from .clip_contour import sample_contour
+                time=clip_animation_time(base["clock"],clip_clock,source_time,ctx) if "clock" in base else Fraction(0)
+                result.append(sample_contour(base,time))
+                times.append(str(time) if "clock" in base else None)
+                continue
             if base["optic"]=="pinned_video_overlay":
                 from .pinned_overlay import select_overlay_frame,select_loop_frame
                 phase=clip_clock.clip_time_at_source(source_time)
@@ -218,6 +229,11 @@ def clip_optical_graph(stages):
     from .effect_graph import EffectGraph
     nodes = [{"id": "source", "type": "source"}]
     for i, stage in enumerate(stages):
+        if stage["optic"]=="alpha_contour":
+            from .clip_contour import append_contour,validate_contour
+            validate_contour(stage)
+            append_contour(nodes,stage,f"effect-{i}",nodes[-1]["id"])
+            continue
         config = ({"type":"pinned_overlay","overlay_asset":stage["asset"],
                    **({"overlay_alpha_asset":stage["alpha_asset"]} if "alpha_asset" in stage else
                       {"overlay_layout":stage["layout"],"overlay_blend":stage["blend"]}),
