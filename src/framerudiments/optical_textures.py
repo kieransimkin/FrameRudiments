@@ -13,6 +13,7 @@ MODES = {
     "light_balance": "shadows highlights",
     "grade": "contrast saturation exposure warmth gamma",
     "color_correction": " ".join(CONTROLS),
+    "channel_blur": "red_blur green_blur blue_blur",
     "tone_curves": "",
     "hue_curves": "",
     "sharpen": "sharpness",
@@ -89,6 +90,32 @@ def render(im, c, t):
     a = v("amount") * v("mix")
     if not a:
         return im.copy()
+    if m == "channel_blur":
+        # Convolve premultiplied channel and coverage together; normalize
+        # independent RGB radii without smearing hidden RGB into visible pixels.
+        radii = [v(k) for k in ("red_blur", "green_blur", "blue_blur")]
+        if not any(radii):
+            return im.copy()
+        alpha=im.getchannel("A")
+        channels=[]
+        for name,radius in zip("RGB",radii,strict=True):
+            original=im.getchannel(name)
+            if not radius:
+                channels.append(original)
+                continue
+            with ImageChops.multiply(original,alpha) as premul, premul.filter(ImageFilter.GaussianBlur(radius)) as blurred, alpha.filter(ImageFilter.GaussianBlur(radius)) as coverage:
+                av=np.asarray(coverage,dtype=np.float32)
+                cv=np.asarray(blurred,dtype=np.float32)
+                prior=np.asarray(original,dtype=np.float32)
+                resolved=np.divide(cv*255,av,out=prior.copy(),where=av>0)
+                result=np.uint8(np.rint(np.clip(prior*(1-a)+resolved*a,0,255)))
+                result=np.where(np.asarray(alpha)>0,result,np.asarray(original))
+                channels.append(Image.fromarray(result))
+            original.close()
+        output=Image.merge("RGBA",(*channels,alpha))
+        for channel in (*channels,alpha):
+            channel.close()
+        return output
     if m == "color_correction":
         from .color_correction import color_correction
         return color_correction(im, {k: v(k) for k in CONTROLS}, mix=a)

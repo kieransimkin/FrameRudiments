@@ -1,5 +1,7 @@
 """Ordered post-placement static optical effects shared by native clips."""
 from copy import deepcopy
+from math import isfinite
+from pathlib import Path
 from PIL import Image
 from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time, clip_animation_side
 
@@ -10,7 +12,7 @@ from .transforms import MAX_TRANSFORM_PIXELS
 # Only intrinsically time-independent operators may be animated through exact sampled controls.
 STATIC_MODES = {"hue","hue_shift","rgb_split","channel_offset","highlight","halation","tinted_halation","zoom_blur",
                 "spin_blur","directional","drawing_blur","mini_zoom","color_correction",
-                "tone_curves","hue_curves","color_wheels","zone_grade","sharpen"}
+                "tone_curves","hue_curves","color_wheels","zone_grade","sharpen","transform","channel_blur"}
 
 
 class ClipOpticalStack:
@@ -31,12 +33,12 @@ class ClipOpticalStack:
                     ref=project.ref(stage["asset"])
                     stage["asset"]={"path":ref["path"],"sha256":ref["sha256"]}
                 load_lut(stage["asset"],stage["encoding"])
-                self.stages.append((stage,None,{}))
+                self.stages.append((stage,None,{},None))
                 continue
             if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES
-                    or set(stage)-optics.FIELDS-{"animation"} or stage.get("optic_keys") or stage.get("optic_easing")):
+                    or set(stage)-optics.FIELDS-{"animation","audio_drive"} or stage.get("optic_keys") or stage.get("optic_easing")):
                 raise ValueError("Clip optics require a static supported optical mode and explicit animation clock")
-            base={k:v for k,v in stage.items() if k!="animation"}
+            base={k:v for k,v in stage.items() if k not in ("animation","audio_drive")}
             optics.validate(base,1)
             animation=stage.get("animation")
             clock=None
@@ -50,15 +52,46 @@ class ClipOpticalStack:
                 for name,spec in animation["channels"].items():
                     low,high=optics.BOUNDS[name[6:]]
                     curves[name]=ExactEnvelope.from_spec(spec,minimum=low,maximum=high)
-            self.stages.append((base,clock,curves))
+            audio=stage.get("audio_drive")
+            driver=None
+            if audio is not None:
+                from .music_motion import AnalysisMotion
+                from .io import file_ref
+                if (not isinstance(audio,dict) or set(audio)!={"clock","source","motion","channels"}
+                        or audio["clock"]!="programme" or not isinstance(audio["motion"],dict)
+                        or audio["motion"].get("kind")!="analysis" or not isinstance(audio["channels"],dict)
+                        or not audio["channels"] or set(audio["channels"])-(optics.targets(base["optic"])-{"opacity"})
+                        or set(audio["channels"]) & set(curves)):
+                    raise ValueError("Invalid clip optical audio binding or conflicting animation")
+                source=(project.ref(audio["source"]) if project is not None else file_ref(audio["source"],Path.cwd()))
+                if audio["motion"].get("source_sha256")!=source["sha256"]:
+                    raise ValueError("Clip optical audio recording requires matching soundtrack source pin")
+                motion=AnalysisMotion(audio["motion"], project.base if project is not None else Path.cwd())
+                if project is not None:
+                    project.ref(audio["motion"]["file"])
+                for name,endpoints in audio["channels"].items():
+                    if not isinstance(endpoints,list) or len(endpoints)!=2:
+                        raise ValueError("Audio binding needs two optical endpoints")
+                    for endpoint in endpoints:
+                        if type(endpoint) not in (float,int) or not isfinite(endpoint):
+                            raise ValueError("Invalid audio binding endpoint")
+                        optics.checked(name,endpoint)
+                driver=(motion,audio["channels"])
+            self.stages.append((base,clock,curves,driver))
 
     def sample(self,clip_clock,source_time,ctx):
         result,times=[],[]
-        for base,clock,curves in self.stages:
+        for base,clock,curves,driver in self.stages:
             time=clip_animation_time(clock,clip_clock,source_time,ctx) if clock else None
             side=clip_animation_side(clock,clip_clock,ctx) if clock else "right"
-            result.append({**base,**{k:float(curve.sample(time,side=side)) for k,curve in curves.items()}})
-            times.append(str(time) if time is not None else None)
+            sampled={**base,**{k:float(curve.sample(time,side=side)) for k,curve in curves.items()}}
+            if driver is not None:
+                motion,channels=driver
+                audio_time=ctx.output_seconds
+                value=0 if all(motion.silent) else (motion.values(audio_time)[0]+1)/2
+                sampled.update({k:lo+(hi-lo)*value for k,(lo,hi) in channels.items()})
+            result.append(sampled)
+            times.append(str(time) if time is not None else (str(ctx.output_seconds) if driver is not None else None))
         return result,times
 
 

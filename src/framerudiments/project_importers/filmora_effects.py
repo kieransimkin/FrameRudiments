@@ -2,6 +2,7 @@
 import re
 from fractions import Fraction
 from .filmora_curve import optical_parameter_curve
+from .filmora_reactive_effects import PROFILE as REACTIVE_PROFILE, RESOURCES as REACTIVE_EFFECTS, reactive_candidate
 
 from ..io import parse_json, number
 from ..clip_optics import validate_clip_optics
@@ -10,8 +11,9 @@ from .filmora_basic import GUID, _digest, _guid, _userdata
 PROFILE="post-placement-static-optics"
 ANIMATED_PROFILE="post-placement-source-hermite-optics"
 ASSET_PROFILE="post-placement-source-hermite-and-pinned-lut-comparison"
-PROFILES=(PROFILE,ANIMATED_PROFILE,ASSET_PROFILE)
-ANIMATED_PROFILES=(ANIMATED_PROFILE,ASSET_PROFILE)
+PROFILES=(PROFILE,ANIMATED_PROFILE,ASSET_PROFILE,REACTIVE_PROFILE)
+ANIMATED_PROFILES=(ANIMATED_PROFILE,ASSET_PROFILE,REACTIVE_PROFILE)
+ASSET_PROFILES=(ASSET_PROFILE,REACTIVE_PROFILE)
 RADIAL_ID="4CB3AE71-309C-4DED-A45B-45F754BD1BB3"
 DRAWING_ID="826F31AC-DA04-4931-AE2B-7CE75ACA8544"
 DIRECTION_ID="3EA656B6-26DD-458D-86FC-411A58336FD4"
@@ -108,7 +110,7 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         if (not isinstance(info,dict) or set(info)!={"id","infoType","is_custom","name","res_sub_type","res_type","resourceRate","sale_mode"}
                 or info["infoType"]!=7 or info["is_custom"]!=0 or info["res_type"]!=4):
             raise ValueError("Unknown radial blur resource metadata")
-    elif profile==ASSET_PROFILE and effect["id"] in ASSET_EFFECTS:
+    elif (profile in ASSET_PROFILES and effect["id"] in ASSET_EFFECTS) or (profile==REACTIVE_PROFILE and effect["id"] in REACTIVE_EFFECTS):
         if not isinstance(info,dict):
             raise ValueError("Unknown pinned asset resource metadata")
     elif (not isinstance(info,dict) or set(info)-RESOURCE_FIELDS
@@ -143,8 +145,10 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                "effect_id":effect["id"],"status":"explicit-candidate-editor-parity-unverified"}
     if not candidate["enabled"]:
         return {**candidate,"native":None,"status":"explicit-disabled-effect-candidate"}
-    if profile==ASSET_PROFILE and effect["id"] in ASSET_EFFECTS:
+    if profile in ASSET_PROFILES and effect["id"] in ASSET_EFFECTS:
         return {**candidate,**pinned_asset_effect(effect,info,data,values,maps,canvas,assets)}
+    if profile==REACTIVE_PROFILE and effect["id"] in REACTIVE_EFFECTS:
+        return {**candidate,**reactive_candidate(effect,info,data,values,maps,canvas,assets)}
     if (maps and profile not in ANIMATED_PROFILES) or 2002 in data or effect["id"] not in IDENTITIES:
         raise ValueError("Active animated or proprietary visual effect requires mapping")
     display,rid,name=IDENTITIES[effect["id"]]

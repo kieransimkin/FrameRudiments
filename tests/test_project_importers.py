@@ -4279,6 +4279,132 @@ def test_native_synthetic_tiled_lut_alpha_and_axes(tmp_path):
             assert output.getpixel((1,0))==(0,255,0,20)
 
 
+def _reactive_filmora_fixture(eid,params=(),maps=()):
+    import base64
+    from framerudiments.project_importers.filmora_reactive_effects import RESOURCES,MOTION_ID
+    display,rid,name,sale,source,sub,kind,marker,label=RESOURCES[eid]
+    info={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":sale,"source":source,
+          "res_sub_type":sub,"res_type":kind,"smart_res_relative_path":"","related_slug":"","name":name,"resourceRate":-1,"user_string":{}}
+    data={3:marker.ljust(64,b"\0"),7:b"\0",12:json.dumps(info).encode(),50:label}
+    if eid==MOTION_ID:
+        data[2002]=json.dumps([{"name":n,"id":rid,"res_type":3,"res_sub_type":0,"is_custom":0,"infoType":7,"sale_mode":1,"resourceRate":-1}
+                             for n,rid in (("Direction_blur",766760),("Motion_Blur",1849514))]).encode()
+    return {"id":eid,"display":display,"type":3,"placeholder":False,"placeholderStatus":0,
+            "thisUId":"11111111-2222-4333-8444-555555555555",
+            "userData":[{"key":k,"size":len(v),"data":base64.b64encode(v).decode()} for k,v in data.items()],
+            "paramList":[{"name":n,"fxParam":{"paramType":kind,"unValue":value}} for n,kind,value in params],
+            "paramMapList":list(maps)}
+
+
+def test_reactive_filmora_uses_pinned_programme_clock_not_source_hour(tmp_path):
+    from hashlib import sha256
+    from types import SimpleNamespace
+    from dancerudiments_authoring.recording import Recording,RecordingClock,write_recording
+    from framerudiments.project_importers.filmora_effects import effect_candidate, ASSET_PROFILE
+    from framerudiments.project_importers.filmora_reactive_effects import PROFILE,MOTION_ID,COLOR_SHIFT_ID,ZOOM_ID
+    from framerudiments.clip_optics import ClipOpticalStack,clip_optical_graph
+    from framerudiments.video_clip import ClipClock
+    source=tmp_path/"synthetic.wav"
+    import wave
+    with wave.open(str(source),"wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(8000)
+        wav.writeframes(b"\0"*16000)
+    digest=sha256(source.read_bytes()).hexdigest()
+    recording=tmp_path/"recording.json"
+    write_recording(recording,Recording("test",("band",),tuple(((-1 if j<32 else 1),) for j in range(128)),
+        RecordingClock(120,"synthetic","confirmed",0,"supplied",0),
+        json.dumps({"axes":[{"name":"band","source_sha256":digest,"frequency_low_hz":0,"frequency_high_hz":4000}]})))
+    assets={"effect-audio-source":source,"effect-audio-analysis":recording}
+    effect=_reactive_filmora_fixture(MOTION_ID,[("Sensitivity",3,.25)])
+    with pytest.raises(ValueError):
+        effect_candidate(effect,(32,32),profile=ASSET_PROFILE,assets=assets)
+    with pytest.raises(ValueError,match="StemLab recording"):
+        effect_candidate(effect,(32,32),profile=PROFILE)
+    stages=[effect_candidate(effect,(32,32),profile=PROFILE,assets=assets)["native"],
+            effect_candidate(_reactive_filmora_fixture(COLOR_SHIFT_ID,[("sensitivity",3,.6)]),(32,32),profile=PROFILE,assets=assets)["native"],
+            effect_candidate(_reactive_filmora_fixture(ZOOM_ID,[("sensitivity",3,.5)]),(32,32),profile=PROFILE,assets=assets)["native"]]
+    stack=ClipOpticalStack(stages,(32,32))
+    clock=ClipClock(10_000_000,0,10_000_000,36000000000,36010000000)
+    def at(t):return stack.sample(clock,3600,SimpleNamespace(output_seconds=t,source_seconds=3600))[0]
+    quiet,loud=at(0),at(.3)
+    assert quiet[0]["optic_amount"]==0 and loud[0]["optic_amount"]==.25
+    assert loud[1]["optic_hue_turns"]==.6 and loud[2]["optic_scale_x"]==1.25
+    assert loud==at(.3) and quiet==at(0)
+    assert [clip_optical_graph(loud).nodes[k].kind for k in clip_optical_graph(loud).order]==["source","optical","optical","optical"]
+    source.write_bytes(b"changed")
+    with pytest.raises(ValueError):
+        ClipOpticalStack(stages,(32,32))
+
+
+def test_reactive_import_requires_authored_programme_source(tmp_path):
+    from hashlib import sha256
+    from dancerudiments_authoring.recording import Recording,RecordingClock,write_recording
+    from framerudiments.project_importers.filmora_reactive_effects import PROFILE,MOTION_ID
+    original,media=fixture(tmp_path)
+    source=tmp_path/"reactive.wfp"
+    fields=default_basic_clip_fields()
+    next(chain for chain in fields["effectChainList"] if chain["name"]=="Effect")["effectList"]=[_reactive_filmora_fixture(MOTION_ID,[("Sensitivity",3,.25)])]
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                document=json.loads(raw)
+                document["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                raw=json.dumps(document)
+            dst.writestr(name,raw)
+    def bindings(wav_source):
+        digest=sha256(wav_source.read_bytes()).hexdigest()
+        path=tmp_path/f"{wav_source.stem}-recording.json"
+        write_recording(path,Recording("test",("band",),tuple((.25,) for _ in range(128)),
+            RecordingClock(120,"synthetic","confirmed",0,"supplied",0),
+            json.dumps({"axes":[{"name":"band","source_sha256":digest,"frequency_low_hz":0,"frequency_high_hz":4000}]})))
+        return {**media,"effect-audio-source":wav_source,"effect-audio-analysis":path}
+    adapter=importer_for(source)
+    plan=adapter.compile(source,bindings(media["sound"]),effects_profile=PROFILE)
+    assert not plan.blockers,plan.blockers
+    out=tmp_path/"audio-reactive"
+    publish(plan,out)
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    project=Project.load(out/"project.json")
+    comp=Compositor(project,layer_cache=False)
+    try:
+        with comp.frame(0)[0]:
+            assert comp.frame_reports()["filmora-clip-0"]["sampled_clip_optics"][0]["optic_amount"]>0
+    finally:
+        comp.close()
+    other=tmp_path/"wrong.wav"
+    wav(other,1)
+    assert "differs from authored programme" in adapter.compile(source,bindings(other),effects_profile=PROFILE).blockers[0]
+
+
+def test_reactive_filmora_static_effects_and_zero_mix(tmp_path):
+    from framerudiments.project_importers.filmora_effects import effect_candidate
+    from framerudiments.project_importers.filmora_reactive_effects import PROFILE,SUN_ID,COLOR_BLUR_ID,GLITCH_ID
+    from framerudiments.clip_optics import clip_optical_graph
+    sun=effect_candidate(_reactive_filmora_fixture(SUN_ID),(32,32),profile=PROFILE)["native"]
+    blur=effect_candidate(_reactive_filmora_fixture(COLOR_BLUR_ID,[("uEclosion",5,12),("RBlurIntension",3,1.36),
+        ("GBlurIntension",3,.74),("BBlurIntension",3,0.),("uEnhance",3,0.)]),(32,32),profile=PROFILE)["native"]
+    assert sun["optic_warmth"]==.25 and blur["optic_red_blur"]==pytest.approx(16.32)
+    with Image.new("RGBA",(32,32),(0,64,128,137)) as source:
+        source.paste((255,64,128,137),(16,0,32,32))
+        with clip_optical_graph([blur]).render({"source":source}) as result:
+            assert result.getchannel("A").tobytes()==source.getchannel("A").tobytes()
+            assert result.getchannel("B").tobytes()==source.getchannel("B").tobytes()
+            assert result.getchannel("R").tobytes()!=source.getchannel("R").tobytes()
+    raw={"Version":3,"ParameterType":1,"_minVal":-100,"_maxVal":100,"_baseRatio":1,
+         "keyframeSets":[{"_time":3600.0,"Interpolation":1,"_value":0}],"MD5":"a"*32}
+    maps=[{"key":5,"name":"alpha","keyFrame":{"parameter":json.dumps(raw)}}]
+    glitch=_reactive_filmora_fixture(GLITCH_ID,[("amount",3,.16),("strength",3,.15),("alpha",5,0)],maps)
+    assert effect_candidate(glitch,(32,32),profile=PROFILE)["native"] is None
+    raw["keyframeSets"][0]["_value"]=1
+    glitch["paramMapList"][0]["keyFrame"]["parameter"]=json.dumps(raw)
+    with pytest.raises(ValueError,match="nonzero"):
+        effect_candidate(glitch,(32,32),profile=PROFILE)
+
+
 def test_filmora_contrast_candidate_native_and_unknown_parameters():
     from framerudiments.project_importers.filmora_effects import ASSET_PROFILE,CONTRAST_ID,WHITE_BALANCE_ID,effect_candidate
     contrast=filmora_pinned_asset_effect(CONTRAST_ID,[{"name":"Contrast","fxParam":{"paramType":3,"unValue":77.32}}])
