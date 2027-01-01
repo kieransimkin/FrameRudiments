@@ -38,6 +38,7 @@ Documentation = "https://github.com/kieransimkin/FrameRudiments#readme"
 
 [project.scripts]
 framerudiments = "framerudiments.cli:main"
+framerudiments-import = "framerudiments.project_importers.__main__:main"
 framerudiments-zoom-tray = "framerudiments.zoom_tray:main"
 framerudiments-overscan = "framerudiments.raster_overscan_zoom:main"
 framerudiments-colour = "framerudiments.colour_aov_cli:main"
