@@ -52,8 +52,51 @@ a variable-tempo map. Static nodes use accelerated integer processing if
 NumPy is installed; the same nearest-away rounding is used in the portable
 path. Animated nodes use exact rational controls at each sample.
 
-Stateful filters, EQ, dynamics, delays, reverb, routing between individual
-tracks/buses, source-clock automation and third-party plugin mappings are
-next extensions, not assumed supported. Filmora active or unknown audio
-effects remain explicitly unmapped until their parameters and behavior
-are established.
+## Stateful signal processing
+
+Native lowpass, highpass, bandpass, notch, peaking EQ, low and high shelf
+nodes take a static `frequency_hz` below Nyquist. Low/high/bandpass, notch
+and peaking EQ use `q` (0.1–20); shelves use `slope` (0.1–1).
+Peaking and shelving gains are specified with `gain_db` (−24 to +24 dB).
+Stable normalized biquads retain independent channel state per node.
+
+A `delay` node accepts `duration` (exact samples, seconds, beats, ticks or
+pips; known musical timing preferred), with `feedback` (0–0.95).
+It emits only the delayed signal; join the direct input and delay with
+the existing crossfade or sum nodes:
+
+```json
+{
+  "schema": "framerudiments.audio-effect-graph.v1",
+  "beat_clock": {"bpm": 142, "zero_sample": 0},
+  "nodes": [
+    {"id": "echo", "type": "delay", "inputs": ["input"],
+     "duration": {"beats": "1/2"}, "feedback": "1/3"},
+    {"id": "out", "type": "crossfade", "inputs": ["input", "echo"], "mix": "1/4"}
+  ],
+  "output": "out"
+}
+```
+
+Time is converted using the shared musical unit resolver, exact BPM,
+and nearest integer delay samples (half-up). Delay storage is bounded to
+10 seconds per node and 64 MiB of total DSP state per mix. The
+`compressor` is a stereo-linked peak detector with threshold in dBFS
+(`threshold_db`, −80..0), ratio (1..20) and attack/release duration objects.
+Attack and release use continuous exponential time constants, not rounded
+block counts. No implicit makeup gain, normalization or limiter.
+
+DSP is initialized at the beginning of each clip/master graph and carried
+through every contiguous sample block, including an explicitly declared
+source-tail silence. Its output is truncated at the clip or programme end;
+no extra samples are secretly added. Add a declared tail interval or use
+a master graph when effects must decay beyond the source. Graph-level
+feedback cycles are still prohibited; the delay's bounded feedback is a
+native internal recurrence. Stateful processors currently use static
+controls, double precision recurrence and nearest-away PCM output rounding
+through the same portable and accelerated paths.
+
+Further extensions: reverb, automation of stateful DSP parameters,
+routing between individual tracks/buses, source-clock automation and
+third-party effect mapping. Filmora active or unknown audio effects remain
+explicitly unmapped until their parameters and behavior are established.

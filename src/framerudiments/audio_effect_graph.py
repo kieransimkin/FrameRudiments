@@ -1,12 +1,13 @@
 """Native sample-clock audio effect DAG for PCM mix preparation.
 
-Signals are integer PCM32 units with explicit internal headroom. Nodes are
-stateless; processing is independent of block size and never clips implicitly.
+Signals are integer PCM32 units with explicit internal headroom. Stateful DSP
+uses continuous per-node state; block boundaries never reset effects.
 """
 from copy import deepcopy
 from fractions import Fraction
 
 from .keyframes import ExactEnvelope, exact_rational
+from .audio_dsp import DSP_KINDS, MAX_STATE_BYTES, compile_dsp
 from .musical_timing import TICKS_PER_BEAT, PIPS_PER_BEAT
 
 SCHEMA = "framerudiments.audio-effect-graph.v1"
@@ -14,7 +15,7 @@ MAX_NODES = 32
 HEADROOM = 2**45
 CONTROLS = {"gain": ("gain", 0, 16, 1), "balance": ("balance", -1, 1, 0),
             "crossfade": ("mix", 0, 1, Fraction(1, 2))}
-KINDS = {"copy": 1, "gain": 1, "balance": 1, "polarity": 1, "sum": 2, "crossfade": 2}
+KINDS = {"copy": 1, "gain": 1, "balance": 1, "polarity": 1, "sum": 2, "crossfade": 2, **dict.fromkeys(DSP_KINDS, 1)}
 
 
 def _rational(value, label, low, high):
@@ -33,7 +34,7 @@ def _scale(value, factor):
 class AudioEffectGraph:
     """One input, arbitrary acyclic branching, one output. No external plugins."""
 
-    def __init__(self, spec, channels, *, master=False):
+    def __init__(self, spec, channels, *, master=False, rate=None):
         if (not isinstance(spec, dict) or set(spec) - {"schema", "nodes", "output", "beat_clock"}
                 or spec.get("schema") != SCHEMA or not isinstance(spec.get("nodes"), list)
                 or not 1 <= len(spec["nodes"]) <= MAX_NODES):
@@ -42,6 +43,10 @@ class AudioEffectGraph:
         self.config = deepcopy(spec)
         self.nodes = {}
         self.order = []
+        self.dsp = {}
+        self.rate = rate
+        self.next_position = None
+        self.state_bytes = 0
         beat = spec.get("beat_clock")
         self.beat = None
         if beat is not None:
@@ -60,6 +65,14 @@ class AudioEffectGraph:
                 raise ValueError("Invalid or duplicate audio graph node")
             if kind == "balance" and channels != 2:
                 raise ValueError("Audio graph balance requires stereo")
+            if kind in DSP_KINDS:
+                processor = compile_dsp(node, rate, channels, self.beat)
+                self.state_bytes += processor.state_bytes
+                if self.state_bytes > MAX_STATE_BYTES:
+                    raise ValueError("Audio DSP state exceeds graph memory budget")
+                self.dsp[uid] = processor
+                self.nodes[uid] = (kind, inputs, None, None, None)
+                continue
             control = CONTROLS.get(kind)
             allowed = {"id", "type", "inputs"} | ({control[0], "animation"} if control else set())
             if set(node) - allowed:
@@ -122,6 +135,12 @@ class AudioEffectGraph:
         """Process interleaved Python PCM or a (samples, channels) NumPy block."""
         signals = {"input": values}
         channels = self.channels
+        if self.dsp:
+            frames = len(values) if numpy is not None else len(values)//channels
+            if (rate != self.rate or (self.next_position is None and offset != 0)
+                    or (self.next_position is not None and self.next_position != (first, offset))):
+                raise ValueError("Stateful audio graph requires contiguous sample blocks from its beginning")
+            self.next_position = (first+frames, offset+frames)
 
         def scale_array(data, factor):
             num, den = factor.numerator, factor.denominator
@@ -133,7 +152,14 @@ class AudioEffectGraph:
             kind, inputs, value, clock, curve = self.nodes[uid]
             a = signals[inputs[0]]
             b = signals[inputs[1]] if len(inputs) == 2 else None
-            if numpy is not None and curve is None:
+            if uid in self.dsp:
+                data = a.ravel().tolist() if numpy is not None else a
+                if any(abs(x) > HEADROOM for x in data):
+                    raise ValueError("Audio graph exceeds internal headroom")
+                out = self.dsp[uid].process(data, HEADROOM)
+                if numpy is not None:
+                    out = numpy.asarray(out,dtype=numpy.int64).reshape(-1,channels)
+            elif numpy is not None and curve is None:
                 if kind == "copy":
                     out = a
                 elif kind == "polarity":
