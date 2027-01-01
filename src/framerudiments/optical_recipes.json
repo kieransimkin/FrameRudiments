@@ -1,4 +1,6 @@
 {
+  "channel_extract": {"nodes":[{"id":"plate","type":"source"},{"id":"channel","type":"raster_effect","inputs":["plate"],"raster_type":"channel_extract","channel_select":"alpha","channel_output":"grayscale"}],"output":"channel"},
+  "nearest_grid": {"nodes":[{"id":"plate","type":"source"},{"id":"grid","type":"raster_effect","inputs":["plate"],"raster_type":"nearest_grid","nearest_grid_size":[64,36]}],"output":"grid"},
   "path_trim_stroke": {"nodes":[{"id":"plate","type":"source"},{"id":"stroke","type":"optical","inputs":["plate"],"optic":"path_trim_stroke","optic_amount":1,"optic_path_spec":{"points":[[0.1,0.65],[0.3,0.25],[0.65,0.75],[0.9,0.35]],"closed":false},"optic_path_trim_end":0.7,"optic_path_stroke_width":6}],"output":"stroke"},
   "bilateral": {"nodes":[{"id":"plate","type":"source"},{"id":"filter","type":"filter","inputs":["plate"],"filter_type":"bilateral","filter_radius":3,"filter_range_sigma":0.12}],"output":"filter"},
   "oriented_bilateral": {"nodes":[{"id":"plate","type":"source"},{"id":"filter","type":"filter","inputs":["plate"],"filter_type":"oriented_bilateral","filter_radius":3,"filter_range_sigma":0.12}],"output":"filter"},

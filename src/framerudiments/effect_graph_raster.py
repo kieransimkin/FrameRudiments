@@ -15,7 +15,7 @@ from .effect_graph_transition_geometry import _sample
 from .effect_graph_layer_overlays import _texture_paint
 from .effect_graph_spatial import _sample_alpha
 
-RASTER_TYPES = frozenset({'pixelate', 'pixel_sort', 'dither', 'scanlines', 'crt', 'glitch'})
+RASTER_TYPES = frozenset({'pixelate', 'pixel_sort', 'dither', 'scanlines', 'crt', 'glitch', 'channel_extract', 'nearest_grid'})
 RASTER_ENUMS = {
     'raster_type': RASTER_TYPES,
     'raster_border': frozenset({'transparent', 'clamp', 'repeat', 'mirror'}),
@@ -28,6 +28,8 @@ RASTER_ENUMS = {
     'dither_monochrome': frozenset({True, False}),
     'scan_axis': frozenset({'x', 'y'}),
     'crt_mask': frozenset({'none', 'rgb', 'bgr'}),
+    'channel_select': frozenset({'red','green','blue','alpha','luminance'}),
+    'channel_output': frozenset({'grayscale','matte'}),
 }
 RASTER_DEFAULTS = {
     'raster_type': 'pixelate', 'raster_mix': 1.0, 'raster_border': 'transparent',
@@ -44,6 +46,7 @@ RASTER_DEFAULTS = {
     'crt_curvature': .08, 'crt_vignette': .3, 'crt_gain': 1.0, 'crt_noise': 0.0,
     'glitch_band_height': 16, 'glitch_density': .3,
     'glitch_offset': [32.0, 0.0], 'glitch_chromatic': 0.0,
+    'channel_select': 'alpha', 'channel_output': 'grayscale', 'nearest_grid_size': [8,8],
 }
 RASTER_RANGES = {
     'raster_mix': (0, 1), 'raster_seed': (0, 10000), 'raster_phase': (-10000, 10000),
@@ -60,15 +63,16 @@ RASTER_RANGES = {
     'glitch_band_height': (1, 1024), 'glitch_density': (0, 1),
     'glitch_offset.x': (-4096, 4096), 'glitch_offset.y': (-4096, 4096),
     'glitch_chromatic': (0, 64),
+    'nearest_grid_size.x': (1,8192), 'nearest_grid_size.y': (1,8192),
 }
 RASTER_FIELDS = frozenset(RASTER_DEFAULTS)
 RASTER_CONTROLS = frozenset(RASTER_ENUMS) | frozenset(RASTER_RANGES)
 _INTEGER = frozenset({
     'raster_seed', 'pixel_size.x', 'pixel_size.y', 'pixel_origin.x', 'pixel_origin.y',
     'sort_span', 'sort_min_run', 'sort_alpha_floor', 'dither_levels',
-    'dither_origin.x', 'dither_origin.y', 'glitch_band_height',
+    'dither_origin.x', 'dither_origin.y', 'glitch_band_height', 'nearest_grid_size.x', 'nearest_grid_size.y',
 })
-_VECTORS = frozenset({'pixel_size', 'pixel_origin', 'dither_origin', 'glitch_offset'})
+_VECTORS = frozenset({'pixel_size', 'pixel_origin', 'dither_origin', 'glitch_offset', 'nearest_grid_size'})
 _GRAPH_FIELDS = frozenset({'id', 'type', 'inputs', 'opacity'})
 MAX_PIXELS = 33_177_600
 MAX_DIMENSION = 16384
@@ -146,6 +150,7 @@ def raster_parameter_descriptors(config=None, *, input_count=None):
     prefixes = {
         'pixelate': ('pixel_',), 'pixel_sort': ('sort_',), 'dither': ('dither_',),
         'scanlines': ('scan_',), 'crt': ('crt_', 'scan_'), 'glitch': ('glitch_',),
+        'channel_extract': ('channel_',), 'nearest_grid': ('nearest_grid_',),
     }[kind]
     active = {'raster_type', 'raster_mix', 'opacity'}
     if kind in {'crt', 'glitch'}:
@@ -412,6 +417,9 @@ def render_raster_with_alpha(image, config, *, original_alpha=None, tile_rows=TI
         return _pixelate(source, lineage, config, rows)
     if kind == 'pixel_sort':
         return _pixel_sort(source, lineage, config)
+    if kind in {'channel_extract','nearest_grid'}:
+        from .raster_channel_grid import render_channel_or_grid
+        return render_channel_or_grid(image, config, original_alpha=original_alpha, rows=rows)
     out = Image.new('RGBA', image.size)
     out_alpha = Image.new('L', image.size) if lineage is not None else None
     border, mix = config.get('raster_border', 'transparent'), config.get('raster_mix', 1)
