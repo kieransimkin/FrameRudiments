@@ -132,7 +132,7 @@ def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,back
 
 class CompoundCompiler:
     """Compile child visual sequences once; map paired audio intervals separately."""
-    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None,subtitle_bindings=None,adjustment_profile=None,retime_profile=None):
+    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None,subtitle_bindings=None,adjustment_profile=None,retime_profile=None,audio_retime_profile=None):
         self.timelines={t["timelineId"]:t for t in timelines}
         self.inv=inventory
         self.media=media
@@ -145,6 +145,7 @@ class CompoundCompiler:
         self.subtitle_bindings=subtitle_bindings
         self.adjustment_profile=adjustment_profile
         self.retime_profile=retime_profile
+        self.audio_retime_profile=audio_retime_profile
         self.omit_muted_audio=omit_muted_audio
         self.cache={}
         self.graph=inventory["nested_timeline_graph"]
@@ -190,6 +191,9 @@ class CompoundCompiler:
                 if kind==1 and c.get("type") in (1,6):
                     from .filmora_retime import visual_clock_candidate
                     retime=visual_clock_candidate(c,self.retime_profile)
+                elif kind==2 and c.get("type")==2:
+                    from .filmora_audio_retime import audio_clock_candidate
+                    retime=audio_clock_candidate(c,self.audio_retime_profile)
                 else:
                     unit_clip_clock(c,TICKS)
                 begin,end,trim,out=(c[k] for k in ("tlBegin","tlEnd","inPoint","outPoint"))
@@ -237,7 +241,9 @@ class CompoundCompiler:
                     ref=self.media_ref(c)
                     if Path(ref["path"]).suffix.lower()!=".wav":
                         raise ValueError("Nested audio needs pinned PCM WAV")
-                    audio.append((begin,end,trim,out,ref,track["mute"],False))
+                    audio.append((begin,end,trim,out,ref,track["mute"],False,retime["native"] if retime else None))
+                    if retime is not None:
+                        self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"audio_retime":retime})
         if not rows:
             raise ValueError("Compound source sequence contains no supported visible layers")
         overlaps=visual_overlap_counts([(b,i,e) for b,e,i,_,_ in rows])
@@ -294,10 +300,13 @@ class CompoundCompiler:
                 layer["retime"]=candidate["retime"]["native"]
             return layer,[],evidence
         entries=[]
-        for cb,ce,si,so,ref,child_muted,tail in audio:
+        for cb,ce,si,so,ref,child_muted,tail,retime in audio:
             left,right=max(cb,trim),min(ce,out)
             if left>=right:
                 continue
-            entries.append((begin+left-trim,begin+right-trim,si+left-cb,si+right-cb,ref,muted or child_muted,tail))
+            if retime is not None:
+                from .filmora_audio_retime import clipped_retime
+                retime=clipped_retime(retime,cb,ce,left,right)
+            entries.append((begin+left-trim,begin+right-trim,si+left-cb,si+right-cb,ref,muted or child_muted,tail,retime))
         evidence["audio_leaf_occurrences"]=len(entries)
         return None,entries,evidence

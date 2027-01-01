@@ -201,3 +201,45 @@ def test_accelerated_large_headroom_and_long_fades_do_not_overflow():
     numer = np.asarray([denomin, denomin - 1, denomin - 2], dtype=np.int64)
     assert _scale(values, numer, denomin).tolist() == [
         _scale_python(int(v), int(n), denomin) for v, n in zip(values, numer, strict=True)]
+
+def varispeed(a,b,direction="forward"):
+    return {"mode":"varispeed","source_start":str(a),"source_end":str(b),"direction":direction}
+
+
+def test_native_pcm_exact_unit_reverse_portable(tmp_path,monkeypatch):
+    import framerudiments.audio_mix as module
+    src=pcm16(tmp_path/"reverse.wav",[100,200,-300,400,500])
+    spec=mix_plan(4,[clip("reverse",src,1,1,3,retime=varispeed(1,4,"reverse"))])
+    target=tmp_path/"mix.wav"
+    receipt,_=module.render_mix(spec,target,base=tmp_path)
+    assert read32(target)==tuple(v<<16 for v in (0,400,-300,200))
+    assert receipt["retime_policy"]=="sample-center-windowed-sinc-varispeed-edge-extension-v1"
+    assert receipt["plan"]["clips"][0]["retime"]==varispeed(1,4,"reverse")
+    monkeypatch.setattr(module,"np",None)
+    portable=tmp_path/"portable-reverse.wav"
+    module.render_mix(spec,portable,base=tmp_path)
+    assert portable.read_bytes()==target.read_bytes()
+
+
+def test_native_pcm_varispeed_exact_count_and_antialias(tmp_path):
+    pytest.importorskip("numpy")
+    src=pcm16(tmp_path/"constant.wav",[1000]*32)
+    out=tmp_path/"fast.wav"
+    receipt,_=render_mix(mix_plan(8,[clip("faster",src,0,1,8,retime=varispeed("3/2","35/2"))]),out,base=tmp_path)
+    assert read32(out)==(1000<<16,)*8
+    assert receipt["output"]["sample_count"]==8
+    alt=pcm16(tmp_path/"alternating.wav",[32767,-32767]*128)
+    filtered=tmp_path/"lowpass.wav"
+    render_mix(mix_plan(128,[clip("downsample",alt,0,0,128,retime=varispeed(0,256))]),filtered,base=tmp_path)
+    assert len(read32(filtered))==128
+    assert max(abs(v) for v in read32(filtered)[20:-20])<2**24
+
+
+@pytest.mark.parametrize("retime,tail",[(varispeed(0,5),False),(varispeed(0,4),True),
+    ({"mode":"pitch-preserving","direction":"forward","source_start":"0","source_end":"4"},False)])
+def test_invalid_pcm_retime_blocks(tmp_path,retime,tail):
+    src=pcm16(tmp_path/"source.wav",[1,2,3,4])
+    with pytest.raises(ValueError):
+        render_mix(mix_plan(4,[clip("bad",src,0,0,4,retime=retime,source_tail_silence=tail)]),
+                   tmp_path/"blocked.wav",base=tmp_path)
+    assert not (tmp_path/"blocked.wav").exists()
