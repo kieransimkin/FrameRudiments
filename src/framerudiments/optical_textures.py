@@ -11,6 +11,7 @@ MODES = {
     "selective_colour": "size x y softness",
     "light_balance": "shadows highlights",
     "grade": "contrast saturation exposure warmth gamma",
+    "color_correction": "brightness contrast saturation exposure warmth tint vibrance highlights shadows white_level black_level",
     "cube_strip": "size",
     "auto_levels": "size",
     "equalize": "",
@@ -82,6 +83,9 @@ def render(im, c, t):
     a = v("amount") * v("mix")
     if not a:
         return im.copy()
+    if m == "color_correction":
+        from .color_correction import CONTROLS, color_correction
+        return color_correction(im, {k: v(k) for k in CONTROLS}, mix=a)
     t += v("phase")
     w, h = im.size
     s = v("size")

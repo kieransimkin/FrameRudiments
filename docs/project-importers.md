@@ -505,6 +505,29 @@ black-point remap, not a claim to reproduce the unpublished editor shader.
 Real-project parity requires comparison against an isolated original
 editor export. All source parameter values remain recorded.
 
+### Global SDR colour correction candidate
+
+`convert --color-profile global-sdr-controls` maps observed static
+AdjustColor global sliders to reusable native SDR colour correction.
+All eleven signed controls are scaled by 1/100 (exposure becomes stops).
+The native operator performs exposure gain, signed brightness lift,
+centred contrast, temperature/tint channel balance, luma-weighted
+shadow/highlight and black/white corrections, then saturation and
+chroma-adaptive vibrance in straight encoded sRGB. Native alpha is
+unchanged, and decoded-frame correction is cached before geometry.
+The optical graph exposes the same operator for independent authoring
+and motion controls. Legacy grade is unchanged. Native semantics and
+the source-to-native scale are explicit candidates, not Filmora
+shader qualification. Known observed flags and raw sliders are
+recorded; missing sliders are neutral in the native candidate.
+Selective hue bands, animated color parameters and multi-effect Color
+chains remain blocked rather than silently approximated.
+
+Actual inspection found 24 of 30 and 39 of 56 AdjustColor effects passing
+the global candidate, with eight and four complete Basic-chain
+candidates, respectively. Other effects, source and timing constraints
+may still block full conversion. No original-editor parity is asserted.
+
 ## Sources and limits
 
 - Wondershare, [Create New Filmora Project](https://filmora.wondershare.com/guide/create-a-project.html):

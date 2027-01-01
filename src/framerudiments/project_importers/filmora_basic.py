@@ -108,7 +108,7 @@ def crop_profile(effect):
             "parameter_names": names("paramList"), "curve_names": names("paramMapList")}
 
 
-def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma_profile=None):
+def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma_profile=None, color_profile=None):
     chains = clip.get("effectChainList", [])
     if chains == []:
         return {"profile": "no-effect-chain", "payload_sha256": _digest(chains)}
@@ -117,6 +117,7 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
     seen = set()
     transform = None
     chroma = None
+    color = None
     for index, chain in enumerate(chains):
         if not isinstance(chain, dict) or set(chain) != {"name", "effectList"}:
             raise ValueError("Unknown effect-chain metadata")
@@ -152,6 +153,11 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
             if chroma_profile not in PROFILES or not isinstance(chain["effectList"], list) or len(chain["effectList"]) != 1:
                 raise ValueError("Unknown Filmora chroma candidate or BasicFollow effect ordering")
             chroma = chroma_candidate(chain["effectList"][0], profile=chroma_profile)
+        elif index > 0 and name == "Color" and color_profile is not None and chain["effectList"] != []:
+            from .filmora_color import PROFILE, color_candidate
+            if color_profile != PROFILE or not isinstance(chain["effectList"], list) or len(chain["effectList"]) != 1:
+                raise ValueError("Unknown Filmora color profile or Color-chain ordering")
+            color = color_candidate(chain["effectList"][0])
         elif index > 0 and name in {"Effect", "Color", "BasicFollow", "Mask", "_wes_hold_effectchain_"}:
             if chain["effectList"] != []:
                 raise ValueError("Nonempty other effect chain requires mapping")
@@ -162,7 +168,8 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
     return {"profile": "observed-explicit-basic-default-candidate", "payload_sha256": _digest(chains),
             "effect_ids": [CROP_ID, TRANSFORM_ID],
             **({"profile": "observed-affine-transform-candidate", "transform": transform} if transform else {}),
-            **({"chroma": chroma} if chroma is not None else {})}
+            **({"chroma": chroma} if chroma is not None else {}),
+            **({"color": color} if color is not None else {})}
 
 
 def _disabled_ai(value, expected):

@@ -28,6 +28,11 @@ DEFAULTS = dict(
     yaw=0,
     shadows=0,
     highlights=0,
+    brightness=0,
+    tint=0,
+    vibrance=0,
+    white_level=0,
+    black_level=0,
 )
 BOUNDS = dict.fromkeys(DEFAULTS, (0, 1))
 BOUNDS.update(
@@ -48,6 +53,11 @@ BOUNDS.update(
     yaw=(-3600, 3600),
     shadows=(-1, 1),
     highlights=(-1, 1),
+    brightness=(-1, 1),
+    tint=(-1, 1),
+    vibrance=(-1, 1),
+    white_level=(-1, 1),
+    black_level=(-1, 1),
 )
 FIELDS = {"optic", "optic_keys", "optic_easing", *("optic_" + k for k in DEFAULTS)}
 MODES = {
