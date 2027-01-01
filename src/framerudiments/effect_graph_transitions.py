@@ -19,11 +19,13 @@ def render_transition(from_image: Image.Image, to_image: Image.Image, config: di
     """
     import numpy as np
 
-    if config.get('transition_style') == 'structure_morph':
+    if config.get('transition_style') in {'structure_morph','structure_handoff','scene_morph_step'}:
         if matte_image is not None:
             raise ValueError('structure_morph accepts exactly two inputs')
         from .structure_morph import structure_morph
-        return structure_morph(from_image,to_image,config.get('progress',0))
+        return structure_morph(from_image,to_image,config.get('progress',0),
+            coarse_handoff=config['transition_style']!='scene_morph_step',
+            force_coarse=config['transition_style']=='structure_handoff')
 
     if config.get('transition_style') == 'coverage_morph':
         if matte_image is not None:

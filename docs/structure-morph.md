@@ -43,3 +43,24 @@ This is **visual structure matching**, not recognition of semantic objects or
 generation of new frames. Unmatched details still blend; wholly unrelated
 subjects may need explicit semantic annotations or generated intermediates.
 Video retiming/frame-rate conversion never uses this artistic fallback.
+
+## Prepared scene-to-scene morph
+
+For a true transformation between different subjects, use an image generator
+to prepare solid intermediate scene structures from both endpoint references.
+The new `scene_morph_graph(source_ids, start_beat=0, duration_beats=4)` helper
+authors a native transition chain of 3–8 equally sized prepared images
+(including the unchanged endpoints). Optional strictly increasing normalized
+positions place intermediate structures precisely. The chain uses
+`scene_morph_step`, which registers each adjacent pair and deliberately
+does not use the content-aware center handoff. It never generates intermediate
+art at render time. `SceneMorph(images, positions)` provides the same
+deterministic CPU interpolation for bounded previews with only one adjacent
+pair prepared at a time. At a declared keyframe, the original pixels are
+returned exactly. Low local correspondence is separately reported, so add
+another generated bridge in the weak segment instead of asserting success.
+
+For the distinct earlier effect, `structure_handoff` explicitly exposes
+the content-driven local dissolve, even for images with reliable local
+flow. Existing `structure_morph` automatically chooses when to use it.
+Video interpolation continues to use genuine local frame correspondence.

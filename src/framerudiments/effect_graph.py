@@ -96,7 +96,7 @@ MAX_INPUTS = 32
 TRANSITION_KINDS = {'transition', 'gl_transition', 'layer_transition'}
 KINDS = {'ai_redetail', 'sam_matte', 'pinned_lut', 'pinned_overlay', 'optical', 'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
          'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter', 'viewport_camera', 'bitmap_camera', 'space_flight'}
-TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', 'coverage_morph', 'structure_morph', *GEOMETRIC_STYLES, *optics.JOINS}
+TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', 'coverage_morph', 'structure_morph', 'structure_handoff', 'scene_morph_step', *GEOMETRIC_STYLES, *optics.JOINS}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
     'sam_matte': set(),
