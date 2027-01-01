@@ -2973,3 +2973,63 @@ def test_filmora_subtitle_style_binding_native_lyric_renderer(tmp_path,capsys):
             assert report["active_cues"][0]["index"]==0
     finally:
         comp.close()
+
+def test_filmora_effect_only_candidate_preserves_absolute_source_hour(tmp_path,capsys):
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_adjustment import PROFILE
+    from framerudiments.project_importers.filmora_effects import ANIMATED_PROFILE
+    from framerudiments.project_importers.__main__ import main
+    original,media=fixture(tmp_path)
+    fields=animated_optics_fields()
+    effect=fields["effectChainList"][-1]["effectList"][0]
+    raw=json.loads(effect["paramMapList"][0]["keyFrame"]["parameter"])
+    for key in raw["keyframeSets"]:
+        key["_time"]+=3600
+    effect["paramMapList"][0]["keyFrame"]["parameter"]=json.dumps(raw)
+    layer={"type":8,"tlBegin":0,"tlEnd":800000,"inPoint":36000000000,"outPoint":36000800000,
+           "thisUId":"effect-only","effectChainList":fields["effectChainList"]}
+    source=tmp_path/"adjustment.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                d=json.loads(raw)
+                d["timelineInfos"][0]["trackInfos"].append({"trackType":1,"clipList":[layer]})
+                raw=json.dumps(d)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,visual_track_order="file-forward",effects_profile=ANIMATED_PROFILE).blockers
+    assert adapter.compile(source,media,visual_track_order="file-forward",adjustment_profile=PROFILE).blockers
+    plan=adapter.compile(source,media,visual_track_order="file-forward",
+                         adjustment_profile=PROFILE,effects_profile=ANIMATED_PROFILE)
+    assert not plan.blockers,plan.blockers
+    adjusted=plan.project["layers"][-1]
+    assert adjusted["type"]=="adjustment-clip" and adjusted["source_in"]==36000000000
+    assert adjusted["clip_optics"][0]["animation"]["channels"]["optic_hue_turns"]["keys"][0]["time"]=="3600"
+    media_map=tmp_path/"media-map.json"
+    media_map.write_text(json.dumps({k:str(v) for k,v in media.items()}),encoding="utf-8")
+    out=tmp_path/"adjusted-native"
+    assert main(["convert",str(source),"--media-map",str(media_map),"--output",str(out),
+                 "--visual-track-order","file-forward","--adjustment-profile",PROFILE,"--effects-profile",ANIMATED_PROFILE])==0
+    assert json.loads(capsys.readouterr().out)["output_parity"]=="unverified"
+    comp=Compositor(Project.load(out/"project.json"),layer_cache=False)
+    try:
+        for n,expected in ((0,(255,0,0)),(1,(0,252,255)),(0,(255,0,0))):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((16,16))[:3]==expected
+                assert comp.frame_reports()["filmora-clip-1"]["clip_optics_times"]==(["3600"] if not n else ["90001/25"])
+    finally:
+        comp.close()
+
+
+@pytest.mark.parametrize("change",[{"sourceUuid":"unexpected"},{"type":9},{"placeholder":True},
+                                  {"effectChainList":[{"name":"Effect","effectList":[{"id":"unknown"}]}]}])
+def test_filmora_effect_only_unknown_payload_is_blocked(change):
+    from framerudiments.project_importers.filmora_adjustment import adjustment_candidate,PROFILE
+    from framerudiments.project_importers.filmora_effects import ANIMATED_PROFILE
+    clip={"type":8,"tlBegin":0,"tlEnd":800000,"inPoint":36000000000,"outPoint":36000800000,
+          "effectChainList":clip_optics_fields()["effectChainList"],**change}
+    with pytest.raises(ValueError):
+        adjustment_candidate(clip,1,(32,32),profile=PROFILE,effects_profile=ANIMATED_PROFILE,
+                             transform_profile=None,numeric_zero_normal=True)

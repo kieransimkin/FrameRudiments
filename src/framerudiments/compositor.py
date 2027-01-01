@@ -40,6 +40,7 @@ from .video_clip import VideoClipLayer
 from .image_clip import StillImageClipLayer
 from .timeline_group import TimelineGroupLayer
 from .timed_subtitles import TimedSubtitleLayer
+from .adjustment_clip import AdjustmentClipLayer
 from .transforms import sample_rgba_tile, place_rgba
 
 
@@ -410,6 +411,8 @@ class Compositor:
             if cfg.get("type") == "timeline-group"
             else TimedSubtitleLayer(project,cfg,TextBlock)
             if cfg.get("type") == "timed-subtitles"
+            else AdjustmentClipLayer(project,cfg)
+            if cfg.get("type") == "adjustment-clip"
             else Sprite(project, cfg)
             for cfg in project.data.get("layers", [])
         ]
@@ -735,7 +738,7 @@ class Compositor:
             return actual
 
         for layer in self.layers:
-            if isinstance(layer, (VideoClipLayer, StillImageClipLayer, TimelineGroupLayer, TimedSubtitleLayer)):
+            if isinstance(layer, (VideoClipLayer, StillImageClipLayer, TimelineGroupLayer, TimedSubtitleLayer, AdjustmentClipLayer)):
                 layer.before_draw(ctx.frame)
             key = f"layer:{layer.id}"
             if getattr(layer, "reads_backdrop", False):
@@ -942,7 +945,7 @@ class Compositor:
             if image.size != self.background.size or image.mode != "RGBA":
                 raise ValueError("Custom scene hook must return frame-sized RGBA")
         for layer in self.layers:
-            if isinstance(layer, (VideoClipLayer, StillImageClipLayer, TimelineGroupLayer, TimedSubtitleLayer)):
+            if isinstance(layer, (VideoClipLayer, StillImageClipLayer, TimelineGroupLayer, TimedSubtitleLayer, AdjustmentClipLayer)):
                 layer.before_draw(ctx.frame)
             bounds = (self.layer_surfaces.direct(image, f"layer:{layer.id}", ctx,
                         lambda canvas, layer=layer: layer.draw(canvas, ctx),
@@ -1016,7 +1019,7 @@ class Compositor:
             layer.id: layer.frame_report
             for layer in self.layers
             if isinstance(layer, (RudimentLayer, ParticleEmitter, NaturalMaterialLayer, NoteLayer,
-                                  ShootingStarLayer, SpriteGroupLayer, SonicVisualiserLayer, TypeChoreographyLayer, VideoClipLayer, StillImageClipLayer, TimelineGroupLayer, TimedSubtitleLayer))
+                                  ShootingStarLayer, SpriteGroupLayer, SonicVisualiserLayer, TypeChoreographyLayer, VideoClipLayer, StillImageClipLayer, TimelineGroupLayer, TimedSubtitleLayer, AdjustmentClipLayer))
             and layer.frame_report is not None
         }
         if self.word_indicator and self.word_indicator.frame_report is not None:
@@ -1032,7 +1035,7 @@ class Compositor:
         # Stop every owned decoder even if one source's final pin fails.
         video_error = None
         for layer in self.layers:
-            if isinstance(layer, (VideoClipLayer, StillImageClipLayer, TimelineGroupLayer, TimedSubtitleLayer)):
+            if isinstance(layer, (VideoClipLayer, StillImageClipLayer, TimelineGroupLayer, TimedSubtitleLayer, AdjustmentClipLayer)):
                 try:
                     layer.close()
                 except Exception as exc:
@@ -1139,6 +1142,8 @@ class Compositor:
                if any(isinstance(x, VideoClipLayer) for x in self.layers) else {}),
             **({"timeline_groups": {x.id: x.evidence for x in self.layers if isinstance(x, TimelineGroupLayer)}}
                if any(isinstance(x, TimelineGroupLayer) for x in self.layers) else {}),
+            **({"adjustment_clips": {x.id:x.evidence for x in self.layers if isinstance(x,AdjustmentClipLayer)}}
+               if any(isinstance(x,AdjustmentClipLayer) for x in self.layers) else {}),
             **({"timed_subtitles": {x.id:x.evidence for x in self.layers if isinstance(x,TimedSubtitleLayer)}}
                if any(isinstance(x,TimedSubtitleLayer) for x in self.layers) else {}),
             **({"image_clips": {x.id: x.evidence for x in self.layers if isinstance(x, StillImageClipLayer)}}

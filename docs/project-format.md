@@ -1026,3 +1026,17 @@ interval contains that time, paint by ascending explicit layer then
 authored order, and composite their text on the current canvas.
 Independent tracks and nested timeline groups retain the same exact
 source clocks. No new lyric timing or glyph renderer is inferred.
+
+
+### Exact-clock adjustment clips
+
+An `adjustment-clip` reads the already-composited lower layers at its
+paint position. It declares the same exact clip clock as media clips,
+an ordered `clip_optics` stack, and optional opacity (0–1). The existing
+native optical pipeline samples source/clip/timeline/beat curves and
+filters a copy of the backdrop. The adjusted plate replaces the lower
+plate (or interpolates in associated alpha for partial opacity), rather
+than alpha-over compositing a duplicate image. Upper layers are not
+affected. Inside a timeline group, the group-local backdrop is the input.
+The same restrictions as other backdrop-dependent layers apply to
+isolated matte/routing targets.

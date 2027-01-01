@@ -280,3 +280,70 @@ def test_subtitle_font_mutation_blocks_even_cached_draw(tmp_path,monkeypatch,cac
     finally:
         with pytest.raises(ValueError,match="font changed"):
             comp.close()
+
+@pytest.mark.parametrize("cache",[False,None])
+def test_adjustment_clip_exact_hour_clock_and_paint_order(tmp_path,cache):
+    doc=native_document(tmp_path)
+    bottom=still(tmp_path,"bottom","red",0,80)
+    top=still(tmp_path,"top","blue",0,80)
+    top["geometry"]={"scale":[.25,.25]}
+    adjustment={"id":"adjust","type":"adjustment-clip","ticks_per_second":1000,
+        "timeline_start":10,"timeline_end":70,"source_in":3600000,"source_out":3600060,
+        "clip_optics":[{"optic":"hue_shift","optic_hue_turns":0,
+            "animation":{"clock":"source","channels":{"optic_hue_turns":{"keys":[
+                {"time":"3600","value":"0"},{"time":"360003/100","value":"1/2"}]}}}}]}
+    doc["layers"]=[bottom,adjustment,top]
+    comp=Compositor(Project(doc,tmp_path),layer_cache=cache)
+    try:
+        for n in (1,0,1):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((16,16))[:3]==(0,0,255)
+                assert image.getpixel((0,0))[:3]==((0,252,255) if n else (255,0,0))
+                if n:
+                    report=comp.frame_reports()["adjust"]
+                    assert report["source_time"]=="360003/100"
+                    assert report["clip_optics_times"]==["360003/100"]
+                else:
+                    assert "adjust" not in comp.frame_reports()
+    finally:
+        comp.close()
+
+
+def test_nested_adjustment_replaces_transparent_backdrop_not_alpha_over(tmp_path):
+    doc=native_document(tmp_path)
+    child=still(tmp_path,"semi",(255,0,0,128),0,80)
+    adjust={"id":"adjust","type":"adjustment-clip","ticks_per_second":1000,
+        "timeline_start":0,"timeline_end":80,"source_in":3600000,"source_out":3600080,
+        "clip_optics":[{"optic":"hue_shift","animation":{"clock":"source","channels":{"optic_hue_turns":{
+            "keys":[{"time":"3600","value":"0"},{"time":"720009/200","value":"1/2"}]}}}}]}
+    doc["layers"]=[group([child,adjust])]
+    comp=Compositor(Project(doc,tmp_path),layer_cache=False)
+    try:
+        with comp.frame(1)[0] as image:
+            r,g,b=image.getpixel((16,16))[:3]
+            assert r==0 and 125<=g<=128 and b==128
+            report=comp.frame_reports()["compound"]["children"]["adjust"]
+            assert report["source_time"]=="720009/200"
+    finally:
+        comp.close()
+
+
+def test_adjustment_partial_opacity_preserves_associated_alpha(tmp_path):
+    from framerudiments.adjustment_clip import AdjustmentClipLayer
+    from types import SimpleNamespace
+    project=Project(native_document(tmp_path),tmp_path)
+    cfg={"id":"adjust","type":"adjustment-clip","ticks_per_second":1000,
+         "timeline_start":0,"timeline_end":80,"source_in":0,"source_out":80,
+         "clip_optics":[{"optic":"hue_shift","optic_hue_turns":.5}],"opacity":.5}
+    with Image.new("RGBA",(32,32),(255,0,0,128)) as image:
+        layer=AdjustmentClipLayer(project,cfg)
+        layer.draw(image,SimpleNamespace(frame=0))
+        r,g,b,a=image.getpixel((16,16))
+        assert a==128 and all(124<=v<=129 for v in (r,g,b))
+        layer.close()
+    with Image.new("RGBA",(32,32),(255,0,0,128)) as image:
+        layer=AdjustmentClipLayer(project,{**cfg,"opacity":0})
+        before=image.tobytes()
+        assert layer.draw(image,SimpleNamespace(frame=0)) is None
+        assert image.tobytes()==before
+        layer.close()

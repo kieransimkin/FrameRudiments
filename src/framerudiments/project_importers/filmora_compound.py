@@ -127,7 +127,7 @@ def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,back
 
 class CompoundCompiler:
     """Compile child visual sequences once; map paired audio intervals separately."""
-    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None,subtitle_bindings=None):
+    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None,subtitle_bindings=None,adjustment_profile=None):
         self.timelines={t["timelineId"]:t for t in timelines}
         self.inv=inventory
         self.media=media
@@ -138,6 +138,7 @@ class CompoundCompiler:
         self.track_order=track_order
         self.background_profile=background_profile
         self.subtitle_bindings=subtitle_bindings
+        self.adjustment_profile=adjustment_profile
         self.omit_muted_audio=omit_muted_audio
         self.cache={}
         self.graph=inventory["nested_timeline_graph"]
@@ -183,6 +184,14 @@ class CompoundCompiler:
                 begin,end,trim,out=(c[k] for k in ("tlBegin","tlEnd","inPoint","outPoint"))
                 if end>extent:
                     raise ValueError("Child clip exceeds sequence extent")
+                if kind==1 and c.get("type")==8 and self.adjustment_profile is not None:
+                    from .filmora_adjustment import adjustment_candidate
+                    layer,evidence=adjustment_candidate(c,tid,canvas,profile=self.adjustment_profile,
+                        transform_profile=self.profiles.get("transform_profile"),effects_profile=self.profiles.get("effects_profile"),
+                        numeric_zero_normal=self.numeric_zero_normal)
+                    rows.append((begin,end,i,j,layer))
+                    self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"adjustment":evidence})
+                    continue
                 if kind==1 and c.get("type")==22 and self.subtitle_bindings is not None:
                     from .filmora_subtitles import subtitle_layer_candidate
                     layer,evidence=subtitle_layer_candidate(c,tid,canvas,self.subtitle_bindings,

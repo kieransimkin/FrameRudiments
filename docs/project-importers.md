@@ -856,3 +856,17 @@ boolean edit lock is retained in the receipt, not treated as a render
 mute. The style candidate is not an automatic Filmora font/scale
 conversion and does not imply decoded pixel parity; use reference
 comparisons to refine the explicit styles.
+
+
+`--adjustment-profile type8-backdrop-optics` with an explicit
+`--effects-profile` maps the observed media-less Filmora type-8
+effect-only clip to a native adjustment clip. Neutral parent geometry,
+observed userdata and normal PIP blend are validated; effect processing
+uses the existing typed native optical candidates. Exact source keys
+are retained: the three mapped HueShift records have absolute
+source-hour curve times around 3600 s, not zero-based clip offsets.
+No offset is subtracted and no key curve is regenerated. Dmitri has 22
+of 83 such occurrences mapped (14 Chromatic Aberration, 4 Glow,
+3 HueShift, 1 RGB Split); Lost Girls has none. Other active proprietary
+effects/unknown metadata still block conversion. This is an explicit
+backdrop-compositing comparison candidate, not proof of vendor parity.
