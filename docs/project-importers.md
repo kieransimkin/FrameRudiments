@@ -477,7 +477,8 @@ explicit hypotheses, not Filmora export qualification. Omitted sliders
 are recorded with the candidate defaults (32 tolerance, zero pedestal,
 feather and thickness, 9 spill), based on an observed fully specified
 disabled payload; active default semantics remain unverified. Nonzero
-pedestal, unknown/animated settings and unsupported chains still block.
+pedestal still blocks this original profile; unknown/animated settings and
+unsupported chains block both profiles.
 Explicitly disabled validated key effects emit no native key.
 
 Real-project inspection found six active and one disabled key candidates
@@ -488,6 +489,21 @@ constraints still apply. Geometry audit also inventories Color-chain
 effect IDs, parameter names/types, enabled flags and payload hashes.
 Colour adjustments, curves, wheels, and other effects are **not** silently
 discarded or claimed mapped. Original editor pixel parity remains pending.
+
+### Native key pedestal candidate
+
+FrameRudiments now supports the reusable native `matte_pedestal` control
+for CPU and GPU keying, including native still/video source keys. The
+separate `--chroma-profile rgb24-rms-edge-pedestal` maps the observed
+Filmora pedestal to pedestal/100, and uses a native distance softness of
+0.1 for nonzero pedestal so partial coverage is actually present. This
+is an explicitly named hypothesis; the old strict profile still blocks
+nonzero pedestal. Wondershare describes the [Offset control](https://filmora.wondershare.com/guide/filmora-12-user-guide-for-windows.pdf#page=175)
+as adjusting background visibility, but does not document its precise
+algorithm or the serialized field name. Native pedestal is a soft-matte
+black-point remap, not a claim to reproduce the unpublished editor shader.
+Real-project parity requires comparison against an isolated original
+editor export. All source parameter values remain recorded.
 
 ## Sources and limits
 

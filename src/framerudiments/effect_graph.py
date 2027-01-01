@@ -111,7 +111,7 @@ CONTROL_TARGETS = {
     'layer_style': set(STYLE_CONTROLS),
     'opacity': {'opacity'},
     'matte': {'feather', 'expand', 'mask_opacity', 'mask_combine', 'matte_channel', 'invert', 'alpha_source'},
-    'chroma_key': {'tolerance', 'softness', 'despill', 'edge_expand', 'edge_feather',
+    'chroma_key': {'tolerance', 'softness', 'despill', 'matte_pedestal', 'edge_expand', 'edge_feather',
                    'edge_decontaminate', 'edge_radius', 'key_color.r', 'key_color.g', 'key_color.b',
                    'key_space', 'alpha_source'},
     'chromatic_displacement': {f'{c}_offset.{axis}' for c in ('red', 'green', 'blue') for axis in ('x', 'y')},
@@ -189,7 +189,7 @@ class EffectGraph:
             if not isinstance(entry, dict) or not {'id', 'type'} <= entry.keys():
                 raise ValueError('invalid node')
             if set(entry) - {'id', 'type', 'inputs', 'opacity', 'mode', 'invert', 'feather', 'key_color', 'tolerance', 'softness', 'despill', 'matte_channel', 'red_offset', 'green_offset', 'blue_offset', 'transition_style', 'direction', 'progress', 'center', 'expand', 'mask_opacity', 'mask_combine', 'key_space',
-                               'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source',
+                               'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source', 'matte_pedestal',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
                                *ai_redetail.FIELDS, *sam_matte.FIELDS, 'progress_ramp',
                                'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *optics.FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS}:

@@ -26,6 +26,14 @@ Mask combination modes: `multiply` (default, legacy-compatible), `min`, `max`, `
 
 `chroma_key` selects one `key_color` (legacy setting) or up to eight `key_colors`; when both are supplied, the primary `key_color` is prepended. Pixels matching *any* selected colour are removed, based on distance to the nearest key colour. `key_space=rgb` (default) retains the existing RMS sRGB distance for compatibility; `key_space=oklab` compares colours in perceptually oriented OKLab space. Tolerance and softness are both normalized numbers in `[0,1]`; thresholds are not numerically equivalent between spaces, so authoring UI should expose recommended presets rather than auto-convert them.
 
+The native `matte_pedestal` control (0..1, default 0) raises the black
+point of the soft keep mask: for pedestal p < 1, remap keep to
+clamp((keep-p)/(1-p), 0, 1); at p=1 retain only fully opaque keep samples.
+The original alpha is still multiplied, never expanded beyond its own
+silhouette. It operates before morphological/feather refinement and is
+available in CPU, standalone GPU and resident GPU keying. The control
+has no effect on already-binary keep values.
+
 After extracting the keep mask, `edge_expand` (signed -64..64 px) and `edge_feather` (0..128 px) refine its silhouette. The mask always multiplies the **original source alpha**, so key dilation can never reveal pixels outside the original silhouette. Existing `despill` (0..1) suppresses excess key-dominant channel contribution on partially keyed edges. Optional `edge_decontaminate` (0..1) replaces residual edge colour using an `edge_radius` (0.5..16 px) spatial average of confidently retained nearby pixels. Clean interior pixels are unchanged. Decontamination is not a full background colour reconstruction or spill-estimation algorithm.
 
 The implementation iterates key colours without allocating an `[height,width,number_of_keys,3]` temporary cube, which avoids an especially costly intermediate on 4K and 8K frames. The CPU reference uses NumPy for chroma keying; the unchanged Pillow-only matte pipeline does not require NumPy.
@@ -72,6 +80,7 @@ The implementation iterates key colours without allocating an `[height,width,num
 | Chroma key | `tolerance`, `softness`, `despill` | 0..1 | fraction |
 | Chroma key | `edge_expand` | -64..64 | pixels |
 | Chroma key | `edge_feather` | 0..128 | pixels |
+| Chroma key | `matte_pedestal` | 0..1 | fraction |
 | Chroma key | `edge_decontaminate` | 0..1 | fraction |
 | Chroma key | `edge_radius` | 0.5..16 | pixels |
 

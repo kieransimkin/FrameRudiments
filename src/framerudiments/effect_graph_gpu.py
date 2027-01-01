@@ -96,6 +96,7 @@ uniform int nkey;
 uniform int space_mode;
 uniform float tolerance;
 uniform float softness;
+uniform float matte_pedestal;
 out vec4 out_color;
 float srgb_linear(float c) { return c <= 0.04045 ? c/12.92 : pow((c+0.055)/1.055, 2.4); }
 vec3 oklab(vec3 rgb) {
@@ -125,6 +126,8 @@ void main() {
     }
     float dist = sqrt(dmin);
     float keep = softness == 0.0 ? float(dist > tolerance) : smoothstep(0.0,1.0,clamp((dist-tolerance)/softness,0.0,1.0));
+    if (matte_pedestal == 1.0) keep = float(keep >= 1.0);
+    else if (matte_pedestal > 0.0) keep = clamp((keep-matte_pedestal)/(1.0-matte_pedestal),0.0,1.0);
     // G holds nearest key index / 255, sufficient for 8 chroma keys.
     out_color = vec4(keep, best / 255.0, 0.0, 1.0);
 }
@@ -651,6 +654,7 @@ class GLMatteBackend:
             shader['space_mode'].value = int(config.get('key_space','rgb') == 'oklab')
             shader['tolerance'].value = config.get('tolerance', 0.1)
             shader['softness'].value = config.get('softness', 0.1)
+            shader['matte_pedestal'].value = config.get('matte_pedestal', 0)
             vao.render(mode=self._moderngl.TRIANGLES, vertices=3)
             mask = self._blur_or_morph(mask, size, morph=config.get('edge_expand',0),
                                        blur=config.get('edge_feather',0), allocations=allocations)

@@ -41,9 +41,9 @@ def main(argv=None):
             cmd.add_argument("--timeline-id", type=int, required=True)
             cmd.add_argument("--frame", type=int, required=True)
         if name == "convert":
-            from .filmora_chroma import PROFILE as CHROMA_PROFILE
+            from .filmora_chroma import PROFILES as CHROMA_PROFILES
             from .filmora_transform import PROFILE
-            cmd.add_argument("--chroma-profile", choices=(CHROMA_PROFILE,),
+            cmd.add_argument("--chroma-profile", choices=CHROMA_PROFILES,
                              help="Explicit Filmora RGB24 native distance and edge candidate")
             cmd.add_argument("--transform-profile", choices=(PROFILE,),
                              help="Explicit Filmora normalized canvas, clip-time Hermite affine candidate")

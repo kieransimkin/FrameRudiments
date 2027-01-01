@@ -105,6 +105,7 @@ def test_eight_track_masks_share_one_input_upload_each():
     ('oklab', {'despill': .75}, 12),
     ('rgb', {'edge_expand': 1.5}, 12),
     ('rgb', {'edge_feather': 1.5}, 24),
+    ('rgb', {'matte_pedestal': .5}, 12),
     ('oklab', {'edge_expand': -1, 'edge_feather': 1.5, 'despill': .45}, 26),
 ])
 def test_resident_chroma_key_refine_and_alpha_lineage(space, refinement, alpha_limit):

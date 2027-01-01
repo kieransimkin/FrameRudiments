@@ -396,7 +396,8 @@ class _ResidentRun:
             {'nkey': len(colours),
              'space_mode': int(cfg.get('key_space', 'rgb') == 'oklab'),
              'tolerance': cfg.get('tolerance', .1),
-             'softness': cfg.get('softness', .1)},
+             'softness': cfg.get('softness', .1),
+             'matte_pedestal': cfg.get('matte_pedestal', 0)},
             prepare_shader=bind_colours)
         mask = self._refine_mask(
             mask, expand=cfg.get('edge_expand', 0),

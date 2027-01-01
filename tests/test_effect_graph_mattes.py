@@ -299,3 +299,29 @@ def test_forked_matte_key_and_transition_chain_is_random_access_deterministic():
     assert beginning.tobytes() == background.tobytes()
     assert g.render(providers, parameter_values={("out", "progress"): 1}).tobytes() == end.tobytes()
     assert candidate.getpixel((1, 0)) == (255, 0, 0, 255)
+
+
+@pytest.mark.parametrize("pedestal", [0,.25,.75,1])
+def test_native_key_matte_pedestal_preserves_opaque_foreground_and_source_alpha(pedestal):
+    from fractions import Fraction
+
+    image = Image.new("RGBA", (3,1))
+    image.putdata([(0,0,0,200),(128,128,128,200),(255,255,255,200)])
+    g = key_graph(key_color="#000000", tolerance=0, softness=1, matte_pedestal=pedestal)
+    result = g.render({"s":image})
+    x = Fraction(128,255)
+    matte = x*x*(3-2*x)
+    p = Fraction(str(pedestal))
+    expected = 0 if p == 1 else round(200*max(Fraction(0),(matte-p)/(1-p)))
+    assert [result.getpixel((i,0))[3] for i in range(3)] == [0,expected,200]
+    assert image.getpixel((1,0)) == (128,128,128,200)
+    assert result.getpixel((1,0))[:3] == (128,128,128)
+
+
+def test_key_pedestal_is_discoverable_and_overridable():
+    g = key_graph(key_color="#000000", tolerance=0, softness=1)
+    assert g.control_descriptors("out")["matte_pedestal"]["range"] == [0,1]
+    edited = g.apply_control_values({("out","matte_pedestal"):.5})
+    assert edited.nodes["out"].config["matte_pedestal"] == .5
+    with pytest.raises(ValueError):
+        g.apply_control_values({("out","matte_pedestal"):1.1})
