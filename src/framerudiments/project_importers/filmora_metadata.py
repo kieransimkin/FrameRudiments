@@ -1,0 +1,248 @@
+"""Lossless clocks and capability inventory for observed Filmora WFP metadata.
+
+This is an inspection aid, not a renderer or permission to trust archive paths.
+No effect is treated as neutral merely because its identifier is recognised.
+"""
+from collections import Counter
+from fractions import Fraction
+from pathlib import Path
+import os
+import re
+from urllib.parse import unquote, urlsplit
+
+
+_GUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+
+
+def safe_timeline_member(value):
+    """Allow legacy bare tokens and the exact brace-wrapped UUID archive form."""
+    if not isinstance(value, str) or not (
+        re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) or re.fullmatch(r"\{" + _GUID + r"\}", value)
+    ):
+        raise ValueError("Invalid Filmora timeline routing identifier")
+    return f"ProjectFolder/Medias/{value}/timeline.wesproj"
+
+
+def _clock(value, fps, ticks_per_second):
+    if type(value) is not int or value < 0 or value > ticks_per_second * 43200:
+        raise ValueError("Invalid Filmora clock value")
+    exact = Fraction(value, ticks_per_second) * fps
+    nearest = (2 * exact.numerator + exact.denominator) // (2 * exact.denominator)
+    error = abs(Fraction(nearest, 1) / fps * ticks_per_second - value)
+    # Integer Filmora ticks may round a frame boundary by one 100ns tick.
+    # Never convert genuine subframe edits to the nearest frame silently.
+    return {"ticks": value, "frame_ratio": [exact.numerator, exact.denominator],
+            "nearest_frame": nearest, "grid": "exact" if not error else
+            "rounded_tick" if error <= 1 else "off_grid"}
+
+
+def _rate(timeline, fallback):
+    raw = timeline.get("frameRate")
+    if raw is None:
+        return fallback
+    if not isinstance(raw, dict) or any(type(raw.get(key)) is not int or raw[key] <= 0
+                                        for key in ("num", "den")):
+        raise ValueError("Invalid Filmora timeline frameRate")
+    return Fraction(raw["num"], raw["den"])
+
+
+def _effects(clip, limit):
+    result = []
+    total = 0
+    for chain in clip.get("effectChainList", []):
+        if not isinstance(chain, dict):
+            raise ValueError("Invalid Filmora effect chain")
+        effects = chain.get("effectList", [])
+        if not isinstance(effects, list) or len(effects) > limit:
+            raise ValueError("Invalid/oversized Filmora effect list")
+        total += len(effects)
+        if total > limit:
+            raise ValueError("Too many effects on Filmora clip")
+        rows = []
+        for e in effects:
+            if not isinstance(e, dict):
+                raise ValueError("Invalid Filmora effect entry")
+            rows.append({"id": e.get("id"), "type": e.get("type"), "enable": e.get("enable"),
+                         "fields": sorted(e), "parameter_count": len(e.get("paramList", []))
+                         if isinstance(e.get("paramList", []), list) else None})
+        result.append({"name": chain.get("name"), "effects": rows, "fields": sorted(chain)})
+    return result
+
+
+def _resources(document, limit):
+    resources = document.get("resources", [])
+    if not isinstance(resources, list) or len(resources) > limit:
+        raise ValueError("Invalid/oversized Filmora resource list")
+    result = {}
+    for r in resources:
+        if not isinstance(r, dict):
+            raise ValueError("Invalid Filmora resource entry")
+        uid = r.get("sourceUuid")
+        if not isinstance(uid, str) or not uid or uid in result:
+            raise ValueError("Missing/duplicate Filmora resource UUID")
+        # Keep only fields needed for conform; exclude camera GPS and other metadata.
+        safe = {k: r.get(k) for k in ("filename", "mediaLength", "streamType",
+                                     "audioStreamCount", "videoStreamCount")}
+        for kind, fields in (("vidStreamInfo", ("vidStreamId", "width", "height", "frameRate",
+                                                 "streamLength", "startTimestamp", "totalFrames", "rotation")),
+                             ("audStreamInfo", ("audStreamId", "sampleRate", "channels", "streamLength",
+                                                 "startTimestamp", "bitsDepth"))):
+            streams = r.get(kind, [])
+            if not isinstance(streams, list) or len(streams) > 64 or any(not isinstance(v, dict) for v in streams):
+                raise ValueError("Invalid/oversized Filmora stream metadata")
+            safe[kind] = [{k: v.get(k) for k in fields if k in v} for v in streams]
+        result[uid] = safe
+    return result
+
+
+def inventory_details(info, document, timelines, summaries, ticks_per_second, limit):
+    """Keep the ordered timeline graph, exact clocks, source IDs and feature gaps."""
+    fps = Fraction(*info["project_timeline_framerate"])
+    resources = _resources(document, limit)
+    references = set()
+    timeline_ids = [t.get("timelineId") for t in timelines]
+    if len(set(timeline_ids)) != len(timeline_ids):
+        # Old synthetic clients can contain repeated IDs. Refuse ambiguity for real
+        # graph routing; retain older diagnostic behaviour if there is no current ID.
+        if document.get("currentTimelineId") is not None:
+            raise ValueError("Duplicate Filmora timeline identifier")
+    current = document.get("currentTimelineId")
+    if current is not None and current not in timeline_ids:
+        raise ValueError("Filmora current timeline identifier is missing")
+    if current is None and len(timelines) == 1:
+        current = timeline_ids[0]
+    timings, types, effects, transitions = Counter(), Counter(), Counter(), Counter()
+    track_timings = Counter()
+    nested, timeline_rows, track_index = [], [], 0
+    for t in timelines:
+        tid = t.get("timelineId")
+        rate = _rate(t, fps)
+        rows = []
+        for idx, tr in enumerate(t["trackInfos"]):
+            summary = summaries[track_index]
+            track_index += 1
+            summary.update({"track_index": idx, "track_uuid": tr.get("uuid"),
+                            "track_tag": tr.get("trackTag"), "mute": tr.get("mute"),
+                            "visible": tr.get("visible"), "locked": tr.get("locked")})
+            for c, row in zip(tr["clipList"], summary["clips"], strict=True):
+                types[str(c.get("type"))] += 1
+                row["clock"] = {key: _clock(c[key], rate, ticks_per_second) for key in
+                                ("tlBegin", "tlEnd", "inPoint", "outPoint") if key in c}
+                timings.update(f"{k}:{v['grid']}" for k, v in row["clock"].items())
+                track_timings.update(f"{tr.get('trackType')}:{k}:{v['grid']}" for k, v in row["clock"].items())
+                sample_rate = t.get("sampleRate", info.get("project_sample_rate"))
+                if tr.get("trackType") == 2 and type(sample_rate) is int and sample_rate > 0:
+                    row["timeline_sample_clock"] = {k: _clock(c[k], Fraction(sample_rate), ticks_per_second)
+                                                    for k in ("tlBegin", "tlEnd") if k in c}
+                uid = c.get("sourceUuid")
+                if isinstance(uid, str) and uid:
+                    references.add(uid)
+                if c.get("timelineId") is not None:
+                    nested.append({"parent": tid, "child": c["timelineId"], "clip": c.get("thisUId")})
+                chains = _effects(c, limit)
+                row["effects"] = chains
+                for chain in chains:
+                    effects.update(str(e["id"]) for e in chain["effects"])
+                row["transitions"] = []
+                for key in ("preTransition", "postTransition"):
+                    if key in c:
+                        value = c[key]
+                        if not isinstance(value, dict):
+                            raise ValueError("Invalid Filmora transition")
+                        transitions[str(value.get("id"))] += 1
+                        row["transitions"].append({"side": key, "id": value.get("id"),
+                                                   "fields": sorted(value), "clock": {
+                                                       k: _clock(value[k], rate, ticks_per_second)
+                                                       for k in ("tlBegin", "tlEnd") if k in value},
+                                                   "include_trim_frames": value.get("includeTrimFrames"),
+                                                   "timeline_id": value.get("timelineId")})
+                row["speed_fields"] = sorted(c["speed"]) if isinstance(c.get("speed"), dict) else []
+            rows.append(idx)
+        timeline_rows.append({"id": tid, "type": t.get("type"), "current": tid == current,
+                              "fps": [rate.numerator, rate.denominator], "track_count": len(rows),
+                              "clip_count": sum(len(tr["clipList"]) for tr in t["trackInfos"]),
+                              "fields": sorted(t)})
+    gaps = []
+    if len(timelines) != 1 or nested:
+        gaps.append("Nested/multiple timeline graph needs native composition mapping")
+    if effects:
+        gaps.append(f"{sum(effects.values())} effect entries require evidence-backed mapping (including defaults)")
+    if transitions:
+        gaps.append(f"{sum(transitions.values())} transition placements require native timing and effect mapping")
+    off_grid = sum(n for k, n in timings.items() if k.endswith(":off_grid"))
+    if off_grid:
+        gaps.append(f"{off_grid} source or timeline boundaries are genuinely off the video frame grid")
+    if any(v for k, v in types.items() if k not in ("1", "2")):
+        gaps.append("Non-neutral Filmora clip kinds require native mapping")
+    return {"current_timeline_id": current, "timelines": timeline_rows,
+            "duration_clock": _clock(info["project_timeline_duration"], fps, ticks_per_second),
+            "sample_rate": info.get("project_sample_rate"), "color_space": info.get("project_color_space"),
+            "clip_type_counts": dict(types), "clock_grid_counts": dict(timings),
+            "clock_grid_counts_by_track_type": dict(track_timings),
+            "effect_id_counts": dict(effects), "transition_id_counts": dict(transitions),
+            "nested_references": nested, "unresolved_nested_references": [r for r in nested if r["child"] not in timeline_ids],
+            "resources": resources, "referenced_source_ids": sorted(references),
+            "missing_resource_ids": sorted(references - resources.keys()), "conversion_gaps": gaps}
+
+
+def media_candidates(inventory, roots, relocations=()):
+    """Audit declared local URI paths only inside explicitly authorized roots.
+
+    No recursive search, hashing, downloading, execution, or automatic relinking.
+    The report is a proposal; conversion still needs a separate explicit map.
+    """
+    declared_roots = [Path(os.path.abspath(root)) for root in roots]
+    roots = [root.resolve(strict=True) for root in declared_roots]
+    if not roots or any(not root.is_dir() for root in roots):
+        raise ValueError("Media roots must be existing directories")
+    mappings = []
+    for old, new in relocations:
+        old = Path(old)
+        new = Path(new).resolve(strict=True)
+        if not old.is_absolute() or ".." in old.parts or not new.is_dir() or not any(
+            new.is_relative_to(root) for root in roots
+        ):
+            raise ValueError("Relocation must map an absolute old root into an authorized media directory")
+        mappings.append((old, new))
+    result = {}
+    for uid in inventory["referenced_source_ids"]:
+        resource = inventory["resources"].get(uid, {})
+        name = resource.get("filename")
+        row = {"status": "unresolved", "candidate": None}
+        if isinstance(name, str):
+            try:
+                parsed = urlsplit(name)
+                if parsed.scheme == "file" and not parsed.query and not parsed.fragment:
+                    raw = unquote(parsed.path)
+                    if parsed.netloc:
+                        # A UNC path is only a lexical candidate on Windows and
+                        # can be accessed only under an explicitly supplied root.
+                        if os.name != "nt" or not re.fullmatch(r"[A-Za-z0-9.-]+", parsed.netloc):
+                            result[uid] = row
+                            continue
+                        raw = "//" + parsed.netloc + raw
+                    elif re.match(r"^/[A-Za-z]:/", raw):
+                        raw = raw[1:]
+                    path = Path(raw)
+                    if path.is_absolute() and ".." not in path.parts:
+                        # Reject non-local anchors and out-of-root paths before filesystem I/O.
+                        candidates = [path]
+                        candidates.extend(new / path.relative_to(old) for old, new in mappings
+                                          if path.is_relative_to(old))
+                        matches = set()
+                        for candidate in candidates:
+                            if any(candidate.is_relative_to(root) for root in (*declared_roots, *roots)):
+                                resolved = candidate.resolve(strict=False)
+                                if any(resolved.is_relative_to(root) for root in roots) and resolved.is_file():
+                                    matches.add(resolved)
+                        if len(matches) == 1:
+                            resolved = next(iter(matches))
+                            row = {"status": "candidate", "candidate": str(resolved),
+                                   "size_bytes": resolved.stat().st_size}
+                        elif len(matches) > 1:
+                            row = {"status": "ambiguous", "candidate": None,
+                                   "matches": sorted(str(p) for p in matches)}
+            except (ValueError, OSError):
+                pass
+        result[uid] = row
+    return result

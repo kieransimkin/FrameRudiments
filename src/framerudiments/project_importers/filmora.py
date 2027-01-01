@@ -5,7 +5,6 @@ Never extract ZIP entries or follow project-authored filesystem paths.
 """
 from fractions import Fraction
 from pathlib import Path
-import re
 import wave
 from zipfile import ZipFile
 
@@ -13,6 +12,7 @@ from PIL import Image
 
 from ..io import parse_json
 from . import ImportPlan, digest, pin
+from .filmora_metadata import inventory_details, safe_timeline_member
 
 TICKS = 10_000_000
 MAX_METADATA = 16 * 1024 * 1024
@@ -60,9 +60,7 @@ def _read(source):
             raise ValueError("Too many WFP archive members")
         info = _member(archive, INFO)
         media_id = info.get("timeline_mediaId")
-        if not isinstance(media_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", media_id):
-            raise ValueError("Invalid Filmora timeline routing identifier")
-        document = _member(archive, f"ProjectFolder/Medias/{media_id}/timeline.wesproj")
+        document = _member(archive, safe_timeline_member(media_id))
     if digest(source) != before:
         raise ValueError("Source project changed during import")
     timelines = _array(document.get("timelineInfos"), "timelineInfos", 256)
@@ -94,6 +92,7 @@ def _read(source):
     inventory = {"version": info.get("project_editor_modify_version"),
                  "resolution": resolution, "fps": rate, "duration_ticks": duration,
                  "ticks_per_second": TICKS, "timeline_count": len(timelines), "tracks": tracks}
+    inventory.update(inventory_details(info, document, timelines, tracks, TICKS, MAX_CLIPS))
     return before, inventory, document, timelines
 
 
@@ -120,6 +119,7 @@ class FilmoraImporter:
 
         def blocked(message):
             blockers.append(message)
+            blockers.extend(gap for gap in inv["conversion_gaps"] if gap not in blockers)
             return ImportPlan(self.name, sha, inv, None, tuple(blockers))
 
         if len(timelines) != 1:

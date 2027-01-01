@@ -1,6 +1,6 @@
 # FrameRudiments
 
-[Third-party project conversion](docs/project-importers.md) adds experimental Filmora WFP inspection, strictly bounded native conversion candidates and decoded audiovisual parity comparison. Real Filmora output parity remains unqualified.
+[Third-party project conversion](docs/project-importers.md) adds experimental Filmora WFP inspection (including real 15.4.2 timeline graphs), scoped media relinking and reference metadata audits, strictly bounded native conversion candidates and decoded audiovisual parity comparison. Real Filmora output parity remains unqualified.
 
 [Simulate a lava lamp in any alpha mask and cast its light onto a room](docs/lava-lamp.md).
 
