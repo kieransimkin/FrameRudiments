@@ -17,13 +17,13 @@ from .transforms import sample_rgba_tile
 from .effects import alpha_scaled, transformed_bounds
 from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time, exact_rational, clip_animation_side
 from .effect_graph_blend import BLEND_MODES
-from .effect_graph_mattes import chroma_key, validate_key
-from .color_correction import ColorCorrectionAnimation, color_correction, validate_color_correction
+from .effect_graph_mattes import validate_key
+from .color_correction import ColorCorrectionAnimation, validate_color_correction
 from .tone_curves import ToneCurves
 from .hue_curves import HueCurves
-from .sharpen import validate_sharpen, sharpen
-from .color_wheels import validate_color_wheels, color_wheels
-from .zone_grade import validate_zone_grade, zone_grade
+from .sharpen import validate_sharpen
+from .color_wheels import validate_color_wheels
+from .zone_grade import validate_zone_grade
 from .clip_optics import ClipOpticalStack, apply_clip_optics
 from .clip_canvas_fill import ClipCanvasFill
 from .clip_opacity import ClipOpacityEnvelope
@@ -351,44 +351,61 @@ def validate_source_key(config, source_size):
     return config.copy()
 
 
-def prepare_source_color(image, key, color, curves, hue_curves=None, source_sharpen=None, wheels=None, grade=None):
-    """Apply ordered key, native correction, signed sharpening, then curves; own only current result."""
-    current = image
-    try:
-        for operation, config in ((chroma_key,key),(color_correction,color),(sharpen,source_sharpen)):
-            if config is not None:
-                new = operation(current,config)
-                if current is not image:
-                    current.close()
-                current = new
-        for operator in (hue_curves,curves):
-            if operator is not None:
-                new = operator.apply(current)
-                if current is not image:
-                    current.close()
-                current = new
-        if wheels is not None:
-            new = color_wheels(current, wheels)
-            if current is not image:
-                current.close()
-            current = new
-        if grade is not None:
-            new = zone_grade(current, grade)
-            if current is not image:
-                current.close()
-            current = new
-        return current if current is not image else image.copy()
-    except BaseException:
-        if current is not image:
-            current.close()
-        raise
+SOURCE_EFFECT_ORDER = ("chroma_key", "color_correction", "source_sharpen", "hue_curves",
+                       "tone_curves", "color_wheels", "zone_grade")
+
+
+def source_effect_order(cfg):
+    """An explicit list must reference every configured source operator once."""
+    active = tuple(name for name in SOURCE_EFFECT_ORDER if name in cfg or (name == "color_correction" and "color_animation" in cfg))
+    order = cfg.get("source_effect_order", list(active))
+    if (not isinstance(order, list) or any(not isinstance(v, str) for v in order)
+            or len(order) != len(active) or set(order) != set(active)):
+        raise ValueError("Source effect order must list every configured source operator exactly once")
+    return tuple(order)
+
+
+def source_color_graph(key, color, curves, hue_curves=None, source_sharpen=None, wheels=None, grade=None, *, order=None):
+    """Adapt sampled native parameters to ordinary effect-graph nodes and edges."""
+    from .effect_graph import EffectGraph
+    stages = {
+        "chroma_key": {"type": "chroma_key", **key} if key is not None else None,
+        "color_correction": {"type": "optical", "optic": "color_correction",
+                             **{"optic_" + k: v for k, v in color.items()}} if color is not None else None,
+        "source_sharpen": {"type": "optical", "optic": "sharpen",
+                           "optic_sharpness": source_sharpen["strength"]} if source_sharpen is not None else None,
+        "hue_curves": {"type": "optical", "optic": "hue_curves",
+                       "optic_hue_curves": hue_curves.config} if hue_curves is not None else None,
+        "tone_curves": {"type": "optical", "optic": "tone_curves",
+                        "optic_curves": curves.config} if curves is not None else None,
+        "color_wheels": {"type": "optical", "optic": "color_wheels",
+                         "optic_color_wheels": wheels} if wheels is not None else None,
+        "zone_grade": {"type": "optical", "optic": "zone_grade",
+                       "optic_zone_grade": grade} if grade is not None else None,
+    }
+    active = {name for name, stage in stages.items() if stage is not None}
+    order = tuple(name for name in SOURCE_EFFECT_ORDER if name in active) if order is None else tuple(order)
+    if len(order) != len(active) or set(order) != active:
+        raise ValueError("Source effect graph order differs from sampled operators")
+    nodes = [{"id": "source", "type": "source"}]
+    for name in order:
+        stage = stages[name]
+        if stage["type"] == "optical":
+            stage = {**stage, "optic_amount": 1, "optic_mix": 1}
+        nodes.append({"id": name, "inputs": [nodes[-1]["id"]], **stage})
+    return EffectGraph({"nodes": nodes, "output": nodes[-1]["id"]})
+
+
+def prepare_source_color(image, key, color, curves, hue_curves=None, source_sharpen=None, wheels=None, grade=None, *, order=None):
+    return source_color_graph(key, color, curves, hue_curves, source_sharpen, wheels, grade,
+                              order=order).render({"source": image})
 
 
 class VideoClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "stream", "geometry", "blend_mode", "chroma_key",
-                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "opacity_envelope", "clip_optics", "canvas_fill", "retime", "frame_interpolation"}, "native video clip")
+                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "opacity_envelope", "clip_optics", "canvas_fill", "retime", "frame_interpolation", "source_effect_order"}, "native video clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -403,6 +420,7 @@ class VideoClipLayer:
         self.video = VideoInput.open(self.asset["path"], sha256=self.asset["sha256"],
                                      ffprobe=ffprobe, stream=cfg.get("stream", 0))
         self.fill=ClipCanvasFill(cfg.get("canvas_fill"),(self.video.width,self.video.height),(project.width,project.height))
+        self.source_effect_order = source_effect_order(cfg)
         self.source_key = (validate_source_key(cfg["chroma_key"], (self.video.width, self.video.height))
                            if "chroma_key" in cfg else None)
         self.source_color = validate_color_correction(cfg["color_correction"]) if "color_correction" in cfg else None
@@ -456,7 +474,7 @@ class VideoClipLayer:
                          "display_end_exclusive": self.exclusive,
                          "geometry": self.placement.document(),
                          "animation": self.animation.document() if self.animation else None,
-                         "blend_mode": self.blend_mode, "source_chroma_key": self.source_key,
+                         "blend_mode": self.blend_mode, "source_effect_order": list(self.source_effect_order), "source_chroma_key": self.source_key,
                          "source_color_correction": self.source_color,
                          "source_color_animation": self.color_animation.document() if self.color_animation else None,
                          "source_tone_curves": self.source_curves.config if self.source_curves else None,
@@ -544,7 +562,7 @@ class VideoClipLayer:
                     or self.source_hue_curves is not None or self.source_sharpen is not None or self.source_wheels is not None or self.source_zone_grade is not None):
                 if sample != self._keyed_index or self._keyed_image is None or color != self._keyed_color:
                     with self._read_sample(sample) as raw, raw.convert("RGBA") as converted:
-                        prepared = prepare_source_color(converted,self.source_key,color,self.source_curves,self.source_hue_curves,self.source_sharpen,self.source_wheels,self.source_zone_grade)
+                        prepared = prepare_source_color(converted,self.source_key,color,self.source_curves,self.source_hue_curves,self.source_sharpen,self.source_wheels,self.source_zone_grade,order=self.source_effect_order)
                     if self._keyed_image is not None:
                         self._keyed_image.close()
                     self._keyed_image = prepared
@@ -580,7 +598,7 @@ class VideoClipLayer:
                              "animation_time": str(animation_time) if animation_time is not None else None,
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,
                              **({"opacity_envelope_value":str(opacity)} if opacity is not None else {}),
-                             "source_chroma_key": self.source_key, "source_color_correction": color,
+                             "source_effect_order": list(self.source_effect_order), "source_chroma_key": self.source_key, "source_color_correction": color,
                              "color_animation_time": str(color_time) if color_time is not None else None,
                              "source_tone_curves": self.source_curves.config if self.source_curves else None,
                          "source_sharpen": self.source_sharpen,

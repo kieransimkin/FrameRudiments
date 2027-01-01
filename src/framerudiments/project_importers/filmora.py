@@ -159,6 +159,8 @@ def source_grade_fields(basic):
             layer[field]=native
     if basic.get("color",{}).get("animation") is not None:
         layer["color_animation"]=basic["color"]["animation"]
+    if basic.get("source_effect_order"):
+        layer["source_effect_order"]=basic["source_effect_order"]
     return layer
 
 

@@ -68,3 +68,22 @@ def chroma_candidate(effect, *, profile=PROFILE):
     return {**evidence, "native": native,
             "hypothesized_defaults": {k: v for k, v in DEFAULTS.items() if k not in params},
             "status": "explicit-rgb24-native-key-candidate"}
+
+
+AUTO_ENHANCE_ID = "45D9AD95-4F03-4B2F-A8C7-8F7817B73FA4"
+
+
+def neutral_auto_enhance(effect):
+    allowed = {"display", "id", "type", "thisUId", "placeholder", "placeholderStatus",
+               "paramList", "paramMapList", "userData"}
+    if (not isinstance(effect, dict) or set(effect) - allowed or effect.get("id") != AUTO_ENHANCE_ID
+            or effect.get("display") != "AutoEnhance" or type(effect.get("type")) is not int or effect["type"] != 3
+            or effect.get("placeholder") is not False or type(effect.get("placeholderStatus")) is not int
+            or effect["placeholderStatus"] != 0 or not isinstance(effect.get("thisUId"), str)
+            or not re.fullmatch(GUID, effect["thisUId"]) or effect.get("paramMapList", []) != []
+            or _digest(effect.get("paramList")) != _digest([{"name": "amount", "fxParam": {"paramType": 3, "unValue": 0.0}}])):
+        raise ValueError("Active, animated or unknown AutoEnhance effect")
+    data = _userdata(effect.get("userData"))
+    if set(data) != {3, 7} or not _guid(data[3], True) or data[7] != b"\x01":
+        raise ValueError("Unmapped AutoEnhance userdata")
+    return {"payload_sha256": _digest(effect), "status": "explicit-zero-auto-enhance-candidate", "native": None}

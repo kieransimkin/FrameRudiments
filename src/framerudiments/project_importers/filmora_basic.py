@@ -126,6 +126,8 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
     wheels = None
     hdr = None
     clip_effects = []
+    source_order = []
+    inactive_follow = []
     for index, chain in enumerate(chains):
         if not isinstance(chain, dict) or set(chain) != {"name", "effectList"}:
             raise ValueError("Unknown effect-chain metadata")
@@ -157,10 +159,22 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
                 _default_effect(neutral, TRANSFORM_ID)
                 transform = affine_candidate(original, canvas)
         elif index > 0 and name == "BasicFollow" and chroma_profile is not None and chain["effectList"] != []:
-            from .filmora_chroma import PROFILES, chroma_candidate
-            if chroma_profile not in PROFILES or not isinstance(chain["effectList"], list) or len(chain["effectList"]) != 1:
+            from .filmora_chroma import PROFILES, CHROMA_ID, AUTO_ENHANCE_ID, chroma_candidate, neutral_auto_enhance
+            effects = chain["effectList"]
+            if chroma_profile not in PROFILES or not isinstance(effects, list) or not 1 <= len(effects) <= 2:
                 raise ValueError("Unknown Filmora chroma candidate or BasicFollow effect ordering")
-            chroma = chroma_candidate(chain["effectList"][0], profile=chroma_profile)
+            followed = set()
+            for effect in effects:
+                eid = effect.get("id") if isinstance(effect, dict) else None
+                if eid in followed or eid not in (CHROMA_ID, AUTO_ENHANCE_ID):
+                    raise ValueError("Unknown or duplicate BasicFollow effect")
+                followed.add(eid)
+                if eid == CHROMA_ID:
+                    chroma = chroma_candidate(effect, profile=chroma_profile)
+                    if chroma["native"] is not None:
+                        source_order.append("chroma_key")
+                else:
+                    inactive_follow.append(neutral_auto_enhance(effect))
         elif index > 0 and name == "Color" and (color_profile is not None or tone_curve_profile is not None
                        or hue_curve_profile is not None or sharpen_profile is not None or wheel_profile is not None or hdr_profile is not None) and chain["effectList"] != []:
             from .filmora_color import ADJUST_ID, PROFILES, color_candidate
@@ -170,18 +184,17 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
             from .filmora_wheels import PROFILE as WHEEL_PROFILE, wheel_candidate
             from .filmora_hdr import PROFILE as HDR_PROFILE, HDR_ID, hdr_candidate
             order = (ADJUST_ID, SHARPEN_ID, HUE_ID, RGB_ID, WHEEL_ID, MATCH_ID, HDR_ID)
-            last = -1
+            color_seen = set()
             effects = chain["effectList"]
             if not isinstance(effects,list) or not 1<=len(effects)<=len(order):
                 raise ValueError("Unknown Filmora color profile or Color-chain ordering")
             for effect in effects:
                 eid = effect.get("id") if isinstance(effect,dict) else None
-                if eid not in order or order.index(eid) <= last:
+                if eid not in order or eid in color_seen:
                     raise ValueError("Unmapped Color effect or unsupported Color-chain order")
-                last = order.index(eid)
+                color_seen.add(eid)
                 # Preserve original order; disabled/default tail candidates keep their identity.
-                if (eid == ADJUST_ID and color_profile in PROFILES and color is None
-                        and rgb_curves is None and hue_curves is None):
+                if (eid == ADJUST_ID and color_profile in PROFILES and color is None):
                     color = color_candidate(effect,profile=color_profile)
                 elif eid == SHARPEN_ID and sharpen_profile == SHARP_PROFILE:
                     sharpen = sharpen_candidate(effect)
@@ -191,12 +204,18 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
                     wheels = wheel_candidate(effect)
                 elif eid in (WHEEL_ID, MATCH_ID) and sharpen_profile == SHARP_PROFILE:
                     inactive_color.append(sharpen_candidate(effect))
-                elif eid == HUE_ID and hue_curve_profile == HUE_PROFILE and hue_curves is None and rgb_curves is None:
+                elif eid == HUE_ID and hue_curve_profile == HUE_PROFILE and hue_curves is None:
                     hue_curves = hue_curve_candidate(effect)
                 elif eid == RGB_ID and tone_curve_profile == RGB_PROFILE and rgb_curves is None:
                     rgb_curves = rgb_curve_candidate(effect)
                 else:
                     raise ValueError("Unmapped Color effect or unsupported Color-chain order")
+                records = {ADJUST_ID: ("color_correction", color), SHARPEN_ID: ("source_sharpen", sharpen),
+                           HUE_ID: ("hue_curves", hue_curves), RGB_ID: ("tone_curves", rgb_curves),
+                           WHEEL_ID: ("color_wheels", wheels), HDR_ID: ("zone_grade", hdr)}
+                field, record = records.get(eid, (None, None))
+                if record is not None and record.get("native") is not None:
+                    source_order.append(field)
         elif index > 0 and name == "Effect" and effects_profile is not None and chain["effectList"] != []:
             from .filmora_effects import PROFILES as EFFECTS_PROFILES, effect_candidate
             from ..clip_optics import validate_clip_optics
@@ -216,6 +235,8 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
         raise ValueError("Missing Basic effect chain")
     return {"profile": "observed-explicit-basic-default-candidate", "payload_sha256": _digest(chains),
             "effect_ids": [CROP_ID, TRANSFORM_ID],
+            **({"source_effect_order": source_order} if source_order else {}),
+            **({"inactive_basicfollow": inactive_follow} if inactive_follow else {}),
             **({"profile": "observed-affine-transform-candidate", "transform": transform} if transform else {}),
             **({"chroma": chroma} if chroma is not None else {}),
             **({"color": color} if color is not None else {}),
