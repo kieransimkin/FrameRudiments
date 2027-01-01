@@ -9,6 +9,7 @@ from decimal import Decimal
 from fractions import Fraction
 from hashlib import sha256
 import json
+import re
 from pathlib import Path
 
 from ..io import parse_json
@@ -239,6 +240,170 @@ def _download(doc):
     )
 
 
+def _scene_motion(doc):
+    """Installed AnimationNew motion payload, not an opaque algorithm ID."""
+    if (
+        set(doc) != {"effectChain", "outPoint", "projectName", "projectVersion", "serializationVersion"}
+        or type(doc["outPoint"]) is not int
+        or doc["outPoint"] <= 0
+    ):
+        raise ValueError("Unknown scene motion schema")
+    chain = doc["effectChain"]
+    if (
+        set(chain) != {"effectList", "enable", "name"}
+        or chain["enable"] is not True
+        or len(chain["effectList"]) != 1
+    ):
+        raise ValueError("Scene motion requires a single enabled chain")
+    e = chain["effectList"][0]
+    if (
+        set(e)
+        != {
+            "display",
+            "enable",
+            "id",
+            "inPoint",
+            "internalEffectData",
+            "locked",
+            "outPoint",
+            "paramList",
+            "paramMapList",
+            "thisUId",
+            "tlBegin",
+            "tlEnd",
+            "type",
+            "userData",
+        }
+        or e["id"] != "video/effect/motion"
+        or e["type"] != 3
+        or e["enable"] is not True
+        or e["locked"] is not False
+        or e["internalEffectData"] != ""
+        or any(e[k] != 0 for k in ("inPoint", "outPoint", "tlBegin", "tlEnd"))
+        or (e["display"], e["userData"])
+        not in [("", []), ("motion", [{"data": "MQ==", "key": 50003, "size": 1}])]
+    ):
+        raise ValueError("Unknown scene motion identity or active flags")
+    return (
+        _parameters(e["paramList"], builtin=False),
+        _rows(e["paramMapList"]),
+        Fraction(doc["outPoint"], TICKS),
+    )
+
+
+def inspect_animation_folder(folder, kind):
+    """Pin both the folder metadata and selected numeric descriptor."""
+    from .filmora_catalog_assets import _within
+
+    try:
+        folder = Path(folder)
+        info, info_digest = _read(_within(folder, "info.json"))
+        if (
+            info.get("uuid") != folder.name
+            or not isinstance(info.get("title"), str)
+            or info.get("Version") != 2
+            or info.get("isDefaultItem") != 1
+        ):
+            return None
+        param, param_digest = _read(_within(folder, "param.conf"))
+        if (
+            kind == "animation-keyframe"
+            and info.get("type") == 33
+            and info.get("category") == "Preset Animation"
+        ):
+            _builtin(param)
+            return {
+                "kind": "motion-animation-keyframe",
+                "sha256": param_digest,
+                "file": "param.conf",
+                "info_sha256": info_digest,
+            }
+        if kind != "animation-new" or info.get("type") != 256 or set(param) != {"Animation", "paramValues"}:
+            return None
+        controls = param["paramValues"]
+        if controls != {"AnimationScene": info["category"], "AnimationType": "animation_type_motion"} or info[
+            "category"
+        ] not in ("animation_scene_in", "animation_scene_out", "animation_scene_loop"):
+            return None
+        file = param["Animation"]
+        if not isinstance(file, str) or Path(file).name != file or not file.endswith(".json"):
+            return None
+        doc, digest = _read(_within(folder, file))
+        _scene_motion(doc)
+        return {
+            "kind": "motion-animation-scene",
+            "sha256": digest,
+            "file": file,
+            "info_sha256": info_digest,
+            "param_sha256": param_digest,
+            "scene": info["category"],
+        }
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def _panzoom_read(path):
+    path = Path(path)
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_PRESET:
+        raise ValueError("Missing or oversized pan/zoom descriptor")
+    raw = path.read_bytes()
+    # Exact installed outer wrapper contains one trailing comma. Remove only
+    # that comma, not malformed or duplicate JSON fields inside the curves.
+    normalized = re.sub(r",\s*}\s*$", "}", raw.decode("utf-8-sig").strip(), count=1)
+    doc = _parse(normalized)
+    if set(doc) != {"PanZoom"} or not isinstance(doc["PanZoom"], str):
+        raise ValueError("Unknown pan/zoom descriptor")
+    curves = [_parse(part) for part in doc["PanZoom"].split("PANZOOMKEYFRAMESEPARATOR")]
+    if len(curves) != 4:
+        raise ValueError("Pan/zoom requires x, y, width and height curves")
+    # Only the installed common-clock two-endpoint normalized rectangles.
+    for cv in curves:
+        keys = cv.get("keyframeSets")
+        if (
+            not isinstance(keys, list)
+            or len(keys) != 2
+            or [number_token(k["_time"], "crop time") for k in keys] != [0, TICKS]
+        ):
+            raise ValueError("Unknown pan/zoom crop clock")
+    return curves, sha256(raw).hexdigest()
+
+
+def inspect_panzoom(path):
+    try:
+        curves, digest = _panzoom_read(path)
+        _panzoom_channels(curves, Fraction(0), Fraction(1), (1920, 1080))
+        return {"kind": "motion-panzoom-crop", "sha256": digest, "file": Path(path).name}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def _panzoom_channels(curves, start, duration, canvas):
+    # The raw normalized crop is the source. Sample the reciprocal affine
+    # transform on a common exact clock; linear interpolation between 33
+    # samples is a bounded native comparison, not vendor curve equivalence.
+    envelopes = []
+    for cv in curves:
+        spec, _ = _mapped_curve(
+            cv, Fraction(1, TICKS), duration, Fraction(1), Fraction(1), Fraction(0), start, "crop"
+        )
+        envelopes.append(ExactEnvelope.from_spec(spec, minimum=0, maximum=1))
+    result = {name: {"keys": []} for name in ("scale_x", "scale_y", "offset_x", "offset_y")}
+    for i in range(33):
+        t = start + duration * Fraction(i, 32)
+        x, y, w, h = (e.sample(t) for e in envelopes)
+        if not 0 < w <= 1 or not 0 < h <= 1 or x + w > 1 or y + h > 1:
+            raise ValueError("Pan/zoom crop outside normalized source")
+        values = (
+            1 / w,
+            1 / h,
+            (Fraction(1, 2) - x - w / 2) * canvas[0] / w,
+            (Fraction(1, 2) - y - h / 2) * canvas[1] / h,
+        )
+        for name, value in zip(result, values):
+            result[name]["keys"].append({"time": str(t), "value": str(value)})
+    return result
+
+
 def _time_extent(curve):
     keys = curve.get("keyframeSets")
     if not isinstance(keys, list) or not 1 <= len(keys) <= 128:
@@ -350,7 +515,7 @@ def _mapped_curve(curve, unit, duration, source_duration, factor, shift, start, 
         raise ValueError("Invalid motion curve")
     legacy = {"ParameterType", "_minVal", "_maxVal", "_baseRatio", "keyframeSets"}
     if (
-        set(curve) not in (legacy, {"Version", "ParameterType", "keyframeSets", "MD5"})
+        set(curve) not in (legacy, legacy | {"MD5"}, {"Version", "ParameterType", "keyframeSets", "MD5"})
         or curve["ParameterType"] != 0
     ):
         raise ValueError("Unmapped installed motion curve schema")
@@ -441,17 +606,28 @@ def motion_plan(
     from .filmora_catalog_assets import _within
 
     recipe = row["motion_recipe"]
-    if recipe["kind"] == "motion-downloaded-keyframes":
+    kind = recipe["kind"]
+    downloaded = kind == "motion-downloaded-keyframes"
+    scene = kind == "motion-animation-scene"
+    keyframe = kind == "motion-animation-keyframe"
+    panzoom = kind == "motion-panzoom-crop"
+    if downloaded:
         pkg = _within(profile_root, row["local_package"])
         path = _within(pkg, recipe["data_directory"] + "/" + recipe["file"])
-        downloaded = True
+        current = inspect_motion_recipe(path, downloaded=True)
+        expected = {k: v for k, v in recipe.items() if k != "data_directory"}
+    elif scene or keyframe:
+        folder = _within(install_root, row["location"])
+        current = inspect_animation_folder(folder, "animation-new" if scene else "animation-keyframe")
+        path = _within(folder, recipe["file"])
+        expected = recipe
     else:
         path = _within(install_root, row["location"])
-        downloaded = False
-    current = inspect_motion_recipe(path, downloaded=downloaded)
-    if current != {k: v for k, v in recipe.items() if k != "data_directory"}:
+        current = inspect_panzoom(path) if panzoom else inspect_motion_recipe(path)
+        expected = recipe
+    if current != expected:
         raise ValueError("Installed motion descriptor changed after audit")
-    doc, digest = _read(path)
+    doc, digest = _panzoom_read(path) if panzoom else _read(path)
     if duration_beats is not None and duration_seconds is not None:
         raise ValueError("Specify one native motion duration unit")
     if (
@@ -463,6 +639,10 @@ def motion_plan(
     named = recipe["kind"] == "motion-named-comparison"
     if named:
         values, curves, source_duration = {}, _named(doc["Animation"]), Fraction(1)
+    elif panzoom:
+        values, curves, source_duration = {}, {}, Fraction(1)
+    elif scene:
+        values, curves, source_duration = _scene_motion(doc)
     else:
         values, curves, source_duration = _download(doc) if downloaded else _builtin(doc)
     if not 0 < source_duration <= 3600:
@@ -482,7 +662,7 @@ def motion_plan(
     if not 0 < duration <= 3600 or not 0 <= start <= 1_000_000:
         raise ValueError("Invalid native motion duration or anchor")
     base = {"scale": [1.0, 1.0], "offset": [0.0, 0.0], "rotation": 0.0, "opacity": 1.0}
-    channels = {}
+    channels = _panzoom_channels(doc, start, duration, canvas) if panzoom else {}
     tokens = {}
     zero_scale = []
     for name in CHANNELS:
@@ -573,6 +753,10 @@ def motion_plan(
         "source_descriptor_sha256": digest,
         "interpolation_tokens": tokens,
         "collapsed_scale_endpoints": sorted({str(t) for t in zero_scale}),
-        "comparison": "named-native-motion" if named else "installed-keyframes-native-envelope-comparison",
+        "comparison": "sampled-normalized-crop-native-affine"
+        if panzoom
+        else "named-native-motion"
+        if named
+        else "installed-keyframes-native-envelope-comparison",
         "output_parity": "unverified",
     }

@@ -99,3 +99,63 @@ def test_zero_reverse_offset_is_supported_without_guessing(tmp_path):
     cv["keyFrame"]["reverseOffset"]=.5
     path.write_text(json.dumps({"Transform":json.dumps({"paramList":[],"paramMapList":[cv]})}))
     assert inspect_motion_recipe(path) is None
+
+
+def test_scene_motion_payload_and_folder_pins(tmp_path):
+    from framerudiments.project_importers.filmora_catalog_motion import inspect_animation_folder
+    folder=tmp_path/"{fixture}"
+    folder.mkdir()
+    info={"uuid":folder.name,"title":"Fixture","Version":2,"isDefaultItem":1,"type":256,"category":"animation_scene_loop"}
+    (folder/"info.json").write_text(json.dumps(info))
+    (folder/"param.conf").write_text(json.dumps({"Animation":"scene.json","paramValues":{
+        "AnimationScene":"animation_scene_loop","AnimationType":"animation_type_motion"}}))
+    cv=legacy(key(0,100,1),key(1,120,1))
+    cv["MD5"]="0"*32
+    effect={"display":"","enable":True,"id":"video/effect/motion","inPoint":0,
+        "internalEffectData":"","locked":False,"outPoint":0,"tlBegin":0,"tlEnd":0,
+        "paramList":[],"paramMapList":[curve("Scale_x",cv)],"thisUId":"fixture","type":3,"userData":[]}
+    (folder/"scene.json").write_text(json.dumps({"effectChain":{"effectList":[effect],"enable":True,"name":"motion"},
+        "outPoint":10000000,"projectName":"test","projectVersion":"1","serializationVersion":15}))
+    recipe=inspect_animation_folder(folder,"animation-new")
+    assert recipe and recipe["scene"]=="animation_scene_loop"
+    row={"key":"motion","kind":"animation-new","location":folder.name,"motion_recipe":recipe}
+    report=annotate_native_comparisons({"entries":[row]})
+    result=catalog_preview_graph(report,"motion",install_root=tmp_path,duration_beats="2",start_beat="4")
+    assert samples(result,4).scale[0]==1
+    assert samples(result,6).scale[0]==1.2
+    (folder/"param.conf").write_text((folder/"param.conf").read_text()+" ")
+    with pytest.raises(ValueError,match="changed after audit"):
+        catalog_preview_graph(report,"motion",install_root=tmp_path,duration_beats="2")
+
+
+def test_panzoom_normalized_crop_reuses_native_affine(tmp_path):
+    from framerudiments.project_importers.filmora_catalog_motion import inspect_panzoom
+    path=tmp_path/"Zoom.conf"
+    curves=[legacy(key(0,a,1),key(10000000,b,1)) for a,b in ((0,.5),(0,.5),(1,.5),(1,.5))]
+    path.write_text(json.dumps({"PanZoom":"PANZOOMKEYFRAMESEPARATOR".join(map(json.dumps,curves))})[:-1]+",\n}")
+    recipe=inspect_panzoom(path)
+    assert recipe
+    row={"key":"motion","kind":"pan-zoom","location":path.name,"motion_recipe":recipe}
+    report=annotate_native_comparisons({"entries":[row]})
+    result=catalog_preview_graph(report,"motion",install_root=tmp_path,duration_beats="4",start_beat="8")
+    assert result["comparison"]=="sampled-normalized-crop-native-affine"
+    assert samples(result,8).scale==(1.,1.)
+    assert samples(result,10).scale==(4/3,4/3)
+    assert samples(result,12).scale==(2.,2.)
+    assert samples(result,12).offset==(-960.,-540.)
+
+
+def test_shader_motion_comparisons_reuse_native_optics():
+    from PIL import Image, ImageDraw
+    from framerudiments.effect_graph import EffectGraph
+    from framerudiments.project_importers.filmora_catalog import SHADER_MOTION_COMPARISONS
+    image=Image.new("RGBA",(80,64),"#235678")
+    ImageDraw.Draw(image).rectangle((10,12,40,36),fill="#ffbb33")
+    for rid,slug in SHADER_MOTION_COMPARISONS:
+        row={"key":"motion","kind":"clip-motion","resource_id":rid,"slug":slug,
+             "resource_type":28,"availability":"downloaded-payload"}
+        report=annotate_native_comparisons({"entries":[row]})
+        for progress in (.25,1):
+            with EffectGraph(catalog_preview_graph(report,"motion",progress)).render({"a":image}) as out:
+                assert out.size==image.size
+                assert (out.tobytes()==image.tobytes())==(progress==1)

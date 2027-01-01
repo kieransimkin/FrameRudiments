@@ -99,6 +99,12 @@ BUILTIN_TRANSITION_NAMES={
     "Pixelate":"pixel_steps","Whirl 1":"whirl_in","Whirl 2":"whirl_out",
     "Twrl":"spiral_wipe","TrDissolve":"dissolve",
 }
+# Installed shader motions with existing independent native optical operators.
+# A single progress sample is a comparison graph, not an imported shader.
+SHADER_MOTION_COMPARISONS={
+    (63541262,"Motion_Arc_Slide_In"):"arc_slide",
+    (63556358,"Motion_Film_Roll_In"):"film_roll",
+}
 BUILTIN_OPTICS={
     ("boris-effect","BCC Cartoon Look"):"cartoon",
     ("boris-effect","BCC Damaged TV"):"vcr",
@@ -219,9 +225,14 @@ def _builtin_groups(app_root):
                         record["name"]=title
                 except (OSError,ValueError,TypeError):
                     pass
-            if kind=="clip-motion":
-                from .filmora_catalog_motion import inspect_motion_recipe
-                recipe=inspect_motion_recipe(item)
+            if kind in ("clip-motion","animation-new","animation-keyframe","pan-zoom"):
+                from .filmora_catalog_motion import inspect_motion_recipe,inspect_animation_folder,inspect_panzoom
+                if kind=="clip-motion":
+                    recipe=inspect_motion_recipe(item)
+                elif kind=="pan-zoom":
+                    recipe=inspect_panzoom(item)
+                else:
+                    recipe=inspect_animation_folder(item,kind)
                 if recipe is not None:
                     record["motion_recipe"]=recipe
             configs=[item] if item.is_file() and item.suffix.lower()==".conf" else []
@@ -387,6 +398,10 @@ def annotate_native_comparisons(report):
                        native_kind="pinned_overlay" if kind=="paired-overlay" else "pinned_lut",
                        wfp_binding="registered-comparison" if identity in registered_effects else "not-observed",
                        output_parity="unverified")
+        elif (row.get("resource_type")==28 and row.get("availability")=="downloaded-payload"
+              and identity in SHADER_MOTION_COMPARISONS):
+            row.update(native_status="native-comparison",native_kind="shader-motion-optical",
+                       native_style=SHADER_MOTION_COMPARISONS[identity],wfp_binding="not-observed",output_parity="unverified")
         elif row.get("motion_recipe"):
             row.update(native_status="requires-local-motion-descriptor",
                        native_kind="geometry-animation",wfp_binding="not-observed",output_parity="unverified")
@@ -451,6 +466,13 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
         from .filmora_catalog_assets import native_asset_node
         node=native_asset_node(row,progress,profile_root=profile_root,install_root=install_root)
         return {"nodes":[{"id":"a","type":"source"},node],"output":"result"}
+    if row["native_kind"]=="shader-motion-optical":
+        style=SHADER_MOTION_COMPARISONS.get((row.get("resource_id"),row.get("slug")))
+        if style!=row.get("native_style"):
+            raise ValueError("Unknown shader motion comparison")
+        return {"nodes":[{"id":"a","type":"source"},
+                         {"id":"result","type":"optical","inputs":["a"],"optic":style,
+                          "optic_phase":progress,"optic_amount":0 if progress==1 else 1}],"output":"result"}
     if row["native_kind"]=="transition":
         from .. import optics
         from ..effect_graph_transition_geometry import GEOMETRIC_STYLES

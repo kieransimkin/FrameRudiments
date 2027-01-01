@@ -137,3 +137,16 @@ The returned placement and animation belong to the existing video-clip geometry
 path; there is no separate motion renderer. Clock-time durations remain
 available for footage without a tempo. All comparisons remain unverified for
 exact Filmora output parity.
+
+The AnimationKeyFrame folders use the same native keyframe adapter as legacy
+clip motion. AnimationNew motion folders additionally pin the local info,
+parameter pointer and referenced numeric payload, distinguish in/out/loop
+categories, and preserve the declared source duration. Opaque algorithm,
+text-character, transition and MG2D references are not mislabelled as numeric
+geometry. PanZoom normalized crop descriptors are separately supported: x, y,
+width and height are checked on the common source clock, then converted to
+33 exact rational affine samples for the native geometry envelope. This is a
+sampled crop comparison, not a claim about proprietary interpolation. The
+downloaded Arc Slide In and Film Roll In use existing native optical graph
+comparisons at explicit preview progress. Other shader motion presets still
+need independent scene evidence.
