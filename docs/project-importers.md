@@ -165,7 +165,7 @@ visual clips. This motivates qualified track stacking next.
 
 The neutral converter now supports cross-track visual overlap if the
 caller supplies an explicit bottom-to-top paint order for every nonempty
-visual track. Use `--visual-track-order file-reverse`,
+included visual track. Use `--visual-track-order file-reverse`,
 `--visual-track-order file-forward`, or explicit space-separated integer
 track indices. Track order is applied before chronological order within
 each track; same-track overlap still blocks, and no opaque effect or clip
@@ -250,6 +250,45 @@ compiled and rendered the expected output frame 60 at source time 3601s.
 The original full project, source media, other tracks and actual audio
 were not modified or replaced. The native candidate and the full Filmora
 export remain distinct until a lossless editor reference confirms parity.
+
+### Observed project and audio profile
+
+The observed Filmora project/serialization version, single current SDR
+timeline, declared resolution/FPS/aspect ratio, PCM project sample rate
+and channel count, and one centered audio-bus candidate (stored gain 0, balance 0.5) are
+validated explicitly. The timeline tab userdata is checked for its actual
+GUID relationships, active tab and bounded label/identity fields. Track
+metadata validates known identifiers, locked/visible/mute flags, the
+single declared audio route, and specific observed UI userdata values
+(including paired visual-track adjacency); unknown track settings remain
+blocked. Explicitly hidden visual tracks are excluded in the narrow
+candidate with a receipt, not guessed from the clip content. The originally
+muted audio input provenance policy is unchanged.
+
+The native audio default candidate accepts exactly the six observed
+unparameterized BasicFollow effects: clip volume, channel selection,
+volume, disabled ducking, fade and equalizer, with known userdata,
+empty other chains and empty serialized volume/ducking envelopes. Default
+inactive metadata and exact source/timeline speed must also match.
+Non-default bus gain/balance, keyframes, unknown binary payloads and
+nonunit or contradictory source clocks are rejected. The master sources'
+previous near-unity AAC comparison supports a neutral bus/audio-effect
+candidate; lossless mix and editor-default semantics remain separate.
+
+Both private projects match the observed root and current SDR timeline
+metadata. Their current-timeline track profiles cover 27/28 and 95/98
+tracks; default-only audio metadata covers 2/5 and 89/101 plain audio
+clips respectively. The remaining active defaults and unknown metadata
+are not silently ignored. A controlled five-second native excerpt used
+one actual still clip, the actual local PCM master, and the original
+root, single-bus, track and six default audio-effect metadata (with the
+excerpt's canvas and audio clock explicitly authored). It compiled and published a 300-frame project at 60fps, rendered a sampled
+frame, and all 2,048 checked
+channel PCM32 samples matched the original PCM16 source exactly.
+The original full master trim with a source-tail discrepancy still
+requires an explicit conformance mapping. The private source and
+temporary excerpt were not published to the repository.
+
 
 
 Native video clips now support source chroma key before animation and
