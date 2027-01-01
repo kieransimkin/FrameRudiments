@@ -2691,7 +2691,7 @@ def test_explicit_grid_temporal_supersampling_preserves_video_domain(tmp_path):
 
 
 
-def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=None,parent_fill=None,parent_speed=None,nested_audio_speed=None):
+def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=None,parent_fill=None,parent_speed=None,nested_audio_speed=None,parent_audio_speed=None,middle_audio_speed=None):
     original,media=fixture(tmp_path)
     import struct
     for name,color in (("red","red"),("blue","blue")):
@@ -2729,11 +2729,16 @@ def compound_fixture(tmp_path,*,bad_speed=False,bad_effect=False,parent_chain=No
                 if bad_effect:
                     parent["effectChainList"]=[{"name":"Effect","effectList":[{"id":"unknown"}]}]
                 root["trackInfos"][0]["clipList"]=[parent]
-                root["trackInfos"][1]["clipList"].append(compound(2,2,200000,800000,200000,800000))
+                parent_audio=compound(2,2,200000,800000,200000,800000)
+                if parent_audio_speed is not None:
+                    parent_audio["speed"]=parent_audio_speed
+                root["trackInfos"][1]["clipList"].append(parent_audio)
                 # Second sequence wraps a third, keeping local clip clocks.
                 middle={"timelineId":2,"type":0,"trackInfos":[
                     {"trackType":1,"clipList":[compound(1,3,0,1200000,0,1200000)]},
                     {"trackType":2,"clipList":[compound(2,3,0,1200000,0,1200000)]}]}
+                if middle_audio_speed is not None:
+                    middle["trackInfos"][1]["clipList"][0]["speed"]=middle_audio_speed
                 child={"timelineId":3,"type":0,"trackInfos":[
                     {"trackType":1,"clipList":[media_clip(1,"red",0,400000),media_clip(1,"blue",400000,1200000)]},
                     {"trackType":2,"clipList":[media_clip(2,"nested-audio",0,1200000)]}]}
@@ -3412,3 +3417,77 @@ def test_filmora_retimed_audio_leaf_through_unit_compound(tmp_path):
         assert stream.getnframes()==3840
         samples=struct.unpack("<3840i",stream.readframes(3840))
         assert samples==tuple([0]*960+[1000<<16]*2880)
+
+
+@pytest.mark.parametrize("parent_reverse,leaf_reverse,expected_direction",[
+    (False,False,"forward"),(True,False,"reverse"),
+    (False,True,"reverse"),(True,True,"forward"),
+])
+def test_filmora_affine_audio_compound_composes_leaf_clocks(tmp_path,parent_reverse,leaf_reverse,expected_direction):
+    from framerudiments.project_importers.filmora_compound import PROFILE as NESTED
+    from framerudiments.project_importers.filmora_audio_retime import PROFILE
+    import struct
+    pytest.importorskip("numpy")
+    parent=(reverse_speed if parent_reverse else forward_speed)(initial=1.5,total=.12,offset=.02,offset_end=.11)
+    leaf=(reverse_speed if leaf_reverse else forward_speed)(initial=2,total=.3,offset=0,offset_end=.24)
+    source,media=compound_fixture(tmp_path,parent_audio_speed=parent,nested_audio_speed=leaf)
+    with wave.open(str(media["nested-audio"]),"wb") as stream:
+        stream.setparams((1,2,48000,0,"NONE","not compressed"))
+        stream.writeframes(struct.pack("<h",1000)*14400)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,nested_profile=NESTED).blockers
+    plan=adapter.compile(source,media,nested_profile=NESTED,audio_retime_profile=PROFILE)
+    assert not plan.blockers,plan.blockers
+    entry=next(c for c in plan.audio_mix["clips"] if c["timeline_start_sample"]==960)
+    assert entry["sample_count"]==2880
+    a,b=("960","9600") if leaf_reverse else ("1920","10560")
+    assert entry["retime"]=={"mode":"varispeed","direction":expected_direction,"source_start":a,"source_end":b}
+    assert entry["source_start_sample"]==int(a)
+    evidence=plan.inventory["project_profile_candidate"]["compound_occurrences"]
+    assert any(x.get("audio_clock_composition")=="exact-affine-leaf-varispeed-not-pitch-preserving" for x in evidence)
+    output=tmp_path/"native-compound-affine-audio"
+    publish(plan,output)
+    with wave.open(str(output/"audio-mix.wav"),"rb") as stream:
+        assert stream.getnframes()==3840
+        samples=struct.unpack("<3840i",stream.readframes(3840))
+        assert samples==tuple([0]*960+[1000<<16]*2880)
+
+
+def test_affine_compound_audio_fractional_boundaries_and_reverse():
+    from fractions import Fraction
+    from framerudiments.project_importers.filmora_audio_retime import compound_retime_entries,grid_position,GRID_PROFILE
+    ref={"path":"unused"}
+    # Two adjoining child clips and a parent with an exact fractional mapping.
+    rows=[(200000,700000,0,500000,ref,False,False,None),
+          (700000,900000,100000,300000,ref,True,False,None)]
+    clock={"mode":"affine-forward","source_start":"0","source_end":"1/10"}
+    entries=compound_retime_entries(rows,0,333333,clock)
+    first,second=entries
+    assert first[0]==Fraction(333333,5) and first[1]==second[0]==Fraction(2333331,10)
+    assert first[7]["source_start"]=="0" and first[7]["source_end"]=="1/20"
+    assert second[5] is True
+    with pytest.raises(ValueError,match="exactly on the sample grid"):
+        grid_position(first[0],48000,None)
+    sample,ev=grid_position(first[0],48000,GRID_PROFILE)
+    assert sample==320 and ev["ticks"]==str(Fraction(333333,5))
+    assert grid_position(first[1],48000,GRID_PROFILE)==grid_position(second[0],48000,GRID_PROFILE)
+    reversed_entries=compound_retime_entries(rows,0,333333,{**clock,"mode":"affine-reverse"})
+    assert reversed_entries[1][1]==reversed_entries[0][0]
+    assert all(entry[7]["mode"]=="affine-reverse" for entry in reversed_entries)
+    assert rows[0][:4]==(200000,700000,0,500000)
+    with pytest.raises(ValueError,match="source tail"):
+        compound_retime_entries([(*rows[0][:6],True,None)],0,333333,clock)
+
+
+def test_filmora_nested_affine_audio_parent_then_unit_parent(tmp_path):
+    from framerudiments.project_importers.filmora_compound import PROFILE as NESTED
+    from framerudiments.project_importers.filmora_audio_retime import PROFILE
+    pytest.importorskip("numpy")
+    source,media=compound_fixture(tmp_path,middle_audio_speed=forward_speed(initial=.5,total=.12,offset=0,offset_end=.06))
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,nested_profile=NESTED).blockers
+    plan=adapter.compile(source,media,nested_profile=NESTED,audio_retime_profile=PROFILE)
+    assert not plan.blockers,plan.blockers
+    entry=next(c for c in plan.audio_mix["clips"] if c["timeline_start_sample"]==960)
+    assert entry["sample_count"]==2880
+    assert entry["retime"]=={"mode":"varispeed","direction":"forward","source_start":"480","source_end":"1920"}

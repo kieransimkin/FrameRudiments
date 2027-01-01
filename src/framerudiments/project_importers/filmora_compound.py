@@ -28,7 +28,7 @@ def compound_background_candidate(clip,profile):
     raise ValueError("Unknown compound background fill; explicit observed type-2 candidate required")
 
 
-def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,background_profile=None,retime_profile=None):
+def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,background_profile=None,retime_profile=None,audio_retime_profile=None):
     common={"thisUId","type","timelineId","tlBegin","tlEnd","inPoint","outPoint","effectChainList",
             "placeholder","placeholderStatus","speed","userData"}
     extra=({"isAudio","isSourceMode","pipBuf","pipBufSize","backgroundFillEnable","backgroundFillType",
@@ -44,7 +44,8 @@ def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,back
         from .filmora_retime import visual_clock_candidate
         retime=visual_clock_candidate(clip,retime_profile)
     else:
-        unit_clip_clock(clip,TICKS)
+        from .filmora_audio_retime import audio_clock_candidate
+        retime=audio_clock_candidate(clip,audio_retime_profile)
     if "userData" in clip:
         d=_userdata(clip["userData"])
         if d:
@@ -164,7 +165,7 @@ class CompoundCompiler:
                 if kind==1 and c.get("type") in (1,6):
                     from .filmora_retime import visual_clock_candidate
                     retime=visual_clock_candidate(c,self.retime_profile)
-                elif kind==2 and c.get("type")==2:
+                elif kind==2 and c.get("type") in (2,16):
                     from .filmora_audio_retime import audio_clock_candidate
                     retime=audio_clock_candidate(c,self.audio_retime_profile)
                 else:
@@ -236,7 +237,7 @@ class CompoundCompiler:
 
     def occurrence(self,clip,parent,track_kind,parent_canvas,muted,path):
         role="visual" if track_kind==1 else "audio"
-        candidate=compound_parent(clip,parent,role,parent_canvas,self.profiles,self.numeric_zero_normal,self.background_profile,self.retime_profile)
+        candidate=compound_parent(clip,parent,role,parent_canvas,self.profiles,self.numeric_zero_normal,self.background_profile,self.retime_profile,self.audio_retime_profile)
         tid=clip["timelineId"]
         begin,end,trim,out=(clip[k] for k in ("tlBegin","tlEnd","inPoint","outPoint"))
         if role=="audio" and muted and self.omit_muted_audio:
@@ -272,6 +273,13 @@ class CompoundCompiler:
                 validate_static_retimed_effects(layer)
                 layer["retime"]=candidate["retime"]["native"]
             return layer,[],evidence
+        if candidate["retime"] is not None:
+            from .filmora_audio_retime import compound_retime_entries
+            entries=compound_retime_entries(audio,begin,end,candidate["retime"]["native"])
+            entries=[(*entry[:5],muted or entry[5],*entry[6:]) for entry in entries]
+            evidence["audio_leaf_occurrences"]=len(entries)
+            evidence["audio_clock_composition"]="exact-affine-leaf-varispeed-not-pitch-preserving"
+            return None,entries,evidence
         entries=[]
         for cb,ce,si,so,ref,child_muted,tail,retime in audio:
             left,right=max(cb,trim),min(ce,out)

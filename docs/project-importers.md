@@ -909,14 +909,29 @@ and output sample count. A separately selected
 boundaries at nearest samples and records signed error for every
 mapped boundary; a unit source endpoint may differ by at most one
 sample from its independently rounded end to preserve the exact output
-length. Default audio grid remains strict. Non-neutral audio effects,
-source formats/rates, unavailable source samples, and retimed compound
-audio parents remain blocked. Unit compound parents can trim retimed
-leaf intervals exactly before mixing. Filmora pitch-preserving behaviour
+length. Default audio grid remains strict. With the same explicit
+audio-retime profile, type-16 compound parents and nested parent paths
+can now compose their independently validated affine clocks with each
+explicit child audio occurrence. Source endpoints are clipped in the
+parent's source time; output boundaries remain rational ticks until the
+final sample grid. Reversed parents reverse leaf order and combine
+directions (two reversals yield forward playback). Adjacent mapped
+boundaries use the same exact rational value; partial ticks are never
+rounded once per nesting depth. The grid evidence records fractional
+ticks as rational strings. Unit compound parents can still trim retimed
+leaf intervals exactly before mixing.
+
+Non-neutral compound audio effects, unavailable source samples, and
+retimed source-tail silence remain blocked. Source layout/rate profiles
+are separate explicit requirements. Filmora pitch-preserving behaviour
 has not been validated; this is explicitly varispeed, not silent
 pitch-preserving inference. Real metadata gives 3 Lost Girls and 74
 Dmitri ordinary retimed audio clock candidates plus one Dmitri compound
-audio clock candidate (the latter's composition is not yet mapped).
+audio clock candidate. The verified compound parent maps approximately
+0.768 seconds to 4.032 seconds of source time; its immediate child
+sequence contains no explicit audio clips. No vendor PCM or inferred
+embedded audio parity is claimed. Synthetic nested, forward/reverse and
+fractional-boundary tests exercise actual PCM mixing and publishing.
 
 ### Observed authored audio effect candidate
 
