@@ -5,6 +5,7 @@ explicit, independently authored choices; character/MG2D remain separate.
 """
 from fractions import Fraction
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 from ..keyframes import exact_rational
 from ..video_clip import VideoGeometryAnimation,VideoPlacement
@@ -50,6 +51,81 @@ NONE_IDS={
     "{84FAF68F-7521-406a-9CC5-39426C504407}":"animation_scene_in",
 }
 
+# Observed XML control identities. The visual recipes interpret only broad
+# perceptual families; numeric vendor duration/interpolation IDs are retained
+# as evidence, not passed off as identical spline/scheduler semantics.
+CHARACTER_RECIPES={
+    "Type Writer":(1,{0},{"easing":"step","stagger":.95}),
+    "Random 2":(6,{0},{"order":"random","easing":"step","stagger":.92}),
+    "Random":(6,{0,2,205},{"order":"random","blur_em":.35,"stagger":.85,"rotation":12,"pattern":"alternate"}),
+    "RichTick":(5,{0,203},{"rotation":25,"scale_x":.65,"scale_y":.65,"pattern":"alternate","stagger":.8}),
+    "Cinema style":(3,{0,7},{"scale_y":.0625,"stagger":.72}),
+    "String Blur":(20,{0,2},{"blur_em":.35,"stagger":.65}),
+    "Wavy style":(21,{0,6},{"offset_y_em":.9,"scale_y":.6,"pattern":"alternate","stagger":.8}),
+    "Doomo Design":(6,{0,6,2},{"scale_x":3,"scale_y":3,"blur_em":.35,"order":"random","stagger":.7}),
+}
+
+# Exact installed MG2D reference IDs and scene names. These native
+# independent recipes move glyphs or words, not the entire composited frame.
+# Opaque vendor shader/algorithm code is not inspected or reproduced.
+MG2D_RECIPES={
+    "MG_2d_13":({"in":"Forward Rotation Appears","out":"Forward Rotation Disappears"},{"rotation":105,"scale_x":.3,"offset_y_em":.4}),
+    "MG_2d_04":({"in":"Single-word Enlargement","out":"Single-word Shrinks"},{"unit":"word","scale_x":.15,"scale_y":.15}),
+    "MG_2d_07":({"out":"Lightning Flashes Out"},{"easing":"flash","order":"random","stagger":.85,"offset_x_em":.35,"pattern":"alternate"}),
+    "MG_2d_11":({"in":"Lower-left Rotation Appears","out":"Lower-left Rotation Disappears"},{"rotation":-85,"offset_x_em":-1,"offset_y_em":1}),
+    "MG_2d_10":({"in":"Rotate Upwards","out":"Rotate Downwards"},{"rotation":170,"offset_y_em":1,"scale_y":.4}),
+    "MG_2d_43":({"in":"Character Page Roll-in","out":"Character Page Roll-out"},{"scale_x":.04,"rotation":-32,"offset_x_em":-.45,"stagger":.88}),
+    "MG_2d_40":({"in":"Wavy Appearance","out":"Wavy Disappearance"},{"offset_y_em":1,"pattern":"wave","stagger":.72}),
+    "MG_2d_01":({"in":"Typewriter Pops Out","out":"Typewriter Pops Away"},{"scale_x":.15,"scale_y":.15,"easing":"bounce","stagger":.92}),
+    "MG_2d_12":({"in":"Right Rotation Appears","out":"Right Rotation Disappears"},{"rotation":95,"offset_x_em":1}),
+    "MG_2d_21":({"in":"Single Character Gathers","out":"Single Character Separates"},{"offset_x_em":3,"offset_y_em":.65,"pattern":"fan","order":"centre"}),
+    "MG_2d_02":({"in":"Jump from Below","out":"Leap Downwards"},{"offset_y_em":2,"easing":"bounce","stagger":.78}),
+    "MG_2d_23":({"in":"Vertical Rotation Appears","out":"Vertical Rotation Disappears"},{"scale_x":.04,"rotation":12,"stagger":.75}),
+    "MG_2d_09":({"in":"Appearing Verbatim","out":"Disappear Verbatim"},{"unit":"word","easing":"step","stagger":.95}),
+    "MG_2d_06":({"in":"Characters Flash In","out":"Characters Flash Out"},{"easing":"flash","stagger":.8}),
+    "MG_2d_25":({"in":"Character Fluctuation Amplification","out":"Character Fluctuations Shrink"},{"scale_x":.35,"scale_y":.35,"offset_y_em":.7,"pattern":"wave","easing":"bounce"}),
+    "MG_2d_22":({"in":"Verbatim Enlargement","out":"Verbatim Reduction"},{"unit":"word","scale_x":.45,"scale_y":.45,"easing":"bounce"}),
+    "MG_2d_33":({"in":"Fade in Shake","out":"Fade Out Shake"},{"offset_x_em":.6,"rotation":12,"pattern":"wave","stagger":.45}),
+    "MG_2d_41":({"in":"Center Gradually Appears","out":"Center Gradually Disappears"},{"order":"centre","stagger":.9}),
+    "MG_2d_32":({"in":"Random Flashing In","out":"Random Flashing Out"},{"order":"random","easing":"flash","stagger":.85}),
+    "MG_2d_16":({"in":"Upper-left Flip Appears","out":"Upper-left Flip Disappears"},{"scale_x":.06,"scale_y":.3,"offset_x_em":-.7,"offset_y_em":-.7,"rotation":-35}),
+    "MG_2d_34":({"in":"Scatter and Fly in","out":"Scatter and Fly out"},{"offset_x_em":3,"offset_y_em":2.5,"rotation":65,"pattern":"fan","order":"random"}),
+    "MG_2d_08":({"in":"Typewriter Upwards","out":"Characters Disappear Downwards"},{"offset_y_em":1.3,"stagger":.94,"easing":"linear"}),
+    "MG_2d_05":({"in":"Typewriter Appears","out":"Characters Disappear"},{"easing":"step","stagger":.95}),
+    "MG_2d_20":({"in":"Enlarge and Pop Out","out":"Shrink and Pop Away"},{"scale_x":.08,"scale_y":.08,"easing":"bounce","stagger":.6}),
+    "MG_2d_42":({"in":"Left Side Flips In","out":"Left Side Flips Out"},{"scale_x":.04,"offset_x_em":-1,"stagger":.85}),
+    "MG_2d_15":({"in":"Upward Flip Appears","out":"Upward Flip Disappears"},{"scale_y":.04,"offset_y_em":-.8,"rotation":12}),
+}
+
+
+def _character_recipe(name,xml):
+    known=CHARACTER_RECIPES.get(name)
+    if known is None or not isinstance(xml,str) or len(xml)>8192 or "<!" in xml:
+        return None
+    root=ET.fromstring(xml)
+    if root.tag!="AnimationParam" or root.attrib!={"MotionID":"","TransitionID":""}:
+        return None
+    controls=[]
+    for e in root:
+        if (e.tag!="AnimationConfig" or len(e) or set(e.attrib)!={"AnimationType","InterpolateType","DurationType",
+                    "StartValue","EndValue","Property"}):
+            return None
+        row={k:int(v) for k,v in e.attrib.items()}
+        if (row["AnimationType"] not in (0,1) or row["InterpolateType"] not in (0,101,102,103)
+                or row["DurationType"] not in (0,known[0]) or not -1000<=row["StartValue"]<=1000
+                or not -1000<=row["EndValue"]<=1000):
+            return None
+        controls.append(row)
+    for scene in (0,1):
+        rows=[r for r in controls if r["AnimationType"]==scene]
+        if len(rows)!=len(known[1]) or {r["Property"] for r in rows}!=known[1]:
+            return None
+        opacity=next(r for r in rows if r["Property"]==0)
+        if (opacity["StartValue"],opacity["EndValue"])!=((0,255) if scene==0 else (255,0)):
+            return None
+    return controls
+
+
 
 def transition_reference(name,identity):
     from .filmora_catalog import BUILTIN_TRANSITIONS,BUILTIN_TRANSITION_NAMES
@@ -86,10 +162,19 @@ def inspect_animation_reference(folder):
         if set(doc)!={"animation","projectName","projectVersion","serializationVersion"}:
             return None
         a=doc["animation"]
+        if kind=="animation_type_char" and scene!="animation_scene_loop":
+            if set(a)!={"name","charXml","type"} or a["name"]!=info["title"] or a["type"]!=3:
+                return None
+            controls=_character_recipe(a["name"],a["charXml"])
+            return {**result,"file":file,"sha256":digest,"character_controls":controls} if controls is not None else None
         if set(a)!={"name","stringParam","type"} or a["name"]!=info["title"] or not isinstance(a["stringParam"],str):
             return None
         name,identity=a["name"],a["stringParam"]
         result.update(file=file,sha256=digest,reference_id=identity)
+        if kind=="animation_type_MG2D" and a["type"]==5 and scene!="animation_scene_loop":
+            chosen=MG2D_RECIPES.get(identity)
+            short="in" if scene=="animation_scene_in" else "out"
+            return result if chosen and chosen[0].get(short)==name else None
         if kind=="animation_type_transition" and a["type"]==4 and scene!="animation_scene_loop":
             style=transition_reference(name,identity)
             return {**result,"style":style} if style is not None else None
@@ -98,7 +183,7 @@ def inspect_animation_reference(folder):
             if chosen is None or chosen[0]!=name or (scene=="animation_scene_loop")!=(chosen[1]=="roll"):
                 return None
             return {**result,"algorithm":chosen[1],"direction":chosen[2]}
-    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,ET.ParseError):
         return None
     return None
 
@@ -128,6 +213,17 @@ def reference_preview(row,progress,*,install_root,canvas,duration_beats,duration
         return {"nodes":[{"id":"a","type":"source"}],"output":"a"}
     clock,start,duration=_clock(duration_beats,duration_seconds,start_beat)
     entering=recipe["scene"]=="animation_scene_in"
+    if recipe["kind"] in ("animation_type_char","animation_type_MG2D"):
+        from ..text_unit_animation import TextUnitAnimation
+        is_char=recipe["kind"]=="animation_type_char"
+        controls=CHARACTER_RECIPES[recipe["name"]][2] if is_char else MG2D_RECIPES[recipe["reference_id"]][1]
+        spec={"clock":"beat" if clock=="beat" else "cue_seconds","start":str(start),"duration":str(duration),
+              "scene":"in" if entering else "out","unit":"glyph",**controls}
+        TextUnitAnimation(spec)
+        return {"kind":"native-timed-subtitle-style-patch","style_patch":{"unit_animation":spec},
+                "comparison":"named-native-character-animation" if is_char else "named-native-motion-graphics-animation",
+                "output_parity":"unverified","source_descriptor_sha256":recipe["sha256"],
+                **({"observed_controls":recipe["character_controls"]} if is_char else {"opaque_reference_id":recipe["reference_id"]})}
     if recipe["kind"]=="animation_type_transition" or recipe.get("algorithm")=="directional":
         style=recipe.get("style","wipe")
         node={"id":"result","type":"transition","inputs":["blank","a"] if entering else ["a","blank"],

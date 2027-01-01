@@ -163,3 +163,25 @@ These are named native comparisons, not proprietary algorithm parity.
 Explicit None descriptors use the unmodified source. Character and MG2D
 references require actual character layout/animation semantics, not a generic
 full-frame motion substitution.
+
+Character and MG2D catalogue references now resolve to native timed subtitle
+style patches. A reusable `unit_animation` style applies deterministic glyph
+or word transforms, opacity, blur, stagger, directional/centre/random
+ordering, wave or alternating movement, and independent entry/exit timing.
+It reuses the existing pinned-font text layout, shaped-row fallback from
+type choreography, vector supersampling, and fractional alpha placement.
+Unchanged visible endpoints use the original native text render exactly.
+Unsupported rich text appearance combinations are rejected rather than
+discarding appearance controls. Complex shaping retains the whole shaped row
+rather than splitting ligatures, marks, or bidi text.
+
+The 16 character XML references retain observed numeric control metadata;
+the 51 MG2D named references use independent native glyph/word motion
+comparisons and retain their opaque reference IDs. These are not claims
+that Filmora's proprietary character timing or MG2D algorithms are identical.
+
+Given a known BPM, generate the style patch with `--duration-beats 2
+--start-beat 8`. Apply the returned `style_patch` to a native
+`timed-subtitles` style with its pinned font, text box and appearance.
+Without known BPM, `--duration-seconds` uses cue-relative timing; exit
+animations finish at the cue end. This adds no separate lyric renderer.
