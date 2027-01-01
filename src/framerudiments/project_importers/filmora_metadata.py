@@ -542,17 +542,31 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
     transforms = []
     crops = []
     chroma = []
+    colors = []
     for chain in clip.get("effectChainList", []):
         for effect in chain.get("effectList", []):
+            if chain.get("name") == "Color":
+                colors.append({"id": effect.get("id"), "display": effect.get("display"),
+                               "enabled_flag": effect.get("enable"),
+                               "payload_sha256": sha256(json.dumps(effect, sort_keys=True,
+                                   separators=(",", ":"), allow_nan=False).encode()).hexdigest(),
+                               "parameters": [{"name": r.get("name"), "type": r.get("fxParam", {}).get("paramType")}
+                                              for r in effect.get("paramList", []) if isinstance(r, dict)],
+                               "status": "color-render-mapping-unverified"})
             if effect.get("id") == CROP_ID:
                 crops.append(crop_profile(effect))
             if effect.get("id") == "A7B7429B-0DDA-46C0-8574-6FD16233F896":
+                from .filmora_chroma import chroma_candidate
+                try:
+                    candidate = {"candidate": chroma_candidate(effect), "status": "candidate"}
+                except (ValueError, KeyError, TypeError, OverflowError) as exc:
+                    candidate = {"candidate": None, "status": str(exc)}
                 chroma.append({"id": effect["id"], "parameters": [
                     {"name": row.get("name"), "raw_value": row.get("fxParam", {}).get("unValue")}
                     for row in effect.get("paramList", [])
                     if scalar(row.get("name")) and scalar(row.get("fxParam", {}).get("unValue"))],
                     "animated_parameters": [row.get("name") for row in effect.get("paramMapList", [])],
-                    "status": "packed-color-and-editor-key-distance-unmapped"})
+                    "status": "editor-key-distance-parity-unverified", "native_candidate": candidate})
             if effect.get("id") != "video/effect/transform":
                 continue
             static = []
@@ -592,6 +606,6 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
                                  if "rotation" in side],
             "native_fit_candidates": {mode: [str(v) for v in fit_scales(source_size, project_canvas, mode)]
                                       for mode in ("contain", "cover", "stretch")},
-            "pip": pip, "pip_candidate": pip_candidate, "transforms": transforms, "crop_pan_zoom": crops, "chroma_key": chroma,
+            "pip": pip, "pip_candidate": pip_candidate, "transforms": transforms, "crop_pan_zoom": crops, "chroma_key": chroma, "color_effects": colors,
             "frame_interpolation_type": clip.get("frameInterpType"),
             "status": "raw-observation-not-qualified-editor-render-mapping"}

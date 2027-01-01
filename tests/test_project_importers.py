@@ -1445,3 +1445,117 @@ def test_native_rotation_about_noncentral_anchor():
         tile, origin = placement.sample(image,(8,8))
         with tile:
             assert transformed_bounds(tile,*origin) == (4,0,8,4)
+
+
+def chroma_clip_fields(*, enabled=True):
+    fields = default_basic_clip_fields()
+    base = fields["effectChainList"][0]["effectList"][0]
+    from copy import deepcopy
+    effect = {**deepcopy(base), "id":"A7B7429B-0DDA-46C0-8574-6FD16233F896",
+              "display":"ChromeKeyV2"}
+    values = {"color":0x123456,"tolerance":0,"pedestal":0,"feather":0,
+              "thickness":0,"spill_suppression":0}
+    effect["paramList"] = [{"name":k,"fxParam":{"paramType":5,"unValue":v}} for k,v in values.items()]
+    if not enabled:
+        effect["enable"] = False
+    fields["effectChainList"].insert(1,{"name":"BasicFollow","effectList":[effect]})
+    return fields
+
+
+@pytest.mark.parametrize("kind", ["image", "video"])
+def test_filmora_chroma_profile_through_native_compositor(tmp_path, kind, capsys):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.__main__ import main
+
+    original, media = fixture(tmp_path)
+    with Image.new("RGB", (32,32), (0x56,0x34,0x12)) as image:
+        image.paste((0x12,0x34,0x56),(0,0,16,32))
+        if kind == "image":
+            image.save(media["image"])
+        else:
+            try:
+                ffmpeg, _ = binaries()
+            except ValueError:
+                pytest.skip("FFmpeg and FFprobe required")
+            media["image"] = tmp_path / "key.mkv"
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24",
+                            "-s","32x32","-r","25","-i","pipe:0","-c:v","ffv1","-threads","1",
+                            str(media["image"])], input=image.tobytes()*3, check=True, timeout=30)
+    source = tmp_path / "key.wfp"
+    with ZipFile(original) as src, ZipFile(source, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(chroma_clip_fields())
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    adapter = importer_for(source)
+    assert adapter.compile(source, media).blockers
+    media_map = tmp_path / "media-map.json"
+    media_map.write_text(json.dumps({k:str(v) for k,v in media.items()}), encoding="utf-8")
+    output = tmp_path / "chroma-native"
+    assert main(["convert",str(source),"--media-map",str(media_map),"--output",str(output),
+                 "--chroma-profile","rgb24-rms-edge"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["output_parity"] == "unverified"
+    comp = Compositor(Project.load(output / "project.json"), layer_cache=False)
+    try:
+        for n in (0,1,0):
+            with comp.frame(n)[0] as image:
+                assert image.getpixel((5,5))[:3] == (0,0,0)
+                assert image.getpixel((20,5))[:3] == (0x56,0x34,0x12)
+                assert comp.frame_reports()["filmora-clip-0"]["source_chroma_key"]["key_color"] == "#123456"
+    finally:
+        comp.close()
+
+
+def test_filmora_chroma_defaults_disabled_and_color_audit():
+    from framerudiments.project_importers.filmora_chroma import chroma_candidate
+    from framerudiments.project_importers.filmora_basic import default_basic_candidate
+    from framerudiments.project_importers.filmora_metadata import geometry_evidence
+
+    clip = chroma_clip_fields()
+    effect = clip["effectChainList"][1]["effectList"][0]
+    effect["paramList"] = effect["paramList"][:1]
+    result = chroma_candidate(effect)
+    assert result["native"]["key_color"] == "#123456"
+    assert result["hypothesized_defaults"] == {"tolerance":32,"pedestal":0,"feather":0,
+                                               "thickness":0,"spill_suppression":9}
+    disabled = chroma_clip_fields(enabled=False)
+    effect = disabled["effectChainList"][1]["effectList"][0]
+    effect.pop("paramList")
+    assert default_basic_candidate(disabled,chroma_profile="rgb24-rms-edge")["chroma"]["native"] is None
+    disabled["effectChainList"].append({"name":"Color","effectList":[{"id":"arbitrary","display":"Example",
+                        "paramList":[{"name":"change","fxParam":{"paramType":3,"unValue":.5}}]}]})
+    evidence = geometry_evidence(disabled,(32,32),(32,32),{})
+    assert evidence["color_effects"][0]["parameters"] == [{"name":"change","type":3}]
+    assert evidence["chroma_key"][0]["native_candidate"]["candidate"]["native"] is None
+    with pytest.raises(ValueError,match="Nonempty other effect"):
+        default_basic_candidate(disabled,chroma_profile="rgb24-rms-edge")
+
+
+@pytest.mark.parametrize("variant", ["pedestal","unknown","duplicate","color-range","animation","userdata","enable"])
+def test_filmora_chroma_candidate_refuses_unmapped_payload(variant):
+    from framerudiments.project_importers.filmora_chroma import chroma_candidate
+
+    effect = chroma_clip_fields()["effectChainList"][1]["effectList"][0]
+    if variant == "pedestal":
+        effect["paramList"][2]["fxParam"]["unValue"] = 1
+    elif variant == "unknown":
+        effect["paramList"][-1]["name"] = "unknown"
+    elif variant == "duplicate":
+        effect["paramList"][-1] = effect["paramList"][0]
+    elif variant == "color-range":
+        effect["paramList"][0]["fxParam"]["unValue"] = 0x1000000
+    elif variant == "animation":
+        effect["paramMapList"] = [{"name":"tolerance"}]
+    elif variant == "userdata":
+        effect["userData"][1]["data"] = "Ag=="
+    else:
+        effect["enable"] = 0
+    with pytest.raises(ValueError):
+        chroma_candidate(effect)
