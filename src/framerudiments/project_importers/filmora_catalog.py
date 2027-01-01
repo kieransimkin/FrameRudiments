@@ -478,8 +478,8 @@ def annotate_native_comparisons(report):
         elif row.get("audio_visual_recipe"):
             row.update(native_status="requires-local-audio-visual-descriptor",native_kind="audio-graph-band-visual",
                        wfp_binding="not-observed",output_parity="unverified")
-        elif row.get("service_recipe",{}).get("comparison_scope")=="path-workflow-stage":
-            row.update(native_status="inventory-container",native_kind="path-workflow-stage",wfp_binding="not-observed")
+        elif row.get("service_recipe",{}).get("comparison_scope") in ("path-workflow-stage","ai-workflow-boundary"):
+            row.update(native_status="inventory-container",native_kind=row["service_recipe"]["comparison_scope"],wfp_binding="not-observed")
         elif row.get("service_recipe"):
             row.update(native_status="requires-local-service-descriptor",native_kind="installed-service-graph",
                        wfp_binding="not-observed",output_parity="unverified")
