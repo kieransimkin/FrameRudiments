@@ -14,7 +14,8 @@ from ..io import parse_json
 from ..audio_mix import SCHEMA as AUDIO_MIX_SCHEMA, sample_grid_candidate, sample_position, validate_mix
 from . import ImportPlan, digest, pin
 from .filmora_metadata import (geometry_evidence, inventory_details, native_pip_candidate,
-                               safe_timeline_member, speed_kind, unit_clip_clock)
+                               resolve_visual_track_order, safe_timeline_member, speed_kind,
+                               stack_evidence, unit_clip_clock, visual_overlap_counts)
 
 TICKS = 10_000_000
 MAX_METADATA = 16 * 1024 * 1024
@@ -285,7 +286,16 @@ class FilmoraImporter:
                 },
                 "source_pcm_blocks": blocks}
 
-    def compile(self, source, media):
+    def audit_stack(self, source, timeline_id, frame):
+        sha, inv, _, timelines = _read(source)
+        matches = [t for t in timelines if t.get("timelineId") == timeline_id]
+        rows = [t for t in inv["timelines"] if t["id"] == timeline_id]
+        if len(matches) != 1 or len(rows) != 1:
+            raise ValueError("Choose an unambiguous timeline for stack audit")
+        result = stack_evidence(matches[0], Fraction(*rows[0]["fps"]), frame, TICKS)
+        return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
+
+    def compile(self, source, media, *, visual_track_order=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -308,7 +318,8 @@ class FilmoraImporter:
         if duration <= 0 or (duration * fps).denominator != 1:
             return blocked("Duration is not an exact native frame count")
         video, audio = [], []
-        for track in timelines[0]["trackInfos"]:
+        pinned_media = {}
+        for track_index, track in enumerate(timelines[0]["trackInfos"]):
             kind = track.get("trackType")
             allowed_track = TRACK_FIELDS | ({"mute"} if kind == 2 else set())
             if set(track) - allowed_track or kind not in (1, 2):
@@ -316,7 +327,7 @@ class FilmoraImporter:
             muted = track.get("mute", False)
             if type(muted) is not bool:
                 return blocked("Unknown audio track mute state")
-            for clip in track["clipList"]:
+            for clip_index, clip in enumerate(track["clipList"]):
                 kind = track["trackType"]
                 allowed_clip = CLIP_FIELDS | ({"pipBuf", "pipBufSize"} if kind == 1 else set())
                 if (set(clip) - allowed_clip or clip.get("type") != kind
@@ -329,7 +340,9 @@ class FilmoraImporter:
                 source_id = clip.get("sourceUuid")
                 if not isinstance(source_id, str) or source_id not in media:
                     return blocked("Explicit local media mapping required for every used source UUID")
-                ref = pin(media[source_id])
+                if source_id not in pinned_media:
+                    pinned_media[source_id] = pin(media[source_id])
+                ref = pinned_media[source_id]
                 if kind == 1:
                     if Path(ref["path"]).suffix.lower() in {".mp4", ".mov", ".mkv", ".webm"}:
                         # Native exact-clock full-canvas layer makes the candidate;
@@ -357,7 +370,7 @@ class FilmoraImporter:
                                 return blocked(f"Static PIP candidate blocked: {exc}")
                             layer["blend_mode"] = pip["blend_mode"]
                             layer.setdefault("geometry", {})["opacity"] = pip["opacity"]
-                        video.append((begin, end, layer))
+                        video.append((begin, end, track_index, clip_index, layer))
                         continue
                     if "pipBuf" in clip or "pipBufSize" in clip:
                         return blocked("Still-image PIP mapping not yet qualified")
@@ -371,16 +384,37 @@ class FilmoraImporter:
                                 or any(k in image.info for k in ("icc_profile", "gamma", "transparency"))):
                             return blocked("Only neutral, full-canvas opaque RGB PNG clips are mapped")
                         image.load()
-                    video.append((begin, end, {"type": "sprite", "asset": ref,
+                    video.append((begin, end, track_index, clip_index, {"type": "sprite", "asset": ref,
                                               "center": [width / 2, height / 2], "width": width,
                                               "start_seconds": begin / TICKS, "end_seconds": end / TICKS}))
                 else:
                     if Path(ref["path"]).suffix.lower() != ".wav":
                         return blocked("Neutral audio mix requires checksum-pinned PCM WAV sources")
                     audio.append((begin, end, trim, out, ref, muted))
-        video.sort(key=lambda item: item[0])
-        if not video or any(a[1] > b[0] for a, b in zip(video, video[1:])):
-            return blocked("Overlapping visual clips need a qualified compositing order")
+        if not video:
+            return blocked("Native programme needs visual clips")
+        overlaps = visual_overlap_counts([(begin, track, end) for begin, end, track, _, _ in video])
+        tracks = sorted({v[2] for v in video})
+        if overlaps["same_track"]:
+            return blocked("Within-track overlapping visual clips need a qualified transition or compositing mapping")
+        if visual_track_order is None:
+            if overlaps["different_track"]:
+                return blocked("Overlapping visual tracks require explicit bottom-to-top paint order")
+            video.sort(key=lambda item: (item[0], item[2], item[3]))
+            inv["composition_candidate"] = {"policy": "disjoint-time-order", "track_order_bottom_to_top": None}
+        else:
+            try:
+                paint_order = resolve_visual_track_order(tracks, visual_track_order)
+            except ValueError as exc:
+                return blocked(str(exc))
+            rank = {track: i for i, track in enumerate(paint_order)}
+            video.sort(key=lambda item: (rank[item[2]], item[0], item[3]))
+            inv["composition_candidate"] = {"policy": "explicit-track-order-candidate-not-editor-qualified",
+                                            "track_order_bottom_to_top": paint_order}
+        inv["composition_candidate"]["layer_sources"] = [
+            {"layer_id": f"filmora-clip-{i}", "track_index": track, "clip_index": clip,
+             "timeline_ticks": [begin, end]}
+            for i, (begin, end, track, clip, _) in enumerate(video)]
         if not audio:
             return blocked("Native programme needs at least one pinned PCM audio clip")
         try:
@@ -415,7 +449,7 @@ class FilmoraImporter:
         except (ValueError, OSError, wave.Error, EOFError, ZeroDivisionError) as exc:
             return blocked(f"Neutral audio mix cannot be conformed: {exc}")
         layers = [{"id": f"filmora-clip-{i}", **layer}
-                  for i, (_, _, layer) in enumerate(video)]
+                  for i, (_, _, _, _, layer) in enumerate(video)]
         project = {"schema": "framerudiments.project.v1", "purpose": "visualiser",
                    "width": width, "height": height, "fps": int(fps),
                    "fps_reason": "Original Filmora output grid",

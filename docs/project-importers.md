@@ -163,6 +163,35 @@ Raw half-open overlap diagnostics show 36 and 253 clips overlapping another
 visual track, respectively, with zero same-track overlaps among plain
 visual clips. This motivates qualified track stacking next.
 
+The neutral converter now supports cross-track visual overlap if the
+caller supplies an explicit bottom-to-top paint order for every nonempty
+visual track. Use `--visual-track-order file-reverse`,
+`--visual-track-order file-forward`, or explicit space-separated integer
+track indices. Track order is applied before chronological order within
+each track; same-track overlap still blocks, and no opaque effect or clip
+kind is waived. The import receipt records each native layer's original
+track index, clip index and exact timeline ticks, plus resolved paint order.
+Repeated source UUIDs are pinned once per compile, not rehashed per clip.
+
+The read-only stack audit reports active original layers using exact
+half-open frame sample instants and both file-order hypotheses:
+```sh
+framerudiments-import audit-stack project.wfp --timeline-id 105 --frame 60
+framerudiments-import convert project.wfp --media-map media.json --output native --visual-track-order file-reverse
+```
+The first private project's two actual exported frames at 1s and 3s both
+showed its lower-index cover while ten other visual tracks were active
+in the recorded project metadata.
+At 320x180, the contained cover with black letterbox had mean absolute
+RGB error 2.191 against both reference frames; an underlying active video
+gave 65.915 and 70.677. This is strong reference evidence for reverse
+file-index paint order in those two instants and for the cover's contain
+presentation, not an exact lossless Filmora golden or proof of global
+ordering. The second project's audited late frames include overlapping
+plain video, composite/effect and specialized clip kinds; their ordering
+and effects remain in need of reference evidence. The compiler still requires
+an explicit paint order when cross-track overlap exists.
+
 Native video clips now support source chroma key before animation and
 alpha-aware backdrop blending by reusing the existing effect-graph
 implementations. Tiny synthetic stacked layers verify actual pixels,

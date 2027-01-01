@@ -176,6 +176,61 @@ def visual_overlap_counts(intervals):
         tracks[track] += 1
     return dict(counts)
 
+
+def resolve_visual_track_order(track_indices, requested):
+    """Return explicit bottom-to-top paint order; never infer an editor order."""
+    known = sorted(set(track_indices))
+    if requested == "file-forward":
+        return known
+    if requested == "file-reverse":
+        return list(reversed(known))
+    if (not isinstance(requested, (list, tuple))
+            or any(type(i) is not int for i in requested)
+            or sorted(requested) != known):
+        raise ValueError("Visual track order must list every nonempty visual track exactly once")
+    return list(requested)
+
+
+def stack_evidence(timeline, fps, frame, ticks_per_second):
+    """Exact active clip intervals and two source track-order hypotheses."""
+    if type(frame) is not int or frame < 0 or Fraction(frame, 1) / fps > 43200:
+        raise ValueError("Stack audit frame outside bounded nonnegative timeline")
+    time = Fraction(frame, 1) / fps
+    ticks = time * ticks_per_second
+    rows = []
+    tracks = set()
+    for track_index, track in enumerate(timeline["trackInfos"]):
+        if track.get("trackType") != 1:
+            continue
+        for clip_index, clip in enumerate(track["clipList"]):
+            begin, end = clip.get("tlBegin"), clip.get("tlEnd")
+            if type(begin) is not int or type(end) is not int or not begin <= ticks < end:
+                continue
+            tracks.add(track_index)
+            unit_time = None
+            try:
+                clock = unit_clip_clock(clip, ticks_per_second)
+                unit_time = str(clock.source_time(frame, fps))
+            except (ValueError, KeyError, TypeError, OverflowError):
+                pass
+            try:
+                pip = native_pip_candidate(clip) if "pipBuf" in clip else None
+            except ValueError:
+                pip = None
+            rows.append({"track_index": track_index, "clip_index": clip_index,
+                         "track_tag": track.get("trackTag"), "track_visible": track.get("visible"),
+                         "clip_type": clip.get("type"), "source_uuid": clip.get("sourceUuid"),
+                         "timeline_id": clip.get("timelineId"), "timeline_ticks": [begin, end],
+                         "raw_unit_source_time": unit_time, "named_static_pip_candidate": pip,
+                         "effect_ids": [str(e["id"]) for chain in _effects(clip, 4096) for e in chain["effects"]],
+                         "transition_fields": [key for key in ("preTransition", "postTransition") if key in clip]})
+    indices = sorted(tracks)
+    return {"frame": frame, "fps": str(fps), "time": str(time), "tick_ratio": str(ticks),
+            "active_visual_clips": rows, "active_visual_track_count": len(indices),
+            "same_track_conflict": len(rows) != len(indices),
+            "bottom_to_top_hypotheses": {"file-forward": indices, "file-reverse": indices[::-1]},
+            "status": "raw-active-stack-not-qualified-paint-order"}
+
 def inventory_details(info, document, timelines, summaries, ticks_per_second, limit):
     """Keep the ordered timeline graph, exact clocks, source IDs and feature gaps."""
     fps = Fraction(*info["project_timeline_framerate"])
@@ -286,6 +341,8 @@ def inventory_details(info, document, timelines, summaries, ticks_per_second, li
         visual_overlaps.update(overlaps)
         timeline_rows.append({"id": tid, "type": t.get("type"), "current": tid == current,
                               "visual_overlap_counts": overlaps,
+                              "visual_track_file_order": [i for i, tr in enumerate(t["trackInfos"])
+                                                          if tr.get("trackType") == 1 and tr["clipList"]],
                               "fps": [rate.numerator, rate.denominator], "track_count": len(rows),
                               "clip_count": sum(len(tr["clipList"]) for tr in t["trackInfos"]),
                               "fields": sorted(t), "audio_buses": [

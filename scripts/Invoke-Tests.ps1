@@ -80,8 +80,28 @@ try {
 }
 finally {
     $env:PYTHONPATH = $previousPythonPath
-    if (Test-Path -LiteralPath $tempRoot) {
-        Remove-Item -LiteralPath $tempRoot -Recurse -Force
+    # A network-backed temp directory can briefly report "directory is not
+    # empty" while its final child deletions settle. Retry only this run's
+    # verified, non-reparse-point directory; never sweep the temp parent.
+    for ($attempt = 0; $attempt -lt 4; $attempt++) {
+        if (-not (Test-Path -LiteralPath $tempRoot)) { break }
+        $resolvedParent = (Resolve-Path -LiteralPath $tempParent).ProviderPath.TrimEnd([IO.Path]::DirectorySeparatorChar)
+        $resolvedRoot = (Resolve-Path -LiteralPath $tempRoot).ProviderPath
+        $item = Get-Item -LiteralPath $resolvedRoot -Force
+        if (-not $resolvedRoot.StartsWith($resolvedParent + [IO.Path]::DirectorySeparatorChar,
+                [StringComparison]::OrdinalIgnoreCase) -or
+            (Split-Path -Leaf $resolvedRoot) -ne $runName -or
+            ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Unsafe pytest temp cleanup target: $resolvedRoot"
+        }
+        try {
+            Remove-Item -LiteralPath $resolvedRoot -Recurse -Force -ErrorAction Stop
+        }
+        catch {
+            if (-not (Test-Path -LiteralPath $tempRoot)) { break }
+            if ($attempt -eq 3) { throw }
+            Start-Sleep -Milliseconds (250 * ($attempt + 1))
+        }
     }
     if (Test-Path -LiteralPath $tempRoot) {
         throw "pytest temp cleanup failed: $tempRoot"
