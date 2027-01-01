@@ -80,7 +80,7 @@ def test_exact_registered_panned_child_and_beat_clock_push_pull():
 
         timing = MusicalTiming(BeatClock(bpm=150), 60)
         musical = prepare_detail_following_camera(
-            plan, (w // 2, h // 2), fps=60, timing=timing, handoff_zoom=1.0
+            plan, (w // 2, h // 2), fps=60, timing=timing, handoff_zoom=1.0, recipe_profile="raised-cosine-2beat-v1"
         )
         assert len(musical.frames) == 97
 

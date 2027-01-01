@@ -3,6 +3,7 @@
 import pytest
 
 from framerudiments.eased_fast_zoom import EasedFastDepthCurve, EASED_TWO_BEAT, LEGACY_FAST
+from framerudiments.smooth_fast_pan import PROFILE
 from framerudiments.raster_overscan_zoom import (
     fast_zoom_clock,
     plan_overscan_branch,
@@ -20,7 +21,7 @@ from framerudiments.raster_pan_atlas import Rect
 def test_default_clock_and_sharp_endpoints(bpm, fps, expected):
     timing = MusicalTiming(BeatClock(bpm=bpm), fps)
     clock = fast_zoom_clock(fps=fps, timing=timing)
-    assert clock["recipe_profile"] == EASED_TWO_BEAT
+    assert clock["recipe_profile"] == PROFILE
     assert tuple(clock[k] for k in ("first_frame", "apex_frame", "hold_end_frame", "last_frame")) == expected
     p = plan_overscan_branch(1, Rect(0, 0, 1, 1), (32, 32), 3)
 

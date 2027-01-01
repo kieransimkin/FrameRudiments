@@ -131,11 +131,11 @@ def test_disk_resume_streaming_actual_camera_and_legacy(tmp_path):
     prepare_bounded_integrated_display(plan, paths, pins, ws, **options)
     assert stamps == {p: p.stat().st_mtime_ns for p in ws.iterdir()}
     timing = MusicalTiming(BeatClock(bpm=142), 60)
-    a = c.prepare_fast_camera((w // 2, h // 2), timing=timing)
+    a = c.prepare_fast_camera((w // 2, h // 2), timing=timing, recipe_profile="raised-cosine-2beat-v1")
     assert len(a.frames) == 102 and sum(len(f.samples) for f in a.frames) == 920
     assert a.recipe_profile == "raised-cosine-2beat-v1"
     m = IntegratedFullFieldCompositor(plan, images, handoff_zoom=1.0)
-    q = m.prepare_fast_camera((w // 2, h // 2), timing=timing)
+    q = m.prepare_fast_camera((w // 2, h // 2), timing=timing, recipe_profile="raised-cosine-2beat-v1")
     assert a.manifest() == q.manifest()
     for k in (0, 1, 8, 17, 31, 50, 51, 52, 66, 79, 100, 101):
         with c.frame(a, k, (w, h)) as actual:

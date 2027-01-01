@@ -24,7 +24,8 @@ from PIL import Image
 from .raster_pan_atlas import Rect, RegisteredTile
 from .asset_ipc import ProgressCue, generated_frame_array, start
 from .timeline import half_up
-from .eased_fast_zoom import EASED_TWO_BEAT, LEGACY_FAST, eased_depth_at, eased_curve
+from .eased_fast_zoom import EASED_TWO_BEAT, LEGACY_FAST, EasedFastDepthCurve, eased_depth_at, eased_curve
+from .smooth_fast_pan import PROFILE as SMOOTH_FAST_PAN
 
 PLAN_SCHEMA = "framerudiments.registered-overscan-plan/1"
 CAMERA_SCHEMA = "framerudiments.registered-overscan-camera/1"
@@ -258,9 +259,9 @@ def sample_exposure(frame: int, pose_at: Callable[[float], CameraPose], *, fps: 
             or type(samples_per_interval) is not int or not 2 <= samples_per_interval <= 16
             or any(type(t) is not int or not first_frame <= t <= last_frame for t in wide_turns)):
         raise ValueError("Invalid authored exposure clock or shutter subdivisions.")
-    if recipe_profile not in (None, LEGACY_FAST, EASED_TWO_BEAT):
+    if recipe_profile not in (None, LEGACY_FAST, EASED_TWO_BEAT, SMOOTH_FAST_PAN):
         raise ValueError("Unknown fast zoom recipe profile")
-    if recipe_profile == EASED_TWO_BEAT and frame in (first_frame, last_frame):
+    if recipe_profile in (EASED_TWO_BEAT, SMOOTH_FAST_PAN) and frame in (first_frame, last_frame):
         return ExposureFrame(frame, (ExposureSample(float(frame), 1., pose_at(float(frame)), None),))
     radius = max(1, round(9*fps/60))
     wide_radius = max(1, round(6*fps/60))
@@ -392,11 +393,11 @@ def fast_zoom_clock(*, fps=60, first_frame=0, push_duration=None,
         raise ValueError("Fast zoom start must be nonnegative")
     musical = timing.clock is not None
     if recipe_profile is None:
-        recipe_profile = (EASED_TWO_BEAT if musical and
+        recipe_profile = (SMOOTH_FAST_PAN if musical and
                           all(x is None for x in (push_duration,hold_duration,pull_duration)) else LEGACY_FAST)
-    if recipe_profile not in (EASED_TWO_BEAT, LEGACY_FAST):
+    if recipe_profile not in (EASED_TWO_BEAT, SMOOTH_FAST_PAN, LEGACY_FAST):
         raise ValueError("Unknown fast zoom recipe profile")
-    if recipe_profile == EASED_TWO_BEAT:
+    if recipe_profile in (EASED_TWO_BEAT, SMOOTH_FAST_PAN):
         if not musical and (push_duration is None or pull_duration is None):
             raise ValueError("Eased two-beat default requires known tempo or explicit leg durations")
         leg = {"beats": 2}
@@ -418,7 +419,7 @@ def fast_zoom_clock(*, fps=60, first_frame=0, push_duration=None,
         raise ValueError("Fast zoom legs need at least one frame each")
     clock = {"fps": float(rate), "first_frame": first, "apex_frame": apex,
              "hold_end_frame": hold_end, "last_frame": last}
-    if recipe_profile == EASED_TWO_BEAT:
+    if recipe_profile in (EASED_TWO_BEAT, SMOOTH_FAST_PAN):
         clock["recipe_profile"] = recipe_profile
     return clock
 
@@ -451,8 +452,13 @@ def fast_zoom_pose(plan, clock, t, *, aspect, peak_zoom=None):
     first, apex, hold, last = (clock[k] for k in ("first_frame", "apex_frame", "hold_end_frame", "last_frame"))
     if not first < apex <= hold < last:
         raise ValueError("Invalid fast zoom clock")
-    if clock.get("recipe_profile") == EASED_TWO_BEAT:
-        depth = eased_depth_at(plan, clock, t, peak_zoom)
+    if clock.get("recipe_profile") in (EASED_TWO_BEAT, SMOOTH_FAST_PAN):
+        if clock.get("recipe_profile") == SMOOTH_FAST_PAN:
+            curve = EasedFastDepthCurve(math.log2(peak_zoom/root.zoom), apex-first, clock["fps"])
+            coordinate = t-first if t <= apex else apex-first if t <= hold else (apex-first)*(last-t)/(last-hold)
+            depth = curve.depth(coordinate)
+        else:
+            depth = eased_depth_at(plan, clock, t, peak_zoom)
         fraction = depth/math.log2(peak_zoom/root.zoom)
     elif t <= apex:
         fraction = _fast_travel(t-first, apex-first, clock["fps"])
@@ -462,7 +468,7 @@ def fast_zoom_pose(plan, clock, t, *, aspect, peak_zoom=None):
         fraction = 1-_fast_travel(t-hold, last-hold, clock["fps"])
     # Explicit endpoint values avoid tiny rounding excursions beyond coverage.
     zoom = root.zoom if fraction == 0 else peak_zoom if fraction == 1 else (
-        root.zoom*2**depth if clock.get("recipe_profile") == EASED_TWO_BEAT
+        root.zoom*2**depth if clock.get("recipe_profile") in (EASED_TWO_BEAT, SMOOTH_FAST_PAN)
         else root.zoom*(peak_zoom/root.zoom)**fraction)
     b = root.nominal_bounds
     width = min(b.width, b.height*aspect)*(root.zoom/zoom)
@@ -603,7 +609,7 @@ class OverscanCompositor:
         if len(frame.samples) == 1:
             s = frame.samples[0]
             return self.draw(s.pose.view, size, s.pose.zoom)
-        linear = proof.recipe_profile == EASED_TWO_BEAT
+        linear = proof.recipe_profile in (EASED_TWO_BEAT, SMOOTH_FAST_PAN)
         energy = None
         for s in frame.samples:
             pixels = self.draw(s.pose.view, size, s.pose.zoom)
@@ -654,7 +660,7 @@ def main(argv=None):
         first.add_argument(f"--start-{unit}")
     fast.add_argument("--bpm", type=float, help="Explicit justified BPM; musical defaults when supplied")
     fast.add_argument("--peak-zoom", type=float)
-    fast.add_argument("--recipe-profile", choices=(EASED_TWO_BEAT, LEGACY_FAST))
+    fast.add_argument("--recipe-profile", choices=(EASED_TWO_BEAT, SMOOTH_FAST_PAN, LEGACY_FAST))
     for stage in ("push", "hold", "pull"):
         group = fast.add_mutually_exclusive_group()
         for unit in ("beats", "ticks", "pips", "frames", "seconds"):
@@ -689,8 +695,13 @@ def main(argv=None):
             result = {"geometry": p.manifest(), "clock": clock, "output_size": [w,h],
                       "composite_size": [w*FAST_SUPERSAMPLE,h*FAST_SUPERSAMPLE],
                       "supersample": FAST_SUPERSAMPLE, "proof": proof.manifest()}
-            if clock.get("recipe_profile") == EASED_TWO_BEAT:
-                result["recipe"] = eased_curve(p,clock,args.peak_zoom or p.depths[-1].zoom).manifest()
+            if clock.get("recipe_profile") in (EASED_TWO_BEAT, SMOOTH_FAST_PAN):
+                if clock["recipe_profile"] == SMOOTH_FAST_PAN:
+                    from .smooth_fast_pan import SmoothFastPanCamera
+                    result["recipe"] = SmoothFastPanCamera(p, clock, aspect=w/h,
+                                                          peak_zoom=args.peak_zoom).manifest()
+                else:
+                    result["recipe"] = eased_curve(p,clock,args.peak_zoom or p.depths[-1].zoom).manifest()
         else:
             data = _read_camera(args.camera_manifest)
             if data.get("schema") != CAMERA_SCHEMA:

@@ -20,10 +20,12 @@ from .integrated_full_field import (
     _anchor,
     _declared_box,
     _field_target_anchor,
+    _registered_parent_box,
     _uses_registered_targets,
 )
 from .raster_overscan_zoom import _covers, _same_rect, _size, prove_coverage
 from .eased_fast_zoom import EASED_TWO_BEAT
+from .smooth_fast_pan import PROFILE as SMOOTH_FAST_PAN
 
 STRIPE = 32
 
@@ -285,6 +287,10 @@ def _sha64(value):
 
 
 def _verify_dyadic(plan):
+    from .detail_following_zoom import SweptPannedOverscanPlan
+    swept = isinstance(plan, SweptPannedOverscanPlan)
+    if swept:
+        req(_sha64(plan.sweep_receipt_sha256), "Exact camera-first sweep receipt required")
     root = plan.depths[0]
     w, h = root.output_size
     req(
@@ -296,8 +302,8 @@ def _verify_dyadic(plan):
         req(
             d.ordinal == i
             and d.zoom == p.zoom * 2
-            and d.output_size == (2 * w, 2 * h)
-            and _same_rect(d.full_bounds, p.nominal_bounds),
+            and (swept or (d.output_size == (2 * w, 2 * h)
+                          and _same_rect(d.full_bounds, p.nominal_bounds))),
             "Require actual registered dyadic full field",
         )
         req(
@@ -307,7 +313,7 @@ def _verify_dyadic(plan):
             "Exact actual integer nominal crop required",
         )
         _declared_box(d.full_bounds, d.nominal_bounds, d.output_size, d.nominal_crop)
-        _declared_box(p.full_bounds, d.full_bounds, p.output_size, p.nominal_crop)
+        _declared_box(p.full_bounds, d.full_bounds, p.output_size, _registered_parent_box(plan, i))
     return w, h
 
 
@@ -417,7 +423,7 @@ def prepare_bounded_integrated_display(
                 own_anchor = _field_target_anchor(d) if registered else _anchor(d.full_bounds, world)
                 try:
                     return forward(
-                        parent, im, previous.nominal_crop, d.nominal_crop, out, stripe, guard, own_anchor
+                        parent, im, _registered_parent_box(plan, i), d.nominal_crop, out, stripe, guard, own_anchor
                     )
                 finally:
                     del parent
@@ -443,7 +449,7 @@ def prepare_bounded_integrated_display(
             parent = rawmap(forward_paths[i], size)
             child = rawmap(final_paths[i + 1], plan.depths[i + 1].output_size)
             try:
-                return backward(parent, child, d.nominal_crop, out, stripe, guard)
+                return backward(parent, child, _registered_parent_box(plan, i+1), out, stripe, guard)
             finally:
                 del parent, child
 
@@ -564,7 +570,7 @@ class BoundedIntegratedDisplay:
             )
         maps = {i: rawmap(self.display[i][0], self.plan.depths[i].output_size) for i in needed}
         out = np.empty((h, w, 3), np.uint8)
-        linear = getattr(proof, "recipe_profile", None) == EASED_TWO_BEAT
+        linear = getattr(proof, "recipe_profile", None) in (EASED_TWO_BEAT, SMOOTH_FAST_PAN)
         try:
             for y0 in range(0, h, self.stripe):
                 if y0 % (self.stripe * 16) == 0:
