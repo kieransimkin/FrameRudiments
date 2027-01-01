@@ -15,7 +15,7 @@ from .hue_curves import HueCurves
 from .sharpen import validate_sharpen
 from .color_wheels import validate_color_wheels
 from .zone_grade import validate_zone_grade
-from .clip_optics import validate_clip_optics, apply_clip_optics
+from .clip_optics import ClipOpticalStack, apply_clip_optics
 from .effects import alpha_scaled, transformed_bounds
 from .transforms import MAX_TRANSFORM_PIXELS
 
@@ -70,7 +70,9 @@ class StillImageClipLayer:
         self.source_sharpen = validate_sharpen(cfg["source_sharpen"]) if "source_sharpen" in cfg else None
         self.source_wheels = validate_color_wheels(cfg["color_wheels"]) if "color_wheels" in cfg else None
         self.source_zone_grade = validate_zone_grade(cfg["zone_grade"]) if "zone_grade" in cfg else None
-        self.clip_optics = validate_clip_optics(cfg.get("clip_optics", []), (project.width,project.height))
+        self.optical_stack = ClipOpticalStack(cfg.get("clip_optics", []), (project.width,project.height))
+        self.clip_optics = self.optical_stack.config
+        self._last_optics = None
         self.source_key = validate_source_key(cfg["chroma_key"], self.size) if "chroma_key" in cfg else None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -154,7 +156,7 @@ class StillImageClipLayer:
             if image is not None:
                 image.close()
                 setattr(self, name, None)
-        self._placement = self._origin = self.bounds = self._last_color = None
+        self._placement = self._origin = self.bounds = self._last_color = self._last_optics = None
 
     def _sample(self, placement, source):
         canvas = (self.project.width, self.project.height)
@@ -195,19 +197,21 @@ class StillImageClipLayer:
         if self.color_animation:
             color_time = self.color_animation.sample_time(self.clock, time, ctx)
             color = self.color_animation.sample(color, color_time)
-        if placement != self._placement or color != self._last_color:
+        effects, effect_times = self.optical_stack.sample(self.clock,time,ctx)
+        if placement != self._placement or color != self._last_color or effects != self._last_optics:
             if self.color_animation:
                 with prepare_source_color(self._source,None,color,self.source_curves,self.source_hue_curves,self.source_sharpen,self.source_wheels,self.source_zone_grade) as corrected:
                     sampled = self._sample(placement, corrected)
             else:
                 sampled = self._sample(placement, self._source)
-            sampled = apply_clip_optics(sampled, (self.project.width,self.project.height), self.clip_optics)
+            sampled = apply_clip_optics(sampled, (self.project.width,self.project.height), effects)
             if self._tile is not None:
                 self._tile.close()
             self._tile, self._origin = sampled if sampled is not None else (None, None)
             self.bounds = transformed_bounds(self._tile, *self._origin) if self._tile is not None else None
             self._placement = placement
             self._last_color = color
+            self._last_optics = effects
         if self._tile is not None:
             image.alpha_composite(self._tile, self._origin)
         self.frame_report = {"source_time": str(time), "source_frame": 0, "geometry": placement.document(),
@@ -220,6 +224,7 @@ class StillImageClipLayer:
                          "source_color_wheels": self.source_wheels,
                          "source_zone_grade": self.source_zone_grade,
                          "clip_optics": self.clip_optics,
+                         "sampled_clip_optics": effects, "clip_optics_times": effect_times,
                          "source_hue_curves": self.source_hue_curves.config if self.source_hue_curves else None,
                              "canvas_fill": self.cfg.get("canvas_fill"),
                              "source_alpha": self.source_alpha}

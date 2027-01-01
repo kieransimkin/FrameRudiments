@@ -944,8 +944,13 @@ placement run first; the placed tile is expanded to an isolated transparent
 programme canvas, then the ordered optical effects run before compositing
 against lower tracks. No neighbouring track pixels are sampled by the clip.
 The output is cached with the existing source/placement/colour identity.
-Static modes are validated explicitly; animated optical configurations
-require a future exact sampled clock and are not silently frozen.
+Time-independent modes are validated explicitly. Each stage may have an
+optional animation object with clock clip/source/timeline/beat and exact
+channels keyed by native numeric optic_* controls. Exact rational linear,
+hold, smoothstep and Hermite envelopes are compiled once and sampled at
+output time; the sampled settings participate in cached layer identity.
+Signed hue_shift uses optic_hue_turns (-1..1), rotating the native HSV hue.
+Intrinsic time-dependent operators still require an explicit implementation.
 `optic: "channel_offset"` adds separate signed horizontal red, green,
 and blue offsets as fractions of canvas width (-1..1), with premultiplied
 bilinear resampling, transparent border and maximum shifted alpha.

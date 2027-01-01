@@ -1,27 +1,58 @@
 """Ordered post-placement static optical effects shared by native clips."""
+from copy import deepcopy
 from PIL import Image
+from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time
 
 from . import optics
 from .transforms import MAX_TRANSFORM_PIXELS
 
-# These are time-independent native modes. Animated optical effects require
-# an explicit clock and sampled cache identity, rather than freezing at t=0.
-STATIC_MODES = {"hue","rgb_split","channel_offset","highlight","halation","zoom_blur",
+# Only intrinsically time-independent operators may be animated through exact sampled controls.
+STATIC_MODES = {"hue","hue_shift","rgb_split","channel_offset","highlight","halation","zoom_blur",
                 "spin_blur","directional","drawing_blur","mini_zoom","color_correction",
                 "tone_curves","hue_curves","color_wheels","zone_grade","sharpen"}
 
 
-def validate_clip_optics(config, canvas):
-    if not isinstance(config,list) or len(config)>16:
-        raise ValueError("Clip optics require at most 16 ordered static effects")
-    if config and canvas[0]*canvas[1]>MAX_TRANSFORM_PIXELS:
-        raise ValueError("Clip optics exceed bounded canvas size")
-    for stage in config:
-        if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES
-                or set(stage)-optics.FIELDS or stage.get("optic_keys") or stage.get("optic_easing")):
-            raise ValueError("Clip optics require a static supported optical mode")
-        optics.validate(stage,1)
-    return config.copy()
+class ClipOpticalStack:
+    """Compile exact clip/source/timeline/beat curves once, sample before cache lookup."""
+
+    def __init__(self,config,canvas):
+        if not isinstance(config,list) or len(config)>16:
+            raise ValueError("Clip optics require at most 16 ordered effects")
+        if config and canvas[0]*canvas[1]>MAX_TRANSFORM_PIXELS:
+            raise ValueError("Clip optics exceed bounded canvas size")
+        self.config=deepcopy(config)
+        self.stages=[]
+        for stage in self.config:
+            if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES
+                    or set(stage)-optics.FIELDS-{"animation"} or stage.get("optic_keys") or stage.get("optic_easing")):
+                raise ValueError("Clip optics require a static supported optical mode and explicit animation clock")
+            base={k:v for k,v in stage.items() if k!="animation"}
+            optics.validate(base,1)
+            animation=stage.get("animation")
+            clock=None
+            curves={}
+            if animation is not None:
+                if (not isinstance(animation,dict) or set(animation)!={"clock","channels"}
+                        or animation["clock"] not in CLIP_CLOCKS or not isinstance(animation["channels"],dict)
+                        or not animation["channels"] or set(animation["channels"])-(optics.targets(base["optic"])-{"opacity"})):
+                    raise ValueError("Unknown clip optical animation channels or clock")
+                clock=animation["clock"]
+                for name,spec in animation["channels"].items():
+                    low,high=optics.BOUNDS[name[6:]]
+                    curves[name]=ExactEnvelope.from_spec(spec,minimum=low,maximum=high)
+            self.stages.append((base,clock,curves))
+
+    def sample(self,clip_clock,source_time,ctx):
+        result,times=[],[]
+        for base,clock,curves in self.stages:
+            time=clip_animation_time(clock,clip_clock,source_time,ctx) if clock else None
+            result.append({**base,**{k:float(curve.sample(time)) for k,curve in curves.items()}})
+            times.append(str(time) if time is not None else None)
+        return result,times
+
+
+def validate_clip_optics(config,canvas):
+    return ClipOpticalStack(config,canvas).config
 
 
 def apply_clip_optics(sampled, canvas, stages):

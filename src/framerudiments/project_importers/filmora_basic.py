@@ -197,14 +197,14 @@ def default_basic_candidate(clip, *, transform_profile=None, canvas=None, chroma
                 else:
                     raise ValueError("Unmapped Color effect or unsupported Color-chain order")
         elif index > 0 and name == "Effect" and effects_profile is not None and chain["effectList"] != []:
-            from .filmora_effects import PROFILE as EFFECTS_PROFILE, effect_candidate
+            from .filmora_effects import PROFILES as EFFECTS_PROFILES, effect_candidate
             from ..clip_optics import validate_clip_optics
             effects=chain["effectList"]
-            if effects_profile!=EFFECTS_PROFILE or not isinstance(effects,list) or not 1<=len(effects)<=16:
+            if effects_profile not in EFFECTS_PROFILES or not isinstance(effects,list) or not 1<=len(effects)<=16:
                 raise ValueError("Unknown visual effect candidate or chain length")
             if any(ch["name"] in ("Color","BasicFollow") and ch["effectList"] for ch in chains[index+1:]):
                 raise ValueError("Unsupported post-placement effect ordering")
-            clip_effects=[effect_candidate(effect,canvas) for effect in effects]
+            clip_effects=[effect_candidate(effect,canvas,profile=effects_profile) for effect in effects]
             validate_clip_optics([e["native"] for e in clip_effects if e["native"] is not None],canvas)
         elif index > 0 and name in {"Effect", "Color", "BasicFollow", "Mask", "_wes_hold_effectchain_"}:
             if chain["effectList"] != []:

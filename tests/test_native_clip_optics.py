@@ -38,3 +38,31 @@ def test_static_stack_applies_after_placement_and_expands_bounds():
 def test_reject_dynamic_invalid_or_excessive_stack(stages):
     with pytest.raises(ValueError):
         validate_clip_optics(stages,(32,32))
+
+
+
+@pytest.mark.parametrize("clock,start,end", [("clip","0","2"),("source","3600","3602"),
+                                               ("timeline","10","12"),("beat","4","6")])
+def test_exact_optical_clock_sampling(clock,start,end):
+    from fractions import Fraction
+    from types import SimpleNamespace
+    from framerudiments.clip_optics import ClipOpticalStack
+    from framerudiments.video_clip import ClipClock
+    stack=ClipOpticalStack([{"optic":"hue_shift","optic_hue_turns":0,
+        "animation":{"clock":clock,"channels":{"optic_hue_turns":{"keys":[
+            {"time":start,"value":"-1"},{"time":end,"value":"1"}]}}}}],(32,32))
+    clock_spec=ClipClock(1,10,12,3600,3602)
+    sampled,times=stack.sample(clock_spec,Fraction(3601),SimpleNamespace(beat=5))
+    assert sampled[0]["optic_hue_turns"]==0
+    assert times==[str(int(start)+1)]
+    assert "animation" not in sampled[0]
+
+
+def test_invalid_curve_channel_and_hull():
+    from framerudiments.clip_optics import ClipOpticalStack
+    for channel,keys in [("optic_angle",[{"time":"0","value":"0"}]),
+        ("optic_hue_turns",[{"time":"0","value":"0","ease":"hermite","out_tangent":"10"},
+                            {"time":"1","value":"1","in_tangent":"0"}])]:
+        with pytest.raises(ValueError):
+            ClipOpticalStack([{"optic":"hue_shift","animation":{"clock":"source","channels":{
+                  channel:{"keys":keys}}}}],(32,32))

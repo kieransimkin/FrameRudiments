@@ -48,8 +48,8 @@ def main(argv=None):
             from .filmora_sharpen import PROFILE as SHARP_PROFILE
             from .filmora_wheels import PROFILE as WHEEL_PROFILE
             from .filmora_hdr import PROFILE as HDR_PROFILE
-            from .filmora_effects import PROFILE as EFFECTS_PROFILE
-            cmd.add_argument("--effects-profile", choices=(EFFECTS_PROFILE,),
+            from .filmora_effects import PROFILES as EFFECTS_PROFILES
+            cmd.add_argument("--effects-profile", choices=EFFECTS_PROFILES,
                              help="Explicit ordered post-placement static optical effect candidate")
             cmd.add_argument("--hdr-profile", choices=(HDR_PROFILE,),
                              help="Explicit SDR log-luminance zone grading candidate")
