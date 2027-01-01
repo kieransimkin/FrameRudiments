@@ -16,6 +16,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
+    catalog=commands.add_parser("audit-filmora-catalog",help="Inventory the installed Filmora resources and existing native comparisons")
+    catalog.add_argument("--install-root",required=True,type=Path)
+    catalog.add_argument("--profile-root",required=True,type=Path)
+    catalog.add_argument("--output",required=True,type=Path)
+    preview=commands.add_parser("filmora-catalog-graph",help="Build an ordinary native EffectGraph for a catalogue comparison")
+    preview.add_argument("catalog",type=Path)
+    preview.add_argument("--entry",required=True)
+    preview.add_argument("--progress",type=float,default=.5)
     decoded = commands.add_parser("prepare-audio-source")
     decoded.add_argument("source",type=Path)
     decoded.add_argument("--output",required=True,type=Path)
@@ -138,6 +146,18 @@ def main(argv=None):
     try:
         if args.command == "list":
             result = {name: list(adapter.extensions) for name, adapter in registry().items()}
+        elif args.command == "audit-filmora-catalog":
+            from .filmora_catalog import scan_installed_catalog, annotate_native_comparisons
+            inventory=annotate_native_comparisons(scan_installed_catalog(args.install_root,args.profile_root))
+            with args.output.open("x",encoding="utf-8") as stream:
+                json.dump(inventory,stream,ensure_ascii=False,indent=2,allow_nan=False)
+                stream.write("\n")
+            result={k:v for k,v in inventory.items() if k!="entries"}
+            result["entries"]=len(inventory["entries"])
+            result["output"]=str(args.output)
+        elif args.command == "filmora-catalog-graph":
+            from .filmora_catalog import catalog_preview_graph
+            result=catalog_preview_graph(read_json(args.catalog),args.entry,args.progress)
         elif args.command == "prepare-audio-source":
             from ..audio_decode import prepare_decoded_audio
             receipt,path=prepare_decoded_audio(args.source,args.output,stream_index=args.stream_index,

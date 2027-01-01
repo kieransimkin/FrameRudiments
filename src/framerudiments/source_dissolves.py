@@ -5,10 +5,12 @@ from PIL import Image
 
 from .effect_graph_transitions import render_transition, blend_transition_weight
 from .pinned_overlay import validated_single
+from .optics import JOINS
+from .effect_graph_transition_geometry import GEOMETRIC_STYLES
 
 SOURCE_TRANSITION_STYLES={"dissolve","rgb_spin","spin_zoom","phantom_in","colour_distance","cross_zoom",
     "soft_dissolve","rise_dissolve","blur_dissolve","dispersion","shockwave",
-    "glass_pan","exposure_zoom","petal","star_iris","dip_black","push_pull","fast_blur_zoom","signal_crack","pinned_mask","coverage_morph","structure_morph","structure_handoff","scene_morph_step","edge_mesh_morph","edge_mesh_strong_morph","sfx_rgb_glitch"}
+    "glass_pan","exposure_zoom","petal","star_iris","dip_black","push_pull","fast_blur_zoom","signal_crack","pinned_mask","coverage_morph","structure_morph","structure_handoff","scene_morph_step","edge_mesh_morph","edge_mesh_strong_morph","sfx_rgb_glitch","wipe","radial"} | JOINS | GEOMETRIC_STYLES
 
 
 class SourceDissolves:
