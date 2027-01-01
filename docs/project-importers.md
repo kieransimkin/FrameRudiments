@@ -158,7 +158,10 @@ claimed. Newly authored music-synced animation can use the native beat clock.
 
 A narrow **named static video PIP candidate** accepts the observed Bilinear
 simple-PIP payload, explicit enabled status, a recognized named blend and
-static percent opacity, with no unknown fields or opacity keyframes. The
+static percent opacity, with no unknown fields or opacity keyframes. Lost Girls also
+contains eight v3 scalar opacity containers with an empty keyframe set and
+the exact empty MD5. These retain the authored 97% static opacity, not an
+animation; any nonempty, malformed or unrecognized container remains blocked. The
 native blend catalogue is reused (including Darken, Linear Dodge, Color
 Dodge, Lighten, Multiply, Soft Light and others); numeric blend enums are
 not mapped without evidence. All 339 plain visual clips in the two private
@@ -1117,3 +1120,8 @@ The actual Lost Girls local asset audit found the two original installed LUT fil
 Only the observed paired zero bytes for userdata keys 13003/13008 and ASCII selector codes 0, 2, 3 for key 30315 are retained as comparison metadata. All other unrecognized or nonzero values still block, and independent active transform/color/effects controls must also map. The original `dropShadow` selector and active shadow processing are not silently accepted.
 
 The original WFP contains two v5 IVOS static luma masks. The bounded decoder validates the exact archive-local `%Anonymous_dir%/Anon/Extra/<32hex>.ivos` member, unique ZIP entry, file header/UUID, dimensions, stride, compressed length and footer; it decodes the original alpha bytes in memory and hashes both payload and cropped alpha without writing an extracted file. On Lost Girls, the original active 1024×1024 bitmap matches its 1024×1024 still, and the disabled mask's 2011×3244 extent uses a 2048-byte row stride. Two explicit disabled Flashing Border cutout occurrences validate both the disabled segmentation and preset flags plus the original stored mask; their data is retained as evidence but never applied. The active Neon Border case remains blocked pending native source-mask and preset comparison, not silently omitted. In total, 34 of 37 source visual clip metadata records now validate; two have a drop-shadow selector and one is the active cutout. The actual full compiler advances to `Unmapped PIP settings, algorithm or opacity animation`. Synthetic tests verify exact byte order, stride, hash, rejection of malformed members, disabled-only behavior and existing metadata regressions.
+
+An observed paired audio track with no clips and explicit mute may retain the
+exact eight-byte all-zero track userdata key 19. Its vendor semantics are
+not inferred; nonzero values, audible tracks or populated tracks with this
+field remain blocked.

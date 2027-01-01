@@ -611,7 +611,7 @@ def test_named_static_filmora_pip_candidate(tmp_path, blend, expected):
             dst.writestr(name, raw)
     plan = importer_for(new).compile(new, media)
     if expected is None:
-        assert plan.project is None and "PIP candidate blocked" in plan.blockers[0]
+        assert plan.project is None and "Unqualified numeric or unknown PIP blend token" in plan.blockers[0]
     else:
         assert not plan.blockers
         assert plan.project["layers"][0]["blend_mode"] == expected
@@ -632,6 +632,42 @@ def test_pip_animated_unknown_and_malformed_payloads_block():
         "blend_mode": "darken", "opacity": 1}
     with pytest.raises(ValueError, match="buffer size"):
         native_pip_candidate({"pipBuf": payload, "pipBufSize": len(payload) + 2})
+
+
+def test_empty_muted_paired_audio_track_zero_userdata():
+    from framerudiments.project_importers.filmora_project import track_candidate
+
+    bus = "11111111-2222-4333-8444-555555555555"
+    track = {"busUuids": [bus], "mute": True, "trackTag": 10, "trackType": 2,
+             "userData": [{"data": "AAAAAAAAAAA=", "key": 19, "size": 8},
+                          {"data": "CwAAAA==", "key": 20, "size": 4}],
+             "uuid": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "clipList": []}
+    assert track_candidate(track, 10, bus, paired_visual=True)["mute"] is True
+    for changed in (dict(track, mute=False), dict(track, clipList=[{}]),
+                    dict(track, userData=[dict(track["userData"][0], data="AQAAAAAAAAA="),
+                                          track["userData"][1]])):
+        with pytest.raises(ValueError, match="Unmapped track userdata keys"):
+            track_candidate(changed, 10, bus, paired_visual=True)
+    with pytest.raises(ValueError, match="Unmapped track userdata keys"):
+        track_candidate(track, 10, bus)
+
+
+def test_pip_exact_empty_v3_opacity_container():
+    from framerudiments.project_importers.filmora_metadata import native_pip_candidate
+
+    base = {"Algorithm": "Bilinear", "BlendMode": "Linear Dodge", "BlenderName": "video/blender/simple-pip",
+            "Enable": True, "Opacity": 97}
+    empty = {"Version": 3, "ParameterType": 0, "keyframeSets": [],
+             "MD5": "d41d8cd98f00b204e9800998ecf8427e"}
+    def candidate(keys):
+        payload = json.dumps(dict(base, OpacityKeyFrame=json.dumps(keys)))
+        return native_pip_candidate({"pipBuf": payload, "pipBufSize": len(payload)+1})
+    assert candidate(empty) == {"blend_mode": "linear_dodge", "opacity": .97}
+    for invalid in (dict(empty, Version=3.0), dict(empty, ParameterType=False),
+                    dict(empty, keyframeSets=[{}]), dict(empty, MD5="bad"),
+                    dict(empty, unknown=True), dict(empty, keyframeSets=None)):
+        with pytest.raises(ValueError, match="Unmapped PIP"):
+            candidate(invalid)
 
 
 def test_native_video_source_key_blend_and_animation(tmp_path, monkeypatch):
@@ -900,7 +936,9 @@ def test_still_cli_explicit_fit_and_named_static_pip(tmp_path, capsys):
     original, media = still_fixture(tmp_path)
     source = tmp_path / "still-pip.wfp"
     pip = json.dumps({"Algorithm": "Bilinear", "BlendMode": "Darken", "BlenderName": "video/blender/simple-pip",
-                      "Enable": True, "Opacity": 75})
+                      "Enable": True, "Opacity": 75, "OpacityKeyFrame": json.dumps({
+                          "Version": 3, "ParameterType": 0, "keyframeSets": [],
+                          "MD5": "d41d8cd98f00b204e9800998ecf8427e"})})
     with ZipFile(original) as src, ZipFile(source, "w") as dst:
         for name in src.namelist():
             raw = src.read(name)

@@ -154,6 +154,11 @@ def track_candidate(track, track_index, bus_uid, *, paired_visual=False):
     else:
         if paired_visual:
             expected[20] = {track_index + 1}
+            # Exact Lost Girls empty, muted paired track. Do not infer the
+            # vendor meaning of key 19 or admit it on an audible track.
+            if (track.get("mute") is True and track.get("clipList") == []
+                    and data.get(19) == b"\0" * 8):
+                data.pop(19)
     if (not ({12000, 20} & set(data)) or set(data) - set(expected)
             or kind == 1 and 12000 not in data):
         raise ValueError("Unmapped track userdata keys")
