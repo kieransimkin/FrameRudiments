@@ -509,7 +509,9 @@ def _named(name):
     return curves
 
 
-def _mapped_curve(curve, unit, duration, source_duration, factor, shift, start, name):
+def _mapped_curve(
+    curve, unit, duration, source_duration, factor, shift, start, name, *, trim_scene_tail=False
+):
     keys = curve.get("keyframeSets")
     if not isinstance(keys, list) or not 1 <= len(keys) <= 128:
         raise ValueError("Invalid motion curve")
@@ -543,9 +545,27 @@ def _mapped_curve(curve, unit, duration, source_duration, factor, shift, start, 
             raise ValueError("Unknown motion interpolation token")
         tokens.add(k["Interpolation"])
         t = number_token(k["_time"], "motion time") * unit
+        raw_value = number_token(k["_value"], name)
+        if t > source_duration and trim_scene_tail and i == len(keys) - 1 and i:
+            # Some installed loop descriptors end just inside the last
+            # authored interval. Evaluate that interval at the declared
+            # outpoint rather than stretching it or snapping to its last key.
+            prior = keys[i - 1]
+            previous_time = number_token(prior["_time"], "motion time") * unit
+            if not (
+                0 <= previous_time < source_duration < t
+                and t - source_duration <= Fraction(1, 10)
+                and result[-1].get("ease") == "linear"
+            ):
+                raise ValueError("Unknown scene motion tail interpolation")
+            previous_value = number_token(prior["_value"], name)
+            raw_value = previous_value + (raw_value - previous_value) * (source_duration - previous_time) / (
+                t - previous_time
+            )
+            t = source_duration
         if not 0 <= t <= source_duration:
             raise ValueError("Motion key outside template clock")
-        value = number_token(k["_value"], name) * factor + shift
+        value = raw_value * factor + shift
         if name.startswith("Scale_"):
             if value < 0:
                 raise ValueError("Negative scale is not a native collapse")
@@ -700,7 +720,7 @@ def motion_plan(
                             + number_token(k["_time"], "motion time") * unit * duration / source_duration
                         )
             result, tokens[name] = _mapped_curve(
-                raw, unit, duration, source_duration, factor, shift, start, name
+                raw, unit, duration, source_duration, factor, shift, start, name, trim_scene_tail=scene
             )
         channels[CHANNELS[name]] = result
     # Native geometry bounds exclude a singular matrix. A zero vendor scale

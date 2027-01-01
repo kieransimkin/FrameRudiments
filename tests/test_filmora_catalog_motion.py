@@ -159,3 +159,15 @@ def test_shader_motion_comparisons_reuse_native_optics():
             with EffectGraph(catalog_preview_graph(report,"motion",progress)).render({"a":image}) as out:
                 assert out.size==image.size
                 assert (out.tobytes()==image.tobytes())==(progress==1)
+
+
+def test_scene_tail_samples_own_declared_outpoint():
+    from framerudiments.project_importers.filmora_catalog_motion import _mapped_curve
+    cv=legacy(key(0,0,1),key(2,100,1))
+    cv["MD5"]="0"*32
+    spec,_=_mapped_curve(cv,Fraction(1),Fraction(4),Fraction(199,100),
+                         Fraction(1,100),Fraction(0),Fraction(0),"Opacity",trim_scene_tail=True)
+    assert spec["keys"][-1]=={"time":"4","value":"199/200"}
+    with pytest.raises(ValueError,match="outside template"):
+        _mapped_curve(cv,Fraction(1),Fraction(4),Fraction(199,100),
+                      Fraction(1,100),Fraction(0),Fraction(0),"Opacity")
