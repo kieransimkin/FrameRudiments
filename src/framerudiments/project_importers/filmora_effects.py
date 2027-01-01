@@ -24,6 +24,8 @@ GLOW_ID="25E4478A-C617-4c60-B95A-F378D2923E17"
 HALATION_ID="7F4D5B7E-E11E-428E-BF51-2945B49C695E"
 SHINE_ID="18627CF6-C351-428C-9086-AED900E8B8AC"
 MOTION_BLUR_ID="6B22A29D-97F8-45FB-8CF2-BD15F4BB4582"
+UNDERGROUND_PRISM_ID="BEDB35AF-E8AE-4741-89C5-7C1D845C19C1"
+CHROMATIC_ZOOM_ID="3A78057A-3398-474F-A29D-827428A37C06"
 MILD_SHAKE_ID="B84A6B57-861A-4931-815D-4B52E1C5CA23"
 CHAOS_SHAKE_ID="B84A6B57-861A-4931-815D-4B52E1C5DC47"
 RAINBOW_ID="B8418684-23EF-4e0d-94C4-6F5F3FA62666"
@@ -143,6 +145,8 @@ IDENTITIES={HUE_ID:("HueShift",38919,"Hue_Shift"),RGB_ID:("RGB Split",1872806,"R
             HALATION_ID:("Halation",34845674,"Halation"),
             SHINE_ID:("Shine Flare 01",59302070,"Shine_Flare_1"),
             MOTION_BLUR_ID:("Motion Blur",1849514,"Motion_Blur"),
+            UNDERGROUND_PRISM_ID:("Underground Prism",1873338,"Underground_Prism_870106"),
+            CHROMATIC_ZOOM_ID:("Chromatic_Zoom",1300092,"4_Chromatic_Zoom"),
             TV_WALL_ID:("TVWall",111665,"TVwall"),
             AUTO_ENHANCE_ID:("AutoEnhance",39004,"Auto_Enhance"),
             PHASE_BLUR_ID:("Blur",38876,"Blur"),
@@ -271,7 +275,7 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
     elif (profile in ASSET_PROFILES and effect["id"] in ASSET_EFFECTS) or (profile==REACTIVE_PROFILE and effect["id"] in REACTIVE_EFFECTS):
         if not isinstance(info,dict):
             raise ValueError("Unknown pinned asset resource metadata")
-    elif effect["id"] in (ROTATE_BLUR_ID,CLONE_ID,*SUBJECT_OUTLINES) and profile in ANIMATED_PROFILES:
+    elif effect["id"] in (ROTATE_BLUR_ID,CLONE_ID,CHROMATIC_ZOOM_ID,*SUBJECT_OUTLINES) and profile in ANIMATED_PROFILES:
         if not isinstance(info,dict):
             raise ValueError("Unknown rotate blur or clone resource")
     elif (not isinstance(info,dict) or set(info)-RESOURCE_FIELDS-({"resourceState"} if effect["id"]==PHASE_BLUR_ID and profile in ANIMATED_PROFILES else set())
@@ -580,6 +584,31 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         value("zoom",3,0,10)
         value("downsampleRatio",5,1,16)
         return {**candidate,"native":None,"comparison":"explicit-zero-alpha-clone-comparison"}
+    elif eid in (UNDERGROUND_PRISM_ID,CHROMATIC_ZOOM_ID) and profile in ANIMATED_PROFILES:
+        prism=eid==UNDERGROUND_PRISM_ID
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":1 if prism else 0,
+                  "source":5 if prism else 1,"res_sub_type":0,"res_type":3 if prism else 4,
+                  "smart_res_relative_path":"","related_slug":"","name":name,"resourceRate":6 if prism else -1,"user_string":{}}
+        marker,label=(b"{C8A3A8E1-E36C-42b2-90EB-4AD05ECC774D}",b"Underground Prism") if prism else (
+            b"{2F5E6F85-ABF1-49c0-A023-4519A6DA2F02}",b"Chromatic Zoom")
+        expected_fields={3,7,12,50,130} if prism else {3,7,12,50}
+        if (set(data)!=expected_fields or _digest(info)!=_digest(expected)
+                or data[3]!=marker.ljust(64,b"\0") or data[50]!=label):
+            raise ValueError("Unknown Underground Prism/Chromatic Zoom resource metadata")
+        # Reuse the prism/zoom graph operations. Vendor kernels and physical
+        # parameter units are unverified; the authored clock and normalized
+        # installed parameter bounds are preserved exactly.
+        specs={"Strength":("optic_amount",3,0,100,100),"Range":("optic_spread",3,0,100,100),
+               "Size":("optic_size",3,0,100,100),"Blur":("optic_softness",3,0,100,100)} if prism else {
+               "alpha":("optic_mix",5,0,100,100),"offset":("optic_spread",3,1,15,15),
+               "amplitude":("optic_amount",3,0,5,5)}
+        if set(values)!=set(specs):
+            raise ValueError("Unknown prism/zoom authored controls")
+        native={"optic":"prism" if prism else "chromatic_zoom"}
+        for k,(channel,kind,lo,hi,denominator) in specs.items():
+            native[channel]=value(k,kind,lo,hi)/denominator
+            bindings[k]=(channel,kind,Fraction(1,denominator))
+        candidate["comparison"]="native-source-clock-prism-not-vendor-kernel" if prism else "native-source-clock-chromatic-zoom-not-vendor-kernel"
     elif eid in (TV_WALL_ID,AUTO_ENHANCE_ID) and profile in ANIMATED_PROFILES:
         wall=eid==TV_WALL_ID
         expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":0,
