@@ -698,7 +698,7 @@ def main(argv=None):
             if clock.get("recipe_profile") in (EASED_TWO_BEAT, SMOOTH_FAST_PAN):
                 if clock["recipe_profile"] == SMOOTH_FAST_PAN:
                     from .smooth_fast_pan import SmoothFastPanCamera
-                    result["recipe"] = SmoothFastPanCamera(p, clock, aspect=args.nominal_size[0]/args.nominal_size[1],
+                    result["recipe"] = SmoothFastPanCamera(p, clock, aspect=w/h,
                                                           peak_zoom=args.peak_zoom).manifest()
                 else:
                     result["recipe"] = eased_curve(p,clock,args.peak_zoom or p.depths[-1].zoom).manifest()
