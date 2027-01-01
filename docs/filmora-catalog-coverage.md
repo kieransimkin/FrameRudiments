@@ -150,3 +150,16 @@ sampled crop comparison, not a claim about proprietary interpolation. The
 downloaded Arc Slide In and Film Roll In use existing native optical graph
 comparisons at explicit preview progress. Other shader motion presets still
 need independent scene evidence.
+
+AnimationNew also contains explicit transition references and algorithm IDs.
+The reference adapter pins the installed info, parameter pointer and selected
+JSON payload. Fourteen in/out pairs resolve to the existing transition
+registry and render a one-layer entry/exit as a native transition to or from a
+transparent copy of that same layer. The existing beat timing supports a
+programme beat anchor, with explicit clock-time progress ramps as a fallback.
+Directional insertion uses the native wipe, and ordinary insertion and roll
+use native geometry envelopes; roll returns one authored period for reuse.
+These are named native comparisons, not proprietary algorithm parity.
+Explicit None descriptors use the unmodified source. Character and MG2D
+references require actual character layout/animation semantics, not a generic
+full-frame motion substitution.
