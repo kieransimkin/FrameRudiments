@@ -91,7 +91,7 @@ def _graph_catalogue():
         'filter': ('filter_type', FILTER_TYPES),
         'optical': ('optic', OPTICAL_MODES),
         'transition': ('transition_style', TRANSITION_STYLES - {'gl_transition'}),
-        'layer_transition': ('transition_style', ('shatter', 'tear')),
+        'layer_transition': ('transition_style', ('shatter', 'tear', 'particle_drift')),
     }
     for kind in sorted(KINDS):
         if kind == 'gl_transition':

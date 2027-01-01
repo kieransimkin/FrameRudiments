@@ -4,6 +4,7 @@ import math
 import random
 
 from PIL import Image, ImageChops, ImageDraw
+from .fragment_drift import FRAGMENT_FIELDS, FRAGMENT_RANGES, validate_fragments, render_fragment_drift
 
 SHARD_DEFAULTS = {
     'shard_columns': 16, 'shard_rows': 3, 'shard_seed': 41,
@@ -22,7 +23,7 @@ TEAR_DEFAULTS = {
     'tear_open_fraction': .18,
 }
 TEAR_FIELDS = frozenset(TEAR_DEFAULTS)
-LAYER_TRANSITION_FIELDS = SHARD_FIELDS | TEAR_FIELDS
+LAYER_TRANSITION_FIELDS = SHARD_FIELDS | TEAR_FIELDS | FRAGMENT_FIELDS
 TEAR_CONTROL_RANGES = {
     'tear_duration': (.05, 4), 'tear_gravity': (0, 40),
     'tear_separation': (0, 4), 'tear_spin': (0, 1440), 'tear_open_fraction': (.05, .5),
@@ -30,8 +31,8 @@ TEAR_CONTROL_RANGES = {
 
 
 def layer_transition_control_ranges(config):
-    return dict(TEAR_CONTROL_RANGES if config.get('transition_style', 'shatter') == 'tear'
-                else SHARD_CONTROL_RANGES)
+    return dict({'tear':TEAR_CONTROL_RANGES,'particle_drift':FRAGMENT_RANGES}.get(
+        config.get('transition_style','shatter'),SHARD_CONTROL_RANGES))
 MAX_PIXELS = 33_177_600
 MAX_TILE_PIXELS = 4_194_304
 MAX_CACHED_PIXELS = 1_048_576
@@ -39,11 +40,14 @@ MAX_CACHED_PIXELS = 1_048_576
 
 def validate_layer_transition(config):
     style = config.get('transition_style', 'shatter') if isinstance(config, dict) else None
-    if not isinstance(style, str) or style not in {'shatter', 'tear'}:
-        raise ValueError('layer_transition supports shatter or tear')
-    allowed = (SHARD_FIELDS if style == 'shatter' else TEAR_FIELDS) | {'id', 'type', 'inputs', 'progress', 'opacity', 'mode', 'timing', 'transition_style'}
+    if not isinstance(style, str) or style not in {'shatter', 'tear', 'particle_drift'}:
+        raise ValueError('layer_transition supports shatter, tear or particle_drift')
+    allowed = {'shatter':SHARD_FIELDS,'tear':TEAR_FIELDS,'particle_drift':FRAGMENT_FIELDS}[style] | {'id', 'type', 'inputs', 'progress', 'opacity', 'mode', 'timing', 'transition_style'}
     if not isinstance(config, dict) or set(config) - allowed:
         raise ValueError('unknown layer_transition property')
+    if style == 'particle_drift':
+        validate_fragments(config)
+        return
     if style == 'tear':
         _validate_tear(config)
         return
@@ -243,6 +247,8 @@ def render_layer_transition(image, config):
     bounds = image.getchannel('A').getbbox()
     if progress == 1 or bounds is None:
         return result
+    if config.get('transition_style') == 'particle_drift':
+        return render_fragment_drift(image,config,progress,bounds)
     if config.get('transition_style') == 'tear':
         return _render_tear(image, config, progress, bounds)
     original = image.crop(bounds)
