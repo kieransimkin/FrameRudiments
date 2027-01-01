@@ -1,7 +1,7 @@
 """Observed static optical candidates and explicit disabled effect records."""
 import re
 from fractions import Fraction
-from .filmora_curve import optical_parameter_curve
+from .filmora_curve import optical_parameter_curve, radial_endpoint_comparison
 from .filmora_reactive_effects import PROFILE as REACTIVE_PROFILE, RESOURCES as REACTIVE_EFFECTS, reactive_candidate
 
 from ..io import parse_json, number
@@ -25,6 +25,10 @@ HALATION_ID="7F4D5B7E-E11E-428E-BF51-2945B49C695E"
 SHINE_ID="18627CF6-C351-428C-9086-AED900E8B8AC"
 MOTION_BLUR_ID="6B22A29D-97F8-45FB-8CF2-BD15F4BB4582"
 PHASE_BLUR_ID="98DA6C30-55AD-4164-9FF5-53D535E719B8"
+MINI_ZOOM_ID="62E232DB-69FE-4132-85BF-98641F844BC9"
+PARALLAX_OUT_ID="26A8B776-861B-4783-9F30-CE2B388A5CB7"
+HIGHLIGHT_GLOW_ID="57AA3F05-D0BF-4664-8EA8-DC50AF202C36"
+PSYCHEDELIC_WAVES_ID="0F96F961-28F2-4433-A429-7B4621E3B77A"
 PARALLAX_LEFT_ID="05395B0B-A566-4017-AE2B-CEEAE846E5F2"
 PARALLAX_IN_ID="A225427F-4665-474A-91C3-8F121CA73962"
 COMPACT_PARALLAX={
@@ -40,7 +44,11 @@ IDENTITIES={HUE_ID:("HueShift",38919,"Hue_Shift"),RGB_ID:("RGB Split",1872806,"R
             HALATION_ID:("Halation",34845674,"Halation"),
             SHINE_ID:("Shine Flare 01",59302070,"Shine_Flare_1"),
             MOTION_BLUR_ID:("Motion Blur",1849514,"Motion_Blur"),
-            PHASE_BLUR_ID:("Blur",38876,"Blur")}
+            PHASE_BLUR_ID:("Blur",38876,"Blur"),
+            MINI_ZOOM_ID:("Mini zoom",1861898,"Mini_zoom"),
+            PARALLAX_OUT_ID:("Parallax Smooth Zoom Out",1938562,"Parallax_Smooth_Zoom_Out_223386"),
+            HIGHLIGHT_GLOW_ID:("Highlight Glow",59261666,"Highlight_Glow"),
+            PSYCHEDELIC_WAVES_ID:("Psychedelic Waves",15795370,"Psychedelic_Waves")}
 RESOURCE_FIELDS={"id","infoType","is_custom","smart_resource","resourceRate","sale_mode","source",
                  "res_sub_type","res_type","smart_res_relative_path","related_slug","name","user_string"}
 
@@ -200,7 +208,14 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         native={"optic":"hue_shift","optic_hue_turns":value("Hue",5,-100,100)/100,
                 "optic_mix":value("alpha",5,0,100)/100 if "alpha" in values else 1}
         bindings={"Hue":("optic_hue_turns",5,Fraction(1,100)),"alpha":("optic_mix",5,Fraction(1,100))}
-    elif eid==RADIAL_ID and profile in ANIMATED_PROFILES and set(values)=={"BlurIntension"}:
+    elif eid==RADIAL_ID and profile in ANIMATED_PROFILES and set(values) in ({"BlurIntension"},{"BlurIntension","FocusRadius","Type"}):
+        if not radial or _digest(info)!=_digest({"id":1300180,"infoType":7,"is_custom":0,"name":"4_RadialBlur",
+                "res_sub_type":0,"res_type":4,"resourceRate":-1,"sale_mode":0}):
+            raise ValueError("Unknown radial comparison resource")
+        if "FocusRadius" in values:
+            if value("FocusRadius",3,0,1)!=0 or value("Type",5,0,1)!=1:
+                raise ValueError("Unknown radial focus or type")
+            candidate["comparison"]="native-centred-zoom-blur-type-1-not-vendor-kernel"
         native={"optic":"zoom_blur","optic_amount":value("BlurIntension",5,0,100)/100}
         bindings={"BlurIntension":("optic_amount",5,Fraction(1,100))}
     elif eid==DRAWING_ID and profile in ANIMATED_PROFILES and set(values)=={"Rotary","Blur"}:
@@ -220,6 +235,39 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
                                            for color in ("red","green","blue")}}
         bindings={color.capitalize()+"_Offset":(f"optic_{color}_offset",3,Fraction(1,100))
                   for color in ("red","green","blue")}
+    elif eid==MINI_ZOOM_ID and profile in ANIMATED_PROFILES and set(values)=={"Range","Speed"}:
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":6,"sale_mode":1,
+                  "source":0,"res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":name,"user_string":{}}
+        if (set(data) not in ({3,7,12,50},{3,7,12,50,130}) or _digest(info)!=_digest(expected)
+                or data[3]!=b"{E99969C9-DB3E-4d01-9A27-29B1C7CA1271}".ljust(64,b"\0") or data[50]!=b"Mini Zoom"):
+            raise ValueError("Unknown Mini Zoom resource metadata")
+        native={"optic":"pulse_zoom","optic_amount":value("Range",3,0,100)/100,
+                "optic_frequency":value("Speed",3,0,100)/100,"phase_clock":"source"}
+        bindings={"Range":("optic_amount",3,Fraction(1,100))}
+        candidate["comparison"]="native-quarter-scale-cosine-pulse-source-clock-not-vendor-speed-units"
+    elif eid==PARALLAX_OUT_ID and profile in ANIMATED_PROFILES and set(values)=={"Strength","Speed"}:
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":6,"sale_mode":1,
+                  "source":5,"res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":name,"user_string":{}}
+        if (set(data)!={3,7,12,50} or _digest(info)!=_digest(expected) or maps
+                or data[3]!=b"{2C445B21-9669-47a8-9992-1A623A6CE560}".ljust(64,b"\0") or data[50]!=display.encode()):
+            raise ValueError("Unknown Parallax Zoom Out resource metadata")
+        strength=Fraction(str(value("Strength",3,0,100)))/100
+        speed=Fraction(str(value("Speed",3,1,10)))
+        ramp={"keys":[{"time":"0","value":str(1+strength),"ease":"smoothstep"},
+                      {"time":str(1/speed),"value":"1"}]}
+        native={"optic":"transform","optic_scale_x":float(1+strength),"optic_scale_y":float(1+strength),
+                "optic_x":0,"optic_y":0,"optic_angle":0,"animation":{"clock":"clip_fraction",
+                    "channels":{"optic_scale_x":ramp,"optic_scale_y":ramp}}}
+        candidate["comparison"]="native-strength-scale-smooth-out-clip-fraction-speed-not-vendor-shader"
+    elif eid==PSYCHEDELIC_WAVES_ID and profile in ANIMATED_PROFILES and set(values)=={"Range","RGB","Blur","Distort","Strength"}:
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":-1,"sale_mode":1,
+                  "source":0,"res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":name,"user_string":{}}
+        if (set(data)!={3,7,12,50} or _digest(info)!=_digest(expected) or maps
+                or data[3]!=b"{94F6A29D-2CB1-4042-BCF6-B4A620205E07}".ljust(64,b"\0") or data[50]!=display.encode()
+                or value("Range",5,0,100)!=0 or any(value(k,3,0,100)!=0 for k in ("Blur","Distort","Strength"))):
+            raise ValueError("Unknown Psychedelic Waves active controls")
+        native={"optic":"rgb_split","optic_spread":value("RGB",3,0,100)/100}
+        candidate["comparison"]="native-rgb-split-only-zero-other-controls-not-vendor-kernel"
     elif eid in (MOTION_BLUR_ID,PHASE_BLUR_ID) and profile in ANIMATED_PROFILES:
         motion=eid==MOTION_BLUR_ID
         expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":1 if motion else 0,
@@ -256,7 +304,14 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         bindings={"Angle":("optic_angle",3,Fraction(1)),"Stretch":("optic_size",3,Fraction(1,100)),
                   "Number":("optic_rays",3,Fraction(1)),"Intensity":("optic_amount",3,Fraction(1,100))}
         candidate["comparison"]="native-source-highlight-rays-not-vendor-kernel"
-    elif eid==HALATION_ID and profile in ANIMATED_PROFILES and set(values)=={"Radius","Color","Glow","Intensity"}:
+    elif eid in (HALATION_ID,HIGHLIGHT_GLOW_ID) and profile in ANIMATED_PROFILES and set(values)=={"Radius","Color","Glow","Intensity"}:
+        if eid==HIGHLIGHT_GLOW_ID:
+            expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":-1,"sale_mode":1,
+                      "source":0,"res_sub_type":0,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":name,"user_string":{}}
+            if (set(data)!={3,7,12,50,130} or _digest(info)!=_digest(expected)
+                    or data[3]!=b"{3719CEC2-3A8D-41d5-A572-A70BF288E2CD}".ljust(64,b"\0") or data[50]!=display.encode()):
+                raise ValueError("Unknown Highlight Glow resource metadata")
+            candidate["comparison"]="native-tinted-highlight-glow-not-vendor-kernel"
         # Native comparison candidate: interpret opaque signed ARGB,
         # radius as output px, glow as mask gain and intensity as mix.
         # Vendor kernel, colour space and radius units remain unverified.
@@ -285,7 +340,12 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         if name not in bindings or name not in values or name in hashes:
             raise ValueError("Unknown or duplicate optical animation binding")
         output,kind,factor=bindings[name]
-        channels[output],hashes[name]=optical_parameter_curve(row,name,factor=factor,kind=kind)
+        if eid==RADIAL_ID and name=="BlurIntension" and profile==REACTIVE_PROFILE and any(
+                key.get("Interpolation")==15 for key in parse_json(row["keyFrame"]["parameter"]).get("keyframeSets",[]) if isinstance(key,dict)):
+            channels[output],hashes[name]=radial_endpoint_comparison(row)
+            candidate["comparison"]="native-key-time-linear-radial-endpoint-token-15-unverified"
+        else:
+            channels[output],hashes[name]=optical_parameter_curve(row,name,factor=factor,kind=kind)
     if channels:
         native["animation"]={"clock":"source","channels":channels}
     validate_clip_optics([native],canvas)

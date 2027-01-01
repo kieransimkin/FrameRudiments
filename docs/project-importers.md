@@ -1292,3 +1292,24 @@ field. For mixed standard and optical non-overlapping clip edges, promote
 the standard opacity envelope to an ordinary transparent-backdrop graph join
 exactly once; overlapping windows remain rejected. None of the named native
 comparisons claims verified vendor pixel parity.
+
+
+### Remaining radial and zoom effect comparisons
+
+The exact observed three-key RadialBlur endpoint template (tokens 15/1/15,
+values 50/10/1 and explicit observed handle metadata) supports a named
+piecewise-linear visual comparison only in the reactive comparison profile.
+The original exact times and values remain intact and the curve fingerprint
+is retained; token 15 is not interpreted as Hermite or otherwise claimed to
+match Filmora. Other token/handle combinations remain held. Zero FocusRadius
+with Type=1 uses the existing centered zoom-blur comparator.
+
+Mini Zoom maps the source-time Range Hermite envelope to a native quarter-scale
+cosine pulse with Speed compared as percentage of one cycle per second. The
+periodic native kernel uses sampled source phase; the frequency is constant and
+never silently inferred from output frame index. Parallax Zoom Out maps its
+explicit Strength to starting scale and Speed to normalized clip-fraction
+completion. These units and shapes are comparison choices, not vendor claims.
+Highlight Glow uses the alpha-preserving tinted highlight operator with exact
+Intensity animation; the observed Psychedelic Waves RGB-only configuration
+uses the native RGB split, requiring all other controls at zero.

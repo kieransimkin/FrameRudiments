@@ -101,6 +101,7 @@ MODES = {
     "rgb_split": "spread",
     "channel_offset": "red_offset green_offset blue_offset",
     "mini_zoom": "amount",
+    "pulse_zoom": "amount frequency phase",
     "perspective_clone": "size",
     "retro": "x y",
     "shake": "x y frequency phase",
@@ -327,6 +328,10 @@ def render(im, c, seconds=0):
         out = src.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
     elif m == "mini_zoom":
         out = affine(1 + a)
+    elif m == "pulse_zoom":
+        # Native comparison scale pulse, phase measured in cycles.
+        pulse=(1-math.cos(math.tau*(float(seconds)*v("frequency")+v("phase"))))/2
+        out=affine(1+.25*a*pulse)
     elif m == "zoom_blur":
         out = smear(zoom=0.6 * a)
     elif m == "spin_blur":
