@@ -3920,3 +3920,50 @@ def test_filmora_audio_edge_fade_rejects_unmapped_metadata(variant):
         q.pop("userData")
     with pytest.raises(ValueError):
         audio_edge_stages(clip,EDGE_PROFILE)
+
+
+@pytest.mark.parametrize("variant",["terminal","paired","audible","unknown","out-of-programme","no-omission"])
+def test_filmora_centered_audio_transition_only_omitted_when_muted(tmp_path,variant):
+    from copy import deepcopy
+    from framerudiments.project_importers.filmora_audio_effects import EDGE_PROFILE
+    original,media=audio_policy_fixture(tmp_path,muted=True,offset=.08,frames=3840)
+    source=tmp_path/"muted-centered-transition.wfp"
+    with ZipFile(original) as src,ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            raw=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(raw)
+                track=doc["timelineInfos"][0]["trackInfos"][-1]
+                clip=track["clipList"][0]
+                clip.update(tlEnd=400000,outPoint=400000,postTransition=audio_transition_fixture(300000,500000,False))
+                clip["postTransition"]["userData"][1]["data"]="AwAAAA=="
+                if variant=="paired":
+                    sibling=deepcopy(clip)
+                    sibling.pop("postTransition")
+                    sibling.update(tlBegin=400000,tlEnd=800000,thisUId="other-muted",sourceUuid="other-missing-muted")
+                    track["clipList"].append(sibling)
+                elif variant=="audible":
+                    track["mute"]=False
+                elif variant=="unknown":
+                    clip["postTransition"]["id"]="different"
+                elif variant=="out-of-programme":
+                    clip.update(tlEnd=750000,outPoint=750000)
+                    clip["postTransition"].update(tlBegin=650000,tlEnd=850000)
+                raw=json.dumps(doc)
+            dst.writestr(name,raw)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,audio_effects_profile=EDGE_PROFILE).blockers
+    plan=adapter.compile(source,media,omit_muted_audio=variant!="no-omission",audio_effects_profile=EDGE_PROFILE)
+    if variant not in ("terminal","paired"):
+        assert plan.project is None and plan.blockers
+        return
+    assert not plan.blockers,plan.blockers
+    ev=plan.inventory["project_profile_candidate"]["excluded_audio_clips"][0]["muted_centered_transition"]
+    assert ev["policy"]=="explicit-muted-centered-transition-omission"
+    assert ev["track_mute_verified"] and not ev["source_opened"] and not ev["audio_rendered"]
+    assert ev["timeline_ticks"]==[300000,500000] and ev["cut_ticks"]==400000
+    assert ev["adjacent_clip_indices"]==([1] if variant=="paired" else [])
+    assert plan.audio_mix is None
+    out=tmp_path/"muted-centered-output"
+    assert publish(plan,out)["output_parity"]=="unverified"
+    assert not (out/"audio-mix.wav").exists()

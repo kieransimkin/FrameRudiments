@@ -206,9 +206,9 @@ def neutral_audio_effects(effects, *, authored=False):
     return stages
 
 
-def audio_defaults_candidate(clip, timeline_id, *, effects_profile=None):
+def audio_defaults_candidate(clip, timeline_id, *, effects_profile=None, muted_omission_programme_end=None):
     from .filmora_audio_effects import PROFILE, PROFILES
-    from .filmora_audio_transitions import audio_edge_stages
+    from .filmora_audio_transitions import audio_edge_stages, muted_centered_audio_candidate
     if effects_profile not in (None,*PROFILES):
         raise ValueError("Unknown explicit audio effects profile")
     chains = clip.get("effectChainList", [])
@@ -240,9 +240,13 @@ def audio_defaults_candidate(clip, timeline_id, *, effects_profile=None):
                     or data[103] != (4).to_bytes(4, "little") or not _int(timeline_id, 0, 2**32 - 1)
                     or data[6] != timeline_id.to_bytes(4, "little")):
                 raise ValueError("Audio clip userdata differs from observed metadata")
-    stages.extend(audio_edge_stages(clip,effects_profile))
+    centered=(muted_centered_audio_candidate(clip,effects_profile,muted_omission_programme_end)
+              if muted_omission_programme_end is not None else None)
+    edge_clip={k:v for k,v in clip.items() if k!="postTransition"} if centered is not None else clip
+    stages.extend(audio_edge_stages(edge_clip,effects_profile))
     return {"profile": (effects_profile or PROFILE) if stages else "observed-neutral-audio-default-candidate" if chains else "no-audio-effect-chain",
             **({"authored_effects":stages,"output_parity":"unverified"} if stages else {}),
+            **({"muted_centered_transition":centered} if centered is not None else {}),
             "effects_sha256": _digest(chains),
             "metadata_sha256": _digest({k: clip[k] for k in AUDIO_METADATA_FIELDS if k in clip and k != "speed"})}
 
