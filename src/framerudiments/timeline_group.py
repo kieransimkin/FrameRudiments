@@ -21,6 +21,7 @@ from .color_wheels import validate_color_wheels
 from .zone_grade import validate_zone_grade
 from .image_clip import StillImageClipLayer
 from .clip_optics import ClipOpticalStack, apply_clip_optics
+from .clip_canvas_fill import ClipCanvasFill
 from .effects import transformed_bounds
 from .transforms import MAX_TRANSFORM_PIXELS
 from .effect_graph_blend import composite_blend
@@ -35,7 +36,7 @@ class TimelineGroupLayer:
         fields(cfg,{"id","type","ticks_per_second","timeline_start","timeline_end","source_in","source_out",
                     "source_duration_ticks","source_size","layers","geometry","clip_optics","blend_mode",
                     "chroma_key","color_correction","color_animation","tone_curves","hue_curves",
-                    "source_sharpen","color_wheels","zone_grade"},
+                    "source_sharpen","color_wheels","zone_grade","canvas_fill"},
                "timeline group")
         if depth>MAX_DEPTH:
             raise ValueError("Timeline group nesting exceeds bound")
@@ -68,6 +69,7 @@ class TimelineGroupLayer:
         if budget["children"]>MAX_CHILDREN or budget["pixels"]>MAX_GROUP_PIXELS:
             raise ValueError("Nested sequence exceeds aggregate render budget")
         canvas=(project.width,project.height)
+        self.fill=ClipCanvasFill(cfg.get("canvas_fill"),self.size,canvas)
         self.placement=VideoPlacement.from_spec(cfg.get("geometry",{}),self.size,canvas)
         animation=cfg.get("geometry",{}).get("animation")
         self.animation=VideoGeometryAnimation.from_spec(animation) if animation is not None else None
@@ -119,7 +121,7 @@ class TimelineGroupLayer:
         self.evidence={"clock":{k:cfg[k] for k in ("ticks_per_second","timeline_start","timeline_end","source_in","source_out")},
             "source_size":list(self.size),"source_duration_seconds":str(duration),
             "output_frame_interval":[first,stop],"blend_mode":self.blend_mode,
-            "geometry":self.placement.document(),"clip_optics":self.optical_stack.config,**self.source_grade_evidence,
+            "geometry":self.placement.document(),"canvas_fill":self.fill.config,"clip_optics":self.optical_stack.config,**self.source_grade_evidence,
             "children":{x.id:x.evidence for x in self.children}}
 
     def before_draw(self,frame):
@@ -163,9 +165,9 @@ class TimelineGroupLayer:
                                            self.source_sharpen,self.source_wheels,self.source_zone_grade)):
                 with prepare_source_color(canvas,self.source_key,color,self.source_curves,self.source_hue_curves,
                                           self.source_sharpen,self.source_wheels,self.source_zone_grade) as graded:
-                    sample=placement.sample(graded,(self.project.width,self.project.height))
+                    sample=self.fill.sample(placement,graded)
             else:
-                sample=placement.sample(canvas,(self.project.width,self.project.height))
+                sample=self.fill.sample(placement,canvas)
         stages,times=self.optical_stack.sample(self.clock,time,ctx)
         sample=apply_clip_optics(sample,(self.project.width,self.project.height),stages)
         self.bounds=None
@@ -175,7 +177,7 @@ class TimelineGroupLayer:
                 image.alpha_composite(tile,origin)
                 self.bounds=transformed_bounds(tile,*origin)
         self.frame_report={"source_time":str(time),"source_frame_position":str(time*self.project.fps),
-            "visible_bounds":self.bounds,"geometry":placement.document(),"sampled_clip_optics":stages,
+            "visible_bounds":self.bounds,"geometry":placement.document(),"canvas_fill":self.fill.config,"sampled_clip_optics":stages,
             **self.source_grade_evidence,"source_color_correction":color,
             "color_animation_time":str(color_time) if color_time is not None else None,
             "clip_optics_times":times,"children":{x.id:x.frame_report for x in self.children if x.frame_report is not None}}

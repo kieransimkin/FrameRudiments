@@ -151,6 +151,14 @@ same still image (a virtual media trim does not seek the file).
 ```
 
 `canvas_fill` is an optional opaque RGB color across the output canvas.
+On still, video and isolated timeline-group clips it may instead be
+`{"mode":"source-blur","radius":20,"matte":"#000000"}`. The prepared
+source is flattened against the explicit matte, centered-cover fitted
+to the parent canvas and blurred with a bounded Gaussian radius in
+output pixels (0–128). Foreground geometry affects only the sharp
+foreground; clip opacity affects the combined fill and foreground, then
+clip optics apply. No fill changes the programme background outside the
+clip interval.
 The fitted source is composited onto that fill before clip-level opacity
 and blending; with no fill, unpainted pixels are transparent. Source alpha
 is preserved by default; `source_alpha: "opaque_rgb"` explicitly discards

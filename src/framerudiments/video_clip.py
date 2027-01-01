@@ -24,6 +24,7 @@ from .sharpen import validate_sharpen, sharpen
 from .color_wheels import validate_color_wheels, color_wheels
 from .zone_grade import validate_zone_grade, zone_grade
 from .clip_optics import ClipOpticalStack, apply_clip_optics
+from .clip_canvas_fill import ClipCanvasFill
 
 
 @dataclass(frozen=True)
@@ -309,7 +310,7 @@ class VideoClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "stream", "geometry", "blend_mode", "chroma_key",
-                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "clip_optics"}, "native video clip")
+                     "color_correction", "color_animation", "tone_curves", "hue_curves", "source_sharpen", "color_wheels", "zone_grade", "clip_optics", "canvas_fill"}, "native video clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -321,6 +322,7 @@ class VideoClipLayer:
         self.ffmpeg = ffmpeg
         self.video = VideoInput.open(self.asset["path"], sha256=self.asset["sha256"],
                                      ffprobe=ffprobe, stream=cfg.get("stream", 0))
+        self.fill=ClipCanvasFill(cfg.get("canvas_fill"),(self.video.width,self.video.height),(project.width,project.height))
         self.source_key = (validate_source_key(cfg["chroma_key"], (self.video.width, self.video.height))
                            if "chroma_key" in cfg else None)
         self.source_color = validate_color_correction(cfg["color_correction"]) if "color_correction" in cfg else None
@@ -378,6 +380,7 @@ class VideoClipLayer:
                          "source_sharpen": self.source_sharpen,
                          "source_color_wheels": self.source_wheels,
                          "source_zone_grade": self.source_zone_grade,
+                         "canvas_fill":self.fill.config,
                          "clip_optics": self.clip_optics,
                          "source_hue_curves": self.source_hue_curves.config if self.source_hue_curves else None}
 
@@ -437,10 +440,10 @@ class VideoClipLayer:
                     self._keyed_image = prepared
                     self._keyed_index = index
                     self._keyed_color = color
-                sampled = placement.sample(self._keyed_image, (self.project.width, self.project.height))
+                sampled = self.fill.sample(placement,self._keyed_image)
             else:
                 with self.reader.read(index) as raw, raw.convert("RGBA") as converted:
-                    sampled = placement.sample(converted, (self.project.width, self.project.height))
+                    sampled = self.fill.sample(placement,converted)
             sampled = apply_clip_optics(sampled, (self.project.width,self.project.height), effects)
             if self._image is not None:
                 self._image.close()
@@ -464,6 +467,7 @@ class VideoClipLayer:
                          "source_sharpen": self.source_sharpen,
                          "source_color_wheels": self.source_wheels,
                          "source_zone_grade": self.source_zone_grade,
+                         "canvas_fill":self.fill.config,
                          "clip_optics": self.clip_optics,
                          "sampled_clip_optics": effects, "clip_optics_times": effect_times,
                          "source_hue_curves": self.source_hue_curves.config if self.source_hue_curves else None}

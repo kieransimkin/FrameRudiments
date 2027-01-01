@@ -7,6 +7,7 @@ from .filmora_project import (AUDIO_METADATA_FIELDS, AUDIO_EFFECTS, audio_defaul
 from .filmora_metadata import unit_clip_clock,native_pip_candidate,visual_overlap_counts,resolve_visual_track_order
 
 PROFILE="isolated-unit-compounds"
+BACKGROUND_PROFILE="type2-gaussian-cover-20px"
 TICKS=10_000_000
 
 
@@ -37,7 +38,24 @@ def neutral_audio_effects(effects):
         seen.add(name)
 
 
-def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal):
+def compound_background_candidate(clip,profile):
+    enabled=clip.get("backgroundFillEnable",False)
+    kind=clip.get("backgroundFillType")
+    strength=clip.get("backgroundFillBluredness",20)
+    if enabled is False and "backgroundFillType" not in clip and type(strength) is int and strength==20:
+        return None
+    if (profile==BACKGROUND_PROFILE and enabled is True and type(kind) is int and kind==2
+            and type(clip.get("backgroundFillBluredness")) is int and strength==20):
+        # Explicit trial interpretation, not a certified vendor conversion:
+        # the observed type-2 token has no proven pixel-level kernel mapping.
+        return {"profile":profile,"payload_sha256":_digest({k:clip[k] for k in
+                ("backgroundFillEnable","backgroundFillType","backgroundFillBluredness")}),
+                "native":{"mode":"source-blur","radius":20,"matte":"#000000"},
+                "output_parity":"unverified"}
+    raise ValueError("Unknown compound background fill; explicit observed type-2 candidate required")
+
+
+def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,background_profile=None):
     common={"thisUId","type","timelineId","tlBegin","tlEnd","inPoint","outPoint","effectChainList",
             "placeholder","placeholderStatus","speed","userData"}
     extra=({"isAudio","isSourceMode","pipBuf","pipBufSize","backgroundFillEnable","backgroundFillType",
@@ -74,9 +92,11 @@ def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal):
             neutral_audio_effects(chains[1]["effectList"])
         return result
     if (type(clip.get("isAudio",0)) is not int or clip.get("isAudio",0)!=0
-            or clip.get("isSourceMode",True) is not True or clip.get("backgroundFillEnable",False) is not False
-            or "backgroundFillType" in clip or clip.get("backgroundFillBluredness",20)!=20):
-        raise ValueError("Unknown compound visual source mode or background fill")
+            or clip.get("isSourceMode",True) is not True):
+        raise ValueError("Unknown compound visual source mode")
+    background=compound_background_candidate(clip,background_profile)
+    if background is not None:
+        result["background_fill"]=background
     chains=clip.get("effectChainList",[])
     if not isinstance(chains,list):
         raise ValueError("Unknown compound visual chain")
@@ -107,7 +127,7 @@ def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal):
 
 class CompoundCompiler:
     """Compile child visual sequences once; map paired audio intervals separately."""
-    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio):
+    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None):
         self.timelines={t["timelineId"]:t for t in timelines}
         self.inv=inventory
         self.media=media
@@ -116,6 +136,7 @@ class CompoundCompiler:
         self.still_fit=still_fit
         self.numeric_zero_normal=numeric_zero_normal
         self.track_order=track_order
+        self.background_profile=background_profile
         self.omit_muted_audio=omit_muted_audio
         self.cache={}
         self.graph=inventory["nested_timeline_graph"]
@@ -208,7 +229,7 @@ class CompoundCompiler:
 
     def occurrence(self,clip,parent,track_kind,parent_canvas,muted,path):
         role="visual" if track_kind==1 else "audio"
-        candidate=compound_parent(clip,parent,role,parent_canvas,self.profiles,self.numeric_zero_normal)
+        candidate=compound_parent(clip,parent,role,parent_canvas,self.profiles,self.numeric_zero_normal,self.background_profile)
         tid=clip["timelineId"]
         begin,end,trim,out=(clip[k] for k in ("tlBegin","tlEnd","inPoint","outPoint"))
         if role=="audio" and muted and self.omit_muted_audio:
@@ -235,6 +256,8 @@ class CompoundCompiler:
                    "source_in":trim,"source_out":out,"source_duration_ticks":extent,"source_size":list(size),
                    "layers":layers,"geometry":candidate["geometry"],"clip_optics":candidate["clip_optics"],
                    **candidate["source_grade"]}
+            if "background_fill" in candidate:
+                layer["canvas_fill"]=candidate["background_fill"]["native"]
             return layer,[],evidence
         entries=[]
         for cb,ce,si,so,ref,child_muted,tail in audio:
