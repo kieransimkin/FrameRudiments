@@ -50,6 +50,14 @@ class Motion:
 
         self.dr, self.clock = dr, clock
         self.signal = None
+        if isinstance(config,dict) and config.get("kind") in ("peak-envelope","motion-peaks"):
+            from .peak_motion import PeakEnvelope,MotionPeaks
+            self.kind,self.config=config["kind"],config
+            self.signal=PeakEnvelope(config,clock) if self.kind=="peak-envelope" else MotionPeaks(config,base,clock)
+            self.files=self.signal.files
+            self.recording=None
+            self.evidence=dict(config=config,signal=self.signal.evidence,native=native_identity())
+            return
         if isinstance(config, dict) and config.get("kind") in ("beat-envelope", "analysis"):
             from .music_motion import AnalysisMotion, BeatEnvelope
 
@@ -188,13 +196,16 @@ class Motion:
 
     def values(self, source_seconds, *, continuous_beat=None):
         """All native dimensions, without the sprite-specific XYZ projection."""
+        if self.signal is not None:
+            return self.signal.values(source_seconds,continuous_beat)
         if self.recording:
             return tuple(self.recording_values(source_seconds))
         return self.sample(source_seconds, continuous_beat=continuous_beat)
 
     def sample(self, source_seconds, *, continuous_beat=None):
         if self.signal is not None:
-            return self.signal.values(source_seconds, continuous_beat)
+            result=self.signal.values(source_seconds, continuous_beat)
+            return (tuple(result)+(0.,0.))[:3]
         if self.kind == "composite":
             values = tuple(
                 child.sample(source_seconds, continuous_beat=continuous_beat)[axis]
