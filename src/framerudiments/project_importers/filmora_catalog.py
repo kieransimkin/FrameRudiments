@@ -397,6 +397,14 @@ def _resource_rows(profile_root):
                 row.update(availability="downloaded-payload" if data else "downloaded-metadata",
                            local_package=str(pkg.relative_to(profile_root)).replace("\\","/"),
                            resource_version=str(obj.get("version") or "")[:64])
+                if data:
+                    from .filmora_downloaded_visual_plates import PLATES,inspect_visual_plate
+                    if (typ,rid,slug) in PLATES:
+                        for relative in ("Data","All/Data"):
+                            recipe=inspect_visual_plate(pkg/relative,(typ,rid,slug))
+                            if recipe is not None:
+                                row["visual_plate_recipe"]={**recipe,"data_directory":relative}
+                                break
                 if typ==3 and data:
                     from .filmora_catalog_assets import inspect_aspect_overlay_recipe
                     for relative in ("Data","All/Data"):
@@ -516,6 +524,9 @@ def annotate_native_comparisons(report):
               and identity in SHADER_MOTION_COMPARISONS):
             row.update(native_status="native-comparison",native_kind="shader-motion-optical",
                        native_style=SHADER_MOTION_COMPARISONS[identity],wfp_binding="not-observed",output_parity="unverified")
+        elif row.get("visual_plate_recipe"):
+            row.update(native_status="requires-local-visual-plate",native_kind="pinned_overlay",
+                       wfp_binding="not-observed",output_parity="unverified")
         elif row.get("aurora_component_recipe"):
             row.update(native_status="requires-local-aurora-component-descriptor",native_kind="native-ordered-colour-component",
                        wfp_binding="not-observed",output_parity="unverified")
@@ -651,11 +662,14 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
                           duration_seconds=None,start_beat=0,canvas=(1920,1080),audio_channels=2,bpm=None,visual_controls=None):
     """Generate a native EffectGraph, not a separate execution system."""
     candidates=[row for row in report.get("entries",[]) if row.get("key")==key]
-    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference","requires-local-visual-descriptor","requires-local-control-descriptor","requires-local-preset-descriptor","requires-mask-input","requires-local-nested-descriptor","requires-local-audio-transition-descriptor","requires-local-colour-preset-descriptor","requires-local-service-descriptor","requires-local-audio-visual-descriptor","requires-local-curve-descriptor","requires-local-download-control-descriptor","requires-local-download-sequence-descriptor","requires-local-plugin-descriptor","requires-local-colour-component-descriptor","requires-local-background-component-descriptor","requires-local-utility-component-descriptor","requires-local-timeline-component-descriptor","requires-local-common-component-descriptor","requires-local-ai-component-descriptor","requires-local-aurora-component-descriptor"):
+    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference","requires-local-visual-descriptor","requires-local-control-descriptor","requires-local-preset-descriptor","requires-mask-input","requires-local-nested-descriptor","requires-local-audio-transition-descriptor","requires-local-colour-preset-descriptor","requires-local-service-descriptor","requires-local-audio-visual-descriptor","requires-local-curve-descriptor","requires-local-download-control-descriptor","requires-local-download-sequence-descriptor","requires-local-plugin-descriptor","requires-local-colour-component-descriptor","requires-local-background-component-descriptor","requires-local-utility-component-descriptor","requires-local-timeline-component-descriptor","requires-local-common-component-descriptor","requires-local-ai-component-descriptor","requires-local-aurora-component-descriptor","requires-local-visual-plate"):
         raise ValueError("No asset-independent native catalogue comparison is registered")
     row=candidates[0]
     if type(progress) not in (int,float) or not 0<=progress<=1:
         raise ValueError("Native catalogue preview progress must be in [0,1]")
+    if row.get("native_status")=="requires-local-visual-plate":
+        from .filmora_downloaded_visual_plates import visual_plate_graph
+        return visual_plate_graph(row,profile_root,progress,visual_controls)
     if row.get("native_status")=="requires-local-aurora-component-descriptor":
         from .filmora_aurora_plugin import aurora_graph
         return aurora_graph(row,install_root,visual_controls)

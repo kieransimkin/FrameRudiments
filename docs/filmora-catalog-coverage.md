@@ -616,3 +616,14 @@ tone curves, sharpening, vignette, auto levels and pinned LUT stages. Ordering
 is expressed by actual EffectGraph edges; the proprietary colour-match
 coefficients, internal flags, custom hue boundaries and unknown stage order are
 not guessed. The comparison is not an exact Filmora output claim.
+
+### Downloaded visual plates
+
+The installed Pattern Background 09 RGBA PNG and three VP9 alpha WebM
+elements (Cool Subscribe And Like 08, Thanks For Subscribing 11, Party Animals
+09) use the same native pinned overlay node. The existing presentation index
+selects an exact frame; tagged VP9 alpha is explicitly decoded with libvpx-vp9
+rather than silently discarded by the default RGB decoder. Fractional native
+pose, aspect-preserving fit, mix and source-over blend are explicit. Existing
+filter overlays retain their input-coverage semantics. No audio is decoded,
+no source assets are copied, and vendor timing/layout parity is unverified.
