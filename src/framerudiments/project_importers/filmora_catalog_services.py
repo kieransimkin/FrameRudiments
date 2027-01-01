@@ -43,6 +43,10 @@ IDENTITIES={
     ("video-merge", "overlay"): ("overlay.conf", "56D37319-8F37-4593-BBAF-9FF0A6318D02"),
 }
 CORNER_IDENTITIES = {("service-effect","path_graphic_cornerpin"):("description.json","graphic/effect/corner_pin")}
+MERGE_UTILITY_IDENTITIES = {
+    ("video-merge","channelControl"):("channelControl.conf","80770BC9-904D-437F-9521-51C4B91B3B09"),
+    ("video-merge","imageResizeNearest"):("imageResizeNearest.conf","892D1D4B-90F3-4795-BF20-D9AB8E7703E3"),
+}
 PATH_STAGE_IDENTITIES = {
     ("service-effect","path"):("description.json","graphic/effect/path"),
     ("service-effect","path_render"):("description.json","graphic/effect/path_render"),
@@ -63,7 +67,7 @@ TRANSFORM={"transform","motion","transform_immediately"}
 
 def inspect_service(folder,kind,name):
     try:
-        rel,identity=(IDENTITIES | PATH_IDENTITIES | CORNER_IDENTITIES | PATH_STAGE_IDENTITIES)[(kind,name)]
+        rel,identity=(IDENTITIES | PATH_IDENTITIES | CORNER_IDENTITIES | PATH_STAGE_IDENTITIES | MERGE_UTILITY_IDENTITIES)[(kind,name)]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf",".json"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -88,13 +92,15 @@ def inspect_service(folder,kind,name):
                 defaults[key]=v
         return {"kind":"installed-service-graph","identity":identity,"descriptor_sha256":sha256(raw).hexdigest(),
                 "observed_numeric_defaults":defaults,
-                "input_scope":"audio-dag" if kind=="default-effect-normal" else "source-matte" if name in MASK_INPUT else
+                "input_scope":"explicit-native-raster-controls" if (kind,name) in MERGE_UTILITY_IDENTITIES else
+                "audio-dag" if kind=="default-effect-normal" else "source-matte" if name in MASK_INPUT else
                 "alpha-plate" if name in ALPHA_PLATE else "two-source" if kind=="video-merge" else "visual-source",
                 "comparison_scope":"mask-component-only" if name=="HumanSegmentationHairEffect" else
                 "parameterized-path-alpha-plate" if (kind,name) in PATH_IDENTITIES else
                 "projective-corner-pin" if (kind,name) in CORNER_IDENTITIES else
                 "path-workflow-stage" if name in PATH_INFRASTRUCTURE else
-                "explicit-path-stroke-and-trim" if (kind,name) in PATH_STAGE_IDENTITIES else "native-comparison"}
+                "explicit-path-stroke-and-trim" if (kind,name) in PATH_STAGE_IDENTITIES else
+                "explicit-channel-or-nearest-grid" if (kind,name) in MERGE_UTILITY_IDENTITIES else "native-comparison"}
     except (KeyError,OSError,ValueError,TypeError,AttributeError):
         return None
 
@@ -104,6 +110,9 @@ def service_graph(row,*,install_root,source_matte,canvas,rate,channels,bpm,start
     recipe=row["service_recipe"]
     if inspect_service(_within(install_root,row["location"]),kind,name)!=recipe:
         raise ValueError("Installed service descriptor changed since catalogue audit")
+    if (kind,name) in MERGE_UTILITY_IDENTITIES:
+        from .filmora_merge_utilities import merge_utility_graph
+        return merge_utility_graph(name,canvas,visual_controls)
     if (kind,name) in PATH_STAGE_IDENTITIES:
         if name in PATH_INFRASTRUCTURE:
             raise ValueError("Path workflow stage has no standalone visual comparison")
