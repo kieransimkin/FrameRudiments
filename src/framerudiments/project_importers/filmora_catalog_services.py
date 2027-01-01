@@ -5,6 +5,7 @@ import math
 
 from ..io import parse_json
 from .filmora_catalog_assets import _within,_relative_file,MAX_DESCRIPTOR
+from .filmora_ai_services import AI_IDENTITIES,AI_WORKFLOW,ai_service_graph
 
 IDENTITIES={
     ("default-effect-normal", "audio_ducking"): ("description.json", "audio/effect/ducking"),
@@ -68,7 +69,7 @@ TRANSFORM={"transform","motion","transform_immediately"}
 
 def inspect_service(folder,kind,name):
     try:
-        rel,identity=(IDENTITIES | PATH_IDENTITIES | CORNER_IDENTITIES | PATH_STAGE_IDENTITIES | MERGE_UTILITY_IDENTITIES | STEREO_IDENTITIES)[(kind,name)]
+        rel,identity=(IDENTITIES | PATH_IDENTITIES | CORNER_IDENTITIES | PATH_STAGE_IDENTITIES | MERGE_UTILITY_IDENTITIES | STEREO_IDENTITIES | AI_IDENTITIES)[(kind,name)]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf",".json"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -91,12 +92,18 @@ def inspect_service(folder,kind,name):
             v=p.get("DEFAULT",p.get("default_value"))
             if type(v) in (int,float) and math.isfinite(v):
                 defaults[key]=v
+        if (kind,name) in AI_IDENTITIES and (doc.get("type")!="video_effect" or doc.get("display_name")!=name):
+            return None
         return {"kind":"installed-service-graph","identity":identity,"descriptor_sha256":sha256(raw).hexdigest(),
                 "observed_numeric_defaults":defaults,
-                "input_scope":"explicit-stereo-eye-plates" if (kind,name) in STEREO_IDENTITIES else "explicit-native-raster-controls" if (kind,name) in MERGE_UTILITY_IDENTITIES else
+                "input_scope":"explicit-pose-pairs-and-plate" if name=="ai_pose_binding" else
+                "explicit-alpha-matte-and-visual-branches" if name in ("ai_background_effect","ai_portrait_effect","ai_portrait_transform") else
+                "explicit-stereo-eye-plates" if (kind,name) in STEREO_IDENTITIES else "explicit-native-raster-controls" if (kind,name) in MERGE_UTILITY_IDENTITIES else
                 "audio-dag" if kind=="default-effect-normal" else "source-matte" if name in MASK_INPUT else
                 "alpha-plate" if name in ALPHA_PLATE else "two-source" if kind=="video-merge" else "visual-source",
-                "comparison_scope":"native-two-eye-presentation" if (kind,name) in STEREO_IDENTITIES else "mask-component-only" if name=="HumanSegmentationHairEffect" else
+                "comparison_scope":"ai-workflow-boundary" if name in AI_WORKFLOW else
+                "native-explicit-subject-or-pose-component" if (kind,name) in AI_IDENTITIES else
+                "native-two-eye-presentation" if (kind,name) in STEREO_IDENTITIES else "mask-component-only" if name=="HumanSegmentationHairEffect" else
                 "parameterized-path-alpha-plate" if (kind,name) in PATH_IDENTITIES else
                 "projective-corner-pin" if (kind,name) in CORNER_IDENTITIES else
                 "path-workflow-stage" if name in PATH_INFRASTRUCTURE else
@@ -111,6 +118,8 @@ def service_graph(row,*,install_root,source_matte,canvas,rate,channels,bpm,start
     recipe=row["service_recipe"]
     if inspect_service(_within(install_root,row["location"]),kind,name)!=recipe:
         raise ValueError("Installed service descriptor changed since catalogue audit")
+    if (kind,name) in AI_IDENTITIES:
+        return ai_service_graph(name,recipe["observed_numeric_defaults"],canvas,source_matte,visual_controls)
     if (kind,name) in STEREO_IDENTITIES:
         from ..effect_graph import EffectGraph
         controls={} if visual_controls is None else visual_controls

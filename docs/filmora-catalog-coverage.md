@@ -406,3 +406,19 @@ size and anchor define the resulting projected footprint. Progress
 samples the declared composition frames from the first to last visible
 frame at matching aspect ratio. Vendor playback speed, auto-orientation,
 spatial arc-length, blur, camera and pixel parity remain unverified.
+
+### Explicit AI portrait, background and pose services
+
+The installed ai_background_effect and ai_portrait_effect descriptors have
+no authored visual parameters. Their native comparison uses the existing
+premultiplied masked-mix node: the supplied processed plate affects only
+the indicated background or subject as defined by the supplied alpha matte.
+The portrait transform descriptor is nested one directory deeper; its
+observed position, scale, rotation and portrait opacity controls bind to
+the existing matte, transform and opacity nodes. No implicit subject
+detection, hidden model, background reconstruction or shadow selector is
+invented. The two-point pose-binding comparison fits an explicit pair of
+source and target points in pixel metric and uses the existing transparent
+corner-pin and compositor. It deliberately does not guess vendor pose
+indices or BindingType enums. ai_combine_effect_end is inventoried as a
+workflow boundary, not falsely counted as a standalone rendered effect.
