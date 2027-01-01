@@ -1,11 +1,11 @@
 """CommonFx component inventory and explicit native graph comparisons."""
-from hashlib import sha256
 from pathlib import Path
 
 from ..effect_graph import EffectGraph
 from ..effect_graph_blend import COMPOSITE_MODES
-from ..io import number, parse_json
-from .filmora_catalog_assets import MAX_DESCRIPTOR, _relative_file, _within
+from ..io import number
+from .filmora_catalog_assets import _within
+from .filmora_pinned_components import inspect_pinned_component
 
 # Exact descriptor identities from the installed 15.7.20.21613 inventory.
 COMPONENTS = {
@@ -68,34 +68,7 @@ def component_name(rel):
 
 
 def inspect_common(folder, rel):
-    try:
-        guid, expected_hash = COMPONENTS[rel]
-        path = Path(rel)
-        f = _relative_file(_within(folder, path.parent.as_posix()), path.name, {".conf"})
-        if not 0 < f.stat().st_size <= MAX_DESCRIPTOR:
-            return None
-        raw = f.read_bytes()
-        digest = sha256(raw).hexdigest()
-        if digest != expected_hash:
-            return None
-        doc = parse_json(raw.decode("utf-8-sig"))
-        if doc["GUID"] != guid:
-            return None
-        controls = {}
-        for p in doc.get("PARAMS", []):
-            k = p["NAME"]
-            if k in controls:
-                return None
-            if p["TYPE"] == "string":
-                controls[k] = {"type": "opaque-string"}
-            else:
-                number(p["DEFAULT"], k, minimum=p["MIN"], maximum=p["MAX"])
-                controls[k] = {"type": p["TYPE"], "default": p["DEFAULT"], "min": p["MIN"], "max": p["MAX"]}
-        name = component_name(rel)
-        return {"component": name, "descriptor": rel, "guid": guid, "descriptor_sha256": digest,
-                "controls": controls, "reference_required": name not in NATIVE}
-    except (KeyError, TypeError, ValueError, OSError, AttributeError):
-        return None
+    return inspect_pinned_component(folder, rel, COMPONENTS, component_name(rel), NATIVE)
 
 
 def component_rows(item, app_root):
