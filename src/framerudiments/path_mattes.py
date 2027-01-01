@@ -68,3 +68,88 @@ def path_coverage(mode,x,y,canvas,value):
         pixels=[((a-.5)*width,(b-.5)*height) for a,b in vertices]
         distance=_polygon_distance(x,y,pixels)
     return np.clip(.5-distance,0,1)
+
+
+MAX_PATH_POINTS=128
+
+
+def validate_path_spec(spec):
+    if not isinstance(spec,dict) or set(spec)!={"points","closed"} or type(spec["closed"]) is not bool:
+        raise ValueError("Explicit path needs points and boolean closed")
+    pts=spec["points"]
+    if not isinstance(pts,list) or not 2<=len(pts)<=MAX_PATH_POINTS:
+        raise ValueError("Explicit path needs 2..128 vertices")
+    for v in pts:
+        if (not isinstance(v,list) or len(v)!=2 or
+            any(type(x) not in (int,float) or not math.isfinite(x) or not 0<=x<=1 for x in v)):
+            raise ValueError("Path coordinates must be normalized finite pairs")
+    if spec["closed"] and len(pts)<3:
+        raise ValueError("Closed path needs at least three vertices")
+    if any(a==b for a,b in zip(pts,pts[1:])) or spec["closed"] and pts[0]==pts[-1]:
+        raise ValueError("Path must not repeat adjacent or closing vertices")
+    return spec
+
+
+def trimmed_segments(spec,size,start,end,offset=0,reverse=False):
+    """Extract straight segments by physical pixel arc length, not vertex count."""
+    validate_path_spec(spec)
+    points=[(a*size[0],b*size[1]) for a,b in spec["points"]]
+    if reverse:
+        # A closed path keeps its authored starting point while reversing.
+        points=[points[0],*reversed(points[1:])] if spec["closed"] else list(reversed(points))
+    if spec["closed"]:
+        points.append(points[0])
+    lengths=[math.hypot(b[0]-a[0],b[1]-a[1]) for a,b in zip(points,points[1:])]
+    total=sum(lengths)
+    if total<=0 or start==end:
+        return []
+    if spec["closed"]:
+        span=end-start if end>=start else end-start+1
+        if span>=1:
+            ranges=[(0,1)]
+        else:
+            lo=(start+offset)%1
+            hi=lo+span
+            ranges=[(lo,hi)] if hi<=1 else [(lo,1),(0,hi-1)]
+    else:
+        lo,hi=max(0,start+offset),min(1,end+offset)
+        if hi<=lo:
+            return []
+        ranges=[(lo,hi)]
+    segments=[]
+    cursor=0
+    for (a,b),length in zip(zip(points,points[1:]),lengths):
+        if length<=0:
+            continue
+        for lo,hi in ranges:
+            x=max(cursor,lo*total)
+            y=min(cursor+length,hi*total)
+            if y>x:
+                def at(v):
+                    f=(v-cursor)/length
+                    return (a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f)
+                segments.append((at(x),at(y)))
+        cursor+=length
+    return segments
+
+
+def stroke_coverage(x,y,segments,width):
+    import numpy as np
+    x,y=np.broadcast_arrays(x,y)
+    if not segments or width<=0:
+        return np.zeros(x.shape,dtype=np.float32)
+    d=np.full(x.shape,np.inf,dtype=np.float32)
+    # Cull segments outside this tile's footprint before distance arithmetic.
+    pad=width/2+.5
+    left,right=float(x.min())-pad,float(x.max())+pad
+    top,bottom=float(y.min())-pad,float(y.max())+pad
+    for (ax,ay),(bx,by) in segments:
+        if max(ax,bx)<left or min(ax,bx)>right or max(ay,by)<top or min(ay,by)>bottom:
+            continue
+        dx,dy=bx-ax,by-ay
+        length=dx*dx+dy*dy
+        if length<=1e-12:
+            continue
+        t=np.clip(((x-ax)*dx+(y-ay)*dy)/length,0,1)
+        d=np.minimum(d,np.hypot(x-ax-t*dx,y-ay-t*dy))
+    return np.clip(width/2+.5-d,0,1)

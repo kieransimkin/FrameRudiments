@@ -26,6 +26,7 @@ PATH_SHAPES = {
     "path_slider": "path_progress path_corner",
 }
 MODES.update({key: "amount x y path_width path_height " + extra for key,extra in PATH_SHAPES.items()})
+MODES["path_trim_stroke"] = "amount path_trim_start path_trim_end path_trim_offset path_reverse path_stroke_width"
 
 MODES.update(
     {
@@ -214,6 +215,11 @@ def render(im, c, t):
             return mix(Image.alpha_composite(stroke, im))
         if m == "smoke_silhouette":
             rim = alpha.filter(ImageFilter.GaussianBlur(radius * 2))
+    segments=None
+    if m=="path_trim_stroke":
+        from .path_mattes import trimmed_segments
+        segments=trimmed_segments(c["optic_path_spec"],im.size,val("path_trim_start"),val("path_trim_end"),
+                                  val("path_trim_offset"),val("path_reverse")>=.5)
     out = Image.new("RGBA", im.size)
     for top in range(0, h, 96):
         stop = min(top + 96, h)
@@ -224,7 +230,12 @@ def render(im, c, t):
         y = (yy.astype("f") + 0.5 - h * (0.5 + val("y"))) / k
         u = x * co + y * si
         v = y * co - x * si
-        if m in PATH_SHAPES:
+        if m=="path_trim_stroke":
+            from .path_mattes import stroke_coverage
+            weight=stroke_coverage(xx+.5,yy+.5,segments,val("path_stroke_width"))
+            tile.putalpha(ImageChops.multiply(tile.getchannel("A"),
+                        Image.fromarray(np.uint8(np.rint(255*(1-a+a*weight))))))
+        elif m in PATH_SHAPES:
             from .path_mattes import path_coverage
             weight=path_coverage(m,x*k,y*k,(w,h),val)
             tile.putalpha(ImageChops.multiply(tile.getchannel("A"),

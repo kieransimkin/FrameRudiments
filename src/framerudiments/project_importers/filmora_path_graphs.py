@@ -71,3 +71,39 @@ def corner_pin_graph(defaults,canvas,controls=None):
            "warp_bottom_left":[d["left_downx"],d["left_downy"]]}],"output":"pin"}
     EffectGraph(graph)
     return graph
+
+
+def stroke_path_graph(name,defaults,canvas,controls):
+    from ..path_mattes import validate_path_spec
+    import math
+    if not isinstance(canvas,(list,tuple)) or len(canvas)!=2 or any(type(v) is not int or not 16<=v<=7680 for v in canvas):
+        raise ValueError("Path comparison needs bounded canvas")
+    permitted={"path_spec","stroke_width","start","end","offset","reverse"}
+    if not isinstance(controls,dict) or "path_spec" not in controls or set(controls)-permitted:
+        raise ValueError("Explicit path_spec and optional native stroke/trim controls required")
+    spec=validate_path_spec(controls["path_spec"])
+    if name=="path_render" and defaults["type"]!=0:
+        raise ValueError("Vendor path render selector unverified")
+    if name=="shape_render" and (defaults["show_line"]!=1 or defaults["start_shape"]!=0 or defaults["end_shape"]!=0):
+        raise ValueError("Vendor shape endpoints unverified")
+    if name=="path_trim" and (defaults["direction"]!=0 or defaults["scope"]!=0 or defaults["mode"]!=1):
+        raise ValueError("Vendor path trim selector unverified")
+    # Descriptor percentage/degree defaults transfer directly; custom controls
+    # are explicitly native normalized units, not guessed vendor enum values.
+    values={"stroke_width":controls.get("stroke_width",3),
+            "start":controls.get("start",defaults.get("start",0)/100),
+            "end":controls.get("end",defaults.get("end",100)/100),
+            "offset":controls.get("offset",defaults.get("offset",0)/360),
+            "reverse":controls.get("reverse",0)}
+    ranges={"stroke_width":(0,128),"start":(0,1),"end":(0,1),"offset":(-1,1),"reverse":(0,1)}
+    for k,v in values.items():
+        if type(v) not in (int,float) or not math.isfinite(v) or not ranges[k][0]<=v<=ranges[k][1]:
+            raise ValueError("Native path control outside bounds")
+    graph={"nodes":[{"id":"a","type":"source"},{"id":"plate","type":"procedural_field","inputs":["a"],
+                     "field_type":"constant","field_value":1},
+                   {"id":"stroke","type":"optical","inputs":["plate"],"optic":"path_trim_stroke","optic_amount":1,
+                    "optic_path_spec":spec,"optic_path_trim_start":values["start"],"optic_path_trim_end":values["end"],
+                    "optic_path_trim_offset":values["offset"],"optic_path_reverse":values["reverse"],
+                    "optic_path_stroke_width":values["stroke_width"]}],"output":"stroke"}
+    EffectGraph(graph)
+    return graph
