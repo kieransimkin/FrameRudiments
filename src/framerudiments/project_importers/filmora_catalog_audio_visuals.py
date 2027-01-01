@@ -49,9 +49,11 @@ IDENTITIES={
 }
 
 
+SUBJECT_IDENTITIES = {'Audio Visualization Human Segment Curve 3d': ('Data/Audio Visualization Human Segment Curve 3d.conf', 'DF473B1F-DF93-4629-85A2-834F968266FE'), 'Audio Visualization Human Segment Halo 2d': ('Data/Audio Visualization Human Segment Halo 2d.conf', '2275DC1A-064F-4243-87A6-104F9334AE7A'), 'Audio Visualization Human Segment Halo 3d': ('Data/Audio Visualization Human Segment Halo 3d.conf', '4A9F80AF-14BA-4361-B435-D801CBA6BA45'), 'Audio Visualization Human Segment Pub Style': ('Data/Audio Visualization Human Segment Pub Style.conf', 'F740C183-1F8E-4EAC-AFFF-D96D284593B8'), 'Audio Visualization Human Segment Spectrum 3d': ('Data/Audio Visualization Human Segment Spectrum 3d.conf', '9B9C573E-3838-4171-8AC4-27CDD5895352'), 'Audio Visualization Mask Spectrum': ('Data/Audio Visualization Mask Spectrum.conf', '423CF875-9C59-4FBD-8BA2-83A305AF0228')}
+
 def inspect_audio_visual(folder,name):
     try:
-        rel,guid=IDENTITIES[name]
+        rel,guid=(IDENTITIES | SUBJECT_IDENTITIES)[name]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -63,7 +65,9 @@ def inspect_audio_visual(folder,name):
         d={p["NAME"]:p["DEFAULT"] for p in doc["PARAMS"] if isinstance(p,dict) and "DEFAULT" in p}
         # The installed geometry count fields distinguish the native comparison
         # families. Unknown enum meanings are not evidence of exact output.
-        if "step_num" in d:
+        if name in SUBJECT_IDENTITIES:
+            layout,count="subject-contour",d.get("step_num",8)
+        elif "step_num" in d:
             layout,count="radial",d["step_num"]
         elif "radius" in d:
             choices={0:("radial-dots","point_count"),1:("ring","ECG_count"),2:("ring","pulse_count")}
@@ -77,16 +81,20 @@ def inspect_audio_visual(folder,name):
         if type(count) is not int or not 1<=count<=1024:
             return None
         return {"kind":"audio-visual-band-comparison","guid":guid,"descriptor_sha256":sha256(raw).hexdigest(),
-                "layout":layout,"requested_band_count":count,"defaults":{k:d[k] for k in (
+                "layout":layout,"requested_band_count":count,
+                **({"comparison_scope":"2d-matte-contour-bands",
+                    "authored_count": "step_num" in d, "source_requirement":"explicit foreground matte"}
+                   if name in SUBJECT_IDENTITIES else {}),"defaults":{k:d[k] for k in (
                     "frequency_min","frequency_max","audio_min","audio_max","audio_frequency_min","audio_frequency_max",
                     "alpha","intensity","single_color","color","use_gradient_color","gradient_color",
                     "position_x","position_y","scale_x","scale_y","rotate_z","stroke_width","width","radius",
-                    "direction","audio_mirror","scale") if k in d}}
+                    "direction","audio_mirror","scale","offset_x","offset_y","gap_degree","inclination_degree_x",
+                    "inclination_degree_z","compress_ratio","audio_type","dark_enabled") if k in d}}
     except (KeyError,OSError,ValueError,TypeError,AttributeError):
         return None
 
 
-def visual_plan(row,*,install_root,rate,channels,canvas):
+def visual_plan(row,*,install_root,rate,channels,canvas,source_matte=False):
     recipe=row["audio_visual_recipe"]
     if inspect_audio_visual(_within(install_root,row["location"]),row["name"])!=recipe:
         raise ValueError("Installed audio visual descriptor changed since catalogue audit")
@@ -94,6 +102,9 @@ def visual_plan(row,*,install_root,rate,channels,canvas):
         raise ValueError("Band comparison requires bounded rate and mono/stereo channels")
     if not isinstance(canvas,(tuple,list)) or len(canvas)!=2 or any(type(x) is not int or not 32<=x<=7680 for x in canvas):
         raise ValueError("Band comparison requires bounded canvas")
+    subject=recipe["layout"]=="subject-contour"
+    if subject and not source_matte:
+        raise ValueError("Explicit source matte required for subject contour audio visual")
     d=recipe["defaults"]
     lo=max(20.,float(d["frequency_min"]))
     hi=min(rate*.45,float(d["frequency_max"]))
@@ -105,7 +116,7 @@ def visual_plan(row,*,install_root,rate,channels,canvas):
     if not 20<=low<high:
         raise ValueError("Band comparison frequency range outside native bounds")
     # Allow one audible passthrough and the current native visual-port budget.
-    count=min(recipe["requested_band_count"],MAX_VISUAL_OUTPUTS,MAX_NODES-1)
+    count=min(recipe["requested_band_count"],MAX_VISUAL_OUTPUTS,MAX_NODES-1,8 if subject else MAX_VISUAL_OUTPUTS)
     if count<1:
         raise ValueError("Invalid graph band count")
     nodes=[{"id":"audible","type":"copy","inputs":["input"]}]
@@ -150,6 +161,9 @@ def visual_plan(row,*,install_root,rate,channels,canvas):
                     colours.append("#"+"".join(f"{v:02x}" for v in rgb))
         except (KeyError,ValueError,TypeError):
             raise ValueError("Invalid installed gradient palette") from None
+    if subject:
+        from .filmora_subject_audio_graph import subject_contour_graph
+        return subject_contour_graph(recipe,audio,bands,colours,canvas)
     w,h=canvas
     # Keep the original described positions/scales bounded within the target.
     sx=min(1.,max(.25,float(d.get("scale_x",d.get("scale",1)))))
