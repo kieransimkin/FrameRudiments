@@ -703,7 +703,8 @@ class FilmoraImporter:
                         return blocked(f"Visual clip profile blocked: {exc}")
                 else:
                     try:
-                        audio_profile = audio_defaults_candidate(clip, root_timeline["timelineId"],effects_profile=audio_effects_profile)
+                        audio_profile = audio_defaults_candidate(clip, root_timeline["timelineId"],effects_profile=audio_effects_profile,
+                            muted_omission_programme_end=inv["duration_ticks"] if muted and omit_muted_audio else None)
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         return blocked(f"Audio clip profile blocked: {exc}")
                     audio_profiles.append({"track_index": track_index, "clip_index": clip_index, **audio_profile})
@@ -729,9 +730,14 @@ class FilmoraImporter:
                             raise ValueError("Muted short-end discrepancy requires neutral audio controls")
                     except (ValueError, TypeError, KeyError, OverflowError) as exc:
                         return blocked(f"Muted audio clock blocked: {exc}")
+                    centered=audio_profile.get("muted_centered_transition")
+                    if centered is not None:
+                        centered={**centered,"adjacent_clip_indices":[i for i,other in enumerate(track["clipList"])
+                            if i!=clip_index and other.get("tlBegin")==end],"track_mute_verified":True}
                     excluded_audio.append({"track_index": track_index, "clip_index": clip_index,
                                            "source_uuid": source_id, "reason": "explicit-muted-neutral-audio-track",
-                                           **({"clock_evidence":clock_evidence} if clock_evidence is not None else {})})
+                                           **({"clock_evidence":clock_evidence} if clock_evidence is not None else {}),
+                                           **({"muted_centered_transition":centered} if centered is not None else {})})
                     continue
                 if source_id not in media:
                     return blocked("Explicit local media mapping required for every used source UUID")
