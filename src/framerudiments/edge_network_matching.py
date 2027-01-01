@@ -115,7 +115,7 @@ def match_edge_network(ea,eb,canonical_a=None,canonical_b=None):
     spatial=np.sum(((a[:,None]-b[None,:])/scale)**2,axis=2)
     orientation=1-np.clip(oa@ob.T,-1,1)
     if canonical_a is None:
-        cost=1.8*shape+.20*orientation+.025*spatial
+        cost=.92*shape+.11*orientation+.50*spatial
     else:
         ca=canonical_a[a[:,1].astype(int),a[:,0].astype(int)]
         cb=canonical_b[b[:,1].astype(int),b[:,0].astype(int)]

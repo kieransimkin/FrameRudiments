@@ -330,10 +330,14 @@ def _edge_distance(cv2,distance,points):
 
 
 def validate_mesh_controls(config):
-    match_mode=config.get("mesh_match_mode","local" if config.get("transition_style")=="edge_mesh_region_morph" else "network")
-    if match_mode not in ("local","network"):
-        raise ValueError("mesh_match_mode must be local or network")
-    cells=config.get("mesh_cells",16 if match_mode=="network" else GRID_CELLS)
+    style=config.get("transition_style")
+    default="local" if style=="edge_mesh_region_morph" else ("strong" if style=="edge_mesh_strong_morph" else "network")
+    match_mode=config.get("mesh_match_mode",default)
+    if match_mode not in ("local","network","strong"):
+        raise ValueError("mesh_match_mode must be local, network or strong")
+    if style=="edge_mesh_strong_morph" and match_mode!="strong":
+        raise ValueError("edge_mesh_strong_morph requires strong match mode")
+    cells=config.get("mesh_cells",16 if match_mode in ("network","strong") else GRID_CELLS)
     if type(cells) is not int or not 4<=cells<=24:
         raise ValueError("mesh_cells must be an integer from 4 to 24")
     anchors=config.get("mesh_landmarks",[])
@@ -469,16 +473,18 @@ def _coarse_structure_grid(cv2,gray,edge,nx,ny):
     return .78*_mass_grid(cv2,coarse,nx,ny)+.17*_mass_grid(cv2,medium,nx,ny)+.05*fine
 
 
-def _fit_network(a,b,base,tri,ea,eb,interior):
+def _fit_network(a,b,base,tri,ea,eb,interior,strong=False):
     """Distribution-weighted whole-network fit on the same shared mesh."""
     from .edge_network_matching import match_edge_network
-    ca=_inverse_lattice(a,base,tri,ea[0].shape)
-    cb=_inverse_lattice(b,base,tri,eb[0].shape)
+    ca=_inverse_lattice(a,base,tri,ea[0].shape) if strong else None
+    cb=_inverse_lattice(b,base,tri,eb[0].shape) if strong else None
     matched=match_edge_network(ea,eb,ca,cb)
     if matched is None:
         return a,b,{"method":"insufficient-contours","all_detected_edges_assigned":False}
     target_a,target_b,weights,evidence=matched
-    common=(ca[target_a[:,1].astype(int),target_a[:,0].astype(int)]+cb[target_b[:,1].astype(int),target_b[:,0].astype(int)])*.5
+    common=(target_a+target_b)*.5 if not strong else (
+        ca[target_a[:,1].astype(int),target_a[:,0].astype(int)]+
+        cb[target_b[:,1].astype(int),target_b[:,0].astype(int)])*.5
     # Every midpoint lies in one triangle of the regular reference mesh.
     # Build sparse three-vertex barycentric rows and accumulate the normal
     # equations directly. This avoids a pixels-by-handles dense allocation.
@@ -514,8 +520,9 @@ def _fit_network(a,b,base,tri,ea,eb,interior):
         for x,y in ((i,j),(i,k),(j,k)):
             connectivity[x,y]=connectivity[y,x]=1
     lap=np.diag(connectivity.sum(axis=1))-connectivity
-    squared=(14.*weights)**2
-    normal=.35**2*np.eye(len(base))+1.7**2*(lap.T@lap)
+    data_weight,identity_weight,smooth_weight=(14.,.35,1.7) if strong else (6.,.65,3.5)
+    squared=(data_weight*weights)**2
+    normal=identity_weight**2*np.eye(len(base))+smooth_weight**2*(lap.T@lap)
     for j in range(3):
         for k in range(3):
             np.add.at(normal,(nodes[:,j],nodes[:,k]),squared*coordinates[:,j]*coordinates[:,k])
@@ -551,7 +558,7 @@ class EdgeMeshMorph:
 
     def __init__(self,a,b,*,cells=None,landmarks=None,occlusion=False,source_mask=None,target_mask=None,match_mode=None):
         match_mode=match_mode if match_mode is not None else ("local" if occlusion else "network")
-        cells,landmarks,occlusion,match_mode=validate_mesh_controls({"mesh_cells":cells if cells is not None else (16 if match_mode=="network" else GRID_CELLS),"mesh_landmarks":landmarks if landmarks is not None else [],"mesh_occlusion":occlusion,"mesh_match_mode":match_mode})
+        cells,landmarks,occlusion,match_mode=validate_mesh_controls({"mesh_cells":cells if cells is not None else (16 if match_mode in ("network","strong") else GRID_CELLS),"mesh_landmarks":landmarks if landmarks is not None else [],"mesh_occlusion":occlusion,"mesh_match_mode":match_mode})
         self.match_mode=match_mode
         self.occlusion=occlusion
         if (source_mask is None)!=(target_mask is None) or (occlusion and source_mask is None):
@@ -668,10 +675,12 @@ class EdgeMeshMorph:
                 mask_landmarks.append(row)
         self.network_report=None
         if match_mode=="network":
+            p,q,self.network_report=_fit_network(p,q,base,self.triangles,ea,eb,interior)
+        elif match_mode=="strong":
             major_a=_coarse_structure_grid(cv2,first,ea,nx,ny)
             major_b=_coarse_structure_grid(cv2,second,eb,nx,ny)
             major_a,major_b,major_relax=_relax_local(base,base,major_a,major_b,self.triangles,base)
-            p,q,self.network_report=_fit_network(major_a,major_b,base,self.triangles,ea,eb,interior)
+            p,q,self.network_report=_fit_network(major_a,major_b,base,self.triangles,ea,eb,interior,strong=True)
             self.network_report["coarse_structure_motion_px"]=float(np.linalg.norm(major_b-major_a,axis=1).mean())
             self.network_report["coarse_structure_relaxation"]=float(major_relax[interior].mean())
         self.mask_landmark_count=len(mask_landmarks)

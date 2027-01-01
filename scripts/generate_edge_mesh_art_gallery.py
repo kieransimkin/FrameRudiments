@@ -61,14 +61,14 @@ def frame_for(images, labels, progress, font, small, caption):
     return frame
 
 
-def encoder(path, ffmpeg):
+def encoder(path, ffmpeg, size=SIZE):
     return subprocess.Popen([ffmpeg, "-nostdin", "-v", "error", "-n", "-f", "rawvideo",
-        "-pixel_format", "rgb24", "-video_size", "1128x420", "-framerate", str(FPS),
+        "-pixel_format", "rgb24", "-video_size", f"{size[0]}x{size[1]}", "-framerate", str(FPS),
         "-i", "pipe:0", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
         "-threads", "1", "-movflags", "+faststart", str(path)], stdin=subprocess.PIPE)
 
 
-def verify_video(path, ffmpeg, ffprobe):
+def verify_video(path, ffmpeg, ffprobe, size=SIZE):
     meta = json.loads(subprocess.check_output([ffprobe, "-v", "error", "-count_frames",
         "-show_entries", "stream=codec_type,r_frame_rate,nb_read_frames,width,height",
         "-of", "json", str(path)], timeout=60))
@@ -76,12 +76,61 @@ def verify_video(path, ffmpeg, ffprobe):
     if (len(streams) != 1 or streams[0]["codec_type"] != "video"
             or streams[0]["r_frame_rate"] != "60/1"
             or int(streams[0]["nb_read_frames"]) != FRAMES
-            or (streams[0]["width"], streams[0]["height"]) != SIZE):
+            or (streams[0]["width"], streams[0]["height"]) != size):
         raise ValueError("Gallery video dimensions, frame timing or silence changed")
     subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", str(path),
                     "-map", "0:v:0", "-f", "null", "-"], check=True, timeout=120)
     return {"sha256": sha256(path.read_bytes()), "frames": FRAMES, "fps": FPS, "audio": False,
             "complete_decode": True}
+
+
+def render_strong(output, ffmpeg, ffprobe, font):
+    """Owner-approved all-edge versus strong structure mesh, with moving handles."""
+    a, b, ma, mb, _ = sources()
+    ordinary = EdgeMeshMorph(a, b, match_mode="network")
+    strong = EdgeMeshMorph(a, b, match_mode="strong")
+    size = (1440, 512)
+    path = output / "strong-structure-comparison.mp4"
+    proc = encoder(path, ffmpeg, size)
+    try:
+        for i in range(FRAMES):
+            q = i / (FRAMES - 1)
+            with ordinary.render(q) as prior, strong.render(q) as result, result.copy() as overlay:
+                if i in (0, FRAMES-1):
+                    endpoint = a if i == 0 else b
+                    if not prior.tobytes() == result.tobytes() == endpoint.tobytes():
+                        raise ValueError("Strong structure exact endpoints changed")
+                draw=ImageDraw.Draw(overlay)
+                vertices=strong.vertices(q)
+                for face in strong.triangles:
+                    points=[tuple(vertices[j]) for j in face]
+                    draw.line(points+[points[0]], fill="#5adefc", width=1)
+                for x,y in vertices:
+                    draw.ellipse((x-1.8,y-1.8,x+1.8,y+1.8),fill="#ffc44f")
+                with Image.new("RGB",size,"#111820") as frame:
+                    for j,(image,label) in enumerate(zip((prior,result,overlay),
+                            ("Previous all-edge mesh","Strong structure morph","Strong mesh points"),strict=True)):
+                        frame.paste(image,(480*j,32))
+                        ImageDraw.Draw(frame).text((480*j+8,6),label,font=font,fill="white")
+                    proc.stdin.write(frame.tobytes())
+                    if i == 60:
+                        frame.save(output/"strong-structure-comparison-poster.png")
+        proc.stdin.close()
+        if proc.wait(timeout=300):
+            raise ValueError("Strong structure gallery encoder failed")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        for im in (a,b,ma,mb):
+            im.close()
+    prior_report,strong_report=ordinary.report(),strong.report()
+    if min(prior_report["continuous_minimum_area_ratio"],strong_report["continuous_minimum_area_ratio"])<MIN_AREA_RATIO:
+        raise ValueError("Strong structure continuous mesh fold regression")
+    if not strong_report["edge_network"]["all_detected_edges_assigned"]:
+        raise ValueError("Incomplete strong structure contour match")
+    return {"ordinary":prior_report,"strong":strong_report,
+            "video":verify_video(path,ffmpeg,ffprobe,size)}
 
 
 def render(output, ffmpeg="ffmpeg", ffprobe="ffprobe", font_path=None):
@@ -139,7 +188,8 @@ def render(output, ffmpeg="ffmpeg", ffprobe="ffprobe", font_path=None):
                 "bpm": 120, "transition_beats": 4, "exact_pre_encode_endpoints": True,
                 "mesh_reports_at_midpoint": midpoint_reports,
                 "comparison": verify_video(comparison, ffmpeg, ffprobe),
-                "mesh_points": verify_video(diagnostic, ffmpeg, ffprobe)}
+                "mesh_points": verify_video(diagnostic, ffmpeg, ffprobe),
+                "strong_structure": render_strong(output, ffmpeg, ffprobe, small)}
     (output / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     (output / "index.html").write_text("""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Mountain to tropical bird | Edge mesh morph</title>
@@ -149,6 +199,8 @@ def render(output, ffmpeg="ffmpeg", ffprobe="ffprobe", font_path=None):
 <video controls muted loop playsinline poster="comparison-poster.png" src="comparison.mp4"></video>
 <h2>Mesh points and movement</h2><p>Actual source and target handles remain visible at either side; the middle follows their interpolated positions during the morph.</p>
 <video controls muted loop playsinline poster="mesh-points-poster.png" src="mesh-points.mp4"></video>
+<h2>Strong Structure Morph</h2><p>The previous all-edge mesh, the stronger major-structure transport, and its actual interpolated triangular handles. Both use only the two original images.</p>
+<video controls muted loop playsinline poster="strong-structure-comparison-poster.png" src="strong-structure-comparison.mp4"></video>
 <p><a href="evidence.json">Fixture provenance and rendering verification</a> · <a href="../">Synthetic edge mesh comparison</a> · <a href="../../">Gallery index</a></p></html>""", encoding="utf-8")
     return evidence
 

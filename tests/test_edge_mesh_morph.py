@@ -169,7 +169,7 @@ def test_major_structure_transport_tracks_substantial_displacement():
     b=a.copy()
     ImageDraw.Draw(a).ellipse((14,45,108,183),fill="#efe9bb",outline="#b6b5b2",width=4)
     ImageDraw.Draw(b).ellipse((139,61,235,199),fill="#ecd9a3",outline="#b6b5b2",width=4)
-    p=EdgeMeshMorph(a,b,match_mode="network")
+    p=EdgeMeshMorph(a,b,match_mode="strong")
     r=p.report()["edge_network"]
     assert r["coarse_structure_motion_px"]>60
     assert r["mean_pair_distance_analysis_px"]>110
@@ -183,3 +183,20 @@ def test_major_structure_transport_tracks_substantial_displacement():
         y,x=np.where(pixels[:,:,0]>180)
         assert 95<x.mean()<155
         assert x.std()<40
+
+
+def test_strong_is_a_separate_native_effect_and_network_is_preserved():
+    a,b=sources()
+    ordinary=EdgeMeshMorph(a,b)
+    strong=EdgeMeshMorph(a,b,match_mode="strong")
+    assert ordinary.report()["match_mode"]=="network"
+    assert "coarse_structure_motion_px" not in ordinary.report()["edge_network"]
+    assert "coarse_structure_motion_px" in strong.report()["edge_network"]
+    nodes=[{"id":"a","type":"source"},{"id":"b","type":"source"},
+           {"id":"t","type":"transition","transition_style":"edge_mesh_strong_morph",
+            "inputs":["a","b"],"progress":.5}]
+    graph=EffectGraph({"nodes":nodes,"output":"t"})
+    with graph.render({"a":a,"b":b}) as actual,strong.render(.5) as expected:
+        assert actual.tobytes()==expected.tobytes()
+    with ordinary.render(.5) as old,strong.render(.5) as updated:
+        assert old.tobytes()!=updated.tobytes()

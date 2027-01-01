@@ -19,7 +19,7 @@ def render_transition(from_image: Image.Image, to_image: Image.Image, config: di
     """
     import numpy as np
 
-    if config.get('transition_style') == 'edge_mesh_morph':
+    if config.get('transition_style') in {'edge_mesh_morph','edge_mesh_strong_morph'}:
         if matte_image is not None:
             raise ValueError('edge_mesh_morph accepts exactly two inputs')
         from .edge_mesh_morph import edge_mesh_morph
