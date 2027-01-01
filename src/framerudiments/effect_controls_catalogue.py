@@ -60,6 +60,8 @@ def _graph_entry(kind, config=None):
         # Validate discovery against an explicit representative polyline, not
         # a fabricated project asset. The caller still supplies real geometry.
         node['optic_path_spec'] = {'points': [[.1, .5], [.9, .5]], 'closed': False}
+    if config.get('optic') == 'point_lattice':
+        node['optic_lattice_spec']={'counts':[3,3,2],'extents':[3,3,3],'camera':{},'color':'white'}
     if config.get('optic') == 'depth_path_stroke':
         node['optic_world_path_spec']={'points':[[-2,0,0],[2,0,0]],'camera':{},'near':1,'far':40}
     if kind == 'source':
@@ -78,6 +80,8 @@ def _graph_entry(kind, config=None):
              'validation': 'native_graph_with_frame_local_joint_constraints'}
     if config.get('optic') in ('path_trim_stroke','path_texture_stamps'):
         entry['configuration_required'] = 'explicit normalized points and closed flag'
+    if config.get('optic') == 'point_lattice':
+        entry['configuration_required']='explicit world-space lattice count, extents, camera and color'
     if config.get('optic') == 'depth_path_stroke':
         entry['configuration_required']='explicit world path, camera and calibrated linear depth plate'
     if kind in ASSET_REQUIREMENTS:

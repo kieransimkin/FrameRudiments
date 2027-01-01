@@ -53,3 +53,19 @@ pretend that screen-space width performs true volumetric rasterization.
 A separate composite node can overlay the transparent beam on video.
 Vendor depth encoding, camera convention and shader parity remain
 unverified; the reference requires calibrated native inputs.
+
+## Perspective particle lattice
+
+FormParticleUnity exposes an installed 100 × 100 × 3 count (30,000
+points). The native point_lattice optic projects the entire explicit XYZ
+grid with the existing vectorized camera and rotation math, using the
+existing particle disc mask and fractional transform sampler in stable
+far-to-near order. XYZ extent and screen pixel diameter are explicit,
+instead of guessing vendor world/material scale; color is also explicit.
+The native lattice is seekable, supports pitch/yaw/roll and normal graph
+composition, and creates a new transparent painted silhouette. One-point
+axes are centered. Counts are bounded to 65,536 and raster work to
+64 Mi point-footprint pixels, with no silent point decimation. Source
+plate supplies canvas dimensions only. This is an unlit CPU reference
+for the observed neutral deformation/lighting controls, not the vendor's
+particle simulation, material, noise, or true volumetric shading.
