@@ -12,6 +12,7 @@ IDENTITIES = {
     "Copy": ("Data/Copy.conf", "8B7D80EA-09CE-4B5B-A510-F1B83B4752B1"),
     "Direction_blur": ("Data/Direction_blur.conf", "3EA656B6-26DD-458D-86FC-411A58336FD4"),
     "DualKawaseBlur": ("Data/DualKawaseBlur.conf", "5FCCB3C4-83CA-446A-ACCA-08BAE84893D4"),
+    "FDOG": ("Data/FDOG.conf", "73E9A631-CC5F-4F01-ADA6-8BD8CA708DEE"),
     "Gaussian Blur": ("Data/Gaussian Blur.conf", "BCBE3824-BB66-4C29-A5DB-DFE4381FAA9F"),
     "Heart Mask": ("Data/Heart Mask.conf", "138113E7-6F74-4C2E-884C-F19F5B251817"),
     "Hexagona Blur": ("Data/Hexagona Blur.conf", "7BBDE578-0484-465D-A55F-A6C9A80F24FA"),
@@ -70,7 +71,10 @@ def inspect_nested(folder,name):
                     "unverified_components":["vendor noise algorithm","vendor shader units","vendor antialias kernel","rounded UI endpoints"]}
                     if name in FIELD_IDENTITIES else {}),
                 **({"comparison_scope":"native-bilateral-or-explicit-matte-depth-reference"}
-                   if name in DEPTH_FILTER_IDENTITIES else {})}
+                   if name in DEPTH_FILTER_IDENTITIES else {}),
+                **({"comparison_scope":"native-local-flow-dog-reference",
+                    "unverified_components":["vendor streamline integration","vendor iteration and radio units"]}
+                   if name=="FDOG" else {})}
     except (KeyError,OSError,ValueError,TypeError,AttributeError):
         return None
 
@@ -126,6 +130,13 @@ def nested_graph(row,progress,*,install_root,canvas,source_matte=False,visual_co
             tolerance=d["strength"]/100,softness=d["shadow"]/100)
     elif name=="Direction_blur":
         optic("directional",angle=d["direction"],amount=min(1,d["blur_length"]/40))
+    elif name=="FDOG":
+        if d["fdog_n"] != 1 or not 0 < d["fdog_sigma_e"] <= 4:
+            raise ValueError("Unverified vendor FDOG iteration selector or sigma")
+        add("filter",filter_type="flow_dog",filter_radius=d["fdog_sigma_e"],
+            filter_dog_ratio=d["fdog_sigma_r"]/d["fdog_sigma_e"],
+            filter_dog_tau=d["fdog_tau"], filter_dog_tangent_sigma=d["fdog_sigma_m"],
+            filter_dog_phi=d["fdog_phi"],filter_mix=d["radio"]/100)
     elif name in ("DualKawaseBlur","Gaussian Blur"):
         radius=d["uSigma"] if name=="Gaussian Blur" else d["uOffset"]*d["uIterations"]
         add("filter",filter_type="blur",filter_radius=min(4,radius))
