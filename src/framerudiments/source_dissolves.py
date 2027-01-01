@@ -3,15 +3,16 @@ from fractions import Fraction
 
 from PIL import Image
 
-from .effect_graph_transitions import render_transition
+from .effect_graph_transitions import render_transition, blend_transition_weight
+from .pinned_overlay import validated_single
 
 SOURCE_TRANSITION_STYLES={"dissolve","rgb_spin","spin_zoom","phantom_in","colour_distance","cross_zoom",
     "soft_dissolve","rise_dissolve","blur_dissolve","dispersion","shockwave",
-    "glass_pan","exposure_zoom","petal","star_iris","dip_black","push_pull","fast_blur_zoom","signal_crack"}
+    "glass_pan","exposure_zoom","petal","star_iris","dip_black","push_pull","fast_blur_zoom","signal_crack","pinned_mask"}
 
 
 class SourceDissolves:
-    def __init__(self,rows,children,ticks):
+    def __init__(self,rows,children,ticks,project=None):
         self.rows=[]
         if not isinstance(rows,list) or not 1<=len(rows)<=63:
             raise ValueError("Bounded source dissolve list required")
@@ -19,11 +20,21 @@ class SourceDissolves:
         order={child.id:i for i,child in enumerate(children)}
         for row in rows:
             if (not isinstance(row,dict) or not {"from","to","begin_ticks","end_ticks","outside_trim"}<=set(row)
-                    or set(row)-{"from","to","begin_ticks","end_ticks","outside_trim","style"}):
+                    or set(row)-{"from","to","begin_ticks","end_ticks","outside_trim","style","mask_asset","mask_channel"}):
                 raise ValueError("Invalid source transition declaration")
             style=row.get("style","dissolve")
             if not isinstance(style,str) or style not in SOURCE_TRANSITION_STYLES:
                 raise ValueError("Unknown native source transition style")
+            mask=None
+            if style=="pinned_mask":
+                if not {"mask_asset","mask_channel"}<=set(row) or row["mask_channel"] not in ("red","green","blue","luminance"):
+                    raise ValueError("Pinned mask requires explicit asset and coverage channel")
+                ref=({k:v for k,v in project.ref(row["mask_asset"]).items() if k in ("path","sha256")}
+                     if project is not None else row["mask_asset"])
+                ref,source=validated_single(ref,"rgb")
+                mask=(ref,row["mask_channel"],source)
+            elif {"mask_asset","mask_channel"}.intersection(row):
+                raise ValueError("Mask asset requires pinned_mask style")
             if any(v is not None and (not isinstance(v,str) or v not in ids) for v in (row["from"],row["to"])):
                 raise ValueError("Unknown source transition child")
             a,b=ids.get(row["from"]),ids.get(row["to"])
@@ -46,7 +57,7 @@ class SourceDissolves:
                 raise ValueError("Edge transition must be anchored to the actual source and transparent backdrop")
             if self.rows and begin<self.rows[-1][1]:
                 raise ValueError("Source dissolve windows must be chronological and non-overlapping")
-            self.rows.append((begin,end,a,b,style))
+            self.rows.append((begin,end,a,b,style,mask))
 
     def active(self,time,side):
         for row in self.rows:
@@ -64,7 +75,28 @@ class SourceDissolves:
         return time,side
 
     @staticmethod
-    def blend(a,b,progress,style="dissolve"):
+    def blend(a,b,progress,style="dissolve",mask=None):
+        if progress<=0:
+            return a.copy()
+        if progress>=1:
+            return b.copy()
+        if style=="pinned_mask":
+            if mask is None:
+                raise ValueError("Pinned mask transition has no validated asset")
+            import numpy as np
+            _,channel,source=mask
+            extent=source.timestamps[-1]+1/source.nominal_rate
+            with source.read(source.frame_at(progress*extent)) as frame:
+                plane=frame.convert("L") if channel=="luminance" else frame.getchannel(channel[0].upper())
+                with plane,plane.resize(a.size,Image.Resampling.BILINEAR) as coverage:
+                    result=Image.new("RGBA",a.size)
+                    for y in range(0,a.height,128):
+                        box=(0,y,a.width,min(a.height,y+128))
+                        with a.crop(box) as aa,b.crop(box) as bb,coverage.crop(box) as cc:
+                            weight=np.asarray(cc,dtype=np.float32)/255
+                            with blend_transition_weight(aa,bb,weight) as tile:
+                                result.paste(tile,(0,y))
+                    return result
         if style!="dissolve":
             # Spatial transforms need the entire canvas, never independent strips.
             return render_transition(a,b,{"transition_style":style,"progress":float(progress)})

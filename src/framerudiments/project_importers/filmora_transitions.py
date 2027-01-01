@@ -158,6 +158,12 @@ EMBEDDED_TRANSITIONS={
     "31159b7abb8edbd08ad7750b464b55f0e9357df06cd9bacd0f614cc71d5e6a5e":("fast_blur_zoom",[
         (1,b"{69807CE3-A560-4aa2-A17C-0C0019932DA3}",_resource(30869518,"Fast_Blur_Zoom",sale=1,source=1,rate=-1))]),
 }
+VLOG_MASK_ID="B9DE5D35-4C24-489A-A656-822DB775B1AF"
+VLOG_MASK_SHA256="5abce057405ea472654a0eeacf6e54906f06f23020dd9e33b98261aff639ed3c"
+VLOG_MASK_GEOMETRY=(1920,1080,50,25)
+VLOG_MASK_RESOURCE=_resource(119113,"My_Daily_Vlog_Vol2_Pack_Transition_02",sale=0,source=1,rate=-1)
+VLOG_MASK_MARKER=b"{BA50249B-AFD3-4bcf-922A-9BC8FFCB480D}"
+VLOG_MASK_DISPLAY="My Daily Vlog Vol2 Pack Transition 02_L0"
 DATA_SIGNAL_ID="61431FEB-3C24-4B8A-AEA9-08C424312E3F"
 DATA_SIGNAL_AUX_SHA256="ec08a6bc3ef72b60a8710eac2bfac282d95bdce4d35f38839fe3e19f553479f0"
 
@@ -201,7 +207,7 @@ def _signal_style(q,direction):
 
 
 def _is_optical(q):
-    return isinstance(q,dict) and (q.get("id") in OPTICAL_RESOURCES.keys()|DMITRI_OPTICAL_RESOURCES.keys()|{DATA_SIGNAL_ID}
+    return isinstance(q,dict) and (q.get("id") in OPTICAL_RESOURCES.keys()|DMITRI_OPTICAL_RESOURCES.keys()|{DATA_SIGNAL_ID,VLOG_MASK_ID}
                                    or q.get("id")=="" and "timeline_json_" in q)
 
 
@@ -252,7 +258,7 @@ def _transition_candidate_core(clip,profile,ticks_per_second):
             "comparison":f"native-{style}-hold-inward-trim-endpoints","output_parity":"unverified"}
 
 
-def transition_candidate(clip,profile,ticks_per_second):
+def transition_candidate(clip,profile,ticks_per_second,*,assets=None):
     if profile!=OPTICAL_PROFILE:
         return _transition_candidate_core(clip,profile,ticks_per_second)
     rest=clip.copy()
@@ -266,12 +272,35 @@ def transition_candidate(clip,profile,ticks_per_second):
         if field=="postTransition" and type(q.get("tlEnd")) is int and q["tlEnd"]>clip["tlEnd"]:
             continue  # centered optical resource is validated in the core
         pre=field=="preTransition"
-        style=_optical_style(q,1 if pre else 2)
+        mask_fields={}
+        if q.get("id")==VLOG_MASK_ID:
+            from . import pin
+            from ..pinned_overlay import validated_single
+            direction=1 if pre else 2
+            if direction!=2:
+                raise ValueError("Unmapped Vlog mask direction")
+            validate_transition_resource(q,direction,VLOG_MASK_ID,VLOG_MASK_DISPLAY,VLOG_MASK_RESOURCE,{VLOG_MASK_MARKER})
+            binding=f"transition-mask:{VLOG_MASK_ID}"
+            if not isinstance(assets,dict) or binding not in assets:
+                raise ValueError(f"Explicit local transition mask binding required: {binding}")
+            try:
+                ref=pin(assets[binding])
+            except OSError as exc:
+                raise ValueError("Local transition mask asset unavailable") from exc
+            if ref["sha256"]!=VLOG_MASK_SHA256:
+                raise ValueError("Unrecognized Vlog transition mask fingerprint")
+            ref,source=validated_single(ref,"rgb")
+            if (source.width,source.height,source.frame_count,source.nominal_rate)!=VLOG_MASK_GEOMETRY:
+                raise ValueError("Unexpected Vlog transition mask geometry")
+            style="pinned_mask"
+            mask_fields={"mask_asset":ref,"mask_channel":"red"}
+        else:
+            style=_optical_style(q,1 if pre else 2)
         a,b=q["tlBegin"],q["tlEnd"]
         if (type(a) is not int or type(b) is not int or not clip["tlBegin"]<=a<b<=clip["tlEnd"]
                 or (a!=clip["tlBegin"] if pre else b!=clip["tlEnd"])):
             raise ValueError("Unmapped optical edge transition bounds")
-        edges.append({"field":field,"style":style,"begin_ticks":a,"end_ticks":b,"payload_sha256":_digest(q)})
+        edges.append({"field":field,"style":style,"begin_ticks":a,"end_ticks":b,"payload_sha256":_digest(q),**mask_fields})
         rest.pop(field)
     core=_transition_candidate_core(rest,profile,ticks_per_second)
     if not edges:
@@ -342,7 +371,8 @@ def group_centered_dissolves(rows,candidates,canvas,ticks):
                     label=f"source-{row[3]}"
                     pre=q["field"]=="preTransition"
                     declarations.append({"from":None if pre else label,"to":label if pre else None,
-                        "begin_ticks":q["begin_ticks"],"end_ticks":q["end_ticks"],"outside_trim":"transparent-backdrop","style":q["style"]})
+                        "begin_ticks":q["begin_ticks"],"end_ticks":q["end_ticks"],"outside_trim":"transparent-backdrop","style":q["style"],
+                        **{key:q[key] for key in ("mask_asset","mask_channel") if key in q}})
             declarations.sort(key=lambda q:q["begin_ticks"])
             if any(a["end_ticks"]>b["begin_ticks"] for a,b in zip(declarations,declarations[1:])):
                 raise ValueError("Source transition windows overlap")

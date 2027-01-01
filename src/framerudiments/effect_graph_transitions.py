@@ -78,6 +78,13 @@ def render_transition(from_image: Image.Image, to_image: Image.Image, config: di
         else:
             weight = (coordinate <= progress).astype(np.float32)
 
+    return blend_transition_weight(from_image, to_image, weight)
+
+
+def blend_transition_weight(from_image, to_image, weight):
+    """Shared premultiplied blend for graph and frame-addressed source masks."""
+    import numpy as np
+
     a = np.asarray(from_image, dtype=np.float32) / 255.0
     b = np.asarray(to_image, dtype=np.float32) / 255.0
     wa, wb = (1 - weight)[..., None], weight[..., None]

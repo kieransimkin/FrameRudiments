@@ -700,7 +700,7 @@ class FilmoraImporter:
                     try:
                         retime=visual_clock_candidate(clip,retime_profile)
                         interpolation=interpolation_candidate(clip,frame_interpolation_profile)
-                        transition=transition_candidate(clip,transition_profile,TICKS)
+                        transition=transition_candidate(clip,transition_profile,TICKS,assets=media)
                         visual_profiles[(track_index, clip_index)] = {
                             "basic_effects": default_basic_candidate(
                                     clip, transform_profile=transform_profile, canvas=(width, height),

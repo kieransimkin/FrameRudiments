@@ -123,7 +123,7 @@ class TimelineGroupLayer:
                 else:
                     layer=(VideoClipLayer if typ=="video-clip" else StillImageClipLayer)(local,child)
                 self.children.append(layer)
-            self.dissolves=SourceDissolves(cfg["source_dissolves"],self.children,self.clock.ticks_per_second) if "source_dissolves" in cfg else None
+            self.dissolves=SourceDissolves(cfg["source_dissolves"],self.children,self.clock.ticks_per_second,project=local) if "source_dissolves" in cfg else None
         except BaseException:
             self.close()
             raise
@@ -171,7 +171,7 @@ class TimelineGroupLayer:
                 if active is not None and active[2] is not None and layer is active[3]:
                     continue
                 if active is not None and layer is (active[2] or active[3]):
-                    begin,end,first,second,style=active
+                    begin,end,first,second,style,mask=active
                     progress=(time-begin)/(end-begin)
                     a,aside=SourceDissolves.child_time(first,time,side,active) if first is not None else (None,None)
                     b,bside=SourceDissolves.child_time(second,time,side,active) if second is not None else (None,None)
@@ -180,11 +180,12 @@ class TimelineGroupLayer:
                             first.draw(left,replace(local_ctx,timeline_time=a,timeline_side=aside))
                         if second is not None:
                             second.draw(right,replace(local_ctx,timeline_time=b,timeline_side=bside))
-                        with self.dissolves.blend(left,right,progress,style) as mixed:
+                        with self.dissolves.blend(left,right,progress,style,mask) as mixed:
                             canvas.alpha_composite(mixed)
                     transition_report={"from":first.id if first is not None else None,"to":second.id if second is not None else None,
                         "progress":str(progress),"style":style,"from_time":str(a) if a is not None else None,
-                        "from_side":aside,"to_time":str(b) if b is not None else None,"to_side":bside}
+                        "from_side":aside,"to_time":str(b) if b is not None else None,"to_side":bside,
+                        **({"mask_sha256":mask[0]["sha256"],"mask_channel":mask[1]} if mask else {})}
                 elif layer.blend_mode=="normal":
                     layer.draw(canvas,local_ctx)
                 else:
