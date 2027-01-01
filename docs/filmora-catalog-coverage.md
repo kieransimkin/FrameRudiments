@@ -480,3 +480,23 @@ planes; the existing native stacked overlay decoder checks that the
 colour half matches the declared canvas aspect. Select an explicit named
 native blend; numeric vendor selectors 100 and 101 have not been
 reconstructed. The preview uses visual frames only, with no audio access.
+
+### Downloaded lighting and 3D slideshow motion components
+
+Yellow Purple Light preserves the exact descriptor's eight light slots,
+named Point/Directional and Both/People/Background selectors, colours,
+positions and numeric ranges. The native alpha-preserving gradient
+overlay uses radial or directional screen-light falloff, with selective
+branches through the existing explicit matte graph. Unknown vendor
+highlight transfer is rejected; no inferred normals, hidden model or
+depth is claimed. Radius, distance and intensity are native comparison
+units rather than a proprietary relight shader reconstruction.
+
+Three downloaded 3D Slideshow motion shaders and Slideshow Style 3
+have no authored endpoint curves in their local metadata. Their native
+comparisons require two explicit perspective poses and use shared
+quintic time easing, geometric scale, transparent plane projection and
+native blur/glow components for Style 3. Speed is recorded but not
+interpreted as a vendor clock; progress is normalized shot time. The
+native graph does not pretend different opaque variant names supply
+unobserved transforms.

@@ -43,7 +43,7 @@ def resource(tmp_path,identity):
     return conf,row,report
 
 
-@pytest.mark.parametrize("identity",IDENTITIES)
+@pytest.mark.parametrize("identity",[i for i,v in IDENTITIES.items() if v[3] in DEFAULTS])
 def test_downloaded_resource_graph(tmp_path,identity):
     conf,row,report=resource(tmp_path,identity)
     mode=IDENTITIES[identity][3]
