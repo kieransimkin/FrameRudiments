@@ -28,6 +28,9 @@ BUILTIN_GROUPS = {
     "audio-transition": "resources/transition",
     "default-transition": "configs/Transition/Default Transitions",
     "clip-motion": "configs/Motion",
+    "animation-new": "configs/AnimationNew",
+    "animation-keyframe": "configs/AnimationKeyFrame",
+    "pan-zoom": "configs/PanZoom",
     "mask-preset": "configs/MaskPreset/default",
     "default-effect-normal": "sysconfigs/default_effect/normal",
     "default-effect-advanced": "sysconfigs/default_effect/advanced",
@@ -200,10 +203,27 @@ def _builtin_groups(app_root):
         for item in sorted(base.iterdir(),key=lambda p:p.name.casefold()):
             if item.is_symlink() or not (item.is_file() or item.is_dir()):
                 continue
+            if kind in ("clip-motion","pan-zoom") and (not item.is_file() or item.suffix.lower()!=".conf"):
+                continue
+            if kind in ("animation-new","animation-keyframe") and not item.is_dir():
+                continue
             key=f"builtin:{kind}:{item.stem if item.is_file() else item.name}"
             record={"key":key,"kind":kind,"name":item.stem if item.is_file() else item.name,
                     "availability":"installed-builtin","location":str(item.relative_to(app_root)).replace("\\","/"),
                     "descriptors":[]}
+            if kind in ("animation-new","animation-keyframe") and (item/"info.json").is_file():
+                try:
+                    info=_json_file(item/"info.json")
+                    title=info.get("name") or info.get("title")
+                    if isinstance(title,str) and title:
+                        record["name"]=title
+                except (OSError,ValueError,TypeError):
+                    pass
+            if kind=="clip-motion":
+                from .filmora_catalog_motion import inspect_motion_recipe
+                recipe=inspect_motion_recipe(item)
+                if recipe is not None:
+                    record["motion_recipe"]=recipe
             configs=[item] if item.is_file() and item.suffix.lower()==".conf" else []
             if item.is_dir():
                 configs=sorted([*item.glob("*.conf"),*item.glob("description.json")])
@@ -287,6 +307,13 @@ def _resource_rows(profile_root):
                         if recipe is not None:
                             row["asset_recipe"]={**recipe,"data_directory":relative}
                             break
+                if typ==28 and data:
+                    from .filmora_catalog_motion import inspect_motion_recipe
+                    for relative in ("Data","All/Data"):
+                        recipe=inspect_motion_recipe(pkg/relative/"data.json",downloaded=True)
+                        if recipe is not None:
+                            row["motion_recipe"]={**recipe,"data_directory":relative}
+                            break
     return list(rows.values())
 
 
@@ -360,6 +387,9 @@ def annotate_native_comparisons(report):
                        native_kind="pinned_overlay" if kind=="paired-overlay" else "pinned_lut",
                        wfp_binding="registered-comparison" if identity in registered_effects else "not-observed",
                        output_parity="unverified")
+        elif row.get("motion_recipe"):
+            row.update(native_status="requires-local-motion-descriptor",
+                       native_kind="geometry-animation",wfp_binding="not-observed",output_parity="unverified")
         elif identity in registered_effects and row.get("resource_type") not in (2,98,172):
             row.update(native_status="existing-wfp-candidate",wfp_binding="registered-comparison",output_parity="unverified")
         elif (row.get("resource_type"),row.get("resource_id"),row.get("slug")) in DOWNLOAD_COMPARISONS:
@@ -404,14 +434,19 @@ def annotate_native_comparisons(report):
 
 
 def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_root=None,
-                          sample_rate=48000,source_matte=False):
+                          sample_rate=48000,source_matte=False,duration_beats=None,
+                          duration_seconds=None,start_beat=0,canvas=(1920,1080)):
     """Generate a native EffectGraph, not a separate execution system."""
     candidates=[row for row in report.get("entries",[]) if row.get("key")==key]
-    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio"):
+    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor"):
         raise ValueError("No asset-independent native catalogue comparison is registered")
     row=candidates[0]
     if type(progress) not in (int,float) or not 0<=progress<=1:
         raise ValueError("Native catalogue preview progress must be in [0,1]")
+    if row.get("native_status")=="requires-local-motion-descriptor":
+        from .filmora_catalog_motion import motion_plan
+        return motion_plan(row,install_root=install_root,profile_root=profile_root,canvas=canvas,
+                           duration_beats=duration_beats,duration_seconds=duration_seconds,start_beat=start_beat)
     if row.get("native_status")=="requires-local-asset-validation":
         from .filmora_catalog_assets import native_asset_node
         node=native_asset_node(row,progress,profile_root=profile_root,install_root=install_root)

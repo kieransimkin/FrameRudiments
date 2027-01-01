@@ -111,3 +111,29 @@ PCM, and return the native linked graph/stages; they are not claimed to
 reconstruct the original vendor spectrum algorithms. Temporal native optics
 with elapsed phase sample the explicit clip clock. Existing static and
 previously observed WFP controls remain unchanged.
+
+### Clip motion and native geometry animation
+
+The inventory distinguishes named legacy motion references, installed numeric
+motion templates, downloaded version-2 motion descriptors, and separate
+AnimationNew, AnimationKeyFrame and PanZoom inventory groups. Named references
+have independent native comparisons; they are not claimed to contain vendor
+curves. Numeric descriptors are hash-pinned to their local installed metadata.
+The adapter preserves key values and actual source clocks, including the final
+frame hold of downloaded presets, and uses the existing exact geometry and
+opacity envelopes. Unknown interpolation semantics are explicitly treated as
+linear endpoint comparisons rather than claiming equivalent proprietary curves.
+Zero scale endpoints are represented by invisible native geometry.
+
+At known BPM, specify the duration and absolute programme anchor in beats:
+
+```powershell
+uv run framerudiments-import filmora-catalog-graph filmora-catalog.json `
+  --entry "builtin:clip-motion:Zoom In" --install-root $install `
+  --duration-beats 4 --start-beat 16 --canvas-width 3840 --canvas-height 2160
+```
+
+The returned placement and animation belong to the existing video-clip geometry
+path; there is no separate motion renderer. Clock-time durations remain
+available for footage without a tempo. All comparisons remain unverified for
+exact Filmora output parity.
