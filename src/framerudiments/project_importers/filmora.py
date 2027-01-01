@@ -104,6 +104,8 @@ def _read(source):
     inventory["observed_project_profiles"] = observed_project_profiles(document, timelines, inventory)
     from .filmora_nested import nested_timeline_graph
     inventory["nested_timeline_graph"] = nested_timeline_graph(document,timelines)
+    from .filmora_subtitles import subtitle_inventory
+    inventory["subtitle_inventory"]=subtitle_inventory(timelines)
     return before, inventory, document, timelines
 
 
@@ -196,6 +198,12 @@ def visual_media_candidate(clip,ref,basic,canvas,resource,*,still_fit=None,numer
 
 class FilmoraImporter:
     name = "filmora"
+
+    def extract_subtitles(self,source):
+        from .filmora_subtitles import subtitle_inventory
+        sha,_,_,timelines=_read(source)
+        return {"schema":"framerudiments.imported-subtitle-cues.v1","editor":self.name,"source_sha256":sha,
+                **subtitle_inventory(timelines,include_content=True)}
     extensions = (".wfp",)
 
     def inspect(self, source):
