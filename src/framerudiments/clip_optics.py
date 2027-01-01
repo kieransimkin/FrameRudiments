@@ -4,7 +4,7 @@ from fractions import Fraction
 from math import isfinite, tau
 from pathlib import Path
 from PIL import Image
-from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time, clip_animation_side
+from .keyframes import CLIP_CLOCKS, ExactEnvelope, CubicBezierEnvelope, clip_animation_time, clip_animation_side
 
 from . import optics
 from .cube_lut import load_lut
@@ -57,11 +57,11 @@ class ClipOpticalStack:
                 load_lut(stage["asset"],stage["encoding"])
                 self.stages.append((stage,None,{},None,None))
                 continue
-            if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES|{"light_beam","pulse_zoom","phase_shake"}
+            if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES|{"light_beam","pulse_zoom","phase_shake","waves"}
                     or set(stage)-optics.FIELDS-{"animation","audio_drive","phase_clock"} or stage.get("optic_keys") or stage.get("optic_easing")):
                 raise ValueError("Clip optics require a static supported optical mode and explicit animation clock")
             phase_clock=stage.get("phase_clock")
-            if stage["optic"] in ("light_beam","pulse_zoom","phase_shake"):
+            if stage["optic"] in ("light_beam","pulse_zoom","phase_shake","waves"):
                 if phase_clock not in ("source","clip","timeline") or "optic_phase" in stage:
                     raise ValueError("Clip temporal optic requires an explicit phase clock")
             elif "phase_clock" in stage:
@@ -79,7 +79,8 @@ class ClipOpticalStack:
                 clock=animation["clock"]
                 for name,spec in animation["channels"].items():
                     low,high=optics.BOUNDS[name[6:]]
-                    curves[name]=ExactEnvelope.from_spec(spec,minimum=low,maximum=high)
+                    envelope=CubicBezierEnvelope if isinstance(spec,dict) and "segments" in spec else ExactEnvelope
+                    curves[name]=envelope.from_spec(spec,minimum=low,maximum=high)
                     if clock=="clip_fraction" and curves[name].times[-1]>1:
                         raise ValueError("Clip fraction animation keys must be in [0,1]")
             audio=stage.get("audio_drive")
@@ -93,14 +94,14 @@ class ClipOpticalStack:
                 kind=audio["motion"].get("kind")
                 if kind=="audio-graph":
                     from .audio_graph_visual import AudioGraphMotion,motion_key
-                    if set(audio)-{"input_range"}!={"clock","motion","axis","channels"} or audio["axis"] not in AudioGraphMotion.value_dimensions:
+                    if set(audio)-{"input_range","input_power"}!={"clock","motion","axis","channels"} or audio["axis"] not in AudioGraphMotion.value_dimensions:
                         raise ValueError("Invalid clip optical audio-graph axis or fields")
                     motion_key(audio["motion"])
                     motion=AudioGraphMotion(audio["motion"],project) if project is not None else None
                 elif kind=="analysis":
                     from .music_motion import AnalysisMotion
                     from .io import file_ref
-                    if set(audio)-{"input_range"}!={"clock","source","motion","channels"}:
+                    if set(audio)-{"input_range","input_power"}!={"clock","source","motion","channels"}:
                         raise ValueError("Invalid clip optical recording binding fields")
                     source=(project.ref(audio["source"]) if project is not None else file_ref(audio["source"],Path.cwd()))
                     if audio["motion"].get("source_sha256")!=source["sha256"]:
@@ -121,12 +122,16 @@ class ClipOpticalStack:
                 if (not isinstance(interval,list) or len(interval)!=2 or any(type(v) not in (int,float) or not isfinite(v) for v in interval)
                         or not 0<=interval[0]<interval[1]<=1):
                     raise ValueError("Invalid clip optical audio input threshold range")
-                driver=(motion,audio["channels"],audio.get("axis"),interval)
+                power=audio.get("input_power",1)
+                if type(power) not in (int,float) or not isfinite(power) or not .1<=power<=4:
+                    raise ValueError("Invalid audio response power")
+                driver=(motion,audio["channels"],audio.get("axis"),interval,power)
             if phase_clock and ("optic_phase" in curves or driver and "optic_phase" in driver[1]):
                 raise ValueError("Phase clock conflicts with an explicit phase driver")
             if base["optic"]=="pulse_zoom" and ("optic_frequency" in curves or driver and "optic_frequency" in driver[1]):
                 raise ValueError("Pulse zoom frequency must be constant for a source-phase comparison")
             if base["optic"]=="phase_shake" and (("optic_frequency" in curves and clock!=phase_clock)
+                    or isinstance(curves.get("optic_frequency"),CubicBezierEnvelope)
                     or driver and "optic_frequency" in driver[1]):
                 raise ValueError("Shake frequency curve must use its phase clock")
             self.stages.append((base,clock,curves,driver,phase_clock))
@@ -152,14 +157,14 @@ class ClipOpticalStack:
                 side=clip_animation_side(clock,clip_clock,ctx) if clock else "right"
             sampled={**base,**{k:float(curve.sample(time,side=side)) for k,curve in curves.items()}}
             if driver is not None:
-                motion,channels,axis,interval=driver
+                motion,channels,axis,interval,power=driver
                 if motion is None:
                     raise ValueError("Clip optical audio graph must bind to the prepared project mix")
                 if axis is not None:
                     value=(motion.values_at_context(ctx)[motion.value_dimensions.index(axis)]+1)/2
                 else:
                     value=0 if all(motion.silent) else (motion.values(ctx.output_seconds)[0]+1)/2
-                value=min(1,max(0,(value-interval[0])/(interval[1]-interval[0])))
+                value=min(1,max(0,(value-interval[0])/(interval[1]-interval[0])))**power
                 sampled.update({k:lo+(hi-lo)*value for k,(lo,hi) in channels.items()})
             if phase_clock:
                 phase_time=clip_animation_time(phase_clock,clip_clock,source_time,ctx)
@@ -175,7 +180,7 @@ class ClipOpticalStack:
                 elif base["optic"]=="pulse_zoom":
                     sampled["optic_phase"]=(float(phase_time)*optics.base(sampled,"optic_frequency"))%1
                 else:
-                    sampled["optic_phase"]=float(phase_time)%(tau/4)
+                    sampled["optic_phase"]=float(phase_time)%(tau/(8 if base["optic"]=="waves" else 4))
                 if time is None:
                     time=phase_time
             result.append(sampled)
