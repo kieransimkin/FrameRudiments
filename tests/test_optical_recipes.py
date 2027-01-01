@@ -22,9 +22,10 @@ def test_fresh_graphs_and_stable_edits():
 
 def test_catalogue_and_one_way_source_clock():
     names = recipe_names()
-    assert len(names) == 446
+    assert len(names) == 447
     assert "edge_antialias" in names
     assert "path_texture_stamps" in names
+    assert "depth_path_stroke" in names
     transitions = set()
     for name in names:
         spec = recipe(name)

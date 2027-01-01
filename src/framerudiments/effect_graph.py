@@ -1257,7 +1257,7 @@ class EffectGraph:
                     if config['optic']=='history_shutter':
                         config={**config,'_history':inputs[1:]}
                     elif len(inputs)==2:
-                        if config['optic'] in ('cube_strip','stereo_anaglyph','stereo_side_by_side'):
+                        if config['optic'] in ('cube_strip','stereo_anaglyph','stereo_side_by_side','depth_path_stroke'):
                             config = {**config, '_reference': inputs[1]}
                         else:
                             config = {**config, '_depth': inputs[1].convert('L')}
@@ -1406,7 +1406,7 @@ class EffectGraph:
                 original_alphas[key] = raster_alpha
             elif kind in {'spatial_warp', 'viewport_camera'}:
                 original_alphas[key] = warped_alpha
-            elif kind in {'source', 'sam_matte', 'composite', 'procedural_field', 'bitmap_camera', 'space_flight', 'transition', 'gl_transition'} or (kind=='optical' and config.get('optic') in ('stereo_anaglyph','stereo_side_by_side') and config.get('optic_mix',1)!=0) or (kind=='optical' and config.get('optic')=='history_shutter' and config.get('optic_amount',1)*config.get('optic_mix',1)!=0):
+            elif kind in {'source', 'sam_matte', 'composite', 'procedural_field', 'bitmap_camera', 'space_flight', 'transition', 'gl_transition'} or (kind=='optical' and config.get('optic') in ('stereo_anaglyph','stereo_side_by_side','path_texture_stamps') and config.get('optic_mix',1)!=0) or (kind=='optical' and config.get('optic') in ('history_shutter','depth_path_stroke') and config.get('optic_amount',1)*config.get('optic_mix',1)!=0):
                 original_alphas[key] = result.getchannel('A')
             else:
                 original_alphas[key] = original_alphas[node.inputs[0]]

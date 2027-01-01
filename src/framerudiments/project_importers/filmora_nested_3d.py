@@ -7,6 +7,7 @@ from .filmora_nested_beams import beam_graph
 IDENTITIES={
     "Nle3DTransform":("Data/Nle3DTransform.conf","087D905B-2CF2-4928-9184-76BC535D26BC"),
     "AR2D_Sticker":("Data/ARSticker.conf","FD732419-E8E2-4EE1-A766-94BD787F50D1"),
+    "Beam 3D":("Data/Beam 3D.conf","0CA7BF5C-C3E5-4BF9-B32E-DDB6FA3D230B"),
     "Beam 3D Logo":("Data/Beam 3D.conf","6A82B689-A5DE-4D6B-9CE1-56F20F7F1B65"),
 }
 CAMERA_KEYS={k for k in PLANE_DEFAULTS if k.startswith(("plane_eye_","plane_target_")) or k=="plane_fov"}
@@ -14,6 +15,8 @@ CAMERA_KEYS={k for k in PLANE_DEFAULTS if k.startswith(("plane_eye_","plane_targ
 
 def native_3d_graph(name,d,progress,canvas,controls):
     controls={} if controls is None else controls
+    if name=="Beam 3D":
+        return depth_beam_graph(d,progress,canvas,controls)
     allowed=CAMERA_KEYS|({"world_points","color"} if name=="Beam 3D Logo" else
                          set(PLANE_DEFAULTS)|({"screen_plane"} if name=="AR2D_Sticker" else set()))
     if not isinstance(controls,dict) or set(controls)-allowed:
@@ -60,5 +63,32 @@ def native_3d_graph(name,d,progress,canvas,controls):
         nodes.append({"id":"result","type":"composite","inputs":["a","plane"],"mode":"over"})
         out="result"
     graph={"nodes":nodes,"output":out}
+    EffectGraph(graph)
+    return graph
+
+
+def depth_beam_graph(d,progress,canvas,controls):
+    from ..depth_path import projected_segments
+    required={"world_points","color","depth_near","depth_far"}
+    if not isinstance(controls,dict) or not required<=controls.keys() or set(controls)-required-CAMERA_KEYS-{"depth_bias"}:
+        raise ValueError("Explicit world_points, color, depth_near and depth_far required")
+    if d["UseDepthTex"]!=1:
+        raise ValueError("Expected installed depth-enabled Beam 3D descriptor")
+    spec={"points":controls["world_points"],"camera":{k:v for k,v in controls.items() if k in CAMERA_KEYS},
+          "near":controls["depth_near"],"far":controls["depth_far"]}
+    projected_segments(canvas,spec,0,1)
+    color=controls["color"]
+    from PIL import ImageColor
+    if not isinstance(color,str) or len(ImageColor.getrgb(color))!=3:
+        raise ValueError("Explicit opaque beam color required")
+    graph={"nodes":[{"id":"a","type":"source"},{"id":"source-depth","type":"source"},
+        {"id":"ink","type":"procedural_field","inputs":["a"],"field_type":"constant","field_output":"color",
+         "field_alpha_source":"opaque","field_palette":[{"id":"a","position":0,"color":color},{"id":"b","position":1,"color":color}]},
+        {"id":"beam","type":"optical","inputs":["ink","source-depth"],"optic":"depth_path_stroke",
+         "optic_world_path_spec":spec,"optic_amount":1,"optic_path_stroke_width":2*d["uRadius"],
+         "optic_path_trim_end":progress*d["uShowRatio"]*d["uSectionLength"],
+         "optic_path_taper_start":d["uZoomStartNode"],"optic_path_taper_end":d["uZoomEndNode"],
+         "optic_path_alpha_start":d["uAlphaStartNode"],"optic_path_alpha_end":d["uAlphaEndNode"],
+         "optic_path_depth_bias":controls.get("depth_bias",0)}],"output":"beam"}
     EffectGraph(graph)
     return graph

@@ -53,13 +53,15 @@ def _graph_entry(kind, config=None):
     inputs = (['a', 'b', 'mask', 'mask2'] if config.get('transition_style') == 'edge_mesh_region_morph' else
               ['a', 'b', 'mask'] if config.get('transition_style') == 'matte' else
               ['a', 'b'] if kind in {'transition', 'gl_transition', 'composite', 'matte'} or
-              config.get('optic') in ('cube_strip','stereo_anaglyph','stereo_side_by_side','history_shutter') or config.get('warp_type') == 'displacement' else ['a'])
+              config.get('optic') in ('cube_strip','stereo_anaglyph','stereo_side_by_side','history_shutter','depth_path_stroke') or config.get('warp_type') == 'displacement' else ['a'])
     node = {'id': 'effect', 'type': kind, 'inputs': inputs,
             **DISCOVERY_ASSETS.get(kind, {}), **config}
     if config.get('optic') in ('path_trim_stroke','path_texture_stamps'):
         # Validate discovery against an explicit representative polyline, not
         # a fabricated project asset. The caller still supplies real geometry.
         node['optic_path_spec'] = {'points': [[.1, .5], [.9, .5]], 'closed': False}
+    if config.get('optic') == 'depth_path_stroke':
+        node['optic_world_path_spec']={'points':[[-2,0,0],[2,0,0]],'camera':{},'near':1,'far':40}
     if kind == 'source':
         node.pop('inputs')
     if kind in TRANSITION_KINDS:
@@ -76,6 +78,8 @@ def _graph_entry(kind, config=None):
              'validation': 'native_graph_with_frame_local_joint_constraints'}
     if config.get('optic') in ('path_trim_stroke','path_texture_stamps'):
         entry['configuration_required'] = 'explicit normalized points and closed flag'
+    if config.get('optic') == 'depth_path_stroke':
+        entry['configuration_required']='explicit world path, camera and calibrated linear depth plate'
     if kind in ASSET_REQUIREMENTS:
         entry['configuration_required'] = ASSET_REQUIREMENTS[kind]
     return entry

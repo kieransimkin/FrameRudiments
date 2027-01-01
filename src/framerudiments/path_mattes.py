@@ -128,10 +128,12 @@ def _wave_points(points, amplitude, cycles, phase, closed):
     return out
 
 
-def trimmed_segments(spec,size,start,end,offset=0,reverse=False,*,wave=(0,3,0),arc_order=False):
+def trimmed_segments(spec,size,start,end,offset=0,reverse=False,*,wave=(0,3,0),arc_order=False,include_spans=False):
     """Extract straight segments by physical pixel arc length, not vertex count."""
     validate_path_spec(spec)
     points=[(a*size[0],b*size[1]) for a,b in spec["points"]]
+    if include_spans and (wave[0]!=0 or reverse or spec["closed"]):
+        raise ValueError("Segment provenance currently requires a straight open forward path")
     points=_wave_points(points,*wave,spec["closed"])
     if reverse:
         # A closed path keeps its authored starting point while reversing.
@@ -157,7 +159,7 @@ def trimmed_segments(spec,size,start,end,offset=0,reverse=False,*,wave=(0,3,0),a
         ranges=[(lo,hi)]
     segments=[]
     cursor=0
-    for (a,b),length in zip(zip(points,points[1:]),lengths):
+    for index,((a,b),length) in enumerate(zip(zip(points,points[1:]),lengths)):
         if length<=0:
             continue
         for lo,hi in ranges:
@@ -171,20 +173,25 @@ def trimmed_segments(spec,size,start,end,offset=0,reverse=False,*,wave=(0,3,0),a
                         return b
                     f=(v-cursor)/length
                     return (a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f)
-                segments.append((ranges.index((lo,hi)),(at(x),at(y))))
+                segment=(at(x),at(y))
+                if include_spans:
+                    segment=(segment,index,(x-cursor)/length,(y-cursor)/length)
+                segments.append((ranges.index((lo,hi)),segment))
         cursor+=length
     if arc_order:
         segments.sort(key=lambda pair:pair[0])
     return [segment for _,segment in segments]
 
 
-def stroke_coverage(x,y,segments,width,*,taper=(1,1),alpha=(1,1)):
+def stroke_coverage(x,y,segments,width,*,taper=(1,1),alpha=(1,1),depth_pairs=None,scene_depth=None,depth_bias=0):
     import numpy as np
     x,y=np.broadcast_arrays(x,y)
     if not segments or width<=0:
         return np.zeros(x.shape,dtype=np.float32)
     d=np.full(x.shape,np.inf,dtype=np.float32)
-    variable=taper!=(1,1) or alpha!=(1,1)
+    if (depth_pairs is None)!=(scene_depth is None) or depth_pairs is not None and len(depth_pairs)!=len(segments):
+        raise ValueError("Depth stroke requires matching reciprocal depths and scene plate")
+    variable=taper!=(1,1) or alpha!=(1,1) or depth_pairs is not None
     lengths=[math.hypot(b[0]-a[0],b[1]-a[1]) for a,b in segments]
     total=sum(lengths)
     coverage=np.zeros(x.shape,dtype=np.float32) if variable else None
@@ -193,7 +200,7 @@ def stroke_coverage(x,y,segments,width,*,taper=(1,1),alpha=(1,1)):
     pad=width/2+.5
     left,right=float(x.min())-pad,float(x.max())+pad
     top,bottom=float(y.min())-pad,float(y.max())+pad
-    for ((ax,ay),(bx,by)),arc in zip(segments,lengths):
+    for i,(((ax,ay),(bx,by)),arc) in enumerate(zip(segments,lengths)):
         start=cursor
         cursor+=arc
         if max(ax,bx)<left or min(ax,bx)>right or max(ay,by)<top or min(ay,by)>bottom:
@@ -209,7 +216,12 @@ def stroke_coverage(x,y,segments,width,*,taper=(1,1),alpha=(1,1)):
             taper_at=np.where(position<=.5,taper[0]+2*position*(1-taper[0]),
                               taper[1]+2*(1-position)*(1-taper[1]))
             opacity=alpha[0]+position*(alpha[1]-alpha[0])
-            coverage=np.maximum(coverage,np.where(taper_at>0,np.clip(width/2*taper_at+.5-distance,0,1)*opacity,0))
+            candidate=np.where(taper_at>0,np.clip(width/2*taper_at+.5-distance,0,1)*opacity,0)
+            if depth_pairs is not None:
+                u,v=depth_pairs[i]
+                camera_depth=1/((1-t)*u+t*v)
+                candidate=np.where(camera_depth<=scene_depth+depth_bias,candidate,0)
+            coverage=np.maximum(coverage,candidate)
         else:
             d=np.minimum(d,distance)
     return coverage if variable else np.clip(width/2+.5-d,0,1)
