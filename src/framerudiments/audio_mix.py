@@ -24,6 +24,7 @@ from .wav_float_audit import FloatWav
 from .video_clip import media_offset_rational
 from .audio_effect_graph import AudioEffectGraph
 from .audio_dsp import MAX_STATE_BYTES
+from .audio_decode import verify_decoded_audio
 
 SCHEMA = "framerudiments.audio-mix.v1"
 RECEIPT_SCHEMA = "framerudiments.audio-mix-receipt.v1"
@@ -130,10 +131,11 @@ def validate_mix(document, base):
         raise ValueError("Audio mix requires a bounded array of clips")
     sources, ids, result = {}, set(), []
     state_bytes = 0
+    decode_refs={}
     for clip in clips:
         fields(clip, {"id", "source", "timeline_start_sample", "source_start_sample", "sample_count",
                       "gain", "mute", "fade_in_samples", "fade_out_samples",
-                      "channel_mapping", "source_tail_silence", "float_quantization", "retime", "effect_graph"}, "audio clip")
+                      "channel_mapping", "source_tail_silence", "float_quantization", "retime", "effect_graph", "decode_receipt"}, "audio clip")
         uid = clip.get("id")
         if not isinstance(uid, str) or not uid or uid in ids:
             raise ValueError("Missing or duplicate audio clip identifier")
@@ -150,6 +152,14 @@ def validate_mix(document, base):
                 raise ValueError("Audio source rate/channel layout differs; explicit conversion required")
             sources[key] = (pinned, width, frames, ch, sample_format)
         pinned, width, frames, ch, sample_format = sources[key]
+        decoded=None
+        if "decode_receipt" in clip:
+            ref=clip["decode_receipt"]
+            fields(ref,{"path","sha256"},"decode receipt reference")
+            identity=(str((Path(base)/ref["path"]).resolve()),ref["sha256"],pinned["sha256"])
+            if identity not in decode_refs:
+                decode_refs[identity]=verify_decoded_audio(ref,base,prepared=pinned)[0]
+            decoded=decode_refs[identity]
         mapping = clip.get("channel_mapping", "identity")
         if not ((mapping == "identity" and ch == channels)
                 or (mapping == "mono_duplicate" and ch == 1 and channels == 2)):
@@ -200,7 +210,8 @@ def validate_mix(document, base):
                        "fade_in_samples": fi, "fade_out_samples": fo, "channel_mapping": mapping,
                        "source_tail_silence": tail, "float_quantization": quantization,
                        **({"retime":retime} if retime is not None else {}),
-                       **({"effect_graph":graph} if graph is not None else {})})
+                       **({"effect_graph":graph} if graph is not None else {}),
+                       **({"decode_receipt":decoded} if decoded is not None else {})})
     master = None
     if "effect_graph" in document:
         compiled = AudioEffectGraph(document["effect_graph"], channels, master=True, rate=rate)
@@ -455,6 +466,11 @@ def render_mix(document, output, *, base):
         for pinned, _, _, _, _ in sources.values():
             if sha256(pinned["path"]) != pinned["sha256"]:
                 raise ValueError("Audio source changed while materializing the mix")
+        verified=set()
+        for clip in plan["clips"]:
+            if "decode_receipt" in clip and clip["decode_receipt"]["sha256"] not in verified:
+                verify_decoded_audio(clip["decode_receipt"],base,prepared=clip["source"])
+                verified.add(clip["decode_receipt"]["sha256"])
         if _header(output) != (plan["sample_rate"], plan["channels"], 4, plan["sample_count"]):
             raise ValueError("Prepared audio mix failed exact PCM header readback")
         receipt = {"schema": RECEIPT_SCHEMA, "plan": plan,
@@ -493,4 +509,10 @@ def verify_mix_reference(project, reference, audio_ref):
     # Preserve verified source identities in the canonical plan without setting
     # them up as live renderer paths (which would stage redundant large WAVs).
     project.provenance_inputs.extend(pinned for pinned, _, _, _, _ in sources.values())
+    verified=set()
+    for clip in plan["clips"]:
+        if "decode_receipt" in clip and clip["decode_receipt"]["sha256"] not in verified:
+            ref,origin,_,_=verify_decoded_audio(clip["decode_receipt"],Path(manifest["path"]).parent,prepared=clip["source"])
+            project.provenance_inputs.extend((ref,origin))
+            verified.add(clip["decode_receipt"]["sha256"])
     return manifest
