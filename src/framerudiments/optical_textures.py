@@ -13,6 +13,7 @@ MODES = {
     "light_balance": "shadows highlights",
     "grade": "contrast saturation exposure warmth gamma",
     "color_correction": " ".join(CONTROLS),
+    "swap_rb": "",
     "channel_blur": "red_blur green_blur blue_blur",
     "tone_curves": "",
     "hue_curves": "",
@@ -90,6 +91,10 @@ def render(im, c, t):
     a = v("amount") * v("mix")
     if not a:
         return im.copy()
+    if m == "swap_rb":
+        r, g, b, alpha = im.split()
+        swapped = Image.merge("RGBA", (b, g, r, alpha))
+        return swapped if a == 1 else Image.blend(im, swapped, a)
     if m == "channel_blur":
         # Convolve premultiplied channel and coverage together; normalize
         # independent RGB radii without smearing hidden RGB into visible pixels.

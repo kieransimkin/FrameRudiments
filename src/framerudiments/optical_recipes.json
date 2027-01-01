@@ -1,4 +1,5 @@
 {
+  "swap_rb": {"nodes":[{"id":"plate","type":"source"},{"id":"swap","type":"optical","inputs":["plate"],"optic":"swap_rb","optic_amount":1}],"output":"swap"},
   "path_fill_polygon": {"nodes":[{"id":"plate","type":"source"},{"id":"fill","type":"optical","inputs":["plate"],"optic":"path_fill_polygon","optic_amount":1,"optic_path_spec":{"points":[[0.15,0.2],[0.85,0.2],[0.9,0.65],[0.5,0.85],[0.1,0.65]],"closed":true}}],"output":"fill"},
   "masked_mix": {"nodes":[{"id":"plate","type":"source"},{"id":"processed","type":"source"},{"id":"mask","type":"source"},{"id":"mix","type":"optical","inputs":["plate","processed","mask"],"optic":"masked_mix"}],"output":"mix"},
   "point_lattice": {"nodes":[{"id":"plate","type":"source"},{"id":"points","type":"optical","inputs":["plate"],"optic":"point_lattice","optic_amount":1,"optic_lattice_spec":{"counts":[12,12,4],"extents":[8,8,6],"camera":{},"color":"#47e5ff"},"optic_yaw":24,"optic_pitch":16,"optic_lattice_diameter_px":2}],"output":"points"},

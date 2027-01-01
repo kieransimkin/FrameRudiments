@@ -22,7 +22,7 @@ def test_fresh_graphs_and_stable_edits():
 
 def test_catalogue_and_one_way_source_clock():
     names = recipe_names()
-    assert len(names) == 451
+    assert len(names) == 452
     assert "radial_zoom_blur" in names
     assert "path_fill_polygon" in names
     assert "edge_antialias" in names
