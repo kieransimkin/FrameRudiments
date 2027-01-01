@@ -449,7 +449,7 @@ class FilmoraImporter:
         return {**result, "timeline_id": timeline_id, "project_sha256": sha, "output_parity": "unverified"}
 
     def compile(self, source, media, *, visual_track_order=None, still_fit=None, numeric_zero_normal=False,
-                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None, audio_retime_profile=None, audio_grid_profile=None, audio_effects_profile=None, audio_layout_profile=None, audio_stream_map=None, audio_rate_profile=None, frame_interpolation_profile=None,transition_profile=None,cutout_profile=None):
+                audio_tail_silence=False, omit_muted_audio=False, transform_profile=None, chroma_profile=None, color_profile=None, tone_curve_profile=None, hue_curve_profile=None, sharpen_profile=None, wheel_profile=None, hdr_profile=None, effects_profile=None, frame_grid_reference=None, reference_ffprobe=None, nested_profile=None, nested_track_order=None, compound_background_profile=None, subtitle_style_map=None, adjustment_profile=None, retime_profile=None, audio_retime_profile=None, audio_grid_profile=None, audio_effects_profile=None, audio_layout_profile=None, audio_stream_map=None, audio_rate_profile=None, frame_interpolation_profile=None,transition_profile=None,cutout_profile=None,installed_asset_root=None):
         sha, inv, document, timelines = _read(source)
         blockers = []
 
@@ -499,6 +499,14 @@ class FilmoraImporter:
         if transition_profile not in (None,*TRANSITION_PROFILES):
             return blocked("Unknown Filmora transition comparison profile")
         inv["transition_profile_candidate"]=transition_profile
+        if installed_asset_root is not None:
+            from .filmora_local_assets import bind_installed_assets
+            try:
+                media, resolved = bind_installed_assets(timelines, media, root=installed_asset_root,
+                    effects_profile=effects_profile, transition_profile=transition_profile)
+            except (ValueError, TypeError, OSError) as exc:
+                return blocked(f"Installed asset resolution blocked: {exc}")
+            inv["installed_asset_resolution"]=resolved
         inv["effects_profile_candidate"] = effects_profile
         inv["hdr_profile_candidate"] = hdr_profile
         inv["wheel_profile_candidate"] = wheel_profile

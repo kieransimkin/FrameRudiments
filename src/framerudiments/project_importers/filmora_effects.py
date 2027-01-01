@@ -325,10 +325,16 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
             blend,{**blend,"id":61420282,"sale_mode":1,"source":5,"resourceState":0,"name":"Resolution_Adaptation","user_string":{}}]
         marker,label=(b"{586D5F9D-68B6-4e14-A643-0A7E5E092A6B}",b"Dark Spell 03") if dark else (
             b"{07066FAC-BCBC-43b0-B1A8-3F4AB38D83E0}",b"Film Glow Leak")
+        default_glow=not dark and data[3]==b"{B778FF5D-4599-4bdf-8D39-1BC4B0743753}".ljust(64,b"\0")
+        if default_glow:
+            marker=b"{B778FF5D-4599-4bdf-8D39-1BC4B0743753}"
+            expected["smart_res_relative_path"]=""
+        valid_controls=(not values if dark or default_glow else
+                        set(values)=={"Filter"} and values["Filter"]["paramType"]==5
+                        and type(values["Filter"]["unValue"]) is int)
         if (effect["display"]!=expected["name"] or _digest(info)!=_digest(expected) or set(data)!={3,7,12,50,2002}
                 or data[3]!=marker.ljust(64,b"\0") or data[50]!=label or maps
-                or parse_json(data[2002].decode("utf-8").rstrip("\0"))!=auxiliary
-                or (bool(values) if dark else set(values)!={"Filter"} or values["Filter"]["paramType"]!=5 or type(values["Filter"]["unValue"]) is not int)):
+                or parse_json(data[2002].decode("utf-8").rstrip("\0"))!=auxiliary or not valid_controls):
             raise ValueError("Unknown installed video/LUT composite resource")
         keys=[f"effect-graph:{eid}",f"effect-overlay:{eid}:color",f"effect-overlay:{eid}:second" if dark else f"effect-lut:{eid}"]
         if not isinstance(assets,dict) or not set(keys)<=set(assets):
@@ -341,7 +347,8 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         stages=([overlay_stage(color,"rgb","screen"),overlay_stage(second,"rgb","multiply")] if dark else [
             overlay_stage(color,"stacked_vertical_color_alpha","screen"),
             {"optic":"pinned_lut","asset":second,"encoding":"tiled-64-row-major-rgb",
-             "optic_mix":number(values["Filter"]["unValue"],"Filter",minimum=0,maximum=100)/100}])
+             # Installed default Film_Glow_Leak.conf specifies Filter=80.
+             "optic_mix":.8 if default_glow else number(values["Filter"]["unValue"],"Filter",minimum=0,maximum=100)/100}])
         native={"optic":"sequence","stages":stages}
         validate_clip_optics([native],canvas)
         return {**candidate,"native":native,"source_graph_sha256":graph["sha256"],
