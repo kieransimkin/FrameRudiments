@@ -13,7 +13,8 @@ from PIL import Image
 from ..io import parse_json
 from ..audio_mix import SCHEMA as AUDIO_MIX_SCHEMA, sample_grid_candidate, sample_position, validate_mix
 from . import ImportPlan, digest, pin
-from .filmora_metadata import geometry_evidence, inventory_details, safe_timeline_member, speed_kind, unit_clip_clock
+from .filmora_metadata import (geometry_evidence, inventory_details, native_pip_candidate,
+                               safe_timeline_member, speed_kind, unit_clip_clock)
 
 TICKS = 10_000_000
 MAX_METADATA = 16 * 1024 * 1024
@@ -317,7 +318,8 @@ class FilmoraImporter:
                 return blocked("Unknown audio track mute state")
             for clip in track["clipList"]:
                 kind = track["trackType"]
-                if (set(clip) - CLIP_FIELDS or clip.get("type") != kind
+                allowed_clip = CLIP_FIELDS | ({"pipBuf", "pipBufSize"} if kind == 1 else set())
+                if (set(clip) - allowed_clip or clip.get("type") != kind
                         or clip.get("effectChainList") or clip.get("streamId") not in ((0,) if kind == 1 else (0, 1))):
                     return blocked("Unknown clip settings, effect chain, type or stream selection")
                 begin, end, trim, out = (_int(clip.get(k), k) for k in
@@ -348,8 +350,17 @@ class FilmoraImporter:
                                 if sw * height != sh * width:
                                     return blocked("Different source aspect ratio requires qualified editor fit mapping")
                                 layer["geometry"] = {"fit": "contain", "expected_source_size": [sw, sh]}
+                        if "pipBuf" in clip or "pipBufSize" in clip:
+                            try:
+                                pip = native_pip_candidate(clip)
+                            except ValueError as exc:
+                                return blocked(f"Static PIP candidate blocked: {exc}")
+                            layer["blend_mode"] = pip["blend_mode"]
+                            layer.setdefault("geometry", {})["opacity"] = pip["opacity"]
                         video.append((begin, end, layer))
                         continue
+                    if "pipBuf" in clip or "pipBufSize" in clip:
+                        return blocked("Still-image PIP mapping not yet qualified")
                     if any((Fraction(t, TICKS) * fps).denominator != 1 for t in (begin, end)):
                         return blocked("Still clip boundary is not exactly on the native frame grid")
                     if trim != 0:

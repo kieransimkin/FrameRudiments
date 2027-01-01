@@ -100,6 +100,19 @@ exact control-hull bound rejects potentially out-of-range geometry.
 Sampling converts rational values to floats only at the native raster
 transform.
 
+The video layer also accepts top-level `blend_mode` from the existing SDR
+colour blend catalogue (default `normal`). The blend operates against the
+already-painted backdrop in native layer order, with layer alpha included.
+An optional top-level `chroma_key` uses the existing native CPU chroma
+matte **on the decoded source before fitting and animated geometry**.
+For example: `{"key_color":"#00ff00","key_space":"rgb","tolerance":0.1,"softness":0.05}`.
+Key colours, tolerance and softness must be explicit; optional existing
+despill and edge controls retain their native meaning. Chroma input is
+limited to 8,388,608 coded pixels. Only the last keyed source picture is
+retained, reused while its geometry changes, and released with the clip.
+It does not imply compatibility with a third-party editor's colour packing,
+key-distance metric or default parameters.
+
 The native associated-alpha affine renderer clips allocation to the visible
 canvas; one transformed tile is cached per source ordinal and sampled
 placement. Changes in animated geometry do not restart the source decoder. Non-square
