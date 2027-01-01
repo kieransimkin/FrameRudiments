@@ -1,13 +1,15 @@
 """Checksum-pinned, sample-clock PCM mix preparation for native projects.
 
-No resampling, normalization, lossy clipping, implicit padding or channel
-conversion. A deterministic integer PCM32 WAV and editable source manifest
-are materialized once, in bounded chunks, and reused by the ordinary renderer.
+No resampling, normalization, lossy clipping or implicit padding/channel
+conversion. Explicit mono duplication, source-tail silence and float32-to-PCM32
+quantization with bounded internal headroom are supported. A deterministic
+integer PCM32 WAV and editable source manifest are materialized once, in bounded chunks, and reused by the ordinary renderer.
 """
 from contextlib import ExitStack
 from fractions import Fraction
 from pathlib import Path
 import json
+import math
 import shutil
 import struct
 import wave
@@ -18,6 +20,7 @@ except ImportError:  # core installation has no optional numerical dependency
     np = None
 
 from .io import file_ref, fields, sha256, read_json
+from .wav_float_audit import FloatWav
 
 SCHEMA = "framerudiments.audio-mix.v1"
 RECEIPT_SCHEMA = "framerudiments.audio-mix-receipt.v1"
@@ -54,11 +57,60 @@ def sample_position(ticks, ticks_per_second, sample_rate):
     return int(value)
 
 
+def sample_grid_candidate(ticks, ticks_per_second, sample_rate):
+    """Classify a serialized tick boundary without silently snapping it."""
+    if (type(ticks) is not int or type(ticks_per_second) is not int or type(sample_rate) is not int
+            or ticks < 0 or ticks_per_second <= 0 or sample_rate <= 0):
+        raise ValueError("Audio timeline requires nonnegative integer ticks")
+    value = Fraction(ticks * sample_rate, ticks_per_second)
+    nearest = (2 * value.numerator + value.denominator) // (2 * value.denominator)
+    error = Fraction(ticks) - Fraction(nearest * ticks_per_second, sample_rate)
+    alignment = ("exact" if not error else "rounded_tick" if abs(error) <= Fraction(1, 2) else "off_grid")
+    return {"sample": nearest if alignment != "off_grid" else None,
+            "alignment": alignment, "tick_error": str(error)}
+
+
 def _header(path):
     with wave.open(str(path), "rb") as wav:
         if wav.getcomptype() != "NONE" or wav.getsampwidth() not in (2, 3, 4):
             raise ValueError("Only uncompressed signed PCM16/24/32 WAV is supported")
         return wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getnframes()
+
+
+def _source_header(path):
+    try:
+        return (*_header(path), "integer")
+    except wave.Error:
+        wav = FloatWav.open(path)
+        if wav.width != 4:
+            raise ValueError("Only explicit float32 source quantization is supported")
+        return wav.rate, wav.channels, wav.width, wav.frames, "float32"
+
+
+def _open_source(stack, pinned, sample_format):
+    if sample_format == "float32":
+        return FloatWav.open(pinned["path"])
+    return stack.enter_context(wave.open(pinned["path"], "rb"))
+
+
+def _source_block(wav, start, count):
+    if isinstance(wav, FloatWav):
+        return wav.read_block(start, count), wav.width, wav.channels, "float32"
+    wav.setpos(start)
+    return wav.readframes(count), wav.getsampwidth(), wav.getnchannels(), "integer"
+
+
+def _float_to_pcm32(raw, count):
+    if len(raw) != count * 4:
+        raise ValueError("Float source ended before declared sample extent")
+    result = []
+    for value in struct.unpack(f"<{count}f", raw):
+        if not math.isfinite(value) or abs(value) > 16:
+            raise ValueError("Float source has nonfinite or out-of-range samples; explicit preprocessing required")
+        v = value * 2**31
+        rounded = math.floor(abs(v) + 0.5)
+        result.append(-rounded if v < 0 else rounded)
+    return result
 
 
 def validate_mix(document, base):
@@ -76,7 +128,8 @@ def validate_mix(document, base):
     sources, ids, result = {}, set(), []
     for clip in clips:
         fields(clip, {"id", "source", "timeline_start_sample", "source_start_sample", "sample_count",
-                      "gain", "mute", "fade_in_samples", "fade_out_samples"}, "audio clip")
+                      "gain", "mute", "fade_in_samples", "fade_out_samples",
+                      "channel_mapping", "source_tail_silence", "float_quantization"}, "audio clip")
         uid = clip.get("id")
         if not isinstance(uid, str) or not uid or uid in ids:
             raise ValueError("Missing or duplicate audio clip identifier")
@@ -88,15 +141,25 @@ def validate_mix(document, base):
             if len(sources) >= 128:
                 raise ValueError("Too many distinct PCM sources in one mix")
             pinned = file_ref(ref, base)
-            sr, ch, width, frames = _header(pinned["path"])
-            if (sr, ch) != (rate, channels):
+            sr, ch, width, frames, sample_format = _source_header(pinned["path"])
+            if sr != rate:
                 raise ValueError("Audio source rate/channel layout differs; explicit conversion required")
-            sources[key] = (pinned, width, frames)
-        pinned, width, frames = sources[key]
+            sources[key] = (pinned, width, frames, ch, sample_format)
+        pinned, width, frames, ch, sample_format = sources[key]
+        mapping = clip.get("channel_mapping", "identity")
+        if not ((mapping == "identity" and ch == channels)
+                or (mapping == "mono_duplicate" and ch == 1 and channels == 2)):
+            raise ValueError("Audio source rate/channel layout differs; explicit conversion required")
+        quantization = clip.get("float_quantization", "none")
+        if (sample_format, quantization) not in (("integer", "none"), ("float32", "pcm32_nearest_away")):
+            raise ValueError("Float32 requires explicit PCM32 quantization; integer sources must not select it")
+        tail = clip.get("source_tail_silence", False)
+        if type(tail) is not bool:
+            raise ValueError("Source tail silence must be boolean")
         start = _int(clip["timeline_start_sample"], "timeline start sample")
         source = _int(clip["source_start_sample"], "source start sample")
         length = _int(clip["sample_count"], "clip sample count", minimum=1)
-        if start + length > count or source + length > frames:
+        if start + length > count or source >= frames or (source + length > frames and not tail):
             raise ValueError("Audio trim exceeds programme or actual source samples; no implicit padding")
         gain = _gain(clip.get("gain", 1))
         mute = clip.get("mute", False)
@@ -109,7 +172,8 @@ def validate_mix(document, base):
         result.append({"id": uid, "source": {"path": pinned["path"], "sha256": pinned["sha256"]},
                        "timeline_start_sample": start, "source_start_sample": source, "sample_count": length,
                        "gain": [gain.numerator, gain.denominator], "mute": mute,
-                       "fade_in_samples": fi, "fade_out_samples": fo})
+                       "fade_in_samples": fi, "fade_out_samples": fo, "channel_mapping": mapping,
+                       "source_tail_silence": tail, "float_quantization": quantization})
     return {"schema": SCHEMA, "sample_rate": rate, "channels": channels, "sample_count": count,
             "clips": result}, sources
 
@@ -130,8 +194,11 @@ def _pcm32(raw, width, count, channels):
 
 def _scale(values, numerator, denominator):
     # Integer gain/fade math with symmetric nearest rounding, ties away from 0.
-    product = values * numerator
-    return np.sign(product) * ((np.abs(product) + denominator // 2) // denominator)
+    # Divide before multiplying: float headroom, gain and long fades can
+    # otherwise overflow int64 in the intermediate product even when the
+    # resulting sample is representable.
+    whole, remainder = np.divmod(np.abs(values), denominator)
+    return np.sign(values) * (whole * numerator + (remainder * numerator + denominator // 2) // denominator)
 
 
 
@@ -152,6 +219,20 @@ def _scale_python(value, numerator, denominator):
     return -rounded if product < 0 else rounded
 
 
+def _available_stop(clip, wav, b):
+    frames = wav.frames if isinstance(wav, FloatWav) else wav.getnframes()
+    return min(b, clip["timeline_start_sample"] + frames - clip["source_start_sample"])
+
+
+def _samples_python(wav, start, count, mapping):
+    raw, width, channels, fmt = _source_block(wav, start, count)
+    values = (_float_to_pcm32(raw, count * channels) if fmt == "float32"
+              else _pcm32_python(raw, width, count, channels))
+    if mapping == "mono_duplicate":
+        values = [v for value in values for v in (value, value)]
+    return values
+
+
 def _mix_block_python(plan, opened, first, stop):
     channels = plan["channels"]
     result = [0] * ((stop - first) * channels)
@@ -162,8 +243,10 @@ def _mix_block_python(plan, opened, first, stop):
             continue
         wav = opened[clip["source"]["path"]]
         offset = a - begin
-        wav.setpos(clip["source_start_sample"] + offset)
-        values = _pcm32_python(wav.readframes(b - a), wav.getsampwidth(), b - a, channels)
+        b = _available_stop(clip, wav, b)
+        if a >= b:
+            continue
+        values = _samples_python(wav, clip["source_start_sample"] + offset, b - a, clip["channel_mapping"])
         numerator, denominator = clip["gain"]
         fi, fo = clip["fade_in_samples"], clip["fade_out_samples"]
         dest = (a - first) * channels
@@ -191,9 +274,16 @@ def _mix_block(plan, opened, first, stop):
             continue
         wav = opened[clip["source"]["path"]]
         offset = a - begin
-        wav.setpos(clip["source_start_sample"] + offset)
-        raw = wav.readframes(b - a)
-        values = _pcm32(raw, wav.getsampwidth(), b - a, plan["channels"])
+        b = _available_stop(clip, wav, b)
+        if a >= b:
+            continue
+        raw, width, channels, fmt = _source_block(wav, clip["source_start_sample"] + offset, b - a)
+        if fmt == "float32":
+            values = np.asarray(_float_to_pcm32(raw, (b - a) * channels), dtype=np.int64).reshape(-1, channels)
+        else:
+            values = _pcm32(raw, width, b - a, channels)
+        if clip["channel_mapping"] == "mono_duplicate":
+            values = np.repeat(values, 2, axis=1)
         numerator, denominator = clip["gain"]
         values = _scale(values, numerator, denominator)
         positions = np.arange(offset, offset + b - a, dtype=np.int64).reshape(-1, 1)
@@ -225,15 +315,15 @@ def render_mix(document, output, *, base):
     created = []
     try:
         with ExitStack() as stack:
-            opened = {pinned["path"]: stack.enter_context(wave.open(pinned["path"], "rb"))
-                      for pinned, _, _ in sources.values()}
+            opened = {pinned["path"]: _open_source(stack, pinned, fmt)
+                      for pinned, _, _, _, fmt in sources.values()}
             stream = stack.enter_context(output.open("xb"))
             created.append(output)
             wav = stack.enter_context(wave.open(stream, "wb"))
             wav.setparams((plan["channels"], 4, plan["sample_rate"], plan["sample_count"], "NONE", "not compressed"))
             for first in range(0, plan["sample_count"], CHUNK):
                 wav.writeframesraw(_mix_block(plan, opened, first, min(first + CHUNK, plan["sample_count"])))
-        for pinned, _, _ in sources.values():
+        for pinned, _, _, _, _ in sources.values():
             if sha256(pinned["path"]) != pinned["sha256"]:
                 raise ValueError("Audio source changed while materializing the mix")
         if _header(output) != (plan["sample_rate"], plan["channels"], 4, plan["sample_count"]):
@@ -241,7 +331,7 @@ def render_mix(document, output, *, base):
         receipt = {"schema": RECEIPT_SCHEMA, "plan": plan,
                    "output": {"sha256": sha256(output), "sample_rate": plan["sample_rate"],
                               "channels": plan["channels"], "sample_count": plan["sample_count"], "sample_width": 4},
-                   "policy": "pcm32-exact-grid-nearest-away-from-zero-no-clipping", "output_parity": "unverified"}
+                   "policy": "pcm32-exact-grid-nearest-away-from-zero-no-clipping-explicit-source-policies", "output_parity": "unverified"}
         with receipt_path.open("x", encoding="utf-8") as handle:
             created.append(receipt_path)
             json.dump(receipt, handle, indent=2, allow_nan=False)
@@ -272,5 +362,5 @@ def verify_mix_reference(project, reference, audio_ref):
         raise ValueError("Audio mix receipt has no pinned source clips")
     # Preserve verified source identities in the canonical plan without setting
     # them up as live renderer paths (which would stage redundant large WAVs).
-    project.provenance_inputs.extend(pinned for pinned, _, _ in sources.values())
+    project.provenance_inputs.extend(pinned for pinned, _, _, _, _ in sources.values())
     return manifest

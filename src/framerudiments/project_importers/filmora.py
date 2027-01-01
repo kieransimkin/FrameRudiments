@@ -11,7 +11,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 from ..io import parse_json
-from ..audio_mix import SCHEMA as AUDIO_MIX_SCHEMA, sample_position, validate_mix
+from ..audio_mix import SCHEMA as AUDIO_MIX_SCHEMA, sample_grid_candidate, sample_position, validate_mix
 from . import ImportPlan, digest, pin
 from .filmora_metadata import inventory_details, safe_timeline_member, speed_kind, unit_clip_clock
 
@@ -267,6 +267,18 @@ class FilmoraImporter:
                 "source_in_sample_ratio": str(source_in), "source_out_sample_ratio": str(source_out),
                 "samples_beyond_source_extent": str(deficit), "speed_kind": speed_kind(clip),
                 "unit_speed_offsets_agree": offset_agrees, "effects_unmapped": bool(clip.get("effectChainList")),
+                "sample_grid_candidates": {
+                    "timeline_begin": sample_grid_candidate(clip["tlBegin"], TICKS, project_rate),
+                    "timeline_end": sample_grid_candidate(clip["tlEnd"], TICKS, project_rate),
+                    "source_in": sample_grid_candidate(clip["inPoint"], TICKS, rate),
+                    "source_out": sample_grid_candidate(clip["outPoint"], TICKS, rate),
+                },
+                "source_policy_candidates": {
+                    "source_tail_silence": bool(deficit),
+                    "mono_duplicate_if_stereo": channels == 1,
+                    "float_quantization": "pcm32_nearest_away" if sample_format == "pcm_f32le" else None,
+                    "status": "requires-reference-evidence-not-auto-applied",
+                },
                 "source_pcm_blocks": blocks}
 
     def compile(self, source, media):
