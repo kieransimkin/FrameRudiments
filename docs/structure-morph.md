@@ -64,3 +64,55 @@ For the distinct earlier effect, `structure_handoff` explicitly exposes
 the content-driven local dissolve, even for images with reliable local
 flow. Existing `structure_morph` automatically chooses when to use it.
 Video interpolation continues to use genuine local frame correspondence.
+
+
+
+## Edge-fitted mesh morph (default for structural scene transformation)
+
+`edge_mesh_morph` uses exactly two endpoint images, no generated
+intermediates. One shared grid has the same topology at every time. It
+adapts to global/local contour density, matches coherent contour paths,
+jointly snaps endpoint handles to measured edge candidates, and lets
+handles search outward and share a contour where local structure is absent.
+Only vertices implicated in a threatened triangle collapse are relaxed.
+The minimum oriented area is checked over the entire continuous interval
+using exact quadratic triangle-area extrema. The default 12-by-12
+cell grid has 169 handles on a square image; aspect ratio adapts the grid.
+
+Triangles move continuously and sample both registered original surfaces.
+The default mixes their warped materials without spatial or staged reveals.
+Optional `mesh_landmarks` nominates paired normalized source/target contour
+points, snapped locally to real edges then fitted elastically; the report
+retains actual residual and topology relaxation instead of claiming exact
+alignment.
+
+```json
+{"id":"morph","type":"transition","inputs":["from","to"],
+ "transition_style":"edge_mesh_morph","mesh_cells":12,
+ "timing":{"start_beat":0,"duration_beats":4,"preset":"linear"}}
+```
+
+For distinct surfaces that should occlude one another, the separate
+`edge_mesh_region_morph` style accepts the two original images and two
+reviewed region mattes (grayscale/luminance). It registers coherent mask
+boundaries with additional contour correspondences, interpolates the signed
+distance to the moving contour, and selects material visibility based on
+the local geometric surface support. Only a narrow spatial coverage edge is
+feathered, rather than unrelated triangles switching on a timer. No automatic
+mask or hidden centre reveal is invented.
+
+```json
+{"id":"morph","type":"transition","inputs":["from","to","from-matte","to-matte"],
+ "transition_style":"edge_mesh_region_morph","mesh_cells":12,
+ "timing":{"start_beat":0,"duration_beats":4,"preset":"linear"}}
+```
+
+This is a contour-based approximation, not a full 3D scene reconstruction.
+Use `EdgeMeshMorph(a,b)` for repeated preview samples, or pass both
+`source_mask` and `target_mask` with `occlusion=True` for the explicit
+region treatment. `vertices(p)` gives actual interpolated control coordinates
+for an overlay, and `report()` gives continuous minimum-area proof, edge-fit
+distances, matched curves, movement, shared contour assignments and optional
+landmark residuals. Geometry and material correspondence are distinct;
+inspect the results visually. Preserve `structure_handoff` and prepared
+`scene_morph_graph` as separately selectable creative effects.

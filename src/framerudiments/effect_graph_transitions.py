@@ -19,6 +19,14 @@ def render_transition(from_image: Image.Image, to_image: Image.Image, config: di
     """
     import numpy as np
 
+    if config.get('transition_style') == 'edge_mesh_morph':
+        if matte_image is not None:
+            raise ValueError('edge_mesh_morph accepts exactly two inputs')
+        from .edge_mesh_morph import edge_mesh_morph
+        from .edge_mesh_morph import validate_mesh_controls
+        cells,landmarks,occlusion=validate_mesh_controls(config)
+        return edge_mesh_morph(from_image,to_image,config.get('progress',0),cells=cells,landmarks=landmarks,occlusion=occlusion)
+
     if config.get('transition_style') in {'structure_morph','structure_handoff','scene_morph_step'}:
         if matte_image is not None:
             raise ValueError('structure_morph accepts exactly two inputs')

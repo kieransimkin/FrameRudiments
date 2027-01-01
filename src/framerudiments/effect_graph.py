@@ -96,7 +96,7 @@ MAX_INPUTS = 32
 TRANSITION_KINDS = {'transition', 'gl_transition', 'layer_transition'}
 KINDS = {'ai_redetail', 'sam_matte', 'pinned_lut', 'pinned_overlay', 'optical', 'source', 'copy', 'opacity', 'matte', 'chroma_key', 'chromatic_displacement',
          'spectral_displacement', 'composite', 'gl_transition', 'transition', 'layer_transition', 'layer_style', 'spatial_warp', 'raster_effect', 'procedural_field', 'filter', 'viewport_camera', 'bitmap_camera', 'space_flight'}
-TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', 'coverage_morph', 'structure_morph', 'structure_handoff', 'scene_morph_step', *GEOMETRIC_STYLES, *optics.JOINS}
+TRANSITION_STYLES = {'dissolve', 'wipe', 'radial', 'matte', 'spectral', 'gl_transition', 'shooting_star', 'coverage_morph', 'structure_morph', 'structure_handoff', 'scene_morph_step', 'edge_mesh_morph', 'edge_mesh_region_morph', *GEOMETRIC_STYLES, *optics.JOINS}
 TRANSITION_DIRECTIONS = {'right', 'left', 'down', 'up'}
 CONTROL_TARGETS = {
     'sam_matte': set(),
@@ -196,9 +196,14 @@ class EffectGraph:
                                'key_colors', 'edge_expand', 'edge_feather', 'edge_decontaminate', 'edge_radius', 'alpha_source', 'matte_pedestal',
                                'bands', 'spectral_mode', 'alpha_mode', 'mix', 'threshold', 'mask_gamma',
                                *ai_redetail.FIELDS, *sam_matte.FIELDS, 'progress_ramp',
-                               'timing', 'shader', 'wash_variant', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *optics.FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS, *LUT_NODE_FIELDS, *OVERLAY_NODE_FIELDS}:
+                               'timing', 'shader', 'wash_variant', 'mesh_cells', 'mesh_landmarks', 'mesh_occlusion', *LAYER_TRANSITION_FIELDS, *GEOMETRY_RANGES, *METEOR_FIELDS, *STYLE_FIELDS, *WARP_FIELDS, *RASTER_FIELDS, *FIELD_FIELDS, *VIEWPORT_FIELDS, *BITMAP_FIELDS, *SPACE_FIELDS, *optics.FIELDS, *FILTER_FIELDS, *GL_TRANSITION_FIELDS, *LUT_NODE_FIELDS, *OVERLAY_NODE_FIELDS}:
                 raise ValueError('unknown node property')
             key, kind = entry['id'], entry['type']
+            if {'mesh_cells','mesh_landmarks','mesh_occlusion'}.intersection(entry):
+                if kind!='transition' or entry.get('transition_style') not in {'edge_mesh_morph','edge_mesh_region_morph'}:
+                    raise ValueError('mesh controls require the edge_mesh_morph transition')
+                from .edge_mesh_morph import validate_mesh_controls
+                validate_mesh_controls(entry)
             if kind != 'sam_matte' and sam_matte.FIELDS.intersection(entry):
                 raise ValueError('SAM properties require a sam_matte node')
             if kind != 'ai_redetail' and ai_redetail.FIELDS.intersection(entry):
@@ -256,7 +261,7 @@ class EffectGraph:
             inputs = entry.get('inputs', [])
             if not isinstance(inputs, list) or len(inputs) > MAX_INPUTS or not all(isinstance(i, str) for i in inputs):
                 raise ValueError('invalid inputs')
-            if (kind == 'source' and inputs) or (kind in {'copy', 'opacity', 'chroma_key', 'chromatic_displacement', 'spectral_displacement', 'filter', 'pinned_lut', 'pinned_overlay', 'layer_transition'} and len(inputs) != 1) or (kind == 'matte' and not 2 <= len(inputs) <= 9) or (kind == 'composite' and len(inputs) < 2) or (kind == 'transition' and len(inputs) != (3 if entry.get('transition_style') == 'matte' else 2)):
+            if (kind == 'source' and inputs) or (kind in {'copy', 'opacity', 'chroma_key', 'chromatic_displacement', 'spectral_displacement', 'filter', 'pinned_lut', 'pinned_overlay', 'layer_transition'} and len(inputs) != 1) or (kind == 'matte' and not 2 <= len(inputs) <= 9) or (kind == 'composite' and len(inputs) < 2) or (kind == 'transition' and len(inputs) != (3 if entry.get('transition_style') == 'matte' else 4 if entry.get('transition_style') == 'edge_mesh_region_morph' else 2)):
                 raise ValueError(f'wrong input count for {kind}')
             if kind == 'optical':
                 entry = {'optic': 'transform', **entry}
@@ -306,6 +311,10 @@ class EffectGraph:
             if kind == 'transition':
                 if entry.get('transition_style', 'dissolve') not in TRANSITION_STYLES:
                     raise ValueError('unsupported transition style')
+                if entry.get('transition_style')=='edge_mesh_morph' and entry.get('mesh_occlusion',False):
+                    raise ValueError("Mesh occlusion requires edge_mesh_region_morph and two region mask inputs")
+                if entry.get('transition_style')=='edge_mesh_region_morph' and entry.get('mesh_occlusion',True) is False:
+                    raise ValueError("Use edge_mesh_morph for a pure warp without region occlusion")
                 validate_gl_transition(entry)
                 validate_transition_matte(entry)
                 validate_transition_spectral(entry)
@@ -1315,7 +1324,22 @@ class EffectGraph:
                     validate_transition_geometry(config)
                     validate_meteor(config)
                     style = config.get('transition_style', 'dissolve')
-                    if style == 'gl_transition':
+                    if {'mesh_cells','mesh_landmarks','mesh_occlusion'}.intersection(config):
+                        if style not in {'edge_mesh_morph','edge_mesh_region_morph'}:
+                            raise ValueError('mesh controls require an edge mesh transition')
+                        from .edge_mesh_morph import validate_mesh_controls
+                        validate_mesh_controls(config)
+                    if style == 'edge_mesh_region_morph':
+                        from .edge_mesh_morph import edge_mesh_morph,validate_mesh_controls
+                        cells,landmarks,_=validate_mesh_controls(config)
+                        if gpu_backend is not None:
+                            from .effect_graph_gpu import GPUUnsupported
+                            if gpu_strict:
+                                raise GPUUnsupported("Region edge mesh uses the CPU reference")
+                            gpu_backend.last_dispatch['cpu_fallbacks'] += 1
+                        result=edge_mesh_morph(inputs[0],inputs[1],config.get('progress',0),
+                            cells=cells,landmarks=landmarks,occlusion=True,source_mask=inputs[2],target_mask=inputs[3])
+                    elif style == 'gl_transition':
                         from .gl_transitions import render_gl_transition
                         result = render_gl_transition(gpu_backend, inputs[0], inputs[1], config)
                         if gpu_backend is not None and 0 < config.get('progress', 0) < 1:

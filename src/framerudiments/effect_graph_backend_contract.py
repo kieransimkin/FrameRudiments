@@ -153,6 +153,10 @@ def gpu_requirements(kind, config, input_count, *, original_alpha=True, precise_
         return GPURequirements(True, texture_count=passes + 1, upload_count=1,
                                readback_count=1, draw_passes=passes)
     if kind == 'transition':
+        if config.get('transition_style')=='edge_mesh_region_morph':
+            if input_count!=4:
+                raise ValueError("Region edge mesh requires four inputs")
+            return GPURequirements(False,'transition_style_not_implemented')
         if input_count not in (2, 3):
             raise ValueError('transition must receive two or three inputs')
         if config.get('transition_style', 'dissolve') not in {'dissolve', 'wipe', 'radial', 'gl_transition'}:
