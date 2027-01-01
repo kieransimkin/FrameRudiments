@@ -51,3 +51,23 @@ def path_graph(name,defaults,canvas,controls=None):
     graph={"nodes":nodes,"output":"shape"}
     EffectGraph(graph)
     return graph
+
+
+def corner_pin_graph(defaults,canvas,controls=None):
+    import math
+    if not isinstance(canvas,(list,tuple)) or len(canvas)!=2 or any(type(v) is not int or not 16<=v<=7680 for v in canvas):
+        raise ValueError("Corner pin comparison needs bounded canvas")
+    controls={} if controls is None else controls
+    if not isinstance(controls,dict) or set(controls)-set(defaults):
+        raise ValueError("Unknown corner pin control")
+    d={**defaults,**controls}
+    if any(type(v) not in (int,float) or not math.isfinite(v) or not -3<=v<=3 for v in d.values()):
+        raise ValueError("Corner pin control outside installed bounds")
+    graph={"nodes":[{"id":"a","type":"source"},{"id":"pin","type":"spatial_warp","inputs":["a"],
+           "warp_type":"corner_pin","warp_border":"transparent",
+           "warp_top_left":[d["left_upx"],d["left_upy"]],
+           "warp_top_right":[d["right_upx"],d["right_upy"]],
+           "warp_bottom_right":[d["right_downx"],d["right_downy"]],
+           "warp_bottom_left":[d["left_downx"],d["left_downy"]]}],"output":"pin"}
+    EffectGraph(graph)
+    return graph
