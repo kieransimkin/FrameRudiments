@@ -3,7 +3,7 @@ from pathlib import Path
 from hashlib import sha256
 from ..io import parse_json
 from .filmora_catalog_assets import _within,_relative_file,_descriptor,inspect_asset_recipe,MAX_DESCRIPTOR
-from ..cube_lut import MAX_LUT_BYTES,validate_lut_node
+from ..cube_lut import MAX_LUT_BYTES,EXTENDED_DISPLAY_CUBE,validate_lut_node
 import xml.etree.ElementTree as ET
 from .filmora_nested_beams import IDENTITIES as BEAM_IDENTITIES
 from .filmora_nested_compositing import IDENTITIES as COMPOSITE_IDENTITIES
@@ -86,10 +86,10 @@ def inspect_hdr_cube(folder,name):
             return None
         raw=path.read_bytes()
         # Pin the actual asset, without storing or transferring its samples.
-        # Full normalized-domain and row-count validation is done by the
+        # Full unit-domain and row-count validation is done by the
         # existing native LUT node when a comparison is selected.
         return {**recipe,"kind":"nested-hdr-cube","observed_defaults":{},
-                "cube_sha256":sha256(raw).hexdigest(),
+                "cube_sha256":sha256(raw).hexdigest(),"encoding":EXTENDED_DISPLAY_CUBE,
                 "comparison_scope":"descriptor-selected-hdr-table-signal-preview",
                 "unverified_components":["vendor colour-space pipeline","HDR mastering metadata","vendor interpolation"]}
     except (KeyError,OSError,ValueError,TypeError,AttributeError,ET.ParseError):

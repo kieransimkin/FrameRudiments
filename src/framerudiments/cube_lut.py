@@ -8,7 +8,8 @@ import re
 from PIL import Image, ImageFilter
 
 MAX_LUT_BYTES=16*1024*1024
-LUT_ENCODINGS={"cube-3d-red-fastest","tiled-64-row-major-rgb","tiled-64-row-major-rgba-opaque",
+EXTENDED_DISPLAY_CUBE="cube-3d-red-fastest-extended-display"
+LUT_ENCODINGS={"cube-3d-red-fastest",EXTENDED_DISPLAY_CUBE,"tiled-64-row-major-rgb","tiled-64-row-major-rgba-opaque",
                "rgb-curve-256x1","rgb-curve-256x3-row-rgb"}
 
 
@@ -33,7 +34,11 @@ def _load(path,digest,encoding,identity):
     raw=p.read_bytes()
     if sha256(raw).hexdigest()!=digest or _identity(p)!=identity:
         raise ValueError("Pinned LUT asset changed")
-    if encoding=="cube-3d-red-fastest":
+    if encoding in ("cube-3d-red-fastest",EXTENDED_DISPLAY_CUBE):
+        # Explicit nonnegative extended signal table. Retain its over-range
+        # vertices through interpolation; the RGB8 display saturates only
+        # the resulting output. This is not a floating HDR mastering path.
+        upper=2 if encoding==EXTENDED_DISPLAY_CUBE else 1
         size=None
         values=[]
         seen=set()
@@ -60,8 +65,8 @@ def _load(path,digest,encoding,identity):
             if size is None or len(parts)!=3 or len(values)>=size**3*3:
                 raise ValueError("Invalid cube RGB row or missing 3D size")
             row=list(map(float,parts))
-            if any(not isfinite(v) or not 0<=v<=1 for v in row):
-                raise ValueError("Cube output outside bounded normalized RGB")
+            if any(not isfinite(v) or not 0<=v<=upper for v in row):
+                raise ValueError("Cube output outside bounded "+("extended display" if upper==2 else "normalized RGB"))
             values.extend(row)
         if size is None or len(values)!=size**3*3:
             raise ValueError("Cube row count differs from declared size")
