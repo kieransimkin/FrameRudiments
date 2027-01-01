@@ -546,10 +546,10 @@ def geometry_evidence(clip, source_size, project_canvas, stream):
     for chain in clip.get("effectChainList", []):
         for effect in chain.get("effectList", []):
             if chain.get("name") == "Color":
-                from .filmora_color import ADJUST_ID, SELECTIVE_PROFILE, color_candidate
+                from .filmora_color import ADJUST_ID, ANIMATED_PROFILE, color_candidate
                 if effect.get("id") == ADJUST_ID:
                     try:
-                        color_status = {"candidate": color_candidate(effect, profile=SELECTIVE_PROFILE),
+                        color_status = {"candidate": color_candidate(effect, profile=ANIMATED_PROFILE),
                                         "status": "candidate"}
                     except (ValueError, KeyError, TypeError, OverflowError) as exc:
                         color_status = {"candidate": None, "status": str(exc)}

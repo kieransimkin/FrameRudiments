@@ -14,10 +14,10 @@ from .video_adapters import VideoInput, _rate
 from .encoding import binaries, probe
 from .transforms import sample_rgba_tile
 from .effects import alpha_scaled, transformed_bounds
-from .keyframes import ExactEnvelope, exact_rational
+from .keyframes import CLIP_CLOCKS, ExactEnvelope, clip_animation_time
 from .effect_graph_blend import BLEND_MODES
 from .effect_graph_mattes import chroma_key, validate_key
-from .color_correction import color_correction, validate_color_correction
+from .color_correction import ColorCorrectionAnimation, color_correction, validate_color_correction
 
 
 @dataclass(frozen=True)
@@ -205,7 +205,7 @@ class VideoGeometryAnimation:
     def from_spec(cls, spec):
         fields(spec, {"clock", "channels"}, "video geometry animation")
         clock = spec.get("clock")
-        if clock not in ("clip", "source", "timeline", "beat"):
+        if clock not in CLIP_CLOCKS:
             raise ValueError("Video geometry animation needs an explicit clip/source/timeline/beat clock")
         bounds = {"scale_x": (Fraction(1, 1024), 1024), "scale_y": (Fraction(1, 1024), 1024),
                   "offset_x": (-65536, 65536), "offset_y": (-65536, 65536),
@@ -219,13 +219,7 @@ class VideoGeometryAnimation:
         return cls(clock, curves)
 
     def sample_time(self, clip_clock, source_time, ctx):
-        if self.clock == "source":
-            return source_time
-        if self.clock == "clip":
-            return source_time - clip_clock.source_begin
-        if self.clock == "timeline":
-            return source_time - clip_clock.source_begin + clip_clock.begin
-        return exact_rational(ctx.beat, "native beat position")
+        return clip_animation_time(self.clock, clip_clock, source_time, ctx)
 
     def sample(self, base, time):
         values = {name: float(curve.sample(time)) for name, curve in self.curves}
@@ -259,7 +253,7 @@ class VideoClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "stream", "geometry", "blend_mode", "chroma_key",
-                     "color_correction"}, "native video clip")
+                     "color_correction", "color_animation"}, "native video clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -274,6 +268,7 @@ class VideoClipLayer:
         self.source_key = (validate_source_key(cfg["chroma_key"], (self.video.width, self.video.height))
                            if "chroma_key" in cfg else None)
         self.source_color = validate_color_correction(cfg["color_correction"]) if "color_correction" in cfg else None
+        self.color_animation = ColorCorrectionAnimation.from_spec(cfg["color_animation"]) if "color_animation" in cfg else None
         self.placement = VideoPlacement.from_spec(cfg.get("geometry", {}), (self.video.width, self.video.height),
                                                   (project.width, project.height))
         animation = cfg.get("geometry", {}).get("animation")
@@ -296,8 +291,10 @@ class VideoClipLayer:
         self.reader = self.video.sequential_reader(ffmpeg=self.ffmpeg)
         self._last_index = None
         self._last_placement = None
+        self._last_color = None
         self._keyed_image = None
         self._keyed_index = None
+        self._keyed_color = None
         self._image = None
         self._origin = None
         self.bounds = None
@@ -310,7 +307,8 @@ class VideoClipLayer:
                          "geometry": self.placement.document(),
                          "animation": self.animation.document() if self.animation else None,
                          "blend_mode": self.blend_mode, "source_chroma_key": self.source_key,
-                         "source_color_correction": self.source_color}
+                         "source_color_correction": self.source_color,
+                         "source_color_animation": self.color_animation.document() if self.color_animation else None}
 
     def before_draw(self, frame):
         """Release inactive decoders even if native layer pixels are cache hits."""
@@ -330,6 +328,8 @@ class VideoClipLayer:
                     self.bounds = None
                     self._last_index = None
                     self._last_placement = None
+                    self._last_color = None
+                    self._keyed_color = None
             self.frame_report = None
         else:
             self.reader.check_unchanged()
@@ -345,21 +345,26 @@ class VideoClipLayer:
         if self.animation:
             animation_time = self.animation.sample_time(self.clock, time, ctx)
             placement = self.animation.sample(placement, animation_time)
-        if index != self._last_index or placement != self._last_placement:
-            if self.source_key is not None or self.source_color is not None:
-                if index != self._keyed_index or self._keyed_image is None:
+        color, color_time = self.source_color, None
+        if self.color_animation:
+            color_time = self.color_animation.sample_time(self.clock, time, ctx)
+            color = self.color_animation.sample(color, color_time)
+        if index != self._last_index or placement != self._last_placement or color != self._last_color:
+            if self.source_key is not None or color is not None:
+                if index != self._keyed_index or self._keyed_image is None or color != self._keyed_color:
                     with self.reader.read(index) as raw, raw.convert("RGBA") as converted:
-                        if self.source_color is None:
+                        if color is None:
                             prepared = chroma_key(converted, self.source_key)
                         elif self.source_key is None:
-                            prepared = color_correction(converted, self.source_color)
+                            prepared = color_correction(converted, color)
                         else:
                             with chroma_key(converted, self.source_key) as keyed:
-                                prepared = color_correction(keyed, self.source_color)
+                                prepared = color_correction(keyed, color)
                     if self._keyed_image is not None:
                         self._keyed_image.close()
                     self._keyed_image = prepared
                     self._keyed_index = index
+                    self._keyed_color = color
                 sampled = placement.sample(self._keyed_image, (self.project.width, self.project.height))
             else:
                 with self.reader.read(index) as raw, raw.convert("RGBA") as converted:
@@ -370,6 +375,7 @@ class VideoClipLayer:
             self.bounds = transformed_bounds(self._image, *self._origin) if self._image is not None else None
             self._last_index = index
             self._last_placement = placement
+            self._last_color = color
         else:
             self.reader.check_unchanged()
         if self._image is not None:
@@ -378,7 +384,8 @@ class VideoClipLayer:
                              "source_pts": self.video.pts[index], "geometry": placement.document(),
                              "animation_time": str(animation_time) if animation_time is not None else None,
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,
-                             "source_chroma_key": self.source_key, "source_color_correction": self.source_color}
+                             "source_chroma_key": self.source_key, "source_color_correction": color,
+                             "color_animation_time": str(color_time) if color_time is not None else None}
         return self.bounds
 
     def close(self):

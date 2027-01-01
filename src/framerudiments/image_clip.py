@@ -9,7 +9,7 @@ from .io import fields, sha256
 from .video_clip import ClipClock, VideoPlacement, VideoGeometryAnimation, validate_source_key
 from .effect_graph_blend import BLEND_MODES
 from .effect_graph_mattes import chroma_key
-from .color_correction import color_correction, validate_color_correction
+from .color_correction import ColorCorrectionAnimation, color_correction, validate_color_correction
 from .effects import alpha_scaled, transformed_bounds
 from .transforms import MAX_TRANSFORM_PIXELS
 
@@ -41,7 +41,7 @@ class StillImageClipLayer:
     def __init__(self, project, cfg):
         fields(cfg, {"id", "type", "asset", "ticks_per_second", "timeline_start", "timeline_end",
                      "source_in", "source_out", "geometry", "blend_mode", "chroma_key", "canvas_fill", "source_alpha",
-                     "color_correction"},
+                     "color_correction", "color_animation"},
                "native image clip")
         self.project, self.cfg, self.id, self.motion = project, cfg, cfg["id"], None
         self.clock = ClipClock(*(cfg[k] for k in ("ticks_per_second", "timeline_start", "timeline_end",
@@ -58,6 +58,7 @@ class StillImageClipLayer:
         animation = cfg.get("geometry", {}).get("animation")
         self.animation = VideoGeometryAnimation.from_spec(animation) if animation is not None else None
         self.source_color = validate_color_correction(cfg["color_correction"]) if "color_correction" in cfg else None
+        self.color_animation = ColorCorrectionAnimation.from_spec(cfg["color_animation"]) if "color_animation" in cfg else None
         self.source_key = validate_source_key(cfg["chroma_key"], self.size) if "chroma_key" in cfg else None
         self.blend_mode = cfg.get("blend_mode", "normal")
         if not isinstance(self.blend_mode, str) or self.blend_mode not in BLEND_MODES:
@@ -78,6 +79,7 @@ class StillImageClipLayer:
         self._tile = None
         self._origin = None
         self._placement = None
+        self._last_color = None
         self.bounds = None
         self.frame_report = None
         self.evidence = {"source": self.asset, "source_size": list(self.size), "source_mode": self.mode,
@@ -88,6 +90,7 @@ class StillImageClipLayer:
                          "animation": self.animation.document() if self.animation else None,
                          "blend_mode": self.blend_mode, "source_chroma_key": self.source_key,
                          "source_color_correction": self.source_color,
+                         "source_color_animation": self.color_animation.document() if self.color_animation else None,
                          "canvas_fill": cfg.get("canvas_fill"), "source_alpha": self.source_alpha}
 
     def _check(self):
@@ -110,7 +113,7 @@ class StillImageClipLayer:
                 keyed = chroma_key(image, self.source_key)
                 image.close()
                 image = keyed
-            if self.source_color is not None:
+            if self.source_color is not None and self.color_animation is None:
                 corrected = color_correction(image, self.source_color)
                 image.close()
                 image = corrected
@@ -132,19 +135,19 @@ class StillImageClipLayer:
             if image is not None:
                 image.close()
                 setattr(self, name, None)
-        self._placement = self._origin = self.bounds = None
+        self._placement = self._origin = self.bounds = self._last_color = None
 
-    def _sample(self, placement):
+    def _sample(self, placement, source):
         canvas = (self.project.width, self.project.height)
         if self.fill is None:
-            return placement.sample(self._source, canvas)
+            return placement.sample(source, canvas)
         if placement.opacity == 0:
             return None
         # Fill and image are one authored clip. Only then apply its opacity;
         # transparent source pixels reveal the explicitly chosen canvas fill.
         result = Image.new("RGBA", canvas, (*self.fill, 255))
         try:
-            sampled = replace(placement, opacity=1).sample(self._source, canvas)
+            sampled = replace(placement, opacity=1).sample(source, canvas)
             if sampled is not None:
                 tile, origin = sampled
                 with tile:
@@ -169,19 +172,30 @@ class StillImageClipLayer:
         if self.animation:
             animation_time = self.animation.sample_time(self.clock, time, ctx)
             placement = self.animation.sample(placement, animation_time)
-        if placement != self._placement:
-            sampled = self._sample(placement)
+        color, color_time = self.source_color, None
+        if self.color_animation:
+            color_time = self.color_animation.sample_time(self.clock, time, ctx)
+            color = self.color_animation.sample(color, color_time)
+        if placement != self._placement or color != self._last_color:
+            if self.color_animation:
+                with color_correction(self._source, color) as corrected:
+                    sampled = self._sample(placement, corrected)
+            else:
+                sampled = self._sample(placement, self._source)
             if self._tile is not None:
                 self._tile.close()
             self._tile, self._origin = sampled if sampled is not None else (None, None)
             self.bounds = transformed_bounds(self._tile, *self._origin) if self._tile is not None else None
             self._placement = placement
+            self._last_color = color
         if self._tile is not None:
             image.alpha_composite(self._tile, self._origin)
         self.frame_report = {"source_time": str(time), "source_frame": 0, "geometry": placement.document(),
                              "animation_time": str(animation_time) if animation_time is not None else None,
                              "visible_bounds": self.bounds, "blend_mode": self.blend_mode,
-                             "source_chroma_key": self.source_key, "source_color_correction": self.source_color, "canvas_fill": self.cfg.get("canvas_fill"),
+                             "source_chroma_key": self.source_key, "source_color_correction": color,
+                             "color_animation_time": str(color_time) if color_time is not None else None,
+                             "canvas_fill": self.cfg.get("canvas_fill"),
                              "source_alpha": self.source_alpha}
         return self.bounds
 

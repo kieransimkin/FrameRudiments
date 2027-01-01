@@ -543,6 +543,26 @@ Other effects and nested timelines remain unmapped. Neutral grays and
 source alpha are protected, and the existing graph clock can animate
 the native controls independently.
 
+### Animated source colour
+
+The separate `--color-profile animated-hsl-sdr-controls` validates
+observed named interpolation-1 colour curves bound to authored sliders.
+The exact decoder is shared with affine transforms: decimal key times
+become rational clip-local seconds, values and tangents are scaled by
+1/100, single keys are constant, and Hermite segments need full
+derivatives and bounded control hulls. Raw curve SHA-256s are recorded.
+Unknown interpolation, unbound curves and out-of-range controls still
+block. The prior global and static-selective profiles remain strict.
+
+Native clip colour animation supports exact clip/source/timeline/beat
+clocks. It resamples even when a source video frame repeats and when
+seeking backwards. The one actual animated AdjustColor payload contains
+three constant zero Yellow-band curves at 0.38148360 seconds; all 273
+sampled channel values (three channels, 91 times at 60 fps) match the
+observed constants. All 86 actual AdjustColor payloads now pass an
+explicit candidate, but other Color effects and full editor parity
+remain unresolved.
+
 ## Sources and limits
 
 - Wondershare, [Create New Filmora Project](https://filmora.wondershare.com/guide/create-a-project.html):

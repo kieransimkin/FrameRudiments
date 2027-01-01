@@ -163,3 +163,19 @@ class ExactEnvelope:
                           **({"in_tangent": str(k.in_tangent)} if k.in_tangent is not None else {}),
                           **({"out_tangent": str(k.out_tangent)} if k.out_tangent is not None else {})}
                          for k in self.keys]}
+
+
+CLIP_CLOCKS = ("clip", "source", "timeline", "beat")
+
+
+def clip_animation_time(clock, clip_clock, source_time, ctx):
+    """Shared exact time basis for native source-clip property animation."""
+    if clock == "source":
+        return source_time
+    if clock == "clip":
+        return source_time - clip_clock.source_begin
+    if clock == "timeline":
+        return source_time - clip_clock.source_begin + clip_clock.begin
+    if clock == "beat":
+        return exact_rational(ctx.beat, "native beat position")
+    raise ValueError("Unknown native clip animation clock")

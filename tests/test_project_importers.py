@@ -1725,3 +1725,85 @@ def test_filmora_selective_color_profile_native_clip(tmp_path):
     effect["paramMapList"]=[{"name":"Red_hueVal"}]
     with pytest.raises(ValueError,match="animated"):
         color_candidate(effect,profile=SELECTIVE_PROFILE)
+
+
+@pytest.mark.parametrize("kind", ["image","video"])
+def test_filmora_color_animation_over_repeated_source_frame(tmp_path, kind):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.project_importers.filmora_color import ANIMATED_PROFILE, SELECTIVE_PROFILE
+
+    fields = global_color_fields()
+    effect = fields["effectChainList"][1]["effectList"][0]
+    effect["paramList"][-1]["fxParam"]["unValue"]=0
+    raw = '{"Version":3,"ParameterType":0,"keyframeSets":[{"_time":0.0,"Interpolation":1,'           '"_value":0.0,"_rightDerivative":1250.0},{"_time":0.04000000,"Interpolation":1,'           '"_value":50.0,"_leftDerivative":1250.0}],"MD5":"0123456789abcdef0123456789abcdef"}'
+    effect["paramMapList"]=[{"key":3,"name":"u_brightness","keyFrame":{"parameter":raw}}]
+    original,media=fixture(tmp_path)
+    with Image.new("RGB",(32,32),(100,100,100)) as image:
+        if kind=="image":
+            image.save(media["image"])
+        else:
+            try:
+                ffmpeg,_=binaries()
+            except ValueError:
+                pytest.skip("FFmpeg and FFprobe required")
+            media["image"]=tmp_path/"slow-color.mkv"
+            subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32",
+                            "-r","5","-i","pipe:0","-c:v","ffv1","-threads","1",str(media["image"])],
+                           input=image.tobytes()*3,check=True,timeout=30)
+    source=tmp_path/"animated-color.wfp"
+    with ZipFile(original) as src, ZipFile(source,"w") as dst:
+        for name in src.namelist():
+            content=src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc=json.loads(content)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(fields)
+                content=json.dumps(doc)
+            dst.writestr(name,content)
+    adapter=importer_for(source)
+    assert adapter.compile(source,media,color_profile=SELECTIVE_PROFILE).blockers
+    plan=adapter.compile(source,media,color_profile=ANIMATED_PROFILE)
+    assert not plan.blockers
+    assert plan.project["layers"][0]["color_animation"]["channels"]["brightness"]["keys"][1]["time"]=="1/25"
+    out=tmp_path/"native-animation"
+    publish(plan,out)
+    for cache in (False,None):
+        comp=Compositor(Project.load(out/"project.json"),layer_cache=cache)
+        try:
+            for n,expected in ((0,100),(1,178),(0,100)):
+                with comp.frame(n)[0] as image:
+                    assert image.getpixel((5,5))[:3]==(expected,expected,expected)
+                report=comp.frame_reports()["filmora-clip-0"]
+                assert report["source_frame"]==0
+                assert report["color_animation_time"]==("1/25" if n else "0")
+                assert report["source_color_correction"]["brightness"]==(.5 if n else 0)
+            if kind=="video":
+                assert comp.layers[0].reader.stats["launches"]==1
+        finally:
+            comp.close()
+
+
+@pytest.mark.parametrize("variant", ["unbound","unknown","interpolation","missing-tangent","outside"])
+def test_filmora_color_curve_rejects_unmapped_values(variant):
+    from framerudiments.project_importers.filmora_color import color_candidate, ANIMATED_PROFILE
+    effect=global_color_fields()["effectChainList"][1]["effectList"][0]
+    keys=[{"_time":0,"Interpolation":1,"_value":0,"_rightDerivative":50},
+          {"_time":1,"Interpolation":1,"_value":50,"_leftDerivative":50}]
+    row={"key":3,"name":"u_brightness","keyFrame":{}}
+    if variant=="unbound":
+        row["name"]="Red_hueVal"
+    elif variant=="unknown":
+        row["name"]="unknown"
+    elif variant=="interpolation":
+        keys[0]["Interpolation"]=7
+    elif variant=="missing-tangent":
+        keys[0].pop("_rightDerivative")
+    else:
+        keys[1]["_value"]=101
+    row["keyFrame"]["parameter"]=json.dumps({"Version":3,"ParameterType":0,"keyframeSets":keys,
+                                              "MD5":"0123456789abcdef0123456789abcdef"})
+    effect["paramMapList"]=[row]
+    with pytest.raises(ValueError):
+        color_candidate(effect,profile=ANIMATED_PROFILE)
