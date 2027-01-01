@@ -73,6 +73,9 @@ class StructureMorph:
         self.anchor=None
         self.scene_cut=False
         self.insufficient_grid=False
+        self.structure_match=None
+        self.handoff_clock=None
+        self.local_flow_fraction=None
         if self.ba is None or self.bb is None:
             # A transparent counterpart has no legitimate visual correspondence.
             # This explicit shape-morph case avoids fabricating motion vectors.
@@ -113,6 +116,24 @@ class StructureMorph:
                 vb=flow_consistency(cv2,fb,fa)
                 self.field_a,self.conf_a=_regularize(cv2,fa,va)
                 self.field_b,self.conf_b=_regularize(cv2,fb,vb)
+                self.local_flow_fraction=float(min(va.mean(),vb.mean()))
+                # Explicit morphs can use artistic coarse structure correspondence
+                # when dense same-surface matching fails. Never apply it to video
+                # retiming or transparent silhouettes, where genuine motion matters.
+                from .structure_matching import MIN_LOCAL_FLOW_FRACTION,structure_transport,structure_handoff
+                if (not scene_cut_guard and self.local_flow_fraction<MIN_LOCAL_FLOW_FRACTION
+                        and aa.getchannel("A").getextrema()==(255,255)
+                        and bb.getchannel("A").getextrema()==(255,255)):
+                    coarse=structure_transport(cv2,first,second)
+                    if coarse is not None:
+                        self.field_a,self.field_b,self.structure_match=coarse
+                        self.handoff_clock=structure_handoff(cv2,first,second,self.field_a,self.field_b)
+                        from .structure_matching import handoff_weight
+                        middle=handoff_weight(self.handoff_clock,.5)
+                        self.structure_match["handoff"]="coarse-registered-structure-clock"
+                        self.structure_match["midpoint_blended_fraction"]=float(((middle>.05)&(middle<.95)).mean())
+                        # Keep the original local confidence diagnostic.
+                        # The soft transport itself is not verified pixel flow.
                 # Video interpolation (not explicit morph transitions) must
                 # not invent motion across uncontrolled shot changes.
                 if scene_cut_guard:
@@ -127,12 +148,15 @@ class StructureMorph:
         if self.field_a is None:
             return {"method":"coverage-morph-no-corresponding-surface","analysis_size":None}
         method=("scene-cut-nearest-source-frame" if self.scene_cut else
-                "insufficient-grid-linear-comparison" if self.insufficient_grid else "bidirectional-dis-checked-flow")
+                "insufficient-grid-linear-comparison" if self.insufficient_grid else
+                "coarse-structure-transport" if self.structure_match is not None else "bidirectional-dis-checked-flow")
         return {"method":method,"analysis_size":list(self.analysis_size),"opencv_version":self.cv2.__version__,
                 "a_confident_fraction":float(self.conf_a.mean()),"b_confident_fraction":float(self.conf_b.mean()),
                 "max_a_displacement_analysis_px":float(np.linalg.norm(self.field_a,axis=2).max()),
                 "max_b_displacement_analysis_px":float(np.linalg.norm(self.field_b,axis=2).max()),
-                "coverage_aligned":self.anchor is not None}
+                "coverage_aligned":self.anchor is not None,
+                "local_flow_valid_fraction":self.local_flow_fraction,
+                "structure_matching":self.structure_match}
 
     def _inverse(self,x,y,field,confidence,fraction):
         cv2=self.cv2
@@ -181,8 +205,18 @@ class StructureMorph:
             rgb_b,alpha_b=_sample(bb,bx,by)
             # Suppress unreliable correspondences but retain a bounded
             # fallback blend if both endpoints are disoccluded/unmatched.
-            wa=(1-p)*(.25+.75*ac)
-            wb=p*(.25+.75*bc)
+            if self.structure_match is not None:
+                from .structure_matching import handoff_weight
+                sw,sh=self.analysis_size
+                mx=np.broadcast_to((xx+.5)*sw/w-.5,(end-y,w)).copy()
+                my=np.broadcast_to((yy+.5)*sh/h-.5,(end-y,w)).copy()
+                clocks=self.cv2.remap(self.handoff_clock,mx,my,self.cv2.INTER_LINEAR,
+                                     borderMode=self.cv2.BORDER_REPLICATE)
+                wb=handoff_weight(clocks,p)
+                wa=1-wb
+            else:
+                wa=(1-p)*(.25+.75*ac)
+                wb=p*(.25+.75*bc)
             total=wa+wb
             wa,wb=wa/total,wb/total
             alpha=wa*alpha_a+wb*alpha_b

@@ -168,3 +168,58 @@ def test_compound_retime_propagates_optical_flow_default(tmp_path):
             assert landmark_measure(result)["yellow"]["pixels"]>180
     finally:
         comp.close()
+
+
+def test_unrelated_opaque_structures_use_bounded_transport():
+    from framerudiments.structure_matching import structure_transport,handoff_weight
+    import cv2
+    a=Image.new("RGBA",(240,180),"#061526")
+    b=Image.new("RGBA",(240,180),"#363014")
+    d,e=ImageDraw.Draw(a),ImageDraw.Draw(b)
+    rng=np.random.default_rng(150)
+    for _ in range(50):
+        x,y=rng.integers(0,240),rng.integers(0,180)
+        d.line((x,y,x+int(rng.integers(7,70)),y+int(rng.integers(5,20))),
+               fill=tuple(int(z) for z in rng.integers(40,240,3))+(255,),width=5)
+    for _ in range(28):
+        x,y=rng.integers(40,210),rng.integers(20,165)
+        r=int(rng.integers(6,25))
+        e.ellipse((x-r,y-r,x+r,y+r),fill=tuple(int(z) for z in rng.integers(40,240,3))+(255,))
+    plan=StructureMorph(a,b)
+    try:
+        report=plan.report()
+        assert report["method"]=="coarse-structure-transport"
+        assert report["local_flow_valid_fraction"]<.20
+        assert report["structure_matching"]["grid"]==[12,9]
+        assert report["structure_matching"]["marginal_error"]<1e-4
+        assert report["structure_matching"]["handoff"]=="coarse-registered-structure-clock"
+        assert report["structure_matching"]["midpoint_blended_fraction"]<.55
+        clocks=plan.handoff_clock
+        before=handoff_weight(clocks,0)
+        assert not before.any()
+        for progress in np.linspace(.01,1,100):
+            current=handoff_weight(clocks,progress)
+            assert np.all(current>=before)
+            before=current
+        assert np.all(before==1)
+        for field in (plan.field_a,plan.field_b):
+            assert np.linalg.norm(field,axis=2).max()>4
+            assert not field[[0,-1]].any() and not field[:,[0,-1]].any()
+            gy,gx=np.gradient(field,axis=(0,1))
+            assert np.sqrt(np.sum(gx**2+gy**2,axis=2)).max()<=.701
+        with plan.render(.5) as mid, Image.blend(a,b,.5) as dissolve:
+            assert mid.getchannel("A").getextrema()==(255,255)
+            assert np.abs(np.asarray(mid,dtype=int)-np.asarray(dissolve,dtype=int)).mean()>2
+            with plan.render(.5) as again:
+                assert mid.tobytes()==again.tobytes()
+        with plan.render(0) as first,plan.render(1) as last:
+            assert first.tobytes()==a.tobytes() and last.tobytes()==b.tobytes()
+    finally:
+        plan.close()
+    # Never apply artistic correspondence to frame-rate conversion.
+    video=StructureMorph(a,b,align_coverage=False,scene_cut_guard=True)
+    try:
+        assert video.report()["method"]!="coarse-structure-transport"
+    finally:
+        video.close()
+    assert structure_transport(cv2,np.zeros((32,32),np.uint8),np.ones((32,32),np.uint8)) is None

@@ -114,9 +114,11 @@ jobs:
         run: python scripts/generate_post_effect_gallery.py --output _site
       - name: Verify and render the structure-aware morph gallery
         run: |
-          ruff check src/framerudiments/structure_morph.py scripts/generate_structure_morph_gallery.py tests/test_structure_morph.py
+          ruff check src/framerudiments/structure_morph.py src/framerudiments/structure_matching.py scripts/generate_structure_morph_gallery.py tests/test_structure_morph.py
           pwsh -NoLogo -NoProfile -File scripts/Invoke-Tests.ps1 -Python python -q tests/test_structure_morph.py
           python scripts/generate_structure_morph_gallery.py --output _site/structure-morph
+          python scripts/generate_structure_morph_gallery.py --output _site/structure-morph/unrelated --unrelated
+          test -s _site/structure-morph/unrelated/video.mp4 && test -s _site/structure-morph/unrelated/evidence.json
           test -s _site/structure-morph/index.html && test -s _site/structure-morph/video.mp4 && test -s _site/structure-morph/poster.png && test -s _site/structure-morph/evidence.json
       - name: Generate high-quality anti-aliasing and motion-blur gallery
         run: python scripts/generate_quality_gallery.py --output _site
