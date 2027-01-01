@@ -72,10 +72,13 @@ Audio remains the separately pinned project audio. The existing local FFmpeg
 and FFprobe installations are used, and input bytes are verified by the native
 video adapter. The layer is deliberately bounded to opaque RGB decode and
 full-canvas geometry; scaling, alpha, audio mixing, color transforms, speed
-ramps and reduced adaptive preview are not silently applied. The initial exact
-random-access decoder is a correctness path; a sequential bounded decoder is
-needed for efficient long-programme conform. No parity claim follows from
-creating a native layer alone.
+ramps and reduced adaptive preview are not silently applied. The bounded sequential decoder uses one owned FFmpeg process and one cached
+source frame per active clip; repeated samples reuse the frame, backward seeks
+restart by exact ordinal, and inactive clips release their decoders. It writes
+no prepared frame folders. Source bytes are pinned at admission and verified
+again at teardown and before successful export publication. See
+[the sequential reader contract](video-io-m11-4.md#bounded-sequential-source-reading).
+No parity claim follows from creating a native layer alone.
 
 ## Particle raster scaling
 

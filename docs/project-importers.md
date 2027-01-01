@@ -104,7 +104,11 @@ when provided. It reports the exact sampled output interval and first/middle/las
 source PTS and ordinal; `--decode-samples` additionally hashes the three actual
 RGB samples. The current file SHA is not proof of historical media identity.
 The audit does not apply any source effects or transitions and marks parity
-unverified. Two private real-project clips with off-grid edges were checked
+unverified. The native video-clip uses the bounded sequential reader rather
+than decoding each source ordinal from the beginning. Independently verified
+all 194 decoded source RGB frame hashes and all 333 candidate edited sample
+instants across the two private short video sources, using one reader launch
+per clip and no frame-folder output. Two private real-project clips with off-grid edges were checked
 locally: each indexed a genuine 97-frame 24fps source; all six sampled frames
 were independently decoded. Their 720p source sizes differ from the authored
 4K canvas, so this is timing/source evidence, not finished layer pixel parity.
@@ -143,8 +147,8 @@ not exact decoded parity.
    timestamps, audio format and settings. Map actual default clip/track
    payloads through controlled one-change-at-a-time experiments.
 2. Extend the native full-canvas `video-clip` candidate and explicit PTS audit
-   beyond neutral forward 1x clips. Add a bounded sequential reader for long
-   programmes, native source fitting and color/alpha interpretation, exact
+   beyond neutral forward 1x clips. The bounded sequential reader is implemented;
+   further work covers native source fitting and color/alpha interpretation, exact
    speed curves, layer ordering, source trims and audio sample identity. Extend native clock/mix support
    rather than silently approximate.
 3. Map opacity, transforms, crop, easing, transitions, text/fonts, color,
