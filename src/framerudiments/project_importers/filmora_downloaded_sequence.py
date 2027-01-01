@@ -57,9 +57,9 @@ def inspect_sequence(directory,identity):
         raw=conf.read_bytes()
         digest=sha256(raw).hexdigest()
         descriptor=raw.decode("utf-8-sig")
-        # Exact installed metadata repeats a non-render UI label.
+        # Exact installed metadata repeats three non-render colour UI labels.
         if digest=="d00417d67152035589b7d42ef307f155dc427a6193408517765d91c06826cdc8":
-            descriptor=descriptor.replace('"UIType": "Color",',"",1)
+            descriptor=descriptor.replace('"UIType": "Color",',"",3)
         doc=parse_json(descriptor)
         if doc["GUID"]!="time-"+GUID or doc["NAME"]!=TITLE or doc["TEXTURES"]!=[{"TYPE":"image","FILE":"Music Player 05[125].png"}]:
             return None
