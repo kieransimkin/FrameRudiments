@@ -141,6 +141,9 @@ def inspect_nested(folder,name):
                 **({"comparison_scope":"native-perspective-plane-or-world-path-reference",
                     "unverified_components":["vendor world coordinate convention, AR detection, extrusion/depth occlusion"]}
                    if name in THREE_D_IDENTITIES else {}),
+                **({"comparison_scope":"native-explicit-perspective-point-lattice",
+                    "unverified_components":["vendor simulation, size/world units, texture mapping and lighting"]}
+                   if name=="FormParticleUnity" else {}),
                 **({"comparison_scope":"native-explicit-observed-history-reference",
                     "unverified_components":["vendor history interval, recurrence and random-colour semantics"]}
                    if name in HISTORY_IDENTITIES else {}),

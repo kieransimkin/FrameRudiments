@@ -7,6 +7,7 @@ from .filmora_nested_beams import beam_graph
 IDENTITIES={
     "Nle3DTransform":("Data/Nle3DTransform.conf","087D905B-2CF2-4928-9184-76BC535D26BC"),
     "AR2D_Sticker":("Data/ARSticker.conf","FD732419-E8E2-4EE1-A766-94BD787F50D1"),
+    "FormParticleUnity":("Data/FormParticleUnity.conf","5A2DD7F4-7D9C-841B-3066-3F4ABEC33C4C"),
     "Beam 3D":("Data/Beam 3D.conf","0CA7BF5C-C3E5-4BF9-B32E-DDB6FA3D230B"),
     "Beam 3D Logo":("Data/Beam 3D.conf","6A82B689-A5DE-4D6B-9CE1-56F20F7F1B65"),
 }
@@ -15,6 +16,8 @@ CAMERA_KEYS={k for k in PLANE_DEFAULTS if k.startswith(("plane_eye_","plane_targ
 
 def native_3d_graph(name,d,progress,canvas,controls):
     controls={} if controls is None else controls
+    if name=="FormParticleUnity":
+        return lattice_graph(d,canvas,controls)
     if name=="Beam 3D":
         return depth_beam_graph(d,progress,canvas,controls)
     allowed=CAMERA_KEYS|({"world_points","color"} if name=="Beam 3D Logo" else
@@ -90,5 +93,26 @@ def depth_beam_graph(d,progress,canvas,controls):
          "optic_path_taper_start":d["uZoomStartNode"],"optic_path_taper_end":d["uZoomEndNode"],
          "optic_path_alpha_start":d["uAlphaStartNode"],"optic_path_alpha_end":d["uAlphaEndNode"],
          "optic_path_depth_bias":controls.get("depth_bias",0)}],"output":"beam"}
+    EffectGraph(graph)
+    return graph
+
+
+def lattice_graph(d,canvas,controls):
+    from ..point_lattice import projected_lattice
+    required={"world_extents","color","diameter_px"}
+    if not isinstance(controls,dict) or not required<=controls.keys() or set(controls)-required-CAMERA_KEYS:
+        raise ValueError("Explicit world_extents, color and diameter_px required")
+    inactive=("uShape","uIsRandomParticleSize","uDisperseX","uDisperseY","uDisperseZ","uTwist",
+              "uIsFractalField","uEnableLightingPoint0","center_x","center_y")
+    if any(d[k]!=0 for k in inactive):
+        raise ValueError("Unverified nondefault installed lattice deformation or lighting")
+    spec={"counts":[d[f"uParticleIn{k}"] for k in "XYZ"],"extents":controls["world_extents"],
+          "color":controls["color"],"camera":{k:v for k,v in controls.items() if k in CAMERA_KEYS}}
+    angles=[d[f"rotate_{axis}"] for axis in "xyz"]
+    projected_lattice(canvas,spec,angles)
+    graph={"nodes":[{"id":"a","type":"source"},
+        {"id":"points","type":"optical","inputs":["a"],"optic":"point_lattice","optic_amount":1,
+         "optic_lattice_spec":spec,"optic_pitch":angles[0],"optic_yaw":angles[1],"optic_angle":angles[2],
+         "optic_lattice_diameter_px":controls["diameter_px"]}],"output":"points"}
     EffectGraph(graph)
     return graph
