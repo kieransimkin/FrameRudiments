@@ -91,8 +91,8 @@ def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal):
         else:
             filtered.append(ch)
     basic=default_basic_candidate({**clip,"effectChainList":filtered},canvas=canvas,**profiles)
-    if any(k in basic for k in ("chroma","color","tone_curves","hue_curves","sharpen","color_wheels","zone_grade")):
-        raise ValueError("Compound parent source colour or matte processing is not mapped")
+    from .filmora import source_grade_fields
+    result["source_grade"]=source_grade_fields(basic)
     geometry=basic.get("transform",{}).get("geometry",{}).copy()
     if "pipBuf" in clip or "pipBufSize" in clip:
         pip=native_pip_candidate(clip,numeric_zero_normal=numeric_zero_normal)
@@ -233,7 +233,8 @@ class CompoundCompiler:
                 raise ValueError("Compound visual occurrence expansion exceeds bound")
             layer={"type":"timeline-group","ticks_per_second":TICKS,"timeline_start":begin,"timeline_end":end,
                    "source_in":trim,"source_out":out,"source_duration_ticks":extent,"source_size":list(size),
-                   "layers":layers,"geometry":candidate["geometry"],"clip_optics":candidate["clip_optics"]}
+                   "layers":layers,"geometry":candidate["geometry"],"clip_optics":candidate["clip_optics"],
+                   **candidate["source_grade"]}
             return layer,[],evidence
         entries=[]
         for cb,ce,si,so,ref,child_muted,tail in audio:

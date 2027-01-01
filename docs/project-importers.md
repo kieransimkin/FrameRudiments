@@ -788,3 +788,11 @@ unmapped effect resource metadata, background fill or compound userdata.
 The synthetic two-level compound conversion was rendered with native
 group clocks and exact clipped child audio placement, but real complete
 programme parity remains unverified.
+
+
+Compound visual parents now reuse the same profile-bound source grade
+and matte mappings as ordinary source clips. These run on the isolated
+composed sequence before parent placement and clip optics, including
+exact-clock colour animation. No unsupported background fill, resource
+effect, speed curve or unknown userdata is silently discarded; vendor
+export parity still requires reference comparisons.

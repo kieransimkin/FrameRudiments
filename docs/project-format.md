@@ -983,7 +983,12 @@ native image/video/timeline-group layers. Its children compose against
 a transparent sequence-sized surface; nested local time is an exact
 rational and is not rounded to a local output frame. The group's affine
 geometry (including animated controls), opacity and clip optics apply
-after the isolated composition. Child blend modes are evaluated within
+after the isolated composition. The same explicit native source chroma key,
+colour correction and exact-clock colour animation, signed sharpen, hue
+and tone curves, colour wheels and zone grade used by image/video clips
+are available on the composed sequence, before parent placement and
+opacity. They never key or grade the surrounding programme canvas.
+Child blend modes are evaluated within
 the group; the parent initially supports normal blend. Explicit beat
 envelopes continue to use the programme beat. Audio is not inferred:
 nested audio must be represented separately in the mix contract.

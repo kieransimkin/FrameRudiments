@@ -146,6 +146,20 @@ def still_fit_candidate(size, canvas, requested):
     return result
 
 
+def source_grade_fields(basic):
+    """One typed source-grade mapping for media and isolated compound clips."""
+    layer={}
+    for record,field in (("chroma","chroma_key"),("color","color_correction"),("tone_curves","tone_curves"),
+                         ("hue_curves","hue_curves"),("sharpen","source_sharpen"),
+                         ("color_wheels","color_wheels"),("zone_grade","zone_grade")):
+        native=basic.get(record,{}).get("native")
+        if native is not None:
+            layer[field]=native
+    if basic.get("color",{}).get("animation") is not None:
+        layer["color_animation"]=basic["color"]["animation"]
+    return layer
+
+
 def visual_media_candidate(clip,ref,basic,canvas,resource,*,still_fit=None,numeric_zero_normal=False):
     """Shared typed candidate for a normal source-backed visual clip."""
     width,height=canvas
@@ -173,14 +187,7 @@ def visual_media_candidate(clip,ref,basic,canvas,resource,*,still_fit=None,numer
         layer.setdefault("geometry",{})["opacity"]=pip["opacity"]
     if basic.get("transform"):
         layer.setdefault("geometry",{}).update(basic["transform"]["geometry"])
-    for record,field in (("chroma","chroma_key"),("color","color_correction"),("tone_curves","tone_curves"),
-                         ("hue_curves","hue_curves"),("sharpen","source_sharpen"),
-                         ("color_wheels","color_wheels"),("zone_grade","zone_grade")):
-        native=basic.get(record,{}).get("native")
-        if native is not None:
-            layer[field]=native
-    if basic.get("color",{}).get("animation") is not None:
-        layer["color_animation"]=basic["color"]["animation"]
+    layer.update(source_grade_fields(basic))
     effects=[e["native"] for e in basic.get("clip_effects",[]) if e["native"] is not None]
     if effects:
         layer["clip_optics"]=effects
