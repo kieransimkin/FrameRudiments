@@ -23,7 +23,14 @@ def validate_standard_dissolve(q,direction):
     known_guids={b"{E7FC0AAA-D8DD-4ff2-B435-B0052E3B28F0}"}
     if direction==3:
         known_guids.update({b"{8C8BB7B0-CD50-49c6-ADE2-2E6F73E3F493}",b"{544708E1-2937-4e06-8B2A-2A56BE383860}",b"{83D96EDE-D951-4f75-9D14-F572638E17B3}"})
-    validate_transition_resource(q,direction,TRANSITION_ID,"Dissolve",RESOURCE,known_guids)
+    try:
+        validate_transition_resource(q,direction,TRANSITION_ID,"Dissolve",RESOURCE,known_guids)
+    except ValueError:
+        # Exact observed centered version omits the source field only.
+        if direction!=3:
+            raise
+        without_source={k:v for k,v in RESOURCE.items() if k!="source"}
+        validate_transition_resource(q,direction,TRANSITION_ID,"Dissolve",without_source,{b"{544708E1-2937-4e06-8B2A-2A56BE383860}"})
 
 
 def validate_transition_resource(q,direction,identity,display,resource,known_guids):
@@ -131,11 +138,79 @@ DMITRI_OPTICAL_RESOURCES={
     "29f23b28-0d38-2bd6-9fee-a8b6608e3e5c":("Floral Pack - Transition 1","petal",[(2,b"{8A07B511-D0AD-44c7-8D4C-42C049358C4C}",_resource(57660,"Floral_Transition_1",sale=0,source=1,rate=-1))]),
     "220BA8EC-80AC-4D0C-8AED-347B0A04CD7A":("Y2K Pink Star Transition 01","star_iris",[(3,b"{76E63E46-0D54-4db3-AA12-D0857484FF14}",_resource(6496654,"Y2K_Pink_Star_Transition_01",sale=1,source=0,rate=6))]),
     "3B49DBEE-9A15-4844-B613-E2C2497EA236":("fade_black","dip_black",[(2,b"{72C596CA-8B33-4094-BB15-7544980AAB3F}",_resource(39154,"Fade",sale=0,source=0,rate=-1))]),
+    "94112611-4489-4716-B785-D1A78544DB15":("Color Dissolve 2","colour_distance",[(1,b"{C1923527-4136-4ad4-BE80-20EC02AC752F}",_resource(1653434,"2_Color_Dissolve_2",sale=1,source=0,rate=6))]),
+    "04C6C71A-E9ED-466C-AA18-90A451309927":("Color Dissolve 1","colour_distance",[
+        (2,b"{E5C10D99-DE25-4f6a-81FF-9BC6B9EF5E0D}",_resource(1668882,"2_Color_Dissolve_1",sale=0,source=0,rate=6)),
+        (2,b"{605D028E-4BD2-4699-814C-CC8E9375D333}",_resource(1668882,"2_Color_Dissolve_1",sale=0,source=0,rate=6))]),
 }
+
+
+# The complete embedded recipe is fingerprinted, not executed or reconstructed.
+# The two observed templates contain only the two source placeholders and
+# optical effects. Versions with additional input assets remain unmapped.
+PUSH_PULL_RESOURCE=_resource(58902666,"Quick_Push_And_Pull_Transition_01",sale=1,source=0,rate=4,smart=1,sub=203)
+EMBEDDED_TRANSITIONS={
+    "1cf3c11a713c4ee8751c046ebc6a9960d896ab8d321365e6da0444856be94b95":("push_pull",[
+        (3,b"{4F82810F-D13F-4730-800E-CB9B3F165B8F}",PUSH_PULL_RESOURCE),
+        (2,b"{4F82810F-D13F-4730-800E-CB9B3F165B8F}",PUSH_PULL_RESOURCE),
+        (3,b"{96CD5D88-6154-4934-B25B-76B73B25E06E}",{**PUSH_PULL_RESOURCE,"resourceRate":-1}),
+        (1,b"{96CD5D88-6154-4934-B25B-76B73B25E06E}",{**PUSH_PULL_RESOURCE,"resourceRate":-1})]),
+    "31159b7abb8edbd08ad7750b464b55f0e9357df06cd9bacd0f614cc71d5e6a5e":("fast_blur_zoom",[
+        (1,b"{69807CE3-A560-4aa2-A17C-0C0019932DA3}",_resource(30869518,"Fast_Blur_Zoom",sale=1,source=1,rate=-1))]),
+}
+DATA_SIGNAL_ID="61431FEB-3C24-4B8A-AEA9-08C424312E3F"
+DATA_SIGNAL_AUX_SHA256="ec08a6bc3ef72b60a8710eac2bfac282d95bdce4d35f38839fe3e19f553479f0"
+
+
+def _embedded_optical_style(q,direction):
+    raw=q.get("timeline_json_")
+    if (q.get("id")!="" or q.get("display")!="" or type(q.get("timelineId")) is not int or not 0<q["timelineId"]<=1_000_000
+            or not isinstance(raw,str) or not 1<=len(raw)<=65536 or _digest(raw) not in EMBEDDED_TRANSITIONS):
+        raise ValueError("Unmapped embedded Filmora transition recipe")
+    style,variants=EMBEDDED_TRANSITIONS[_digest(raw)]
+    virtual=q.get("virtualTransitionId")
+    try:
+        uuid.UUID(virtual)
+    except (ValueError,TypeError,AttributeError) as exc:
+        raise ValueError("Invalid embedded transition occurrence identity") from exc
+    standard={k:v for k,v in q.items() if k not in ("timelineId","timeline_json_")}
+    standard["id"]=virtual
+    for observed,marker,resource in variants:
+        if observed!=direction:
+            continue
+        try:
+            validate_transition_resource(standard,direction,virtual,"",resource,{marker})
+            return style
+        except ValueError:
+            pass
+    raise ValueError("Unmapped embedded transition resource version or direction")
+
+
+def _signal_style(q,direction):
+    from .filmora_basic import _userdata
+    from ..io import parse_json
+    data=_userdata(q["userData"])
+    if (set(data)!={3,8,12,80,2002} or direction!=1
+            or _digest(parse_json(data[2002].decode("utf-8")))!=DATA_SIGNAL_AUX_SHA256):
+        raise ValueError("Unmapped signal transition resource chain or direction")
+    standard={**q,"userData":[row for row in q["userData"] if row["key"]!=2002]}
+    validate_transition_resource(standard,direction,DATA_SIGNAL_ID,"Data_Signal_Crack",
+        _resource(61704350,"Data_Signal_Crack",sale=1,source=1,rate=-1,sub=203),
+        {b"{507B66C3-1417-4eab-9B33-ADD00412C94D}"})
+    return "signal_crack"
+
+
+def _is_optical(q):
+    return isinstance(q,dict) and (q.get("id") in OPTICAL_RESOURCES.keys()|DMITRI_OPTICAL_RESOURCES.keys()|{DATA_SIGNAL_ID}
+                                   or q.get("id")=="" and "timeline_json_" in q)
 
 
 def _optical_style(q,direction):
     eid=q.get("id")
+    if eid=="" and "timeline_json_" in q:
+        return _embedded_optical_style(q,direction)
+    if eid==DATA_SIGNAL_ID:
+        return _signal_style(q,direction)
     if eid in DMITRI_OPTICAL_RESOURCES:
         display,style,variants=DMITRI_OPTICAL_RESOURCES[eid]
         for observed,marker,resource in variants:
@@ -161,7 +236,7 @@ def _transition_candidate_core(clip,profile,ticks_per_second):
             and q["tlBegin"]<cut<q["tlEnd"]):
         return edge_dissolve_candidate(clip,PROFILE,ticks_per_second)
     style="dissolve"
-    if profile==OPTICAL_PROFILE and q.get("id") in OPTICAL_RESOURCES.keys()|DMITRI_OPTICAL_RESOURCES.keys():
+    if profile==OPTICAL_PROFILE and _is_optical(q):
         style=_optical_style(q,3)
     else:
         validate_standard_dissolve(q,3)
@@ -184,7 +259,9 @@ def transition_candidate(clip,profile,ticks_per_second):
     edges=[]
     for field in ("preTransition","postTransition"):
         q=rest.get(field)
-        if not isinstance(q,dict) or q.get("id") not in DMITRI_OPTICAL_RESOURCES.keys()|{"0987B8A4-3D48-4EFF-933C-4378A1F518FE"}:
+        if not _is_optical(q):
+            continue
+        if q.get("id") in OPTICAL_RESOURCES.keys()-{"0987B8A4-3D48-4EFF-933C-4378A1F518FE"}:
             continue
         if field=="postTransition" and type(q.get("tlEnd")) is int and q["tlEnd"]>clip["tlEnd"]:
             continue  # centered optical resource is validated in the core
@@ -200,8 +277,21 @@ def transition_candidate(clip,profile,ticks_per_second):
     if not edges:
         return core
     if core is not None and core.get("native") is not None:
-        raise ValueError("Optical and standard edge composition needs explicit comparison")
+        # Promote ordinary edge opacity to a transparent-backdrop graph join
+        # when another optical edge is present. Never apply both mechanisms.
+        standard=core.get("edge") or core
+        for row in standard["transitions"]:
+            edges.append({"field":row["field"],"style":"dissolve","begin_ticks":row["timeline_ticks"][0],
+                          "end_ticks":row["timeline_ticks"][1],"payload_sha256":row["payload_sha256"]})
+        core={**core,"native":None}
     result=core or {"profile":profile,"native":None,"output_parity":"unverified"}
+    windows=[(q["begin_ticks"],q["end_ticks"]) for q in edges]
+    if result.get("centered"):
+        q=result["centered"]
+        windows.append((q["begin_ticks"],q["end_ticks"]))
+    windows.sort()
+    if any(a[1]>b[0] for a,b in zip(windows,windows[1:])):
+        raise ValueError("Source transition windows overlap")
     return {**result,"optical_edges":edges,"edge_comparison":"native-optical-transition-to-transparent-backdrop"}
 
 

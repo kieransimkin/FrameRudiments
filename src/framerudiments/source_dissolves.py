@@ -7,7 +7,7 @@ from .effect_graph_transitions import render_transition
 
 SOURCE_TRANSITION_STYLES={"dissolve","rgb_spin","spin_zoom","phantom_in","colour_distance","cross_zoom",
     "soft_dissolve","rise_dissolve","blur_dissolve","dispersion","shockwave",
-    "glass_pan","exposure_zoom","petal","star_iris","dip_black"}
+    "glass_pan","exposure_zoom","petal","star_iris","dip_black","push_pull","fast_blur_zoom","signal_crack"}
 
 
 class SourceDissolves:
