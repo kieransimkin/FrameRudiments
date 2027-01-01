@@ -86,3 +86,31 @@ before native bevel and extrusion. The native grid is an authored
 orthogonal field clipped to derived edge coverage, not a claim about
 the vendor's internal mesh. No mesh reconstruction, texture material
 rendering, 3D lighting or vendor animation parity is claimed.
+
+## Explicit facial geometry and localized beauty components
+
+ARFaceDeformation and ARFaceStretch bind their actual installed descriptor
+identities and neutral pose settings to the native two-input displacement
+warp. The caller provides a frame-aligned RG map (128 neutral, map alpha
+scales displacement) and explicit X/Y pixel amplitudes. No tracking,
+landmark inference, identity inference or vendor deformation engine is
+implied. SenseTimeSticker uses a caller-tracked RGBA sticker plate and
+native over composition, with the observed unset profile.
+
+SensetimeBeauty and Sensetime Beauty Converter reuse this explicit map
+for geometry, followed by native bilateral smoothing and SDR grade
+using observed smooth/whiten/redden/contrast/saturation/sharpen settings
+as native reference strengths. All geometric changes, including eye/jaw
+shape, require the authored map; other learned-model controls are not
+inferred. An independent destination-space skin alpha matte is required.
+
+A new generic masked_mix optical graph node interpolates base and
+processed RGBA branches by the third plate's actual alpha, using the
+existing premultiplied weight blender in 96-row stripes. This avoids
+thresholded transitions and double source-over alpha. Exact zero/full
+weights preserve all source bytes including hidden RGB. The explicit
+mix control scales selection strength. The original source outside
+the skin matte is untouched by the grade, and the warp's coverage is
+retained by these alpha-preserving color/filter components. Vendor
+detector, profile, landmark deformation and beauty transfer-function
+parity remain unverified.

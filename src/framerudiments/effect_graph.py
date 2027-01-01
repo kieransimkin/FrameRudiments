@@ -1254,7 +1254,9 @@ class EffectGraph:
                         if gpu_strict:
                             raise GPUUnsupported('optical effects require CPU')
                         gpu_backend.last_dispatch['cpu_fallbacks'] += 1
-                    if config['optic']=='history_shutter':
+                    if config['optic']=='masked_mix':
+                        config={**config,'_reference':inputs[1],'_mask':inputs[2]}
+                    elif config['optic']=='history_shutter':
                         config={**config,'_history':inputs[1:]}
                     elif len(inputs)==2:
                         if config['optic'] in ('cube_strip','stereo_anaglyph','stereo_side_by_side','depth_path_stroke'):
@@ -1406,7 +1408,7 @@ class EffectGraph:
                 original_alphas[key] = raster_alpha
             elif kind in {'spatial_warp', 'viewport_camera'}:
                 original_alphas[key] = warped_alpha
-            elif kind in {'source', 'sam_matte', 'composite', 'procedural_field', 'bitmap_camera', 'space_flight', 'transition', 'gl_transition'} or (kind=='optical' and config.get('optic') in ('stereo_anaglyph','stereo_side_by_side','path_texture_stamps','point_lattice') and config.get('optic_mix',1)!=0) or (kind=='optical' and config.get('optic') in ('history_shutter','depth_path_stroke') and config.get('optic_amount',1)*config.get('optic_mix',1)!=0):
+            elif kind in {'source', 'sam_matte', 'composite', 'procedural_field', 'bitmap_camera', 'space_flight', 'transition', 'gl_transition'} or (kind=='optical' and config.get('optic') in ('stereo_anaglyph','stereo_side_by_side','path_texture_stamps','point_lattice','masked_mix') and config.get('optic_mix',1)!=0) or (kind=='optical' and config.get('optic') in ('history_shutter','depth_path_stroke') and config.get('optic_amount',1)*config.get('optic_mix',1)!=0):
                 original_alphas[key] = result.getchannel('A')
             else:
                 original_alphas[key] = original_alphas[node.inputs[0]]

@@ -51,7 +51,7 @@ def _graph_entry(kind, config=None):
                 'configuration_required': ('local digest-pinned LUT and encoding' if kind == 'pinned_lut'
                                            else 'local digest-pinned visual video and frame ordinal')}
     inputs = (['a', 'b', 'mask', 'mask2'] if config.get('transition_style') == 'edge_mesh_region_morph' else
-              ['a', 'b', 'mask'] if config.get('transition_style') == 'matte' else
+              ['a', 'b', 'mask'] if config.get('transition_style') == 'matte' or config.get('optic')=='masked_mix' else
               ['a', 'b'] if kind in {'transition', 'gl_transition', 'composite', 'matte'} or
               config.get('optic') in ('cube_strip','stereo_anaglyph','stereo_side_by_side','history_shutter','depth_path_stroke') or config.get('warp_type') == 'displacement' else ['a'])
     node = {'id': 'effect', 'type': kind, 'inputs': inputs,

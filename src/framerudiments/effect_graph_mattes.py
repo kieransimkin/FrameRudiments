@@ -252,3 +252,35 @@ def chroma_key(image: Image.Image, config: dict, *, original_alpha=None) -> Imag
         weight = ((1 - keep) * decontaminate * (blurred_weights > 1e-5))[..., None]
         result[..., :3] = result[..., :3] * (1 - weight) + replacement * weight
     return Image.fromarray(np.uint8(np.rint(np.clip(result, 0, 1) * 255)), "RGBA")
+
+
+def masked_mix(base, processed, mask, mix=1):
+    """Interpolate two RGBA branches using the explicit alpha of a third.
+
+    This is an effect mix, not an over composite or timed threshold reveal.
+    Reuse the existing premultiplied weight blender in bounded stripes.
+    Exact zero/full mask pixels retain original bytes including hidden RGB.
+    """
+    import numpy as np
+    from .effect_graph_transitions import blend_transition_weight
+    _finite(mix,"masked mix",0,1)
+    if any(im.mode!="RGBA" or im.size!=base.size for im in (base,processed,mask)):
+        raise ValueError("Masked mix needs three same-sized RGBA inputs")
+    if not mix:
+        return base.copy()
+    coverage=matte_coverage([mask],{"matte_channel":"alpha"})
+    if coverage.getextrema()==(0,0):
+        return base.copy()
+    if mix==1 and coverage.getextrema()==(255,255):
+        return processed.copy()
+    result=Image.new("RGBA",base.size)
+    for top in range(0,base.height,96):
+        box=(0,top,base.width,min(top+96,base.height))
+        with base.crop(box) as a,processed.crop(box) as b,coverage.crop(box) as m:
+            weight=np.asarray(m,dtype=np.float32)*(mix/255)
+            with blend_transition_weight(a,b,weight) as blended:
+                pix=np.array(blended)
+                pix[weight==0]=np.asarray(a)[weight==0]
+                pix[weight==1]=np.asarray(b)[weight==1]
+                result.paste(Image.fromarray(pix),box)
+    return result
