@@ -16,7 +16,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
-    for name in ("inspect", "convert", "audit-media", "audit-reference"):
+    for name in ("inspect", "convert", "audit-media", "audit-reference", "audit-clip"):
         cmd = commands.add_parser(name)
         cmd.add_argument("source", type=Path)
         cmd.add_argument("--editor", choices=sorted(registry()))
@@ -26,6 +26,13 @@ def main(argv=None):
         if name == "audit-reference":
             cmd.add_argument("--reference", required=True, type=Path)
             cmd.add_argument("--ffprobe", default="ffprobe")
+        if name == "audit-clip":
+            cmd.add_argument("--timeline-id", type=int, required=True)
+            cmd.add_argument("--track-index", type=int, required=True)
+            cmd.add_argument("--clip-index", type=int, required=True)
+            cmd.add_argument("--media", type=Path, required=True)
+            cmd.add_argument("--ffprobe")
+            cmd.add_argument("--decode-samples", action="store_true")
         if name == "convert":
             cmd.add_argument("--media-map", required=True, type=Path)
             cmd.add_argument("--output", required=True, type=Path)
@@ -45,6 +52,11 @@ def main(argv=None):
             adapter = importer_for(args.source, args.editor)
             if args.command == "inspect":
                 result = report(adapter.inspect(args.source))
+            elif args.command == "audit-clip":
+                if adapter.name != "filmora":
+                    raise ValueError("This adapter does not support clip audit")
+                result = adapter.audit_clip(args.source, args.timeline_id, args.track_index, args.clip_index,
+                                            args.media, ffprobe=args.ffprobe, decode=args.decode_samples)
             elif args.command == "audit-reference":
                 from .reference import audit_reference, reference_metadata
                 plan = adapter.inspect(args.source)

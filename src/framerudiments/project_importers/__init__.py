@@ -74,8 +74,10 @@ def publish(plan, output):
         project_path.write_text(json.dumps(plan.project, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         project = Project.load(project_path)
         compositor = Compositor(project)
-        project.verify_inputs()
-        del compositor
+        try:
+            project.verify_inputs()
+        finally:
+            compositor.close()
         receipt = report(plan)
         receipt["project_sha256"] = digest(project_path)
         (output / "import-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")

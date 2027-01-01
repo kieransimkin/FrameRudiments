@@ -199,3 +199,115 @@ def test_reference_metadata_does_not_claim_decoded_parity():
     assert not report["audio_sample_rate_matches"]
     assert report["output_parity"] == "unverified"
     assert report["status"] == "metadata-only"
+
+
+def test_exact_clip_clock_preserves_off_grid_and_rate_curves():
+    from fractions import Fraction
+    from framerudiments.project_importers.filmora_metadata import speed_kind, unit_clip_clock
+    from framerudiments.video_clip import ClipClock
+
+    clock = ClipClock(10_000_000, 512200123, 552533456, 0, 40333333)
+    assert clock.frame_interval(60) == (3074, 3316)
+    assert clock.source_time(3073, 60) is None
+    assert clock.source_time(3074, 60) == Fraction(3074, 60) - Fraction(512200123, 10000000)
+    assert clock.source_time(3316, 60) is None
+    clip = {"tlBegin": 512200123, "tlEnd": 552533456, "inPoint": 0, "outPoint": 40333333,
+            "speed": {"reverse": False, "offset": 0.0, "offsetEnd": 4.0333333,
+                      "speedParam": json.dumps({"Version": 3, "ParameterType": 0,
+                          "keyframeSets": [{"_time": 0, "Interpolation": 6, "_value": 1},
+                                           {"_time": 4, "Interpolation": 6, "_value": 1}]})}}
+    assert speed_kind(clip) == "explicit_unit_candidate"
+    assert unit_clip_clock(clip, 10_000_000) == clock
+    clip["speed"]["reverse"] = True
+    assert speed_kind(clip) == "reverse"
+    with pytest.raises(ValueError, match="unit-speed"):
+        unit_clip_clock(clip, 10_000_000)
+    clip["speed"]["reverse"] = False
+    clip["speed"]["offsetEnd"] = 3.5
+    with pytest.raises(ValueError, match="offsets"):
+        unit_clip_clock(clip, 10_000_000)
+    curve = json.loads(clip["speed"]["speedParam"])
+    curve["keyframeSets"][0]["_value"] = 0.97
+    clip["speed"]["speedParam"] = json.dumps(curve)
+    assert speed_kind(clip) == "retimed"
+
+
+def test_native_trimmed_video_candidate_uses_actual_decoded_frames(tmp_path):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    from framerudiments.video_adapters import VideoInput
+    from framerudiments.project_importers import digest
+
+    try:
+        ffmpeg, ffprobe = binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe are required for native clip decoding")
+    video = tmp_path / "source.mkv"
+    rgb = b"".join(Image.new("RGB", (32, 32), color).tobytes()
+                   for color in ("red", "green", "blue", "white"))
+    subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "32x32", "-r", "25", "-i", "pipe:0", "-c:v", "ffv1",
+                    "-threads", "1", str(video)], input=rgb, check=True, timeout=30)
+    original, media = fixture(tmp_path)
+    new = tmp_path / "video.wfp"
+    with ZipFile(original) as src, ZipFile(new, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(
+                    inPoint=400000, outPoint=1200000)
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    media["image"] = video
+    plan = importer_for(new).compile(new, media)
+    assert not plan.blockers
+    assert plan.project["layers"][0]["type"] == "video-clip"
+    assert plan.project["layers"][0]["source_in"] == 400000
+    output = tmp_path / "native-video"
+    assert publish(plan, output)["output_parity"] == "unverified"
+    project = Project.load(output / "project.json")
+    source = VideoInput.open(video, sha256=digest(video), ffprobe=ffprobe)
+    compositor = Compositor(project)
+    try:
+        for n, index in ((0, 1), (1, 2), (0, 1)):
+            actual = compositor.frame(n)[0].convert("RGB")
+            with source.read(index, ffmpeg=ffmpeg) as expected:
+                assert actual.tobytes() == expected.tobytes()
+            assert compositor.frame_reports()["filmora-clip-0"]["source_frame"] == index
+        project.verify_inputs()
+    finally:
+        compositor.close()
+
+
+def test_native_offgrid_video_keeps_exact_ticks(tmp_path):
+    from framerudiments.project_importers.filmora import FilmoraImporter
+    from framerudiments.video_clip import ClipClock
+
+    original, media = fixture(tmp_path)
+    # Metadata-only compile proves no float rounding or frame-grid snapping;
+    # the native publisher is separately required to validate actual media.
+    video = tmp_path / "source.mp4"
+    video.write_bytes(b"placeholder not a valid video")
+    media["image"] = video
+    new = tmp_path / "offgrid.wfp"
+    with ZipFile(original) as src, ZipFile(new, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                doc = json.loads(raw)
+                doc["timelineInfos"][0]["trackInfos"][0]["clipList"][0].update(
+                    tlBegin=200000, tlEnd=800000, inPoint=400000, outPoint=1000000)
+                raw = json.dumps(doc)
+            dst.writestr(name, raw)
+    plan = FilmoraImporter().compile(new, media)
+    assert not plan.blockers
+    layer = plan.project["layers"][0]
+    assert layer["timeline_start"] == 200000 and layer["source_in"] == 400000
+    assert ClipClock(10000000, 200000, 800000, 400000, 1000000).frame_interval(25) == (1, 2)
+    # Invalid video bytes cannot be published as a playable native project.
+    with pytest.raises((ValueError, OSError)):
+        publish(plan, tmp_path / "must-not-exist")
+    assert not (tmp_path / "must-not-exist").exists()

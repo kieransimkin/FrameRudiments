@@ -36,8 +36,13 @@ The importer does not extract ZIP entries, execute contents, download assets,
 follow project-authored paths outside explicit media roots or mutate source files.
 
 The initial native candidate is intentionally narrow: one flat timeline,
-integer FPS, exact frame-aligned cuts between nonoverlapping full-canvas RGB
-PNG clips, and one untrimmed full-duration PCM WAV at timeline zero. Source
+integer FPS, nonoverlapping full-canvas RGB PNG or local full-canvas decoded
+video clips, and one untrimmed full-duration PCM WAV at timeline zero. PNG cuts
+must be exact on the output frame grid. Neutral forward 1x video cuts admit raw
+integer-tick intervals (including subframe edges) and nonzero source trims via
+the native `video-clip` layer; output frame instants in the half-open interval
+select the floor decoded source PTS, with the original tick boundaries retained.
+This explicit candidate policy is not yet qualified against Filmora's output. Source
 UUIDs must be explicitly mapped to local files. Unknown timeline, track or
 clip fields and nonempty effect chains block compilation; even default
 Filmora effect chains need an evidence-backed neutral mapping. Consequently
@@ -49,7 +54,7 @@ resource catalog. Both are blocked for exact native conversion by unsupported
 features; neither project nor its source media is included in the repository.
 No real Filmora reference render has been qualified.
 WFP bundles, legacy WVE, fractional native FPS, embedded media extraction,
-video clip trims, audio mixing, transforms, keyframes, transitions, titles,
+general video retiming/interpolation, audio mixing, transforms, keyframes, transitions, titles,
 nested timelines, masks and proprietary effects are not yet supported.
 
 The native renderer currently requires a beat clock. The candidate sets a
@@ -68,6 +73,8 @@ framerudiments-import audit-media my-edit.wfp --media-root /approved/assets
 framerudiments-import audit-media my-edit.wfp --media-root /approved/assets \
   --relocate /old/project /approved/assets
 framerudiments-import audit-reference my-edit.wfp --reference original-export.mp4
+framerudiments-import audit-clip my-edit.wfp --timeline-id 1 --track-index 0 --clip-index 2 \
+  --media /approved/assets/source.mp4 --decode-samples
 framerudiments-import convert my-edit.wfp --media-map media.json --output imported
 framerudiments render imported/project.json --output rendered
 ```
@@ -87,6 +94,20 @@ with the project's exact rational duration. It emits metadata-only evidence and
 always retains `output_parity: unverified`. A declared frame count is not a
 decoded frame count; export sample rate may differ from project settings. No
 lossy correction, decode, media duplication or output rendering is performed.
+
+The selected-clip audit classifies observed Filmora 15.4 speed metadata, including
+reverse, retimed and unknown curves, without treating equal trim lengths as
+proof of neutral speed. It accepts only an exact forward 1x timing candidate
+with matching raw integer trim and stored speed offsets, explicitly nominated
+video source and matching declared/decoded stream geometry, rate and frame count
+when provided. It reports the exact sampled output interval and first/middle/last
+source PTS and ordinal; `--decode-samples` additionally hashes the three actual
+RGB samples. The current file SHA is not proof of historical media identity.
+The audit does not apply any source effects or transitions and marks parity
+unverified. Two private real-project clips with off-grid edges were checked
+locally: each indexed a genuine 97-frame 24fps source; all six sampled frames
+were independently decoded. Their 720p source sizes differ from the authored
+4K canvas, so this is timing/source evidence, not finished layer pixel parity.
 
 The media map is an operator-authored JSON object mapping Filmora source
 UUIDs (from inspection) to actual local paths. Relative paths resolve against
@@ -121,9 +142,10 @@ not exact decoded parity.
    per exact editor build, with source hashes, dimensions, rational FPS,
    timestamps, audio format and settings. Map actual default clip/track
    payloads through controlled one-change-at-a-time experiments.
-2. Conform video cuts and source PTS via the existing VideoInput/footage
-   mechanisms; preserve rational clocks, playback speeds, layer ordering,
-   source trims and audio sample identity. Extend native clock/mix support
+2. Extend the native full-canvas `video-clip` candidate and explicit PTS audit
+   beyond neutral forward 1x clips. Add a bounded sequential reader for long
+   programmes, native source fitting and color/alpha interpretation, exact
+   speed curves, layer ordering, source trims and audio sample identity. Extend native clock/mix support
    rather than silently approximate.
 3. Map opacity, transforms, crop, easing, transitions, text/fonts, color,
    compositing, compound clips and audio envelopes to native effects. For
