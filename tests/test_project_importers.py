@@ -4717,3 +4717,53 @@ def test_filmora_basic_shadow_rejects_unmapped(variant):
             ClipOpticalStack([{"optic":"layer_style","style":{"nonsense":1}}],(64,64))
         else:
             default_basic_candidate(clip,transform_profile=PROFILE,canvas=(64,64),effects_profile=None if variant=="no-profile" else EFFECTS)
+
+
+
+def test_sampled_native_project_parity_exact_pts_and_pixels(tmp_path):
+    import subprocess
+    from framerudiments.encoding import binaries
+    from framerudiments.project_importers.parity import compare_project_samples
+    try:
+        ffmpeg,ffprobe=binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe required")
+    path,media=fixture(tmp_path)
+    out=tmp_path/"native"
+    publish(importer_for(path).compile(path,media),out)
+    reference=tmp_path/"reference.mp4"
+    with Image.new("RGB",(32,32),"red") as r,Image.new("RGB",(32,32),"blue") as b:
+        subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32","-r","25","-i","pipe:0",
+                        "-c:v","libx264rgb","-crf","0","-threads","1",str(reference)],input=r.tobytes()+b.tobytes(),check=True,timeout=30)
+    report=compare_project_samples(out/"project.json",reference,[1,0],ffmpeg=ffmpeg,ffprobe=ffprobe)
+    assert report["status"]=="sampled-different" and report["full_output_parity"]=="unverified"
+    assert report["frames"][0]["frame"]==1 and report["frames"][0]["changed_pixels"]==1024
+    assert report["frames"][0]["mean_absolute_rgb_error"]==170 and report["frames"][0]["max_absolute_channel_error"]==255
+    assert report["frames"][1]["reference_pts"]==0 and report["frames"][1]["exact_rgb_match"]
+    assert report["frames"][1]["reference_rgb_sha256"]==report["frames"][1]["candidate_rgb_sha256"]
+    with pytest.raises(ValueError,match="distinct"):
+        compare_project_samples(out/"project.json",reference,[1,1],ffmpeg=ffmpeg,ffprobe=ffprobe)
+    with pytest.raises(ValueError,match="ordinals"):
+        compare_project_samples(out/"project.json",reference,[2],ffmpeg=ffmpeg,ffprobe=ffprobe)
+
+
+
+def test_sampled_reference_seek_keeps_nonzero_original_pts(tmp_path):
+    import subprocess
+    from fractions import Fraction
+    from framerudiments.encoding import binaries
+    from framerudiments.project_importers.parity import _reference_rgb
+    from framerudiments.project_importers.reference import reference_metadata
+    try:
+        ffmpeg,ffprobe=binaries()
+    except ValueError:
+        pytest.skip("FFmpeg and FFprobe required")
+    target=tmp_path/"seek.mp4"
+    data=b"".join(bytes([i,255-i,i])*32*32 for i in range(100))
+    subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pix_fmt","rgb24","-s","32x32","-r","25","-i","pipe:0",
+                    "-c:v","libx264rgb","-crf","0","-threads","1",str(target)],input=data,check=True,timeout=30)
+    row=next(r for r in reference_metadata(target,ffprobe)["streams"] if r["codec_type"]=="video")
+    tb=Fraction(row["time_base"])
+    raw,pts=_reference_rgb(target,83,25,tb,(32,32),ffmpeg)
+    assert Fraction(pts)*tb==Fraction(83,25)
+    assert raw==bytes([83,172,83])*32*32

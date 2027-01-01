@@ -1186,3 +1186,18 @@ Darken/Linear Dodge mode on the nine centered Lost Girls source pairs. A
 mixed-mode pair remains explicitly blocked; the vendor's order of operations
 has not been pixel-qualified. Native timeline groups support the same
 validated blend modes as ordinary native clips.
+
+
+### Bounded actual-frame parity diagnostics
+
+`python -m framerudiments.project_importers compare-project-samples project.json --reference original.mp4 --frame 0 --frame 120`
+compares up to 16 unique authored frame ordinals without exporting a full
+PNG sequence. It requires the exact reference canvas, CFR metadata/count,
+zero-start time base and duration, verifies the requested decoded integer
+PTS, renders the actual native compositor, and reports per-frame RGB hashes,
+changed pixels, mean absolute RGB error and maximum channel error. The
+project and reference hashes are verified before/after, including project
+media pins. Diagnostic sampled equality never qualifies full output or audio
+parity; use `compare` on all decoded frames and PCM when exact comparison is
+required. Color conversion and editor-export compression may differ, so these
+are decoded comparisons, not proof of the proprietary processing order.
