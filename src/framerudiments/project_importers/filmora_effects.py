@@ -115,6 +115,16 @@ CLONE_ID="674A02AB-6103-4848-9857-E8FAC858B1F0"
 ADJUST_HUE_ID="9ECA7347-DDD8-4591-A318-BD1DC7A65FC4"
 PARALLAX_LEFT_ID="05395B0B-A566-4017-AE2B-CEEAE846E5F2"
 PARALLAX_IN_ID="A225427F-4665-474A-91C3-8F121CA73962"
+# Shared exact resource identities previously inlined in candidate validation.
+# The installed catalogue reuses this same registry, not a parallel list.
+INLINE_RESOURCES={
+    ENERGY_OVERLAY_ID:(9715818,"Energy_VFX_Overlay_12_16-9"),
+    EXTREME_ID:(111560,"Extreme"),
+    FAST_ZOOM_ID:(1856918,"Fast_zoom"),
+    DARK_SPELL_ID:(61417990,"Dark_Spell_03"),
+    FILM_GLOW_ID:(63533854,"Film_Glow_Leak"),
+    KUAI_SUO_ID:(58980414,"Kuai_Suo"),
+}
 COMPACT_PARALLAX={
     PARALLAX_LEFT_ID:("Parallax Smooth Zoom Left",1925326,"Parallax_Smooth_Zoom_Left_534842"),
     PARALLAX_IN_ID:("Parallax Smooth Zoom In",1938558,"Parallax_Smooth_Zoom_In_313974"),
@@ -239,13 +249,15 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         if _digest(info)!=_digest(expected) or effect["display"]!=display:
             raise ValueError("Parallax compact resource identity mismatch")
     elif overlay:
-        expected={"id":9715818,"infoType":7,"is_custom":0,"name":"Energy_VFX_Overlay_12_16-9","related_slug":"",
+        rid,name=INLINE_RESOURCES[ENERGY_OVERLAY_ID]
+        expected={"id":rid,"infoType":7,"is_custom":0,"name":name,"related_slug":"",
                   "res_sub_type":0,"res_type":4,"resourceRate":-1,"sale_mode":1}
         if _digest(info)!=_digest(expected) or effect["display"]!="Energy VFX Overlay 12 16-9":
             raise ValueError("Unknown Energy VFX overlay resource")
     elif compact:
         extreme=effect["id"]==EXTREME_ID
-        expected={"id":111560 if extreme else 1856918,"infoType":7,"is_custom":0,"name":"Extreme" if extreme else "Fast_zoom",
+        rid,name=INLINE_RESOURCES[effect["id"]]
+        expected={"id":rid,"infoType":7,"is_custom":0,"name":name,
                   "res_sub_type":0,"res_type":3,"resourceRate":-1,"sale_mode":0 if extreme else 1}
         if _digest(info)!=_digest(expected) or effect["display"]!=("Extreme" if extreme else "Fast zoom"):
             raise ValueError("Unknown compact shake/zoom resource")
@@ -293,9 +305,10 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
         from . import pin
         eid=effect["id"]
         dark=eid==DARK_SPELL_ID
-        expected={"id":61417990 if dark else 63533854,"infoType":7,"is_custom":0,"smart_resource":0,
+        rid,name=INLINE_RESOURCES[eid]
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,
                   "sale_mode":1,"source":1,"res_sub_type":302,"res_type":3,"related_slug":"",
-                  "name":"Dark_Spell_03" if dark else "Film_Glow_Leak","resourceRate":-1,"user_string":{}}
+                  "name":name,"resourceRate":-1,"user_string":{}}
         if dark:
             expected["smart_res_relative_path"]=""
         blend={"id":34544702,"infoType":7,"is_custom":0,"smart_resource":0,"sale_mode":0,
@@ -330,8 +343,9 @@ def effect_candidate(effect, canvas, *, profile=PROFILE, assets=None):
     if effect["id"]==KUAI_SUO_ID and profile in ASSET_PROFILES:
         from . import pin
         from pathlib import Path
-        expected={"id":58980414,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":4,"sale_mode":0,
-                  "source":1,"res_sub_type":302,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":"Kuai_Suo","user_string":{}}
+        rid,name=INLINE_RESOURCES[KUAI_SUO_ID]
+        expected={"id":rid,"infoType":7,"is_custom":0,"smart_resource":0,"resourceRate":4,"sale_mode":0,
+                  "source":1,"res_sub_type":302,"res_type":3,"smart_res_relative_path":"","related_slug":"","name":name,"user_string":{}}
         auxiliary=[{"id":34544702,"infoType":7,"is_custom":0,"sale_mode":0,"res_sub_type":0,
                     "res_type":3,"related_slug":"","name":"Allpurpose_BlendMode","resourceRate":-1},
                    {"name":"Allpurpose_Position","id":1866698,"res_type":3,"res_sub_type":0,"is_custom":0,"infoType":7,"sale_mode":0,"resourceRate":-1}]

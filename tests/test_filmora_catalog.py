@@ -127,3 +127,73 @@ def test_builtin_video_and_audio_comparisons_use_existing_native_graphs():
             else:
                 with EffectGraph(graph).render({"a":a}) as out:
                     assert out.size==a.size
+
+
+def test_catalog_asset_binding_reuses_native_overlay_and_lut(tmp_path):
+    from test_project_importers import paired_overlay_videos
+    from framerudiments.project_importers.filmora_catalog_assets import inspect_asset_recipe
+    root,install,_=fixture_catalog(tmp_path)
+    overlay=root/"Download"/"Filmora"/"overlay"/"4_Abstract_Overlay"
+    data=overlay/"Data"
+    data.mkdir(parents=True)
+    (overlay/"resinfo.json").write_text(json.dumps({"type":4,"id":12345,"slug":"Abstract_Overlay","titles":{"en":"Abstract Overlay"}}))
+    color,alpha=paired_overlay_videos(data)
+    xml=('<Filter><GUID>d3d7a0b1-b8ed-ee11-9d96-d8bbc1e12cbf</GUID><Name>Abstract Overlay</Name>'
+         '<Transition>0</Transition><VideoOverlay><VideoFile>'+color.name+
+         '</VideoFile><BlendType>0</BlendType><MultiLayer>layers.ml</MultiLayer></VideoOverlay></Filter>')
+    (data/"filter.xml").write_text(xml)
+    layers='<Layers><Layer File="'+alpha.name+'" AlphaLayer="1" BlendType="0"/></Layers>'
+    (data/"layers.ml").write_text(layers)
+    lutroot=install/"configs"/"ColorAnd3dLutPreset"/"CubeLUTFiles"
+    lutroot.mkdir(parents=True)
+    cube=lutroot/"identity.cube"
+    cube.write_text("LUT_3D_SIZE 2\n"+"\n".join(f"{r} {g} {b}" for b in (0,1) for g in (0,1) for r in (0,1))+"\n")
+    catalog=annotate_native_comparisons(scan_installed_catalog(install,root))
+    row=next(r for r in catalog["entries"] if r["key"]=="resource:4:12345")
+    assert row["native_status"]=="requires-local-asset-validation"
+    assert row["asset_recipe"]["kind"]=="paired-overlay"
+    with pytest.raises(ValueError,match="root"):
+        catalog_preview_graph(catalog,row["key"])
+    a=Image.new("RGBA",(32,32),(128,57,20,127))
+    g0=EffectGraph(catalog_preview_graph(catalog,row["key"],0,profile_root=root))
+    g1=EffectGraph(catalog_preview_graph(catalog,row["key"],.25,profile_root=root))
+    with g0.render({"a":a}) as first,g1.render({"a":a}) as second:
+        assert first.tobytes()==a.tobytes()
+        assert second.tobytes()!=a.tobytes()
+        assert second.getchannel("A").tobytes()==a.getchannel("A").tobytes()
+    lut=EffectGraph(catalog_preview_graph(catalog,"builtin:colour-lut-file:identity",install_root=install))
+    with lut.render({"a":a}) as graded:
+        assert graded.tobytes()==a.tobytes()
+    (data/"layers.ml").write_text(layers.replace('BlendType="0"','BlendType="6"'))
+    assert inspect_asset_recipe(data) is None
+    with pytest.raises(ValueError,match="descriptor changed"):
+        catalog_preview_graph(catalog,row["key"],.25,profile_root=root)
+
+
+def test_downloaded_comparisons_route_dag_and_matte_without_silent_approximation():
+    from framerudiments.project_importers.filmora_catalog_effects import DOWNLOAD_COMPARISONS
+    from framerudiments.clip_optics import ClipOpticalStack
+    from framerudiments.audio_effect_graph import AudioEffectGraph
+    entries=[{"key":str(rid),"resource_id":rid,"resource_type":typ,"slug":slug,"kind":"filter",
+              "name":slug,"availability":"downloaded-payload"} for typ,rid,slug in DOWNLOAD_COMPARISONS]
+    catalog=annotate_native_comparisons({"entries":entries})
+    a=Image.new("RGBA",(80,64),"#23456a")
+    mask=Image.new("RGBA",a.size,"black")
+    ImageDraw.Draw(mask).ellipse((7,7,60,49),fill="white")
+    for row in entries:
+        if row["native_status"]=="existing-wfp-candidate":
+            continue
+        if row["native_status"]=="requires-source-matte":
+            with pytest.raises(ValueError,match="source matte"):
+                catalog_preview_graph(catalog,row["key"])
+        graph=catalog_preview_graph(catalog,row["key"],source_matte=True)
+        if graph.get("kind")=="native-audio-linked-clip-optics":
+            stack=ClipOpticalStack(graph["clip_optics"],(80,64))
+            assert stack.stages and graph["audio_effect_graph"]["visual_outputs"]
+            audio=AudioEffectGraph(graph["audio_effect_graph"],2,rate=48000)
+            pcm=[20000,10000]*1024
+            assert audio.process(pcm,first=0,offset=0,rate=48000)==pcm
+        else:
+            inputs={"a":a,**({"source-matte":mask} if row["native_kind"]=="matte-optical-chain" else {})}
+            with EffectGraph(graph).render(inputs) as out:
+                assert out.size==a.size

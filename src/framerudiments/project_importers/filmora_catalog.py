@@ -32,6 +32,7 @@ BUILTIN_GROUPS = {
     "default-effect-normal": "sysconfigs/default_effect/normal",
     "default-effect-advanced": "sysconfigs/default_effect/advanced",
     "colour-lut-preset": "configs/ColorAnd3dLutPreset/default",
+    "colour-lut-file": "configs/ColorAnd3dLutPreset/CubeLUTFiles",
 }
 # Exact installed registry resource type labels where confirmed. Retain all
 # other resource types separately rather than pretend they are video effects.
@@ -218,6 +219,8 @@ def _builtin_groups(app_root):
                     record["descriptors"].append(safe)
                 except (OSError,ValueError,TypeError):
                     record["descriptors"].append({"name":config.name,"unparsed":True})
+            if kind=="colour-lut-file" and item.is_file() and item.suffix.casefold()==".cube":
+                record["asset_recipe"]={"kind":"builtin-cube-lut","encoding":"cube-3d-red-fastest"}
             rows.append(record)
     return rows
 
@@ -277,6 +280,13 @@ def _resource_rows(profile_root):
                 row.update(availability="downloaded-payload" if data else "downloaded-metadata",
                            local_package=str(pkg.relative_to(profile_root)).replace("\\","/"),
                            resource_version=str(obj.get("version") or "")[:64])
+                if typ in (4,83) and data:
+                    from .filmora_catalog_assets import inspect_asset_recipe
+                    for relative in ("Data","All/Data"):
+                        recipe=inspect_asset_recipe(pkg/relative)
+                        if recipe is not None:
+                            row["asset_recipe"]={**recipe,"data_directory":relative}
+                            break
     return list(rows.values())
 
 
@@ -323,12 +333,13 @@ def registered_effect_resources():
     from . import filmora_effects as fe, filmora_reactive_effects as fre
     return {(row[1],row[2]) for registry in
             (fe.IDENTITIES,fe.COMPACT_PARALLAX,fe.SUBJECT_OUTLINES,fe.ASSET_EFFECTS,fre.RESOURCES)
-            for row in registry.values()}
+            for row in registry.values()} | set(fe.INLINE_RESOURCES.values())
 
 
 def annotate_native_comparisons(report):
     """Native support is separate from actual WFP and reference-render evidence."""
     registered_effects=registered_effect_resources()
+    from .filmora_catalog_effects import DOWNLOAD_COMPARISONS
     known=resource_comparisons()
     for row in report["entries"]:
         row["native_status"]="unmapped"
@@ -343,8 +354,23 @@ def annotate_native_comparisons(report):
                        native_kind="transition",native_style=style,
                        wfp_binding=binding,
                        output_parity="unverified")
+        elif row.get("asset_recipe"):
+            kind=row["asset_recipe"]["kind"]
+            row.update(native_status="requires-local-asset-validation",
+                       native_kind="pinned_overlay" if kind=="paired-overlay" else "pinned_lut",
+                       wfp_binding="registered-comparison" if identity in registered_effects else "not-observed",
+                       output_parity="unverified")
         elif identity in registered_effects and row.get("resource_type") not in (2,98,172):
             row.update(native_status="existing-wfp-candidate",wfp_binding="registered-comparison",output_parity="unverified")
+        elif (row.get("resource_type"),row.get("resource_id"),row.get("slug")) in DOWNLOAD_COMPARISONS:
+            domain,modes=DOWNLOAD_COMPARISONS[(row["resource_type"],row["resource_id"],row["slug"])]
+            if domain=="matte":
+                row.update(native_status="requires-source-matte",native_kind="matte-optical-chain",native_chain=list(modes))
+            elif domain=="reactive":
+                row.update(native_status="requires-programme-audio",native_kind="reactive-optical-chain",native_chain=list(modes))
+            else:
+                row.update(native_status="native-comparison",native_kind="optical-chain",native_chain=list(modes))
+            row.update(wfp_binding="not-observed",output_parity="unverified")
         elif row["kind"]=="video-transition" and row["availability"]=="installed-builtin":
             # Confirm exact descriptor GUID where registered. Missing GUID
             # remains a separately labelled name-based direct preview.
@@ -377,12 +403,19 @@ def annotate_native_comparisons(report):
     return report
 
 
-def catalog_preview_graph(report,key,progress=.5):
+def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_root=None,
+                          sample_rate=48000,source_matte=False):
     """Generate a native EffectGraph, not a separate execution system."""
     candidates=[row for row in report.get("entries",[]) if row.get("key")==key]
-    if len(candidates)!=1 or candidates[0].get("native_status")!="native-comparison":
+    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio"):
         raise ValueError("No asset-independent native catalogue comparison is registered")
     row=candidates[0]
+    if type(progress) not in (int,float) or not 0<=progress<=1:
+        raise ValueError("Native catalogue preview progress must be in [0,1]")
+    if row.get("native_status")=="requires-local-asset-validation":
+        from .filmora_catalog_assets import native_asset_node
+        node=native_asset_node(row,progress,profile_root=profile_root,install_root=install_root)
+        return {"nodes":[{"id":"a","type":"source"},node],"output":"result"}
     if row["native_kind"]=="transition":
         from .. import optics
         from ..effect_graph_transition_geometry import GEOMETRIC_STYLES
@@ -405,13 +438,49 @@ def catalog_preview_graph(report,key,progress=.5):
             prior=uid
         return {"schema":SCHEMA,"nodes":nodes,"output":prior}
     from .. import optics
-    modes=row.get("native_chain") if row["native_kind"]=="optical-chain" else [row["native_style"]]
-    if row["native_kind"]=="optical-chain" and tuple(modes)!=BUILTIN_VIDEO_CHAINS.get(row["name"]):
-        raise ValueError("Unknown catalogue optical chain")
+    from .filmora_catalog_effects import DOWNLOAD_COMPARISONS
+    kind=row["native_kind"]
+    modes=row.get("native_chain") if kind in ("optical-chain","matte-optical-chain","reactive-optical-chain") else [row["native_style"]]
+    if kind in ("optical-chain","matte-optical-chain","reactive-optical-chain"):
+        match=DOWNLOAD_COMPARISONS.get((row.get("resource_type"),row.get("resource_id"),row.get("slug")))
+        expected_domain={"optical-chain":"optical","matte-optical-chain":"matte","reactive-optical-chain":"reactive"}[kind]
+        if (match!=(expected_domain,tuple(modes)) and
+                not (kind=="optical-chain" and tuple(modes)==BUILTIN_VIDEO_CHAINS.get(row["name"]))):
+            raise ValueError("Unknown catalogue optical chain")
     if not modes or any(style not in optics.MODES for style in modes):
         raise ValueError("Unknown catalogue optical operator")
+    if kind=="reactive-optical-chain":
+        # Use the owning audio/clip effect DAG binding already supported by
+        # Filmora imports. No synthetic timing or pre-baked sound.
+        from .filmora_reactive_effects import programme_graph,_audio_drive
+        from ..clip_optics import validate_clip_optics
+        if type(sample_rate) is not int or not 1<=sample_rate<=192000:
+            raise ValueError("Invalid catalogue audio sample rate")
+        from ..clip_optics import TEMPORAL_MODES
+        stages=[]
+        for mode in modes:
+            if mode=="rgb_split":
+                controls={"optic_spread":[0,.06]}
+            elif mode=="phase_shake":
+                controls={"optic_y":[0,.03]} if row["resource_id"]==30832886 else {"optic_x":[0,.03],"optic_y":[0,.02]}
+            else:
+                controls={"optic_amount":[0,1]}
+            stage={"optic":mode,**{name:bounds[0] for name,bounds in controls.items()},
+                   "audio_drive":_audio_drive(None,controls)}
+            if mode in TEMPORAL_MODES:
+                stage["phase_clock"]="clip"
+            stages.append(stage)
+        validate_clip_optics(stages,(1920,1080))
+        return {"kind":"native-audio-linked-clip-optics","audio_effect_graph":programme_graph(sample_rate),
+                "clip_optics":stages,"output_parity":"unverified"}
     nodes=[{"id":"a","type":"source"}]
     prior="a"
+    if kind=="matte-optical-chain":
+        if not source_matte:
+            raise ValueError("Explicit source matte required for subject comparison")
+        nodes.extend([{"id":"source-matte","type":"source"},
+                      {"id":"subject","type":"matte","inputs":["a","source-matte"],"matte_channel":"luminance"}])
+        prior="subject"
     for index,style in enumerate(modes):
         uid=f"effect-{index}"
         nodes.append({"id":uid,"type":"optical","inputs":[prior],"optic":style})

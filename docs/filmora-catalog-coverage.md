@@ -73,3 +73,41 @@ a candidate. Expand the registered maps with reviewed installed metadata and
 reference tests; only add a new native primitive when none of the existing
 effect graph, optics, audio graph, segmentation or asset-binding infrastructure
 can express the desired operation.
+
+## Downloaded effect expansion and original asset reuse
+
+A second local audit identified 44 normal colour/alpha video pairs explicitly
+declared by installed `filter.xml` and single-layer `.ml` descriptors. Every
+pair had matching nominal dimensions, rate and frame count; this is not a
+claim of full PTS equality until the selected comparison runs through the
+existing native pinned-overlay validator. Other blend codes, multiple layers
+and ambiguous layouts are left unresolved. Local cube LUTs explicitly declared
+by filter descriptors and 25 built-in cube files use the existing pinned LUT
+renderer. The inspected 25 built-in and five downloaded cubes have bounded
+unit-domain 3D tables. No original overlay video or colour lookup table is
+copied into the repository.
+
+To preview a selected original asset, pass its explicit original root:
+
+```powershell
+uv run framerudiments-import filmora-catalog-graph filmora-catalog.json `
+  --entry resource:4:1629572 --profile-root "$env:APPDATA\Wondershare\Wondershare Filmora" --progress 0.5
+uv run framerudiments-import filmora-catalog-graph filmora-catalog.json `
+  --entry "builtin:colour-lut-file:Cool Film" --install-root "$env:LOCALAPPDATA\Wondershare\Wondershare Filmora\15.7.20.21613"
+```
+
+Existing WFP asset registrations retain priority in the coverage ledger;
+recipe-based local assets are revalidated at preview time against the exact
+descriptor hashes. The native overlay index proves actual PTS/frame geometry
+and hashes; the native LUT loader verifies the cube encoding and unit bounds.
+
+The expanded typed resource-ID/slug comparison map records 209 installed
+procedural identities: 163 optical, 29 subject-matte and 17 programme-audio
+families. A subject comparison requires an explicit reviewed source matte
+(`--source-matte`) and uses the native matte DAG node, never an implicit
+segmentation download. Programme-audio comparisons reuse the existing master
+audio-DAG visual port and ClipOpticalStack audio binding, preserve audible
+PCM, and return the native linked graph/stages; they are not claimed to
+reconstruct the original vendor spectrum algorithms. Temporal native optics
+with elapsed phase sample the explicit clip clock. Existing static and
+previously observed WFP controls remain unchanged.

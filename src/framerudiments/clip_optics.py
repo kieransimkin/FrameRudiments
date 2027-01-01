@@ -13,7 +13,12 @@ from .transforms import MAX_TRANSFORM_PIXELS
 # Time-independent modes use sampled controls; temporal modes require an explicit sampled phase clock.
 STATIC_MODES = {"hue","hue_shift","rgb_split","channel_offset","highlight","halation","tinted_halation","zoom_blur",
                 "spin_blur","radial_spin_blur","directional","drawing_blur","mini_zoom","color_correction",
-                "tone_curves","hue_curves","color_wheels","zone_grade","sharpen","transform","channel_blur","pulse_blur","shine_flare","mirror_repeat_2x2"}
+                "tone_curves","hue_curves","color_wheels","zone_grade","sharpen","transform","channel_blur","pulse_blur","shine_flare","mirror_repeat_2x2",
+                "expose","blue_tint","chromatic_zoom","gradient"}
+# These existing native optics interpret optic_phase as elapsed time. Preserve
+# the declared clip/timeline clock exactly rather than invent a periodic wrap.
+ELAPSED_PHASE_MODES={"sound_wave","afterglow","colour_bands","audio_bars","plexus"}
+TEMPORAL_MODES={"light_beam","pulse_zoom","phase_shake","waves"}|ELAPSED_PHASE_MODES
 
 
 class ClipOpticalStack:
@@ -79,11 +84,11 @@ class ClipOpticalStack:
                 load_lut(stage["asset"],stage["encoding"])
                 self.stages.append((stage,None,{},None,None))
                 continue
-            if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES|{"light_beam","pulse_zoom","phase_shake","waves"}
+            if (not isinstance(stage,dict) or stage.get("optic") not in STATIC_MODES|TEMPORAL_MODES
                     or set(stage)-optics.FIELDS-{"animation","audio_drive","phase_clock"} or stage.get("optic_keys") or stage.get("optic_easing")):
                 raise ValueError("Clip optics require a static supported optical mode and explicit animation clock")
             phase_clock=stage.get("phase_clock")
-            if stage["optic"] in ("light_beam","pulse_zoom","phase_shake","waves"):
+            if stage["optic"] in TEMPORAL_MODES:
                 if phase_clock not in ("source","clip","timeline") or "optic_phase" in stage:
                     raise ValueError("Clip temporal optic requires an explicit phase clock")
             elif "phase_clock" in stage:
@@ -211,6 +216,10 @@ class ClipOpticalStack:
                     sampled["optic_phase"]=float(cycles%1)
                 elif base["optic"]=="pulse_zoom":
                     sampled["optic_phase"]=(float(phase_time)*optics.base(sampled,"optic_frequency"))%1
+                elif base["optic"] in ELAPSED_PHASE_MODES:
+                    phase=float(phase_time)
+                    optics.checked("optic_phase",phase)
+                    sampled["optic_phase"]=phase
                 else:
                     sampled["optic_phase"]=float(phase_time)%(tau/(8 if base["optic"]=="waves" else 4))
                 if time is None:
