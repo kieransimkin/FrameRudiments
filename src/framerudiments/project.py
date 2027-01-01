@@ -97,6 +97,9 @@ class Project:
         if self.purpose not in {"short", "visualiser", "canvas"}:
             raise ValueError("purpose must be short, visualiser or canvas")
         self.inputs = []
+        # Derived PCM inputs remain verified but need not be copied into the
+        # optional runtime working-cache which consumes only the prepared mix.
+        self.provenance_inputs = []
         self.effect_graph_spec = None
         if 'effect_graph' in data:
             from .gl_transitions import prepare_project_gl_transitions
@@ -125,10 +128,14 @@ class Project:
         self.audio = dict(data["audio"])
         fields(
             self.audio,
-            {"source", "sample_rate", "start_sample", "end_sample", "repeats", "fade_seconds"},
+            {"source", "sample_rate", "start_sample", "end_sample", "repeats", "fade_seconds", "mix_manifest"},
             "audio",
         )
         self.audio_ref = self.ref(self.audio["source"])
+        self.audio_mix_ref = None
+        if "mix_manifest" in self.audio:
+            from .audio_mix import verify_mix_reference
+            self.audio_mix_ref = verify_mix_reference(self, self.audio["mix_manifest"], self.audio_ref)
         self.sample_rate = integer(self.audio["sample_rate"], "sample rate", minimum=1, maximum=768000)
         self.loop = None
         if "stemlab_loop" in data:
@@ -335,7 +342,7 @@ class Project:
         return beat_at(self.source_time(frame)) + cycle * (beat_at(end) - beat_at(start))
 
     def verify_inputs(self):
-        references = [*(self.canonical_inputs or []), *self.inputs]
+        references = [*(self.canonical_inputs or []), *self.inputs, *self.provenance_inputs]
         seen = set()
         for ref in references:
             identity = (ref["path"], ref["sha256"])
@@ -408,5 +415,6 @@ class Project:
                 else {}
             ),
             inputs=self.canonical_inputs or self.inputs,
+            **({"provenance_inputs": self.provenance_inputs} if self.provenance_inputs else {}),
             state="prepared; perceptual review pending",
         )

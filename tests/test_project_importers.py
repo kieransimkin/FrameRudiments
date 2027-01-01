@@ -337,3 +337,57 @@ def test_native_offgrid_video_keeps_exact_ticks(tmp_path):
     with pytest.raises((ValueError, OSError)):
         publish(plan, tmp_path / "must-not-exist")
     assert not (tmp_path / "must-not-exist").exists()
+
+
+def test_filmora_neutral_multiclip_audio_materializes_pinned_native_mix(tmp_path):
+    import struct
+    from pathlib import Path
+    from framerudiments.project import Project
+
+    original, media = fixture(tmp_path)
+    first, second, muted = tmp_path / "trim.wav", tmp_path / "next.wav", tmp_path / "mute.wav"
+    for path, value, length in ((first, 100, 3840), (second, 200, 1920), (muted, 300, 3840)):
+        with wave.open(str(path), "wb") as wav:
+            wav.setparams((1, 2, 48000, length, "NONE", "not compressed"))
+            wav.writeframes(struct.pack("<h", value) * length)
+    media.update({"first": first, "second": second, "muted": muted})
+    new = tmp_path / "mixed.wfp"
+    with ZipFile(original) as src, ZipFile(new, "w") as dst:
+        for name in src.namelist():
+            raw = src.read(name)
+            if name.endswith("timeline.wesproj"):
+                document = json.loads(raw)
+                timeline = document["timelineInfos"][0]
+                audio_track = timeline["trackInfos"][1]
+                seed = audio_track["clipList"][0]
+                audio_track["clipList"] = [dict(seed, thisUId="trim", sourceUuid="first", streamId=0,
+                                               tlBegin=0, tlEnd=400000, inPoint=400000, outPoint=800000),
+                                          dict(seed, thisUId="next", sourceUuid="second", streamId=0,
+                                               tlBegin=400000, tlEnd=800000, inPoint=0, outPoint=400000)]
+                timeline["trackInfos"].append({"trackType": 2, "mute": True,
+                                              "clipList": [dict(seed, thisUId="muted", sourceUuid="muted", streamId=0)]})
+                raw = json.dumps(document)
+            dst.writestr(name, raw)
+    plan = importer_for(new).compile(new, media)
+    assert not plan.blockers and plan.audio_mix is not None
+    output = tmp_path / "mixed-native"
+    receipt = publish(plan, output)
+    assert receipt["audio_mix_preparation"] and receipt["output_parity"] == "unverified"
+    project = Project.load(output / "project.json")
+    assert project.audio_mix_ref and project.frame_count == 2
+    assert project.audio_ref["path"].endswith("audio-mix.wav")
+    originals = {first.resolve(), second.resolve(), muted.resolve()}
+    assert originals.issubset({Path(row["path"]).resolve() for row in project.provenance_inputs})
+    assert not originals.intersection({Path(row["path"]).resolve() for row in project.inputs})
+    with wave.open(project.audio_ref["path"], "rb") as wav:
+        assert wav.getnframes() == 3840 and wav.getsampwidth() == 4
+        combined = struct.unpack("<3840i", wav.readframes(3840))
+        assert combined == (100 << 16,) * 1920 + (200 << 16,) * 1920
+    project.verify_inputs()
+    from framerudiments.work_cache import stage_project_inputs
+    cache = stage_project_inputs(project, tmp_path / "runtime-cache")
+    assert not originals.intersection({Path(row["source_path"]).resolve() for row in cache["entries"]})
+    assert project.summary()["provenance_inputs"]
+    first.write_bytes(first.read_bytes() + b"changed")
+    with pytest.raises(ValueError, match="changed"):
+        project.verify_inputs()

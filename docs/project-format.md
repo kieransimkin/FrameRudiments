@@ -80,6 +80,38 @@ again at teardown and before successful export publication. See
 [the sequential reader contract](video-io-m11-4.md#bounded-sequential-source-reading).
 No parity claim follows from creating a native layer alone.
 
+## Prepared exact-sample audio mix
+
+For a neutral editable PCM arrangement, prepare a pinned native audio source
+from a manifest using `framerudiments-import mix-audio mix.json --output mix.wav`.
+The manifest is separate from visual composition; the prepared PCM32 WAV remains
+an ordinary native `audio.source` and its receipt can be pinned in
+`audio.mix_manifest`. Source references are verified on admission and before
+publishing native output, but only the prepared mix is consumed at render time;
+optional runtime input staging does not duplicate the original source WAVs.
+
+```json
+{"schema":"framerudiments.audio-mix.v1", "sample_rate":48000,
+ "channels":2, "sample_count":96000,
+ "clips":[{"id":"a", "source":{"path":"source.wav","sha256":"<actual SHA-256>"},
+           "timeline_start_sample":0, "source_start_sample":48000,
+           "sample_count":48000, "gain":[1,2], "mute":false,
+           "fade_in_samples":480, "fade_out_samples":480}]}
+```
+
+PCM16/24/32 signed mono or stereo WAV inputs must share the exact programme
+sample rate/channel count. Clips are additive, with explicit rational linear
+gain, mute and non-overlapping linear sample fades. The first fade-in and last
+fade-out sample have zero gain; untouched samples outside clip placements are
+silence. Processing uses bounded chunks, deterministic signed integer scaling
+and nearest rounding with ties away from zero, and rejects output clipping,
+source shortage, off-sample trims or mismatched rates/channels rather than
+normalizing, padding or resampling. Optional NumPy acceleration and the standard
+library fallback produce identical WAV bytes. Float/encoded sources require a
+separate explicit conform policy; the source audit can read raw float WAV
+metadata and sample bytes without converting them. This is a neutral native
+mix candidate, not proof of another editor's audio processing parity.
+
 ## Particle raster scaling
 
 Emitter layers accept optional `raster_scale`, a finite number from 0.125 to 8

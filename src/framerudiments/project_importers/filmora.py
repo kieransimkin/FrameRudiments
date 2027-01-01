@@ -11,8 +11,9 @@ from zipfile import ZipFile
 from PIL import Image
 
 from ..io import parse_json
+from ..audio_mix import SCHEMA as AUDIO_MIX_SCHEMA, sample_position, validate_mix
 from . import ImportPlan, digest, pin
-from .filmora_metadata import inventory_details, safe_timeline_member, unit_clip_clock
+from .filmora_metadata import inventory_details, safe_timeline_member, speed_kind, unit_clip_clock
 
 TICKS = 10_000_000
 MAX_METADATA = 16 * 1024 * 1024
@@ -181,6 +182,93 @@ class FilmoraImporter:
                 "effects_unmapped": bool(clip.get("effectChainList")),
                 "transition_unmapped": bool(clip.get("preTransition") or clip.get("postTransition"))}
 
+    def audit_audio(self, source, timeline_id, track_index, clip_index, media_path):
+        """Compare a nominated PCM source with Filmora's exact requested sample extent."""
+        from hashlib import sha256 as hash_bytes
+
+        sha, inv, _, timelines = _read(source)
+        matches = [t for t in timelines if t.get("timelineId") == timeline_id]
+        if len(matches) != 1 or track_index < 0 or clip_index < 0:
+            raise ValueError("Choose an unambiguous timeline and nonnegative audio track/clip indices")
+        t = matches[0]
+        if track_index >= len(t["trackInfos"]) or clip_index >= len(t["trackInfos"][track_index]["clipList"]):
+            raise ValueError("Filmora audio track or clip index out of range")
+        track = t["trackInfos"][track_index]
+        clip = track["clipList"][clip_index]
+        if track.get("trackType") != 2 or clip.get("type") != 2:
+            raise ValueError("Select a plain Filmora audio clip rather than a compound clip")
+        ref = pin(media_path)
+        if Path(ref["path"]).suffix.lower() != ".wav":
+            raise ValueError("Select the actual local PCM WAV source for this audit")
+        resource = inv["resources"].get(clip.get("sourceUuid"), {})
+        declared = [s for s in resource.get("audStreamInfo", []) if s.get("audStreamId") == clip.get("streamId")]
+        if len(declared) != 1:
+            raise ValueError("Missing or ambiguous Filmora declared audio stream")
+        stream = declared[0]
+        from ..wav_float_audit import FloatWav
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            try:
+                wav = stack.enter_context(wave.open(ref["path"], "rb"))
+                rate, channels, width, frames = wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getnframes()
+                if wav.getcomptype() != "NONE" or width not in (2, 3, 4):
+                    raise ValueError("Audio audit requires uncompressed PCM16/24/32")
+                sample_format = f"pcm_s{width * 8}le"
+
+                def block(start, count):
+                    wav.setpos(start)
+                    return wav.readframes(count)
+            except wave.Error:
+                float_wav = FloatWav.open(ref["path"])
+                rate, channels, width, frames = float_wav.rate, float_wav.channels, float_wav.width, float_wav.frames
+                sample_format = f"pcm_f{width * 8}le"
+                block = float_wav.read_block
+            if (stream.get("sampleRate"), stream.get("channels")) != (rate, channels):
+                raise ValueError("Declared Filmora audio rate/channel metadata does not match selected WAV")
+            if stream.get("bitDepth") is not None and stream["bitDepth"] != width * 8:
+                raise ValueError("Filmora declared bit depth differs from selected WAV")
+            source_in = Fraction(clip["inPoint"] * rate, TICKS)
+            source_out = Fraction(clip["outPoint"] * rate, TICKS)
+            project_rate = t.get("sampleRate", inv.get("sample_rate"))
+            if type(project_rate) is not int or project_rate <= 0:
+                raise ValueError("Missing project audio sample rate")
+            tl_begin = Fraction(clip["tlBegin"] * project_rate, TICKS)
+            tl_end = Fraction(clip["tlEnd"] * project_rate, TICKS)
+            deficit = max(Fraction(0), source_out - frames)
+            # Hash small available raw PCM blocks only (including untouched float
+            # PCM bytes); do not infer any mixing or quantization policy.
+            lo = min(max(0, int(source_in)), frames)
+            hi = min(max(lo, int(source_out)), frames)
+            blocks = []
+            if hi > lo:
+                n = min(256, hi - lo)
+                for start in sorted({lo, (lo + hi - n) // 2, hi - n}):
+                    raw = block(start, n)
+                    if len(raw) != n * channels * width:
+                        raise ValueError("Actual PCM block did not match header extent")
+                    blocks.append({"source_start_sample": start, "sample_count": n,
+                                   "pcm_sha256": hash_bytes(raw).hexdigest()})
+        if digest(source) != sha or digest(ref["path"]) != ref["sha256"]:
+            raise ValueError("Source project or audio changed during audit")
+        try:
+            unit_clip_clock(clip, TICKS)
+            offset_agrees = True
+        except (ValueError, KeyError, TypeError, OverflowError):
+            offset_agrees = False
+        return {"status": "source-audio-audit", "output_parity": "unverified", "project_sha256": sha,
+                "source_uuid": clip.get("sourceUuid"), "source_sha256": ref["sha256"],
+                "media_identity": "explicit-current-file-sha256-not-historical-proof",
+                "timeline_id": timeline_id, "track_index": track_index, "clip_index": clip_index,
+                "track_mute": track.get("mute"), "declared_stream_metadata_matches": True,
+                "project_sample_rate": project_rate, "source_sample_rate": rate, "source_channels": channels,
+                "source_sample_width": width, "source_sample_format": sample_format, "actual_source_samples": frames,
+                "timeline_begin_sample_ratio": str(tl_begin), "timeline_end_sample_ratio": str(tl_end),
+                "source_in_sample_ratio": str(source_in), "source_out_sample_ratio": str(source_out),
+                "samples_beyond_source_extent": str(deficit), "speed_kind": speed_kind(clip),
+                "unit_speed_offsets_agree": offset_agrees, "effects_unmapped": bool(clip.get("effectChainList")),
+                "source_pcm_blocks": blocks}
+
     def compile(self, source, media):
         sha, inv, document, timelines = _read(source)
         blockers = []
@@ -205,12 +293,17 @@ class FilmoraImporter:
             return blocked("Duration is not an exact native frame count")
         video, audio = [], []
         for track in timelines[0]["trackInfos"]:
-            if set(track) - TRACK_FIELDS or track.get("trackType") not in (1, 2):
+            kind = track.get("trackType")
+            allowed_track = TRACK_FIELDS | ({"mute"} if kind == 2 else set())
+            if set(track) - allowed_track or kind not in (1, 2):
                 return blocked("Unknown track settings or track type")
+            muted = track.get("mute", False)
+            if type(muted) is not bool:
+                return blocked("Unknown audio track mute state")
             for clip in track["clipList"]:
                 kind = track["trackType"]
                 if (set(clip) - CLIP_FIELDS or clip.get("type") != kind
-                        or clip.get("effectChainList") or clip.get("streamId") != (0 if kind == 1 else 1)):
+                        or clip.get("effectChainList") or clip.get("streamId") not in ((0,) if kind == 1 else (0, 1))):
                     return blocked("Unknown clip settings, effect chain, type or stream selection")
                 begin, end, trim, out = (_int(clip.get(k), k) for k in
                                          ("tlBegin", "tlEnd", "inPoint", "outPoint"))
@@ -243,29 +336,53 @@ class FilmoraImporter:
                                               "center": [width / 2, height / 2], "width": width,
                                               "start_seconds": begin / TICKS, "end_seconds": end / TICKS}))
                 else:
-                    if trim != 0:
-                        return blocked("Audio trim outside neutral candidate profile")
-                    audio.append((begin, end, ref))
+                    if Path(ref["path"]).suffix.lower() != ".wav":
+                        return blocked("Neutral audio mix requires checksum-pinned PCM WAV sources")
+                    audio.append((begin, end, trim, out, ref, muted))
         video.sort(key=lambda item: item[0])
         if not video or any(a[1] > b[0] for a, b in zip(video, video[1:])):
             return blocked("Overlapping visual clips need a qualified compositing order")
-        if len(audio) != 1 or audio[0][:2] != (0, inv["duration_ticks"]):
-            return blocked("Initial native profile requires one full-programme PCM WAV audio clip")
-        with wave.open(audio[0][2]["path"], "rb") as stream:
-            sample_rate = stream.getframerate()
-            sample_count = duration * sample_rate
-            if (stream.getcomptype() != "NONE" or sample_count.denominator != 1
-                    or stream.getnframes() != sample_count):
-                return blocked("Audio must match the exact programme sample clock")
+        if not audio:
+            return blocked("Native programme needs at least one pinned PCM audio clip")
+        try:
+            with wave.open(audio[0][4]["path"], "rb") as stream:
+                sample_rate = inv.get("sample_rate") or stream.getframerate()
+                sample_count = sample_position(inv["duration_ticks"], TICKS, sample_rate)
+                channels = stream.getnchannels()
+                whole_source = (stream.getcomptype() == "NONE" and stream.getframerate() == sample_rate
+                                and stream.getnframes() == sample_count)
+            # Preserve the original single-source workflow without a needless copy.
+            audio_doc = {"sample_rate": sample_rate, "start_sample": 0, "end_sample": sample_count,
+                         "fade_seconds": 0}
+            audio_mix = None
+            if (len(audio) == 1 and audio[0][:4] == (0, inv["duration_ticks"], 0, inv["duration_ticks"])
+                    and not audio[0][5] and whole_source):
+                audio_doc["source"] = audio[0][4]
+            else:
+                clips = []
+                for i, (begin, end, trim, out, ref, muted) in enumerate(audio):
+                    start = sample_position(begin, TICKS, sample_rate)
+                    stop = sample_position(end, TICKS, sample_rate)
+                    source_start = sample_position(trim, TICKS, sample_rate)
+                    source_stop = sample_position(out, TICKS, sample_rate)
+                    if source_stop - source_start != stop - start:
+                        return blocked("Audio trim does not preserve exact 1x sample duration")
+                    clips.append({"id": f"filmora-audio-{i}", "source": ref,
+                                  "timeline_start_sample": start, "source_start_sample": source_start,
+                                  "sample_count": stop - start, "mute": muted})
+                audio_mix, _ = validate_mix({"schema": AUDIO_MIX_SCHEMA, "sample_rate": sample_rate,
+                                             "sample_count": sample_count, "channels": channels,
+                                             "clips": clips}, Path(source).resolve().parent)
+        except (ValueError, OSError, wave.Error, EOFError, ZeroDivisionError) as exc:
+            return blocked(f"Neutral audio mix cannot be conformed: {exc}")
         layers = [{"id": f"filmora-clip-{i}", **layer}
                   for i, (_, _, layer) in enumerate(video)]
         project = {"schema": "framerudiments.project.v1", "purpose": "visualiser",
                    "width": width, "height": height, "fps": int(fps),
                    "fps_reason": "Original Filmora output grid",
-                   "audio": {"source": audio[0][2], "sample_rate": sample_rate,
-                             "start_sample": 0, "end_sample": int(sample_count), "fade_seconds": 0},
+                   "audio": audio_doc,
                    "clock": {"bpm": 60, "status": "synthetic",
                              "authority": "Non-musical computational placeholder; no beat-driven effects"},
                    "render_quality": {"enabled": False},
                    "background": {"colour": "#000000"}, "layers": layers}
-        return ImportPlan(self.name, sha, inv, project, ())
+        return ImportPlan(self.name, sha, inv, project, (), audio_mix)
