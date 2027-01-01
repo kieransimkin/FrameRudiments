@@ -454,3 +454,17 @@ unverified numeric vendor enum. Lut Color Filter uses its actual local
 tiled colour table through the existing pinned LUT loader, then native SDR
 controls. Observed descriptor defaults remain recorded; their precise
 vendor transfer functions and effect ordering remain unverified.
+
+### Paired video overlays with explicit native blends
+
+Four more installed downloaded overlays have exact observed non-normal
+XML blend-code pairs: Music Pack Overlay 11, 12 and 14 (0,6) and Strong
+Glitch (8,0). These are recognized by descriptor GUID and code pair;
+their two local video streams must still pass the existing complete
+presentation-timestamp and frame-geometry validation. No vendor numeric
+blend semantics are assumed: select a named native blend using
+`--visual-controls` (for example `{"blend_mode":"screen"}`). The
+pinned overlay now supports the full existing native SDR colour-blend
+family while preserving its independent grayscale video matte and source
+alpha; normal/screen/multiply retain the previous exact paths. The asset
+decoder selects only visual frames and does not use audio streams.

@@ -626,7 +626,8 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
     if row.get("native_status")=="requires-local-control-descriptor":
         from .filmora_catalog_controls import control_graph
         return control_graph(row,install_root=install_root,source_matte=source_matte,canvas=canvas,controls=visual_controls)
-    if visual_controls is not None:
+    if visual_controls is not None and not (row.get("native_status")=="requires-local-asset-validation"
+            and row.get("asset_recipe",{}).get("blend")=="explicit"):
         raise ValueError("Selected catalogue comparison has no installed visual control binding")
     if row.get("native_status")=="requires-local-visual-descriptor":
         from .filmora_catalog_visual import visual_graph
@@ -644,7 +645,7 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
             from .filmora_catalog_lut import builtin_lut_graph
             return builtin_lut_graph(row,install_root,profile_root)
         from .filmora_catalog_assets import native_asset_node
-        node=native_asset_node(row,progress,profile_root=profile_root,install_root=install_root)
+        node=native_asset_node(row,progress,profile_root=profile_root,install_root=install_root,visual_controls=visual_controls)
         return {"nodes":[{"id":"a","type":"source"},node],"output":"result"}
     if row["native_kind"]=="shader-motion-optical":
         style=SHADER_MOTION_COMPARISONS.get((row.get("resource_id"),row.get("slug")))
