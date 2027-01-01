@@ -90,10 +90,49 @@ def validate_path_spec(spec):
     return spec
 
 
-def trimmed_segments(spec,size,start,end,offset=0,reverse=False):
+def _wave_points(points, amplitude, cycles, phase, closed):
+    """Bounded continuous transverse displacement of the authored polyline.
+
+    Blend vertex normals so adjacent segments meet at identical positions.
+    The phase is in turns and advances over physical source arc length.
+    """
+    if amplitude==0:
+        return points
+    if closed and not float(cycles).is_integer():
+        raise ValueError("Closed wavy paths require integer cycles")
+    points=points+[points[0]] if closed else points
+    deltas=[(b[0]-a[0],b[1]-a[1]) for a,b in zip(points,points[1:])]
+    lengths=[math.hypot(dx,dy) for dx,dy in deltas]
+    total=sum(lengths)
+    normals=[(-dy/length,dx/length) for (dx,dy),length in zip(deltas,lengths)]
+    def joint(a,b):
+        x,y=a[0]+b[0],a[1]+b[1]
+        length=math.hypot(x,y)
+        return (x/length,y/length) if length>1e-8 else b
+    vertices=[joint(normals[-1],normals[0]) if closed else normals[0]]
+    vertices.extend(joint(a,b) for a,b in zip(normals,normals[1:]))
+    vertices.append(vertices[0] if closed else normals[-1])
+    out=[]
+    position=0.
+    samples=max(32,math.ceil(cycles*16))
+    for i,(a,b,length) in enumerate(zip(points,points[1:],lengths)):
+        steps=max(1,math.ceil(samples*length/total))
+        for k in range(steps+int(i==len(lengths)-1 and not closed)):
+            t=k/steps
+            angle=math.tau*(cycles*(position+t*length)/total+phase)
+            nx=(1-t)*vertices[i][0]+t*vertices[i+1][0]
+            ny=(1-t)*vertices[i][1]+t*vertices[i+1][1]
+            shift=amplitude*math.sin(angle)
+            out.append((a[0]+(b[0]-a[0])*t+nx*shift,a[1]+(b[1]-a[1])*t+ny*shift))
+        position+=length
+    return out
+
+
+def trimmed_segments(spec,size,start,end,offset=0,reverse=False,*,wave=(0,3,0),arc_order=False):
     """Extract straight segments by physical pixel arc length, not vertex count."""
     validate_path_spec(spec)
     points=[(a*size[0],b*size[1]) for a,b in spec["points"]]
+    points=_wave_points(points,*wave,spec["closed"])
     if reverse:
         # A closed path keeps its authored starting point while reversing.
         points=[points[0],*reversed(points[1:])] if spec["closed"] else list(reversed(points))
@@ -126,24 +165,37 @@ def trimmed_segments(spec,size,start,end,offset=0,reverse=False):
             y=min(cursor+length,hi*total)
             if y>x:
                 def at(v):
+                    if v==cursor:
+                        return a
+                    if v==cursor+length:
+                        return b
                     f=(v-cursor)/length
                     return (a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f)
-                segments.append((at(x),at(y)))
+                segments.append((ranges.index((lo,hi)),(at(x),at(y))))
         cursor+=length
-    return segments
+    if arc_order:
+        segments.sort(key=lambda pair:pair[0])
+    return [segment for _,segment in segments]
 
 
-def stroke_coverage(x,y,segments,width):
+def stroke_coverage(x,y,segments,width,*,taper=(1,1),alpha=(1,1)):
     import numpy as np
     x,y=np.broadcast_arrays(x,y)
     if not segments or width<=0:
         return np.zeros(x.shape,dtype=np.float32)
     d=np.full(x.shape,np.inf,dtype=np.float32)
+    variable=taper!=(1,1) or alpha!=(1,1)
+    lengths=[math.hypot(b[0]-a[0],b[1]-a[1]) for a,b in segments]
+    total=sum(lengths)
+    coverage=np.zeros(x.shape,dtype=np.float32) if variable else None
+    cursor=0.
     # Cull segments outside this tile's footprint before distance arithmetic.
     pad=width/2+.5
     left,right=float(x.min())-pad,float(x.max())+pad
     top,bottom=float(y.min())-pad,float(y.max())+pad
-    for (ax,ay),(bx,by) in segments:
+    for ((ax,ay),(bx,by)),arc in zip(segments,lengths):
+        start=cursor
+        cursor+=arc
         if max(ax,bx)<left or min(ax,bx)>right or max(ay,by)<top or min(ay,by)>bottom:
             continue
         dx,dy=bx-ax,by-ay
@@ -151,5 +203,13 @@ def stroke_coverage(x,y,segments,width):
         if length<=1e-12:
             continue
         t=np.clip(((x-ax)*dx+(y-ay)*dy)/length,0,1)
-        d=np.minimum(d,np.hypot(x-ax-t*dx,y-ay-t*dy))
-    return np.clip(width/2+.5-d,0,1)
+        distance=np.hypot(x-ax-t*dx,y-ay-t*dy)
+        if variable:
+            position=(start+t*arc)/total
+            taper_at=np.where(position<=.5,taper[0]+2*position*(1-taper[0]),
+                              taper[1]+2*(1-position)*(1-taper[1]))
+            opacity=alpha[0]+position*(alpha[1]-alpha[0])
+            coverage=np.maximum(coverage,np.where(taper_at>0,np.clip(width/2*taper_at+.5-distance,0,1)*opacity,0))
+        else:
+            d=np.minimum(d,distance)
+    return coverage if variable else np.clip(width/2+.5-d,0,1)

@@ -3,6 +3,7 @@ from pathlib import Path
 from hashlib import sha256
 from ..io import parse_json
 from .filmora_catalog_assets import _within,_relative_file,MAX_DESCRIPTOR
+from .filmora_nested_beams import IDENTITIES as BEAM_IDENTITIES
 
 IDENTITIES = {
     "Bad_TVSignal": ("Data/BadTV.conf", "9B5EFE7A-C286-406e-A286-681142AC8B66"),
@@ -51,7 +52,7 @@ DEPTH_FILTER_IDENTITIES = {'Bilateral Filter': ('Data/Bilateral Filter.conf', '7
 
 def inspect_nested(folder,name):
     try:
-        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES)[name]
+        rel,guid=(IDENTITIES | CONTOUR_IDENTITIES | FIELD_IDENTITIES | DEPTH_FILTER_IDENTITIES | BEAM_IDENTITIES)[name]
         rel=Path(rel)
         path=_relative_file(_within(folder,rel.parent.as_posix()),rel.name,{".conf"})
         if not 0<path.stat().st_size<=MAX_DESCRIPTOR:
@@ -74,7 +75,10 @@ def inspect_nested(folder,name):
                    if name in DEPTH_FILTER_IDENTITIES else {}),
                 **({"comparison_scope":"native-local-flow-dog-reference",
                     "unverified_components":["vendor streamline integration","vendor iteration and radio units"]}
-                   if name=="FDOG" else {})}
+                   if name=="FDOG" else {}),
+                **({"comparison_scope":"native-explicit-beam-path-or-alpha-glow-reference",
+                    "unverified_components":["vendor geometry and shader units","vendor extrusion and temporal behaviour"]}
+                   if name in BEAM_IDENTITIES else {})}
     except (KeyError,OSError,ValueError,TypeError,AttributeError):
         return None
 
@@ -92,6 +96,9 @@ def nested_graph(row,progress,*,install_root,canvas,source_matte=False,visual_co
     def optic(style,**controls):
         add("optical",optic=style,**{"optic_"+k:v for k,v in controls.items()})
     d=recipe["observed_defaults"]
+    if name in BEAM_IDENTITIES:
+        from .filmora_nested_beams import beam_graph
+        return beam_graph(name,d,progress,canvas,visual_controls)
     if name in DEPTH_FILTER_IDENTITIES:
         from .filmora_nested_depth_filters import depth_filter_graph
         return depth_filter_graph(name,d,source_matte,visual_controls)
