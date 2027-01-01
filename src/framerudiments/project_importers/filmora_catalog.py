@@ -35,6 +35,7 @@ BUILTIN_GROUPS = {
     "mask-preset": "configs/MaskPreset/default",
     "default-effect-normal": "sysconfigs/default_effect/normal",
     "default-effect-advanced": "sysconfigs/default_effect/advanced",
+    "colour-curve": "sysconfigs/default_effect/advanced/CurveColor",
     "colour-lut-preset": "configs/ColorAnd3dLutPreset/default",
     "colour-lut-file": "configs/ColorAnd3dLutPreset/CubeLUTFiles",
 }
@@ -282,6 +283,11 @@ def _builtin_groups(app_root):
                 recipe=inspect_service(item,kind,record["name"])
                 if recipe is not None:
                     record["service_recipe"]=recipe
+            if kind=="colour-curve" and item.is_dir():
+                from .filmora_catalog_curves import inspect_curve
+                recipe=inspect_curve(item,record["name"])
+                if recipe is not None:
+                    record["curve_recipe"]=recipe
             if kind=="colour-lut-preset" and item.is_dir():
                 from .filmora_catalog_colour_presets import inspect_colour_preset
                 recipe=inspect_colour_preset(item,record["name"])
@@ -475,6 +481,12 @@ def annotate_native_comparisons(report):
         elif row.get("service_recipe"):
             row.update(native_status="requires-local-service-descriptor",native_kind="installed-service-graph",
                        wfp_binding="not-observed",output_parity="unverified")
+        elif row.get("curve_recipe"):
+            row.update(native_status="requires-local-curve-descriptor",native_kind="native-cross-property-hsl-curve",
+                       wfp_binding="registered-comparison",output_parity="unverified")
+        elif (row["kind"]=="default-effect-advanced" and row["name"]=="CurveColor"
+              or row["kind"]=="colour-curve" and row["name"] in ("main","internal","cc_yuv2rgb")):
+            row.update(native_status="inventory-container",native_kind="curve-infrastructure",wfp_binding="not-observed")
         elif row.get("colour_preset_recipe"):
             row.update(native_status="requires-local-colour-preset-descriptor",native_kind="colour-preset-graph",
                        wfp_binding="not-observed",output_parity="unverified")
@@ -556,7 +568,7 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
                           duration_seconds=None,start_beat=0,canvas=(1920,1080),audio_channels=2,bpm=None,visual_controls=None):
     """Generate a native EffectGraph, not a separate execution system."""
     candidates=[row for row in report.get("entries",[]) if row.get("key")==key]
-    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference","requires-local-visual-descriptor","requires-local-control-descriptor","requires-local-preset-descriptor","requires-mask-input","requires-local-nested-descriptor","requires-local-audio-transition-descriptor","requires-local-colour-preset-descriptor","requires-local-service-descriptor","requires-local-audio-visual-descriptor"):
+    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference","requires-local-visual-descriptor","requires-local-control-descriptor","requires-local-preset-descriptor","requires-mask-input","requires-local-nested-descriptor","requires-local-audio-transition-descriptor","requires-local-colour-preset-descriptor","requires-local-service-descriptor","requires-local-audio-visual-descriptor","requires-local-curve-descriptor"):
         raise ValueError("No asset-independent native catalogue comparison is registered")
     row=candidates[0]
     if type(progress) not in (int,float) or not 0<=progress<=1:
@@ -564,6 +576,9 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
     if row.get("native_status")=="requires-local-audio-visual-descriptor":
         from .filmora_catalog_audio_visuals import visual_plan
         return visual_plan(row,install_root=install_root,rate=sample_rate,channels=audio_channels,canvas=canvas,source_matte=source_matte)
+    if row.get("native_status")=="requires-local-curve-descriptor":
+        from .filmora_catalog_curves import curve_graph
+        return curve_graph(row,install_root=install_root,visual_controls=visual_controls)
     if row.get("native_status")=="requires-local-service-descriptor":
         from .filmora_catalog_services import service_graph
         return service_graph(row,install_root=install_root,source_matte=source_matte,canvas=canvas,rate=sample_rate,
