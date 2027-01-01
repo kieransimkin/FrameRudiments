@@ -4320,8 +4320,10 @@ def test_reactive_filmora_uses_pinned_programme_clock_not_source_hour(tmp_path):
     effect=_reactive_filmora_fixture(MOTION_ID,[("Sensitivity",3,.25)])
     with pytest.raises(ValueError):
         effect_candidate(effect,(32,32),profile=ASSET_PROFILE,assets=assets)
-    with pytest.raises(ValueError,match="StemLab recording"):
-        effect_candidate(effect,(32,32),profile=PROFILE)
+    native=effect_candidate(effect,(32,32),profile=PROFILE)["native"]
+    assert native["audio_drive"]["motion"]["kind"]=="audio-graph"
+    with pytest.raises(ValueError,match="both explicit local"):
+        effect_candidate(effect,(32,32),profile=PROFILE,assets={"effect-audio-source":source})
     stages=[effect_candidate(effect,(32,32),profile=PROFILE,assets=assets)["native"],
             effect_candidate(_reactive_filmora_fixture(COLOR_SHIFT_ID,[("sensitivity",3,.6)]),(32,32),profile=PROFILE,assets=assets)["native"],
             effect_candidate(_reactive_filmora_fixture(ZOOM_ID,[("sensitivity",3,.5)]),(32,32),profile=PROFILE,assets=assets)["native"]]
@@ -4378,6 +4380,40 @@ def test_reactive_import_requires_authored_programme_source(tmp_path):
     other=tmp_path/"wrong.wav"
     wav(other,1)
     assert "differs from authored programme" in adapter.compile(source,bindings(other),effects_profile=PROFILE).blockers[0]
+    # Default route uses the real graph, no externally prepared recording.
+    wav(media["sound"],16384)
+    native=adapter.compile(source,media,effects_profile=PROFILE)
+    assert not native.blockers,native.blockers
+    from framerudiments.project_importers.filmora_reactive_effects import PROGRAMME_PORT
+    assert native.audio_mix["effect_graph"]["visual_outputs"]==[PROGRAMME_PORT]
+    assert native.audio_mix["effect_graph"]["output"]=="audible"
+    out=tmp_path/"direct-graph"
+    publish(native,out)
+    project=Project.load(out/"project.json")
+    comp=Compositor(project,layer_cache=False)
+    try:
+        with comp.frame(0)[0]:
+            assert comp.frame_reports()["filmora-clip-0"]["sampled_clip_optics"][0]["optic_amount"]==0
+        with comp.frame(1)[0]:
+            amount=comp.frame_reports()["filmora-clip-0"]["sampled_clip_optics"][0]["optic_amount"]
+            assert amount==pytest.approx(.125,abs=.001)
+        from dataclasses import replace
+        from fractions import Fraction
+        from framerudiments.clip_optics import ClipOpticalStack
+        from framerudiments.video_clip import ClipClock
+        stack=ClipOpticalStack(native.project["layers"][0]["clip_optics"],(32,32),project)
+        nested=replace(comp.context(1),frame=0,timeline_time=Fraction(3600))
+        stages,_=stack.sample(ClipClock(10_000_000,0,800000,0,800000),0,nested)
+        assert stages[0]["optic_amount"]==amount
+        with wave.open(str(out/"audio-mix.wav"),"rb") as prepared:
+            assert prepared.readframes(3840)==(16384<<16).to_bytes(4,"little",signed=True)*3840
+        bad=native.project["layers"][0]["clip_optics"][0]["audio_drive"]["motion"]
+        bad["node"]="audible"
+        with pytest.raises(ValueError,match="unexposed audio output"):
+            ClipOpticalStack(native.project["layers"][0]["clip_optics"],(32,32),project)
+    finally:
+        comp.close()
+
 
 
 def test_reactive_filmora_static_effects_and_zero_mix(tmp_path):

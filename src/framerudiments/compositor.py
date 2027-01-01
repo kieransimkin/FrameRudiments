@@ -63,6 +63,7 @@ class FrameContext:
     smooth_source_beat: float | None = None
     timeline_time: Fraction | None = None
     timeline_side: str = "right"
+    programme_audio_time: str | None = None
 
 
 class TextBlock:
@@ -627,6 +628,7 @@ class Compositor:
             source_beat=p.clock.beat_at(source_seconds),
             smooth_beat=p.continuous_beat(frame, smooth=True) if smooth else None,
             smooth_source_beat=p.clock.smooth_beat_at(source_seconds) if smooth else None,
+            programme_audio_time=str(p.source_time_exact(frame)),
         )
 
     def _caption_draw(self, image, text, ctx):
