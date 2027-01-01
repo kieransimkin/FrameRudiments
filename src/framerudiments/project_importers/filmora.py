@@ -707,11 +707,15 @@ class FilmoraImporter:
                         continue
                 if kind == 2 and muted and omit_muted_audio:
                     try:
-                        audio_clock_candidate(clip,audio_retime_profile)
+                        from .filmora_audio_retime import muted_audio_clock_candidate
+                        clock_evidence=muted_audio_clock_candidate(clip,audio_retime_profile)
+                        if clock_evidence is not None and audio_profile.get("authored_effects"):
+                            raise ValueError("Muted short-end discrepancy requires neutral audio controls")
                     except (ValueError, TypeError, KeyError, OverflowError) as exc:
                         return blocked(f"Muted audio clock blocked: {exc}")
                     excluded_audio.append({"track_index": track_index, "clip_index": clip_index,
-                                           "source_uuid": source_id, "reason": "explicit-muted-neutral-audio-track"})
+                                           "source_uuid": source_id, "reason": "explicit-muted-neutral-audio-track",
+                                           **({"clock_evidence":clock_evidence} if clock_evidence is not None else {})})
                     continue
                 if source_id not in media:
                     return blocked("Explicit local media mapping required for every used source UUID")

@@ -930,7 +930,14 @@ ticks as rational strings. Unit compound parents can still trim retimed
 leaf intervals exactly before mixing.
 
 Non-neutral compound audio effects, unavailable source samples, and
-retimed source-tail silence remain blocked. Source layout/rate profiles
+retimed source-tail silence remain blocked. An explicitly omitted, validated
+neutral muted audio track may retain the observed two-key unit speed record
+with a shorter declared endpoint (up to 100 ms). The evidence preserves the
+raw clock and exact discrepancy and states that the unavailable source was
+not opened and no source-tail PCM was verified. This does not relax audible
+clip validation or infer silence padding. The actual Lost Girls missing
+muted stem has a 6.3333 ms discrepancy; its clock no longer blocks an
+otherwise explicit muted omission. Source layout/rate profiles
 are separate explicit requirements. Filmora pitch-preserving behaviour
 has not been validated; this is explicitly varispeed, not silent
 pitch-preserving inference. Real metadata gives 3 Lost Girls and 74

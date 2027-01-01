@@ -21,6 +21,56 @@ def audio_clock_candidate(clip,profile,*,pcm_tail_end=None):
     return {**result,"audio_profile":PROFILE,"pitch_policy":"varispeed-not-pitch-preserving"}
 
 
+def muted_audio_clock_candidate(clip,profile):
+    """Validate an omitted neutral audio occurrence without reading its media.
+
+    The narrowly observed unit clock can declare a shorter source end.
+    For a proven muted track this is only evidence, never source-tail
+    padding or a claim about missing PCM. Audible clips stay strict.
+    """
+    try:
+        audio_clock_candidate(clip,profile)
+        return None
+    except ValueError:
+        if speed_kind(clip)!="explicit_unit_candidate":
+            raise
+        from ..video_clip import ClipClock,media_offset_rational
+        from ..io import parse_json
+        from .filmora_basic import _digest
+        import re
+        speed=clip["speed"]
+        if set(speed)!={"offset","offsetEnd","reverse","speedParam"}:
+            raise
+        curve=parse_json(speed["speedParam"])
+        if (set(curve)!={"Version","ParameterType","keyframeSets","MD5","_totalTime"}
+                or type(curve["Version"]) is not int or type(curve["ParameterType"]) is not int
+                or not isinstance(curve["MD5"],str) or not re.fullmatch(r"[0-9a-fA-F]{32}",curve["MD5"])):
+            raise
+        keys=curve["keyframeSets"]
+        if (len(keys)!=2 or any(set(k)!={"_time","_value","Interpolation"} for k in keys)
+                or any(type(k["Interpolation"]) is not int or type(k["_value"]) not in (int,float) for k in keys)):
+            raise
+        if any(type(x) not in (int,float) for x in (speed["offset"],speed["offsetEnd"],curve["_totalTime"],keys[1]["_time"])):
+            raise
+        clock=ClipClock(TICKS,*(clip[k] for k in ("tlBegin","tlEnd","inPoint","outPoint")))
+        begin=media_offset_rational(speed["offset"],"offset")
+        end=media_offset_rational(speed["offsetEnd"],"offsetEnd")
+        total=media_offset_rational(curve["_totalTime"],"speed total")
+        last=media_offset_rational(keys[1]["_time"],"speed terminal time")
+        difference=clock.source_end-end
+        if (last!=total or abs(total-clock.source_end)>Fraction(1,TICKS)
+                or abs(begin-clock.source_begin)>Fraction(1,TICKS)
+                or not clock.source_begin<end<clock.source_end
+                or not Fraction(1,TICKS)<difference<=Fraction(1,10)):
+            raise
+        return {"policy":"muted-unit-short-end-discrepancy-no-source-verification",
+                "payload_sha256":_digest(speed),
+                "timeline_ticks":[clock.timeline_start,clock.timeline_end],
+                "raw_source_ticks":[clock.source_in,clock.source_out],
+                "declared_source_end_seconds":str(end),"end_discrepancy_seconds":str(difference),
+                "source_opened":False,"source_tail_verified":False}
+
+
 def grid_position(ticks,rate,profile):
     # Fractional ticks occur only when mapping a validated affine compound.
     # Preserve exact world time until the one explicit sample-grid decision.
