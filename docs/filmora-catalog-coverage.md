@@ -533,3 +533,16 @@ and 2), fade2 and audio_dealiasing are identity-checked and labelled
 reference-required rather than counted as native coverage. Their
 metadata contains insufficient render semantics or media to reproduce
 their behavior; actual controlled Filmora reference renders are needed.
+
+### Nested colour plugin components
+
+AdjustColor and AdjustColorV2 are separately inventoried as component
+containers; each exact local descriptor receives its own comparison row.
+Eleven components use the existing SDR colour and fixed named hue bands,
+native vignette/clarity and digest-pinned LUT graphs. Only declared numeric
+controls with native meaning can be supplied. Unmapped flags, alternate
+hue interval boundaries, custom colour selectors, skin protection,
+contrast pivot, white-balance slope/bias and unknown clarity kernel factors
+are retained in the audit but rejected as overrides. The native graphs
+are component comparisons, not a reconstruction of vendor processing order,
+flag semantics or proprietary kernels.
