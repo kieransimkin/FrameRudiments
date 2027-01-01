@@ -559,8 +559,8 @@ class FilmoraImporter:
             return blocked("Unknown explicit audio retime or sample grid profile")
         inv["audio_retime_profile_candidate"]=audio_retime_profile
         inv["audio_grid_profile_candidate"]=audio_grid_profile
-        from .filmora_audio_effects import PROFILE as AUDIO_EFFECTS_PROFILE, native_effect_graph
-        if audio_effects_profile not in (None,AUDIO_EFFECTS_PROFILE):
+        from .filmora_audio_effects import PROFILES as AUDIO_EFFECTS_PROFILES, native_effect_graph
+        if audio_effects_profile not in (None,*AUDIO_EFFECTS_PROFILES):
             return blocked("Unknown explicit audio effects profile")
         inv["audio_effects_profile_candidate"]=audio_effects_profile
         from .filmora_audio_layout import PROFILE as AUDIO_LAYOUT_PROFILE, RATE_PROFILE, source_layout

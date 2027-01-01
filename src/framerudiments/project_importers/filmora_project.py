@@ -18,7 +18,7 @@ TIMELINE_PROFILE = TIMELINE_BASE | {"aspectRatioX", "aspectRatioY", "audioBusInf
                                    "resolutionWidth", "sampleRate", "userData"}
 TRACK_BASE = {"trackType", "trackTag", "clipList"}
 AUDIO_METADATA_FIELDS = {"placeholder", "placeholderStatus", "denoiseV3Strength", "audio_cloud_algorithm",
-                         "audioDuckingframe", "volumeKeyframe", "userData", "speed"}
+                         "audioDuckingframe", "volumeKeyframe", "userData", "speed", "preTransition", "postTransition"}
 AUDIO_EFFECTS = ("clip_volume", "change_channel", "volume", "ducking", "fade", "equalizer")
 
 
@@ -207,8 +207,9 @@ def neutral_audio_effects(effects, *, authored=False):
 
 
 def audio_defaults_candidate(clip, timeline_id, *, effects_profile=None):
-    from .filmora_audio_effects import PROFILE
-    if effects_profile not in (None,PROFILE):
+    from .filmora_audio_effects import PROFILE, PROFILES
+    from .filmora_audio_transitions import audio_edge_stages
+    if effects_profile not in (None,*PROFILES):
         raise ValueError("Unknown explicit audio effects profile")
     chains = clip.get("effectChainList", [])
     stages=[]
@@ -218,7 +219,7 @@ def audio_defaults_candidate(clip, timeline_id, *, effects_profile=None):
                 or [ch["name"] for ch in chains] != ["Basic", "BasicFollow", "Effect", "_wes_hold_effectchain_"]
                 or any(chains[i]["effectList"] != [] for i in (0, 2, 3))):
             raise ValueError("Unknown or active audio effect chains")
-        stages=neutral_audio_effects(chains[1]["effectList"],authored=effects_profile==PROFILE)
+        stages=neutral_audio_effects(chains[1]["effectList"],authored=effects_profile in PROFILES)
     expected = {"placeholder": False, "placeholderStatus": 0, "denoiseV3Strength": 50.0,
                 "audio_cloud_algorithm": {"info": [{"type": "audio"}], "version": 1}}
     for k, v in expected.items():
@@ -239,7 +240,8 @@ def audio_defaults_candidate(clip, timeline_id, *, effects_profile=None):
                     or data[103] != (4).to_bytes(4, "little") or not _int(timeline_id, 0, 2**32 - 1)
                     or data[6] != timeline_id.to_bytes(4, "little")):
                 raise ValueError("Audio clip userdata differs from observed metadata")
-    return {"profile": PROFILE if stages else "observed-neutral-audio-default-candidate" if chains else "no-audio-effect-chain",
+    stages.extend(audio_edge_stages(clip,effects_profile))
+    return {"profile": (effects_profile or PROFILE) if stages else "observed-neutral-audio-default-candidate" if chains else "no-audio-effect-chain",
             **({"authored_effects":stages,"output_parity":"unverified"} if stages else {}),
             "effects_sha256": _digest(chains),
             "metadata_sha256": _digest({k: clip[k] for k in AUDIO_METADATA_FIELDS if k in clip and k != "speed"})}

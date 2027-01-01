@@ -4,7 +4,10 @@ from fractions import Fraction
 from ..audio_effect_graph import SCHEMA
 from ..keyframes import exact_rational
 
+from .filmora_audio_transitions import EDGE_PROFILE
+
 PROFILE = "observed-volume-fade-v1"
+PROFILES=(PROFILE,EDGE_PROFILE)
 
 
 def authored_stage(name, params):
@@ -48,7 +51,16 @@ def native_effect_graph(stages, rate, length):
             db=controls["VolumeGain"]
             add("gain_db",gain_db=db)
             evidence.append({"parameter":"VolumeGain","db":db,"policy":"linear-amplitude-from-db-not-mute"})
-        else:
+        elif stage["effect"]=="transition-fade":
+            a,b=controls["timeline_ticks"]
+            pre=controls["field"]=="preTransition"
+            add("gain",animation={"clock":"timeline","keys":[
+                {"time":str(Fraction(a,10_000_000)),"value":0 if pre else 1},
+                {"time":str(Fraction(b,10_000_000)),"value":1 if pre else 0}]})
+            evidence.append({"parameter":"audioTransition","field":controls["field"],"timeline_ticks":[a,b],
+                "exact_samples":[str(Fraction(t*rate,10_000_000)) for t in (a,b)],
+                "payload_sha256":controls["payload_sha256"],"policy":"linear-exact-timeline-half-open"})
+        elif stage["effect"]=="fade":
             for param in ("FadeInTime","FadeOutTime"):
                 if param not in controls:
                     continue
@@ -64,4 +76,6 @@ def native_effect_graph(stages, rate, length):
                                                                    for t,v in points]})
                 evidence.append({"parameter":param,"seconds":str(duration),"samples":n,
                                  "error_samples":str(Fraction(n)-samples),"policy":"linear-sample-endpoint"})
+        else:
+            raise ValueError("Unknown native audio effect stage")
     return ({"schema":SCHEMA,"nodes":nodes,"output":previous} if nodes else None),evidence

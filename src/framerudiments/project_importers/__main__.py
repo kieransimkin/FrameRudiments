@@ -68,9 +68,9 @@ def main(argv=None):
             cmd.add_argument("--nested-track-order",choices=("file-forward","file-reverse"))
             cmd.add_argument("--audio-retime-profile",choices=(AUDIO_RETIME_PROFILE,),help="Explicit PCM varispeed, not pitch-preserving")
             cmd.add_argument("--audio-grid-profile",choices=(GRID_PROFILE,),help="Explicit nearest sample boundary placement")
-            from .filmora_audio_effects import PROFILE as AUDIO_EFFECTS_PROFILE
-            cmd.add_argument("--audio-effects-profile",choices=(AUDIO_EFFECTS_PROFILE,),
-                             help="Explicit observed root audio volume and fade candidate")
+            from .filmora_audio_effects import PROFILES as AUDIO_EFFECTS_PROFILES
+            cmd.add_argument("--audio-effects-profile",choices=AUDIO_EFFECTS_PROFILES,
+                             help="Explicit root audio volume, fade and edge transition comparison candidates")
             from .filmora_audio_layout import PROFILE as AUDIO_LAYOUT_PROFILE, RATE_PROFILE
             cmd.add_argument("--audio-layout-profile",choices=(AUDIO_LAYOUT_PROFILE,),
                              help="Explicit observed mono duplication and float32 quantization candidate")
