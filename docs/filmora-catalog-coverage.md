@@ -306,3 +306,18 @@ unobserved transfer function. All graphs use the native sample clock;
 with a known tempo). Explicit seconds remain available. The native audio
 mixer and original graph execution handle PCM and channel alignment. The
 ambiguous audio_dealiasing descriptor remains unmapped.
+
+### Installed colour-adjustment presets
+
+The 29 installed ColorAnd3dLutPreset/default entries contain actual numerical
+colour adjustment controls, not independent cube files. The catalogue now
+fingerprints their version-specific configuration and reuses the existing
+Filmora SDR slider and selective HSL mapping at full native correction
+strength. Positive and negative vignettes are ordered native optical nodes;
+the observed vignette exposure is represented by a separate native exposure
+adjustment. The fixed Filmora hue bounds and neutral auto-colour controls
+are checked explicitly, not mistaken for a newly generated LUT. Unknown
+controls, changed feature flags, nonempty LUT paths, altered hue bounds or
+unobserved vignette roundness are rejected instead of being dropped.
+The resulting native adjustment and vignette transfer functions remain
+comparison approximations until measured against Filmora exports.
