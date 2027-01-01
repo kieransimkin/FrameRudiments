@@ -77,3 +77,31 @@ def beam_graph(name,d,progress,canvas,controls):
     graph={"nodes":nodes,"output":out}
     EffectGraph(graph)
     return graph
+
+
+def random_contour_graph(d,progress,controls):
+    """Reference random colour along a real source-alpha contour."""
+    controls={} if controls is None else controls
+    if not isinstance(controls,dict) or set(controls)-{"palette","colour_cell_px","seed"} or not {"palette","colour_cell_px"}<=controls.keys():
+        raise ValueError("Explicit palette and colour_cell_px required for random contour")
+    if d["randomColor"]!=1 or d["relativeVideoPath"] or d["isMutiHuman"]!=0 or d["uShowCoreLine"]!=0:
+        raise ValueError("Unverified installed random contour mode")
+    palette=controls["palette"]
+    if not isinstance(palette,list) or not 2<=len(palette)<=8 or any(
+            not isinstance(c,str) or len(ImageColor.getrgb(c))!=3 for c in palette):
+        raise ValueError("Explicit random contour palette needs 2..8 opaque colors")
+    cell=number(controls["colour_cell_px"],"colour cell pixels",minimum=2,maximum=512)
+    seed=controls.get("seed",0)
+    radius=number(d["uRadius"],"contour radius",minimum=0,maximum=64)
+    blur=number(d["uEclosion"],"contour falloff",minimum=0,maximum=100)/5
+    strength=number(d["uAlphaEndNode"],"contour strength",minimum=0,maximum=1)
+    graph={"nodes":[{"id":"a","type":"source"},
+        {"id":"halo","type":"layer_style","inputs":["a"],"style_type":"outer_glow","style_output":"effect",
+         "style_color":"white","style_spread":radius,"style_blur":blur,"style_strength":strength},
+        {"id":"colour","type":"procedural_field","inputs":["halo"],"field_type":"fbm","field_output":"color",
+         "field_alpha_source":"current","field_scale":[cell,cell],"field_seed":seed,
+         "field_offset":[0,cell*progress],"field_octaves":3,
+         "field_palette":[{"id":f"colour-{i}","position":i/(len(palette)-1),"color":c} for i,c in enumerate(palette)]},
+        {"id":"result","type":"composite","inputs":["colour","a"],"mode":"over"}],"output":"result"}
+    EffectGraph(graph)
+    return graph

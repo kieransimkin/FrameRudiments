@@ -19,3 +19,21 @@ Unimplemented vendor-specific distortion, vector-path reconstruction, shader
 temporal path animation and random-colour behavior remain unverified. The
 random-colour-only FireRandom entry is not counted. These are partial native
 comparisons, not Filmora render parity or WFP binding.
+
+## Astral and randomized fire contour
+
+Astral binds the observed density, size, and alpha percentages to the
+existing native sparkle optic. Density independently selects a stable
+prefix of the same seeded star positions (120 at full native density);
+zero density is exact bypass and original alpha is preserved. Default
+sparkle behavior is unchanged. This is a native reference, not claimed
+vendor particle-motion/size calibration.
+
+Beam Saber FireRandom uses the existing source-alpha outer glow, then
+colors its actual coverage with a seeded native FBM palette field. An
+explicit 2–8 color palette and native cell size are required, rather
+than assuming vendor palette/distribution or temporal segment units.
+The field translates with preview progress and uses the existing
+procedural field controls; it is seek-deterministic. The source remains
+above the halo. The installed relative video path must be empty;
+unmapped alternate random/core/multiple-subject modes are rejected.
