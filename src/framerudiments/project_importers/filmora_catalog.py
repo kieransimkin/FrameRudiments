@@ -390,6 +390,15 @@ def _resource_rows(profile_root):
                         if recipe is not None:
                             row["asset_recipe"]={**recipe,"data_directory":relative}
                             break
+                if data:
+                    from .filmora_downloaded_controls import IDENTITIES,inspect_downloaded_control
+                    identity=(typ,rid,slug)
+                    if identity in IDENTITIES:
+                        for relative in ("Data","All/Data"):
+                            recipe=inspect_downloaded_control(pkg/relative,identity)
+                            if recipe is not None:
+                                row["download_control_recipe"]={**recipe,"data_directory":relative}
+                                break
                 if typ==28 and data:
                     from .filmora_catalog_motion import inspect_motion_recipe
                     for relative in ("Data","All/Data"):
@@ -475,6 +484,9 @@ def annotate_native_comparisons(report):
               and identity in SHADER_MOTION_COMPARISONS):
             row.update(native_status="native-comparison",native_kind="shader-motion-optical",
                        native_style=SHADER_MOTION_COMPARISONS[identity],wfp_binding="not-observed",output_parity="unverified")
+        elif row.get("download_control_recipe"):
+            row.update(native_status="requires-local-download-control-descriptor",native_kind="downloaded-control-graph",
+                       wfp_binding="not-observed",output_parity="unverified")
         elif row.get("audio_visual_recipe"):
             row.update(native_status="requires-local-audio-visual-descriptor",native_kind="audio-graph-band-visual",
                        wfp_binding="not-observed",output_parity="unverified")
@@ -570,11 +582,14 @@ def catalog_preview_graph(report,key,progress=.5,*,profile_root=None,install_roo
                           duration_seconds=None,start_beat=0,canvas=(1920,1080),audio_channels=2,bpm=None,visual_controls=None):
     """Generate a native EffectGraph, not a separate execution system."""
     candidates=[row for row in report.get("entries",[]) if row.get("key")==key]
-    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference","requires-local-visual-descriptor","requires-local-control-descriptor","requires-local-preset-descriptor","requires-mask-input","requires-local-nested-descriptor","requires-local-audio-transition-descriptor","requires-local-colour-preset-descriptor","requires-local-service-descriptor","requires-local-audio-visual-descriptor","requires-local-curve-descriptor"):
+    if len(candidates)!=1 or candidates[0].get("native_status") not in ("native-comparison","requires-local-asset-validation","requires-source-matte","requires-programme-audio","requires-local-motion-descriptor","requires-local-animation-reference","requires-local-visual-descriptor","requires-local-control-descriptor","requires-local-preset-descriptor","requires-mask-input","requires-local-nested-descriptor","requires-local-audio-transition-descriptor","requires-local-colour-preset-descriptor","requires-local-service-descriptor","requires-local-audio-visual-descriptor","requires-local-curve-descriptor","requires-local-download-control-descriptor"):
         raise ValueError("No asset-independent native catalogue comparison is registered")
     row=candidates[0]
     if type(progress) not in (int,float) or not 0<=progress<=1:
         raise ValueError("Native catalogue preview progress must be in [0,1]")
+    if row.get("native_status")=="requires-local-download-control-descriptor":
+        from .filmora_downloaded_controls import downloaded_control_graph
+        return downloaded_control_graph(row,profile_root,visual_controls)
     if row.get("native_status")=="requires-local-audio-visual-descriptor":
         from .filmora_catalog_audio_visuals import visual_plan
         return visual_plan(row,install_root=install_root,rate=sample_rate,channels=audio_channels,canvas=canvas,source_matte=source_matte,visual_controls=visual_controls)
