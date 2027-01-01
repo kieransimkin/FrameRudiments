@@ -147,7 +147,7 @@ MODES = {
     "clone_fan": "amount size",
 }
 JOINS = optical_studio.JOINS | set(
-    "dip_black soft_dissolve rise_dissolve blur_dissolve signal_crack dispersion shockwave glass_pan petal star_iris exposure_zoom colour_burn colour_cool warp_mix parallax_left energy_burst".split()
+    "dip_black soft_dissolve rise_dissolve blur_dissolve signal_crack sfx_rgb_glitch dispersion shockwave glass_pan petal star_iris exposure_zoom colour_burn colour_cool warp_mix parallax_left energy_burst".split()
 )
 
 
@@ -636,6 +636,11 @@ def join(left, right, style, p):
 
         left, right = move(left, p), move(right, p - 1)
     out = Image.blend(left.convert("RGBa"), right.convert("RGBa"), p).convert("RGBA")
+    if style=="sfx_rgb_glitch":
+        # The local preview shows a short offset RGB separation around the
+        # cut. This is an original native comparison, not the vendor shader.
+        displacement=.045*s*(.65+.35*math.cos(6*math.pi*p)**2)
+        return effect(out,"channel_offset",red_offset=displacement,green_offset=0,blue_offset=-displacement)
     if style in ("colour_burn", "colour_cool", "exposure_zoom"):
         tint = {"colour_burn": "orange", "colour_cool": "cyan", "exposure_zoom": "white"}[style]
         colour = Image.new("RGBA", out.size, tint)

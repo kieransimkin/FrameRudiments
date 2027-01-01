@@ -166,6 +166,11 @@ VLOG_MASK_GEOMETRY=(1920,1080,50,25)
 VLOG_MASK_RESOURCE=_resource(119113,"My_Daily_Vlog_Vol2_Pack_Transition_02",sale=0,source=1,rate=-1)
 VLOG_MASK_MARKER=b"{BA50249B-AFD3-4bcf-922A-9BC8FFCB480D}"
 VLOG_MASK_DISPLAY="My Daily Vlog Vol2 Pack Transition 02_L0"
+SFX_GLITCH_ID="3EFA3A80-BA33-4078-B112-C3788B4B86BD"
+SFX_GLITCH_SHA256="953329b39b4349562201f20a71df8d172e345f855b4cf5cf6a36b2b24ba00baa"
+SFX_GLITCH_RESOURCE={**_resource(34783374,"Glitch_SFX_02",sale=1,source=5,rate=-1),"res_type":98}
+SFX_GLITCH_MARKER=b"{23C00CB1-3DBB-4572-9A35-7721C5418CBF}"
+SFX_GLITCH_DISPLAY="SFX Trans Glitch 02"
 DATA_SIGNAL_ID="61431FEB-3C24-4B8A-AEA9-08C424312E3F"
 DATA_SIGNAL_AUX_SHA256="ec08a6bc3ef72b60a8710eac2bfac282d95bdce4d35f38839fe3e19f553479f0"
 
@@ -209,7 +214,7 @@ def _signal_style(q,direction):
 
 
 def _is_optical(q):
-    return isinstance(q,dict) and (q.get("id") in OPTICAL_RESOURCES.keys()|DMITRI_OPTICAL_RESOURCES.keys()|{DATA_SIGNAL_ID,VLOG_MASK_ID}
+    return isinstance(q,dict) and (q.get("id") in OPTICAL_RESOURCES.keys()|DMITRI_OPTICAL_RESOURCES.keys()|{DATA_SIGNAL_ID,VLOG_MASK_ID,SFX_GLITCH_ID}
                                    or q.get("id")=="" and "timeline_json_" in q)
 
 
@@ -260,11 +265,45 @@ def _transition_candidate_core(clip,profile,ticks_per_second):
             "comparison":f"native-{style}-hold-inward-trim-endpoints","output_parity":"unverified"}
 
 
+def _glitch_sound(q,direction,assets):
+    from pathlib import Path
+    from . import pin
+    from .filmora_audio_effects import authored_stage
+    from ..audio_decode import verify_decoded_audio
+    if direction!=2 or "paramList" not in q:
+        raise ValueError("Unmapped Glitch SFX edge or gain")
+    stage=authored_stage("volume",q["paramList"])
+    if not -100<=Fraction(stage["controls"]["VolumeGain"])<=20:
+        raise ValueError("Glitch SFX gain outside declared range")
+    validate_transition_resource({k:v for k,v in q.items() if k!="paramList"},direction,SFX_GLITCH_ID,
+                                 SFX_GLITCH_DISPLAY,SFX_GLITCH_RESOURCE,{SFX_GLITCH_MARKER})
+    source_key=f"transition-audio:{SFX_GLITCH_ID}"
+    decode_key=f"transition-audio-decode:{SFX_GLITCH_ID}"
+    if not isinstance(assets,dict) or not {source_key,decode_key}<=set(assets):
+        raise ValueError("Glitch SFX requires explicit local original audio and selected-stream decode receipt")
+    try:
+        original=pin(assets[source_key])
+        if original["sha256"]!=SFX_GLITCH_SHA256:
+            raise ValueError("Glitch SFX original fingerprint differs from installed resource")
+        receipt_ref=pin(assets[decode_key])
+        ref,_,decoded,receipt=verify_decoded_audio(receipt_ref,Path(assets[decode_key]).resolve().parent,original=original)
+    except OSError as exc:
+        raise ValueError("Glitch SFX local audio binding unavailable") from exc
+    if (receipt["stream"]["index"]!=0 or receipt["stream"]["codec_name"]!="mp3"
+            or receipt["decoded"]["sample_rate"]!=44100 or receipt["decoded"]["channels"]!=2):
+        raise ValueError("Glitch SFX decoded stream identity differs")
+    return {"original":original,"decoded":decoded,"decode_receipt":ref,
+            "source_rate":receipt["decoded"]["sample_rate"],"source_samples":receipt["decoded"]["sample_count"],
+            "gain_stage":stage,"policy":"fit-full-installed-audio-to-transition-varispeed-native-comparison",
+            "output_parity":"unverified"}
+
+
 def transition_candidate(clip,profile,ticks_per_second,*,assets=None):
     if profile!=OPTICAL_PROFILE:
         return _transition_candidate_core(clip,profile,ticks_per_second)
     rest=clip.copy()
     edges=[]
+    sounds=[]
     for field in ("preTransition","postTransition"):
         q=rest.get(field)
         if not _is_optical(q):
@@ -275,7 +314,11 @@ def transition_candidate(clip,profile,ticks_per_second,*,assets=None):
             continue  # centered optical resource is validated in the core
         pre=field=="preTransition"
         mask_fields={}
-        if q.get("id")==VLOG_MASK_ID:
+        sound=None
+        if q.get("id")==SFX_GLITCH_ID:
+            sound=_glitch_sound(q,1 if pre else 2,assets)
+            style="sfx_rgb_glitch"
+        elif q.get("id")==VLOG_MASK_ID:
             from . import pin
             from ..pinned_overlay import validated_single
             direction=1 if pre else 2
@@ -303,6 +346,8 @@ def transition_candidate(clip,profile,ticks_per_second,*,assets=None):
                 or (a!=clip["tlBegin"] if pre else b!=clip["tlEnd"])):
             raise ValueError("Unmapped optical edge transition bounds")
         edges.append({"field":field,"style":style,"begin_ticks":a,"end_ticks":b,"payload_sha256":_digest(q),**mask_fields})
+        if sound is not None:
+            sounds.append({**sound,"begin_ticks":a,"end_ticks":b,"payload_sha256":_digest(q)})
         rest.pop(field)
     core=_transition_candidate_core(rest,profile,ticks_per_second)
     if not edges:
@@ -323,7 +368,8 @@ def transition_candidate(clip,profile,ticks_per_second,*,assets=None):
     windows.sort()
     if any(a[1]>b[0] for a,b in zip(windows,windows[1:])):
         raise ValueError("Source transition windows overlap")
-    return {**result,"optical_edges":edges,"edge_comparison":"native-optical-transition-to-transparent-backdrop"}
+    return {**result,"optical_edges":edges,"edge_comparison":"native-optical-transition-to-transparent-backdrop",
+            **({"transition_audio":sounds} if sounds else {})}
 
 
 def group_centered_dissolves(rows,candidates,canvas,ticks):
