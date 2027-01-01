@@ -26,7 +26,7 @@ from .fractals import (
 from .orbit_traps import TRAP_DEFAULTS, TRAP_ENUMS, TRAP_RANGES, configured_trap, orbit_step_cost
 from .fractal_camera import (
     camera_zoom_bounds, CAMERA_CLOCKS, CAMERA_DEFAULTS, CAMERA_EASINGS, CAMERA_MODES, CAMERA_PAN_PATHS, CAMERA_RANGES,
-    MAX_CAMERA_KEYS, CameraTimeline, camera_coordinates, camera_enabled,
+    MAX_CAMERA_KEYS, DEFAULT_CAMERA_EASING, CameraTimeline, camera_coordinates, camera_enabled,
 )
 from .planar_maps import (
     ADVANCED_PLANAR_FAMILIES, MAGNET_FAMILIES, PHOENIX_FAMILIES, SPIDER_FAMILIES, MAGNET_COLORS,
@@ -587,6 +587,7 @@ def field_capabilities(config=None, *, input_count=None):
         result['fractal_camera'] = {
             'timeline': 'field_camera_timeline', 'clocks': list(CAMERA_CLOCKS), 'modes': list(CAMERA_MODES),
             'easings': list(CAMERA_EASINGS), 'pan_paths': list(CAMERA_PAN_PATHS),
+            'default_easing': DEFAULT_CAMERA_EASING, 'default_pan_path': 'linear',
             'max_keys': MAX_CAMERA_KEYS, 'zoom_interpolation': 'geometric',
             'zoom_range': list(CAMERA_RANGES['field_camera_zoom']),
             'viewport': 'projected volume' if family in VOLUME_FRACTALS else 'formula plane',

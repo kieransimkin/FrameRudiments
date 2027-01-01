@@ -44,3 +44,43 @@ class SmoothBeatPhase:
         return hermite(self.beats[index], self.beats[index + 1],
                        width * self.slopes[index], width * self.slopes[index + 1],
                        (seconds - self.times[index]) / width)
+
+
+def smootherstep(t):
+    """Quintic time ease, with zero velocity and acceleration at both ends."""
+    t = min(1.0, max(0.0, t))
+    return t*t*t*(10+t*(-15+6*t))
+
+
+def c2_monotone_slopes(times, values, active):
+    """Limit a monotone spline's key velocities for quintic Bezier hulls.
+
+    Zero acceleration at each key, zero velocity at endpoints/explicit joins.
+    Each active velocity is at most 1.25 of each adjacent secant, making all
+    six control values ordered and preventing interpolation overshoot.
+    """
+    slopes = monotone_slopes(times, values)
+    out = []
+    for i, (slope, keep) in enumerate(zip(slopes, active)):
+        if not keep or i == 0 or i == len(times)-1:
+            out.append(0.)
+            continue
+        a = (values[i]-values[i-1])/(times[i]-times[i-1])
+        b = (values[i+1]-values[i])/(times[i+1]-times[i])
+        cap = 1.25*min(abs(a), abs(b))
+        out.append(max(-cap, min(cap, slope)))
+    return tuple(out)
+
+
+def quintic_hermite(a, b, da, db, t):
+    """C2 quintic with given endpoint slopes and zero endpoint acceleration."""
+    if t <= 0:
+        return a
+    if t >= 1:
+        return b
+    # de Casteljau evaluates the bounded Bezier hull without extrapolating.
+    # The first/last two control differences are equal (zero acceleration).
+    controls = [a, a+da/5, a+2*da/5, b-2*db/5, b-db/5, b]
+    while len(controls) > 1:
+        controls = [(1-t)*x+t*y for x,y in zip(controls,controls[1:])]
+    return controls[0]
