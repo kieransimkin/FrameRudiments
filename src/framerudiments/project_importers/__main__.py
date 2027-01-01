@@ -82,6 +82,8 @@ def main(argv=None):
             from .filmora_interpolation import PROFILES as INTERPOLATION_PROFILES
             cmd.add_argument("--frame-interpolation-profile",choices=INTERPOLATION_PROFILES,
                              help="Explicit unverified Filmora token-3 source interpolation comparison")
+            from .filmora_cutout import PROFILE as CUTOUT_PROFILE
+            cmd.add_argument("--cutout-profile",choices=(CUTOUT_PROFILE,),help="Explicit static matte and neon glow comparison")
             from .filmora_transitions import PROFILES as TRANSITION_PROFILES
             cmd.add_argument("--transition-profile",choices=TRANSITION_PROFILES,help="Explicit unverified standard edge or centered dissolve comparison")
             cmd.add_argument("--adjustment-profile",choices=(ADJUSTMENT_PROFILE,),help="Explicit type-8 backdrop optical candidate")
@@ -212,7 +214,7 @@ def main(argv=None):
                 if (args.visual_track_order is not None or args.still_fit is not None or args.numeric_zero_normal
                         or args.audio_tail_silence or args.omit_muted_audio or args.transform_profile is not None
                         or args.chroma_profile is not None or args.color_profile is not None
-                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None or args.frame_grid_reference is not None or args.nested_profile is not None or args.nested_track_order is not None or args.compound_background_profile is not None or args.subtitle_style_map is not None or args.adjustment_profile is not None or args.retime_profile is not None or args.audio_retime_profile is not None or args.audio_grid_profile is not None or args.audio_effects_profile is not None or args.audio_layout_profile is not None or args.audio_stream_map is not None or args.audio_rate_profile is not None or args.frame_interpolation_profile is not None or args.transition_profile is not None):
+                        or args.tone_curve_profile is not None or args.hue_curve_profile is not None or args.sharpen_profile is not None or args.wheel_profile is not None or args.hdr_profile is not None or args.effects_profile is not None or args.frame_grid_reference is not None or args.nested_profile is not None or args.nested_track_order is not None or args.compound_background_profile is not None or args.subtitle_style_map is not None or args.adjustment_profile is not None or args.retime_profile is not None or args.audio_retime_profile is not None or args.audio_grid_profile is not None or args.audio_effects_profile is not None or args.audio_layout_profile is not None or args.audio_stream_map is not None or args.audio_rate_profile is not None or args.frame_interpolation_profile is not None or args.transition_profile is not None or args.cutout_profile is not None):
                     if adapter.name != "filmora":
                         raise ValueError("This adapter does not support explicit Filmora fit or track order")
                     if args.nested_profile is not None:
@@ -233,6 +235,8 @@ def main(argv=None):
                         options["audio_stream_map"]=args.audio_stream_map
                     if args.audio_rate_profile is not None:
                         options["audio_rate_profile"]=args.audio_rate_profile
+                    if args.cutout_profile is not None:
+                        options["cutout_profile"]=args.cutout_profile
                     if args.transition_profile is not None:
                         options["transition_profile"]=args.transition_profile
                     if args.frame_interpolation_profile is not None:

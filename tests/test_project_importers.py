@@ -4299,6 +4299,81 @@ def synthetic_ivos_mask(identifier,*,flag=0,w=2,h=2,stride=4):
             +struct.pack("<7I",0,0,flag,w,h,stride,len(payload))+payload+struct.pack("<5I",1,0,0,0,0))
 
 
+def test_native_source_matte_graph_in_still_and_input_ledger(tmp_path):
+    from hashlib import sha256
+    from framerudiments.project_importers import pin
+    from framerudiments.project import Project
+    from framerudiments.compositor import Compositor
+    original,media=fixture(tmp_path)
+    alpha=tmp_path/"coverage.png"
+    with Image.new("L",(32,32),0) as matte:
+        matte.paste(128,(16,0,32,32))
+        pixels=matte.tobytes()
+        matte.save(alpha)
+    plan=importer_for(original).compile(original,media)
+    clip=plan.project["layers"][0]
+    clip["source_matte"]={"asset":pin(alpha),"encoding":"png-luma","alpha_sha256":sha256(pixels).hexdigest()}
+    clip["source_effect_order"]=["source_matte"]
+    out=tmp_path/"matte-native"
+    publish(plan,out)
+    project=Project.load(out/"project.json")
+    comp=Compositor(project,layer_cache=False)
+    try:
+        with comp.frame(0)[0] as image:
+            assert image.getpixel((5,5))[:3]==(0,0,0)
+            assert image.getpixel((24,5))[:3]==(128,0,0)
+        assert comp.frame_reports()["filmora-clip-0"]["source_effect_order"]==["source_matte"]
+        assert any(row["path"]==str(alpha.resolve()) for row in project.inputs)
+    finally:
+        comp.close()
+
+
+def test_active_filmora_ivos_cutout_candidate_compares_duplicate_and_neon(tmp_path):
+    import base64
+    import zlib
+    from framerudiments.project_importers.filmora_basic import disabled_cutout_candidate
+    from framerudiments.project_importers.filmora_cutout import PROFILE
+    from framerudiments.source_matte import SourceMatte
+    from framerudiments.video_clip import prepare_source_color
+    from types import SimpleNamespace
+    from framerudiments.io import file_ref
+    identifier="b"*32
+    mask_path=f"%Anonymous_dir%/Anon/Extra/{identifier}.ivos"
+    archive=tmp_path/"active.wfp"
+    with ZipFile(archive,"w") as z:
+        z.writestr(f"ProjectFolder/Anon/Extra/{identifier}.ivos",synthetic_ivos_mask(identifier,flag=1,stride=2))
+    raw=bytes([0,255,255,0])
+    compressed=zlib.compress(raw)
+    empty={"width":0,"height":0,"pitch":0,"data_size":0}
+    state={"version":"2.0","enable":True,"feather":0.0,"boarder":0.0,"invert_mask":False,
+           "color_r":85,"color_g":229,"color_b":197,"color_a":127,"working_mode":2,"preview_mode":1,
+           "fr.den":1,"fr.num":60,"fr.duration":166667,"inpoint":0,"outpoint":166667,
+           "current_inpoint":0,"current_outpoint":166667,"section_infos":[],"interactive_infos":[
+               {"time":0,"source_time":0,"update_cnt":2,"result_cnt":2,"status":3,"positive":empty,"negative":empty,
+                "result":{"width":2,"height":2,"pitch":2,"data_size":len(compressed),"base64":base64.b64encode(compressed).decode()}}]}
+    preset={"effect_payment_attri":"free","effect_slug_name":"Neon_Border","panel_effect_module":"smart_cutout",
+            "primary_category":"subject_smart_cutout_preset","primary_category_id":809530,"res_id":"59908162",
+            "second_category":"","second_category_id":0,"third_category":"","third_category_id":0}
+    data={30316:json.dumps({"smart_cutout":json.dumps(preset)}).encode()}
+    clip={"maskFileName":mask_path,"intelligenceSegmentSerializeToJson":json.dumps(state),"inPoint":0,"outPoint":166667}
+    with pytest.raises(ValueError,match="explicit preset comparison"):
+        disabled_cutout_candidate(clip,data,archive)
+    candidate=disabled_cutout_candidate(clip,data,archive,PROFILE)
+    assert candidate["interactive_alpha_identical"] is True
+    assert candidate["preset_comparison"]=="static-native-outer-glow-not-vendor-dynamic-afterimage"
+    project=SimpleNamespace(ref=lambda row:file_ref(row,tmp_path))
+    matte=SourceMatte(project,candidate["native_matte"],(2,2))
+    with Image.new("RGBA",(2,2),(220,100,40,123)) as source:
+        with prepare_source_color(source,None,None,None,matte=matte) as masked:
+            assert masked.getchannel("A").tobytes()==bytes([0,123,123,0])
+        with prepare_source_color(source,None,None,None,matte=matte,style=candidate["native_style"]) as styled:
+            assert styled.size==(2,2)
+    state["interactive_infos"][0]["result"]["base64"]=base64.b64encode(zlib.compress(bytes(4))).decode()
+    clip["intelligenceSegmentSerializeToJson"]=json.dumps(state)
+    with pytest.raises(ValueError,match="differs"):
+        disabled_cutout_candidate(clip,data,archive,PROFILE)
+
+
 def test_filmora_ivos_static_mask_exact_stride_and_hash(tmp_path):
     import hashlib
     from framerudiments.project_importers.filmora_ivos import decode_ivos

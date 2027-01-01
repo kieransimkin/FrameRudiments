@@ -1138,3 +1138,12 @@ Placed clip effects and adjustment-layer effects now also compile into the
 native effect DAG, including pinned LUT nodes. Their exact sampled order and
 canvas/backdrop isolation are retained. The importer does not need a second
 rendering engine or an implicit effect sort.
+
+The explicit `--cutout-profile ivos-still-neon-glow-comparison` supports the
+observed static active still mask when the original archive and interactive
+compressed result decode to exactly the same source-sized alpha bytes. The
+source matte maps authored `boarder` and `feather` in source pixels (a candidate
+interpretation), then a separate native outer glow uses observed preset colour
+and strength. This is deliberately a static comparison to the active vendor
+Neon_Border afterimage, not its temporal shader or exact output parity. Without
+the explicit profile, active dynamic preset metadata still blocks conversion.

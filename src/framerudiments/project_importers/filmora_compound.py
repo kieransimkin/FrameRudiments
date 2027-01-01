@@ -106,7 +106,7 @@ def compound_parent(clip,parent_id,role,canvas,profiles,numeric_zero_normal,back
 
 class CompoundCompiler:
     """Compile child visual sequences once; map paired audio intervals separately."""
-    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None,subtitle_bindings=None,adjustment_profile=None,retime_profile=None,audio_retime_profile=None,frame_interpolation_profile=None,transition_profile=None,source_archive=None):
+    def __init__(self,timelines,inventory,media,pinned,*,profiles,still_fit,numeric_zero_normal,track_order,omit_muted_audio,background_profile=None,subtitle_bindings=None,adjustment_profile=None,retime_profile=None,audio_retime_profile=None,frame_interpolation_profile=None,transition_profile=None,source_archive=None,cutout_profile=None):
         self.timelines={t["timelineId"]:t for t in timelines}
         self.inv=inventory
         self.media=media
@@ -123,6 +123,7 @@ class CompoundCompiler:
         self.frame_interpolation_profile=frame_interpolation_profile
         self.transition_profile=transition_profile
         self.source_archive=source_archive
+        self.cutout_profile=cutout_profile
         self.omit_muted_audio=omit_muted_audio
         self.cache={}
         self.graph=inventory["nested_timeline_graph"]
@@ -210,8 +211,8 @@ class CompoundCompiler:
                     if c.get("picSequence",False) is not False:
                         raise ValueError("Child image sequence unsupported")
                     basic=default_basic_candidate(c,canvas=canvas,**self.profiles)
-                    metadata=visual_metadata_candidate(c,tid,source_archive=self.source_archive)
-                    if metadata.get("disabled_cutout") or metadata.get("observed_auxiliary_flags"):
+                    metadata=visual_metadata_candidate(c,tid,source_archive=self.source_archive,cutout_profile=self.cutout_profile)
+                    if metadata.get("disabled_cutout") or metadata.get("active_cutout") or metadata.get("observed_auxiliary_flags"):
                         self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"visual_metadata":metadata})
                     interpolation=interpolation_candidate(c,self.frame_interpolation_profile)
                     transition=transition_candidate(c,self.transition_profile,TICKS)
@@ -221,7 +222,7 @@ class CompoundCompiler:
                     if interpolation is not None:
                         self.receipts.append({"parent":tid,"track_index":i,"clip_index":j,"source_interpolation":interpolation})
                     layer=visual_media_candidate(c,self.media_ref(c),basic,canvas,self.inv["resources"].get(c["sourceUuid"],{}),
-                                                 still_fit=self.still_fit,numeric_zero_normal=self.numeric_zero_normal,retime=retime,interpolation=interpolation,transition=transition)
+                                                 still_fit=self.still_fit,numeric_zero_normal=self.numeric_zero_normal,retime=retime,interpolation=interpolation,transition=transition,metadata=metadata)
                     rows.append((begin,end,i,j,layer))
                 else:
                     audio_defaults_candidate(c,tid)

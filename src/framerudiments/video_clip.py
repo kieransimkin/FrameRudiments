@@ -351,8 +351,8 @@ def validate_source_key(config, source_size):
     return config.copy()
 
 
-SOURCE_EFFECT_ORDER = ("chroma_key", "color_correction", "source_sharpen", "hue_curves",
-                       "tone_curves", "color_wheels", "zone_grade")
+SOURCE_EFFECT_ORDER = ("source_matte", "chroma_key", "color_correction", "source_sharpen", "hue_curves",
+                       "tone_curves", "color_wheels", "zone_grade", "source_style")
 
 
 def source_effect_order(cfg):
@@ -365,10 +365,12 @@ def source_effect_order(cfg):
     return tuple(order)
 
 
-def source_color_graph(key, color, curves, hue_curves=None, source_sharpen=None, wheels=None, grade=None, *, order=None):
+def source_color_graph(key, color, curves, hue_curves=None, source_sharpen=None, wheels=None, grade=None, *, order=None, matte=None, style=None):
     """Adapt sampled native parameters to ordinary effect-graph nodes and edges."""
     from .effect_graph import EffectGraph
     stages = {
+        "source_matte": {"type": "matte", **matte.node} if matte is not None else None,
+        "source_style": {"type": "layer_style", **style} if style is not None else None,
         "chroma_key": {"type": "chroma_key", **key} if key is not None else None,
         "color_correction": {"type": "optical", "optic": "color_correction",
                              **{"optic_" + k: v for k, v in color.items()}} if color is not None else None,
@@ -388,17 +390,26 @@ def source_color_graph(key, color, curves, hue_curves=None, source_sharpen=None,
     if len(order) != len(active) or set(order) != active:
         raise ValueError("Source effect graph order differs from sampled operators")
     nodes = [{"id": "source", "type": "source"}]
+    previous = "source"
+    if matte is not None:
+        nodes.append({"id": "coverage", "type": "source"})
     for name in order:
         stage = stages[name]
         if stage["type"] == "optical":
             stage = {**stage, "optic_amount": 1, "optic_mix": 1}
-        nodes.append({"id": name, "inputs": [nodes[-1]["id"]], **stage})
-    return EffectGraph({"nodes": nodes, "output": nodes[-1]["id"]})
+        inputs = [previous, "coverage"] if name == "source_matte" else [previous]
+        nodes.append({"id": name, "inputs": inputs, **stage})
+        previous = name
+    return EffectGraph({"nodes": nodes, "output": previous})
 
 
-def prepare_source_color(image, key, color, curves, hue_curves=None, source_sharpen=None, wheels=None, grade=None, *, order=None):
-    return source_color_graph(key, color, curves, hue_curves, source_sharpen, wheels, grade,
-                              order=order).render({"source": image}, release_linear=True)
+def prepare_source_color(image, key, color, curves, hue_curves=None, source_sharpen=None, wheels=None, grade=None, *, order=None, matte=None, style=None):
+    graph = source_color_graph(key, color, curves, hue_curves, source_sharpen, wheels, grade,
+                               order=order, matte=matte, style=style)
+    if matte is not None:
+        with matte.rgba() as coverage:
+            return graph.render({"source": image, "coverage": coverage}, release_linear=True)
+    return graph.render({"source": image}, release_linear=True)
 
 
 class VideoClipLayer:
