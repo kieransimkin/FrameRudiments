@@ -42,7 +42,9 @@ def test_energy_burst_embedded_exact_template_compiles_native_dags(tmp_path,monk
                   "sale_mode":0 if eid==fx.EXTREME_ID else 1}
         if eid==fx.ENERGY_OVERLAY_ID:
             resource["related_slug"]=""
-        return zoom_family_effect(eid,display,params,resource,maps=maps)
+        result=zoom_family_effect(eid,display,params,resource,maps=maps)
+        del result["placeholder"],result["placeholderStatus"]
+        return result
     payload={"Version":2,"ParameterType":0,"MD5":"a"*32,
              "keyframeSets":[{"_time":0,"_value":0,"Interpolation":1,"_rightDerivative":400},
                              {"_time":.5,"_value":200,"Interpolation":1,"_leftDerivative":400}]}

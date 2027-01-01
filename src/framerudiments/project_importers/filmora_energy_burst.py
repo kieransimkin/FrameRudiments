@@ -45,6 +45,11 @@ def energy_burst_candidate(q,direction,assets):
         out=[]
         for source in clip["effectChainList"][1]["effectList"]:
             effect=deepcopy(source)
+            # The fingerprinted legacy embedded records predate these two
+            # ordinary project flags. Supply their explicit neutral defaults
+            # only here, never for unidentified project effects.
+            effect.setdefault("placeholder",False)
+            effect.setdefault("placeholderStatus",0)
             # Exact embedded V2 uses the same numeric Hermite fields as
             # validated V3 optical curves; keep original payload hashes.
             for row in effect.get("paramMapList",[]):
